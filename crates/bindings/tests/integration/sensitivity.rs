@@ -157,9 +157,9 @@ fn quantity_product_sensitivity_work_boundary() -> TestResult {
     // = 819,564, where 677 is 162 retained kinds + 39 local kinds + 240 identity
     // + 220 vertices + 8 occurrences + 6 sources + 2 policy. The longer policy
     // key and manifest walk adds a measured 200, reaching 819,764. The N-1
-    // prefix was 721,941 + 152 + 32 + 216 + 198 + 8 + 6 + 2 = 722,555;
+    // prefix base is 721,941 + 152 + 32 + 216 + 198 + 8 + 6 + 2 = 722,555;
     // its measured manifest walk adds 134, reaching 722,689. The service split
-    // reserved 878,136 service allowance + 399 local-entry Work before service
+    // base = 878,136 service allowance + 399 local-entry Work before service
     // three + 2*191 replay Work = 878,917; its measured manifest walk adds 132,
     // reaching 879,049. The reservation sets this separate boundary.
     for accepted in [false, true] {

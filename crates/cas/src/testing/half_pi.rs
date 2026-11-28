@@ -51,6 +51,26 @@ pub(crate) fn term(
     )
 }
 
+/// Build the closed six-term joint graph in the same admission order for every store.
+pub(crate) fn joint_terms(
+    cas: &mut Cas,
+    header: &Handle,
+    argument: &Handle,
+) -> TestResult<(Handle, Handle)> {
+    let sine = term(cas, header, Operator::Sine, std::slice::from_ref(argument))?;
+    let cosine = term(
+        cas,
+        header,
+        Operator::Cosine,
+        std::slice::from_ref(argument),
+    )?;
+    let sine_square = term(cas, header, Operator::IntegerPower(2), &[sine])?;
+    let cosine_square = term(cas, header, Operator::IntegerPower(2), &[cosine])?;
+    let sum = term(cas, header, Operator::Add, &[sine_square, cosine_square])?;
+    let one = term(cas, header, Operator::Rational(Rational::one()), &[])?;
+    Ok((sum, one))
+}
+
 /// The coefficient is supplied independently, rather than derived from the candidate integer.
 pub(crate) fn prepared(
     integer: &str,
