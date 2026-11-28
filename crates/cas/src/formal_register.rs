@@ -42,7 +42,7 @@ const fn named(
 /// Every native and solving primitive in the same ASCII key order as `PRIMITIVES`.
 ///
 /// Unavailable schemas remain represented assumptions and cannot certify an application.
-pub static PRIMITIVE_SCHEMAS: [PrimitiveSchema; 102] = [
+pub static PRIMITIVE_SCHEMAS: [PrimitiveSchema; 104] = [
     named(
         Primitive::CaseCongruence,
         "thm:cas:primitive-case-congruence",
@@ -644,6 +644,12 @@ pub static PRIMITIVE_SCHEMAS: [PrimitiveSchema; 102] = [
         "One ordered original `DomainGuard` on the exact source region; both closed nodes share its original operand and retain all conditions.",
     ),
     named(
+        Primitive::TrigReduction,
+        "thm:cas:primitive-trig-reduction",
+        "Exact sine or cosine shift by a concrete integer multiple of half Pi.",
+        "Original definedness, checked integer half-Pi witness and original equality in one context and domain; Euclidean quotient and residue are checked anew.",
+    ),
+    named(
         Primitive::SinHalfPi,
         "thm:cas:primitive-trig-sin-half-pi",
         "Sine of the original Real operand equals 0, 1, 0 or -1 at Euclidean integer residues 0, 1, 2 or 3 modulo four.",
@@ -654,6 +660,12 @@ pub static PRIMITIVE_SCHEMAS: [PrimitiveSchema; 102] = [
         "thm:cas:primitive-trig-sin-odd",
         "Sine at the negated original Real operand equals the negation of its value at that operand.",
         "One ordered original `DomainGuard`; both sides retain the same operand identity, context, declaration frame and scope, with checked negation and registered trigonometric totality.",
+    ),
+    named(
+        Primitive::TrigSupport,
+        "thm:cas:primitive-trig-support",
+        "Complete critical-index covers conditional on an explicitly supplied finite rational support.",
+        "One original definedness premise; support membership remains a separate obligation for a consumer.",
     ),
 ];
 
@@ -683,8 +695,10 @@ impl Primitive {
             Self::TrigDefined => &PRIMITIVE_SCHEMAS[97],
             Self::HalfPiWitness => &PRIMITIVE_SCHEMAS[98],
             Self::TrigJoint => &PRIMITIVE_SCHEMAS[99],
-            Self::SinHalfPi => &PRIMITIVE_SCHEMAS[100],
-            Self::SinOdd => &PRIMITIVE_SCHEMAS[101],
+            Self::SinHalfPi => &PRIMITIVE_SCHEMAS[101],
+            Self::SinOdd => &PRIMITIVE_SCHEMAS[102],
+            Self::TrigReduction => &PRIMITIVE_SCHEMAS[100],
+            Self::TrigSupport => &PRIMITIVE_SCHEMAS[103],
             Self::Solve(schema) => solving(schema),
             Self::CaseCongruence => &PRIMITIVE_SCHEMAS[0],
             Self::CaseDomain => &PRIMITIVE_SCHEMAS[1],

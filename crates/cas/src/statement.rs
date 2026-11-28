@@ -321,6 +321,9 @@ pub(crate) fn encode(
     mut write: impl FnMut(&Handle, &mut Encoder<'_>) -> Result<(), Fault>,
 ) -> Result<(), Fault> {
     match value {
+        Statement::WaveformSupport(value) => {
+            crate::trig::support::encode(value, out, &mut write)?;
+        }
         Statement::HalfPiWitness { .. } => crate::trig::encode_statement(value, out, &mut write)?,
         Statement::LatticeSelection(value) => {
             crate::lattice::selection::wire::encode(value, 29, out, &mut write)?;
@@ -583,6 +586,7 @@ fn encode_boundary(
 /// Enumerate every mathematical object referenced by a typed statement.
 pub(crate) fn objects(value: &Statement) -> Vec<&Handle> {
     match value {
+        Statement::WaveformSupport(value) => vec![&value.argument, &value.domain],
         Statement::Series(value) => value.objects(),
         Statement::HalfPiWitness {
             u, context, domain, ..
@@ -775,13 +779,17 @@ pub(crate) const fn edge_role(value: &Statement, position: u32) -> Edge {
             Edge::ComparedRegion(position)
         }
         (
-            Statement::Cover { .. }
+            Statement::WaveformSupport(_)
+            | Statement::Cover { .. }
             | Statement::Empty { .. }
             | Statement::Constructor { .. }
             | Statement::PredicateFact { .. },
             0,
         )
-        | (Statement::DefinedDomain { .. } | Statement::Split(_), 1)
+        | (
+            Statement::WaveformSupport(_) | Statement::DefinedDomain { .. } | Statement::Split(_),
+            1,
+        )
         | (
             Statement::Equality { .. }
             | Statement::HalfPiWitness { .. }
@@ -826,6 +834,7 @@ pub(crate) const fn layer(value: &Statement) -> Layer {
     match value {
         Statement::Distribution(_) => Layer::Distribution,
         Statement::Series(_)
+        | Statement::WaveformSupport(_)
         | Statement::LatticeSelection(_)
         | Statement::LatticeNearestSelection(_)
         | Statement::LatticeCover(_)

@@ -153,18 +153,18 @@ fn quantity_product_sensitivity_refusal_twins() -> TestResult {
 /// ´claim:bindings:quantity-product-sensitivity-work-boundary´ Product sensitivity accepts its literal cumulative allowance, charges only actual preparation and four service receipts, and preserves named exhaustion and spent Work one unit below.
 #[test]
 fn quantity_product_sensitivity_work_boundary() -> TestResult {
-    // Successful consumed Work: 818,887 operations and lookup + 677 local entries
-    // = 819,564, where 677 is 162 retained kinds + 39 local kinds + 240 identity
-    // + 220 vertices + 8 occurrences + 6 sources + 2 policy. The longer policy
-    // key and manifest walk adds a measured 200, reaching 819,764. The N-1
-    // prefix base is 721,941 + 152 + 32 + 216 + 198 + 8 + 6 + 2 = 722,555;
-    // its measured manifest walk adds 134, reaching 722,689. The service split
-    // base = 878,136 service allowance + 399 local-entry Work before service
-    // three + 2*191 replay Work = 878,917; its measured manifest walk adds 132,
-    // reaching 879,049. The reservation sets this separate boundary.
+    // Complete preparation is 818,887 + 677 = 819,564 Work, where 677 is
+    // 162 retained kinds + 39 local kinds + 240 identities + 220 vertices
+    // + 8 occurrences + 6 sources + 2 policy. The measured policy manifest
+    // walk adds 564, reaching 820,128. At the N-1 refusal, the spent prefix is
+    // 721,941 + 152 + 32 + 216 + 198 + 8 + 6 + 2 = 722,555; its measured
+    // manifest walk adds 378, reaching 722,933. The service split reserves 878,136
+    // service allowance + 399 local-entry Work before service three + 2*191
+    // replay Work = 878,917; its measured manifest walk adds 372, reaching the
+    // accepted reservation of 879,289.
     for accepted in [false, true] {
         let mut budget = Budget::new(Limits {
-            work: if accepted { 879_049 } else { 879_048 },
+            work: if accepted { 879_289 } else { 879_288 },
             ..Limits::default()
         })?;
         let ratio = Descriptor::ratio();
@@ -175,12 +175,12 @@ fn quantity_product_sensitivity_work_boundary() -> TestResult {
         );
         if accepted {
             let proof = result?;
-            assert_eq!(budget.usage().work, 819_764);
+            assert_eq!(budget.usage().work, 820_128);
             assert_eq!(
                 proof.jacobian().work(),
                 nrz_bindings::SensitivityWork {
                     construction: 24_989,
-                    generation: 73_415,
+                    generation: 73_593,
                     replay: 218_348,
                     requests: 4,
                 }
@@ -201,7 +201,7 @@ fn quantity_product_sensitivity_work_boundary() -> TestResult {
                 *outcome,
                 nrz_cas::request::Outcome::Exhausted { .. }
             ));
-            assert_eq!(budget.usage().work, 722_689);
+            assert_eq!(budget.usage().work, 722_933);
         }
     }
     Ok(())

@@ -6,7 +6,7 @@ use nrz_cas::proof::PRIMITIVES;
 use nrz_cas::request::CostPolicy;
 
 /// Complete independent expected weights for all registered semantic-version-one schemas.
-const EXPECTED: [(&str, u64); 102] = [
+const EXPECTED: [(&str, u64); 104] = [
     ("case.congruence", 4),
     ("case.domain", 2),
     ("case.eliminate", 4),
@@ -107,8 +107,10 @@ const EXPECTED: [(&str, u64); 102] = [
     ("trig.defined", 2),
     ("trig.half-pi-witness", 2),
     ("trig.pythagorean", 2),
+    ("trig.reduction", 2),
     ("trig.sin-half-pi", 2),
     ("trig.sin-odd", 2),
+    ("trig.support", 2),
 ];
 
 /// The current logical policy includes the closed registered schemas, with availability separate.
@@ -116,7 +118,7 @@ const EXPECTED: [(&str, u64); 102] = [
 #[test]
 fn active_policy_complete_manifest() -> TestResult {
     let policy = CostPolicy::default();
-    assert_eq!(policy.version, 22);
+    assert_eq!(policy.version, 23);
     assert_eq!(PRIMITIVES.len(), EXPECTED.len());
     let actual: Vec<_> = PRIMITIVES
         .iter()
@@ -161,7 +163,7 @@ fn active_policy_complete_manifest() -> TestResult {
     let one = fixture.one.clone();
     let request = fixture.request(nrz_cas::request::Task::Simplify, std::slice::from_ref(&one))?;
     let mut search = nrz_cas::request::SearchPolicy::default();
-    for version in [17, 18, 19, 20, 21] {
+    for version in [17, 18, 19, 20, 21, 22] {
         search.costs.version = version;
         assert!(matches!(
             fixture.cas.run_with_policy(&request, &search),
@@ -174,7 +176,7 @@ fn active_policy_complete_manifest() -> TestResult {
             }
         ));
     }
-    search.costs.version = 22;
+    search.costs.version = 23;
     search.costs.weights[0] += 1;
     assert!(matches!(
         fixture.cas.run_with_policy(&request, &search),
@@ -192,7 +194,7 @@ fn active_policy_complete_manifest() -> TestResult {
         nrz_cas::request::Outcome::Invalid { .. }
     ));
     search.costs.key = "logical".into();
-    search.costs.version = 22;
+    search.costs.version = 23;
     search.costs.weights[0] -= 1;
     assert!(!matches!(
         fixture.cas.run_with_policy(&request, &search),

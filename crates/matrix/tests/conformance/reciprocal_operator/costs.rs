@@ -13,15 +13,15 @@ use nrz_scalar::LiteralLimits;
 /// Both public operations pin cumulative work and independent staged/output byte ceilings.
 /// Proving Work: 812,436 operation Work + 24 retained-kind counts + 24
 /// identity-index insertions + 24 vertex admissions = 812,508; the longer
-/// policy key and manifest walk adds a measured 88, reaching 812,596. Replaced
+/// policy key and manifest walks add a measured 258, reaching 812,766. Replaced
 /// graph lookup floors equal the retained-map lookup floors. The second
-/// operation's measured Work moves 110,153->110,265 for the same cause.
+/// operation's measured Work reaches 110,477 for the same cause.
 /// ´test:integration:reciprocal-operator-resource-boundaries´
 #[test]
 fn reciprocal_operator_resource_boundaries() -> TestResult {
     for (operation, profile) in [
-        (0, [812_596, 134_652, 46_249]),
-        (1, [110_265, 72_945, 52_698]),
+        (0, [812_766, 134_652, 46_291]),
+        (1, [110_477, 72_987, 52_740]),
     ] {
         boundaries(operation, profile)?;
     }

@@ -63,7 +63,7 @@ fn reciprocal_source_jacobian_reuses_original_graph() -> TestResult {
             budget.usage().work - first.usage().after.work,
             first.retained_payload_bytes()
         ),
-        (812_613, 329_052, 4_816_828, 8_553, 110_593)
+        (812_783, 329_518, 4_816_828, 8_637, 110_803)
     );
     Ok(())
 }
@@ -71,17 +71,17 @@ fn reciprocal_source_jacobian_reuses_original_graph() -> TestResult {
 /// Fixed declarations remain original positive denominators and introduce no derivative column.
 /// First fixed derivative: 3,845,341 operation Work + 478 retained counts + 16
 /// first-kind insertions + 510 identity insertions + 510 vertex admissions =
-/// 3,846,855; the measured policy-key and manifest walk adds 248 to 3,847,103.
+/// 3,846,855; the measured policy-key and manifest walk adds 714 to 3,847,569.
 /// Second: 2,917,358 operation Work + 86 + 16 + 118 + 118 = 2,917,696;
-/// the measured walk adds 296 to 2,917,992. The caller's 8,123,364 operation
-/// Work + 72 prove + 1,514 + 338 = 8,125,288; the measured walk adds 1,104
-/// to 8,126,392. The earlier and current lookup floors match.
+/// the measured walk adds 846 to 2,918,542. The caller's 8,123,364 operation
+/// Work + 72 prove + 1,514 + 338 = 8,125,288; the measured walk adds 3,180
+/// to 8,128,468. The earlier and current lookup floors match.
 /// ´test:integration:reciprocal-source-jacobian-keeps-fixed-input-domains´
 #[test]
 fn reciprocal_source_jacobian_keeps_fixed_input_domains() -> TestResult {
     let limits = Limits {
-        work: 8_126_392,
-        replay_work: 8_126_392,
+        work: 8_128_468,
+        replay_work: 8_128_468,
         ..Limits::default()
     };
     let mut prepared = plan_with_policy(limits.clone(), false)?;
@@ -127,21 +127,21 @@ fn reciprocal_source_jacobian_keeps_fixed_input_domains() -> TestResult {
     assert_eq!(cache.len(), 2);
     assert_eq!(
         (costs, budget.usage().work),
-        (vec![3_847_103, 2_917_992], 8_126_392)
+        (vec![3_847_569, 2_918_542], 8_128_468)
     );
     Ok(())
 }
 
 /// Complete construction, derivation and reuse consume one allowance across requests and retries.
 /// 5,964,692 operation Work + 72 prove + 12 key + 1,886 derivative = 5,966,662;
-/// the longer policy key and manifest walk adds a measured 384 to 5,967,046.
+/// the longer policy key and manifest walk adds a measured 1,104 to 5,967,766.
 /// ´test:integration:reciprocal-source-jacobian-cumulative-boundary´
 #[test]
 fn reciprocal_source_jacobian_cumulative_boundary() -> TestResult {
     let mut measured = Budget::new(policy())?;
     pipeline(&mut measured)?;
     let required = measured.usage().work;
-    assert_eq!(required, 5_967_046);
+    assert_eq!(required, 5_967_766);
     for ceiling in [required, required - 1] {
         let mut budget = Budget::new(Limits {
             work: ceiling,
@@ -178,8 +178,8 @@ fn pipeline(budget: &mut Budget) -> TestResult {
 /// Exact measured recipe, key, native derivative and one cache hit, including 17 prior Work.
 fn policy() -> Limits {
     Limits {
-        work: 5_967_046,
-        replay_work: 5_967_046,
+        work: 5_967_766,
+        replay_work: 5_967_766,
         ..Limits::default()
     }
 }

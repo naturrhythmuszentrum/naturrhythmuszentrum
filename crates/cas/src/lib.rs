@@ -306,6 +306,7 @@ pub use exact_constant::{
 };
 pub use graph::{Cas, Handle, LogicalId, Reference};
 pub use number::Rational;
+pub use trig::support::{CriticalIndexRange, SupportInterval, WaveformSupport};
 
 #[expect(
     clippy::redundant_pub_crate,

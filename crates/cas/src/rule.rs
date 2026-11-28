@@ -34,6 +34,10 @@ pub enum Primitive {
     AtanOdd,
     /// Original common-argument circular identity and paired argument slopes.
     TrigJoint,
+    /// Conditional finite support and complete Pi critical-index covers.
+    TrigSupport,
+    /// Exact concrete-quadrant reconstruction on the original argument domain.
+    TrigReduction,
     /// Premise-free structural definedness of the closed numeric fragment.
     DefinedTotal,
     /// Totality of closed Real trigonometric nodes from original definedness.
@@ -179,6 +183,8 @@ pub enum ConclusionKind {
     Predicate,
     /// Original Real operand with its concrete exact integer half-Pi witness.
     HalfPiWitness,
+    /// Conditional Pi critical-index covers on supplied finite rational support.
+    WaveformSupport,
     /// Native typed solution, coefficient, root, family or local fact.
     Solve,
     /// Finite limit or polynomial series on an explicit approach.
@@ -307,6 +313,8 @@ impl Primitive {
                 | Self::DefinedTotal
                 | Self::TrigDefined
                 | Self::TrigJoint
+                | Self::TrigSupport
+                | Self::TrigReduction
                 | Self::HalfPiWitness
                 | Self::SinHalfPi
                 | Self::CosHalfPi
@@ -365,6 +373,8 @@ impl Primitive {
             Self::DefinedTotal => ("defined.total", 1),
             Self::TrigDefined => ("trig.defined", 2),
             Self::TrigJoint => ("trig.pythagorean", 2),
+            Self::TrigSupport => ("trig.support", 2),
+            Self::TrigReduction => ("trig.reduction", 2),
             Self::HalfPiWitness => ("trig.half-pi-witness", 2),
             Self::SinHalfPi => ("trig.sin-half-pi", 2),
             Self::CosHalfPi => ("trig.cos-half-pi", 2),
@@ -452,6 +462,7 @@ impl Primitive {
         match self {
             Self::DefinedTotal | Self::TrigDefined => ConclusionKind::Predicate,
             Self::HalfPiWitness => ConclusionKind::HalfPiWitness,
+            Self::TrigSupport => ConclusionKind::WaveformSupport,
             Self::Solve(_) => ConclusionKind::Solve,
             Self::SeriesTruncate
             | Self::SeriesAdd
@@ -550,6 +561,7 @@ impl Primitive {
             | Self::DifferentiateProduct
             | Self::DifferentiateQuotient
             | Self::DerivativeTransport => PremiseShape::Exact(2),
+            Self::TrigReduction => PremiseShape::Exact(3),
             Self::SeriesResidual
             | Self::Symmetry
             | Self::SinOdd
@@ -557,6 +569,7 @@ impl Primitive {
             | Self::AtanOdd
             | Self::TrigDefined
             | Self::TrigJoint
+            | Self::TrigSupport
             | Self::SinHalfPi
             | Self::CosHalfPi
             | Self::Congruence
@@ -614,7 +627,7 @@ impl Primitive {
 }
 
 /// Every registered primitive, in ASCII key order; availability is separate metadata.
-pub const PRIMITIVES: [Primitive; 102] = [
+pub const PRIMITIVES: [Primitive; 104] = [
     Primitive::CaseCongruence,
     Primitive::CaseDomain,
     Primitive::CaseEliminate,
@@ -715,6 +728,8 @@ pub const PRIMITIVES: [Primitive; 102] = [
     Primitive::TrigDefined,
     Primitive::HalfPiWitness,
     Primitive::TrigJoint,
+    Primitive::TrigReduction,
     Primitive::SinHalfPi,
     Primitive::SinOdd,
+    Primitive::TrigSupport,
 ];

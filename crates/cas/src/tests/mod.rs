@@ -69,6 +69,8 @@ mod half_pi_work;
 mod reading_memo;
 mod trig;
 mod trig_joint;
+mod trig_reduction;
+mod trig_support;
 mod trig_wire_work;
 mod trig_work;
 

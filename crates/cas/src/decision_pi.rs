@@ -13,6 +13,35 @@ use crate::model::{Constant, Operator};
 use crate::number::Rational;
 use crate::pi_bounds::PiBoundCertificate;
 
+/// Outward rational location of a sine or cosine critical index under a checked Pi theorem.
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "sibling theorem checker shares this private helper"
+)]
+pub(crate) fn critical_position(
+    index: &Rational,
+    half_turn: bool,
+    pi: &PiBoundCertificate,
+    budget: &mut Budget,
+) -> Result<(Rational, Rational), Fault> {
+    let coefficient = if half_turn {
+        index.add(&Rational::from_ratio(1, 2, budget)?, budget)?
+    } else {
+        index.clone()
+    };
+    if coefficient.is_negative() {
+        Ok((
+            coefficient.mul(&pi.upper, budget)?,
+            coefficient.mul(&pi.lower, budget)?,
+        ))
+    } else {
+        Ok((
+            coefficient.mul(&pi.lower, budget)?,
+            coefficient.mul(&pi.upper, budget)?,
+        ))
+    }
+}
+
 /// Closed pi replay has separate accounting from the unchanged rational-only route.
 const AT: Location = Location::new("closed pi enclosure");
 

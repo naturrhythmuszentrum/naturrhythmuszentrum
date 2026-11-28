@@ -297,9 +297,11 @@ fn coverage_attempt(work: u64) -> TestResult<(bool, u64)> {
 /// map insertion Work, 18 identity insertions, 3 retained-kind insertions,
 /// and 18 vertex admissions. Lookup floors displace the former graph lookup
 /// floors equally. Other `Cas::run` ledgers are excluded from this receipt.
+/// Two added policy entries add a measured 120 Work across this request's
+/// repeated validations; the final refusal prefix moves by the same amount.
 #[test]
 fn trig_defined_coverage_request_boundary() -> TestResult {
-    assert_eq!(coverage_attempt(203_269)?, (true, 203_269));
-    assert_eq!(coverage_attempt(203_268)?, (false, 202_677));
+    assert_eq!(coverage_attempt(203_389)?, (true, 203_389));
+    assert_eq!(coverage_attempt(203_388)?, (false, 202_797));
     Ok(())
 }

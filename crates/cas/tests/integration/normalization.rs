@@ -239,8 +239,11 @@ fn normalization_resource_measurements() -> TestResult {
         keys.usage().work,
         u64::try_from(key.as_bytes().len())?,
     ];
-    // Previous proof/replay Work 573160/683997; each adds 8 retained kinds
-    // + 8 identity insertions + 8 vertex admissions = 24. Key is unchanged.
-    assert_eq!(row, [573_184, 684_021, 1_882, 158_517, 4_192]);
+    // Proof Work is 573,160 + 24 = 573,184; replay is 683,997 + 24
+    // = 684,021. Each increment is 8 retained kinds, 8 identity insertions,
+    // and 8 vertex admissions from the policy manifest.
+    // The policy entries make the key 4,192 + 42 = 4,234 bytes and its
+    // construction 158,517 + 170 = 158,687 Work.
+    assert_eq!(row, [573_184, 684_021, 1_882, 158_687, 4_234]);
     Ok(())
 }

@@ -36,6 +36,8 @@ pub enum Ownership {
 /// A mathematical statement with exactly the objects needed by its proposition.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Statement {
+    /// Complete Pi critical-index cover conditional on the explicitly supplied support.
+    WaveformSupport(Box<crate::trig::support::WaveformSupport>),
     /// Exact finite computation in an admitted increment ring.
     Series(Box<crate::series::SeriesStatement>),
     /// Exact recognition of an original Real operand as an integer multiple of half Pi.

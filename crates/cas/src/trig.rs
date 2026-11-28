@@ -21,21 +21,23 @@ pub(crate) mod joint;
 mod minus_one;
 pub use minus_one::TrigRecipeOutcome;
 pub(crate) mod parity;
+pub(crate) mod reduction;
+pub(crate) mod support;
 
 /// Recompute the nonnegative residue without narrowing the original integer.
-fn residue(k: &Rational, budget: &mut Budget) -> Result<Rational, Fault> {
+fn residue(k: &Rational, budget: &mut Budget) -> Result<(Rational, Rational), Fault> {
     k.check(budget, AT)?;
     if !k.is_integer() {
         return Err(invalid());
     }
     let four = Rational::from_ratio(4, 1, budget)?;
     let q = k.div(&four, budget)?.floor(budget)?;
-    k.sub(&q.mul(&four, budget)?, budget)
+    Ok((q.clone(), k.sub(&q.mul(&four, budget)?, budget)?))
 }
 
 /// The table is evaluated only after exact Euclidean division of the retained integer.
 fn circular_value(k: &Rational, cosine: bool, budget: &mut Budget) -> Result<Rational, Fault> {
-    let r = residue(k, budget)?;
+    let (_, r) = residue(k, budget)?;
     let table = if cosine { [1, 0, -1, 0] } else { [0, 1, 0, -1] };
     for (index, value) in [0, 1, 2, 3].into_iter().zip(table) {
         if r == Rational::from_ratio(index, 1, budget)? {
@@ -705,7 +707,7 @@ mod tests {
         budget.work(7, Location::new("prior residue Work"))?;
         let result = residue(&value, &mut budget);
         match &result {
-            Ok(actual) => assert_eq!(*actual, output),
+            Ok((_, actual)) => assert_eq!(*actual, output),
             Err(fault) => assert!(
                 matches!(fault.kind,FaultKind::Exhausted {budget,..} if budget==kind || (kind==BudgetKind::IntermediateBits && budget==BudgetKind::ComponentBits)),
                 "{fault:?}"

@@ -26,6 +26,7 @@ pub(crate) fn statement(
     records: &[Decoded],
 ) -> Result<Statement, Fault> {
     Ok(match reader.byte()? {
+        33 => Statement::WaveformSupport(Box::new(crate::trig::support::decode(reader, records)?)),
         31 => Statement::HalfPiWitness {
             u: object(reader, records)?,
             k: Box::new(integer(reader)?),
