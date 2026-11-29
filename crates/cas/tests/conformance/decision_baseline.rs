@@ -290,34 +290,34 @@ const COSTS: [Costs; 3] = [
     Costs {
         example: Example::Integer,
         admission: 29_322,
-        generation: 959_686,
+        generation: 949_165,
         checking: 1_715_916,
         selection_replay: 1_715_916,
         staged: [20_816, 169_741],
-        payload: [14_095, 39_593],
-        added: [2_055, 17_584],
+        payload: [14_095, 29_303],
+        added: [2_055, 7_294],
         witness: [783, 1_610],
     },
     Costs {
         example: Example::Sign,
         admission: 29_362,
-        generation: 745_791,
+        generation: 735_270,
         checking: 1_337_063,
         selection_replay: 1_337_063,
         staged: [20_848, 168_496],
-        payload: [11_645, 33_337],
-        added: [2_055, 17_530],
+        payload: [11_645, 23_047],
+        added: [2_055, 7_240],
         witness: [785, 1_391],
     },
     Costs {
         example: Example::Phase,
         admission: 43_808,
-        generation: 210_813,
+        generation: 203_722,
         checking: 0,
         selection_replay: 0,
-        staged: [33_120, 40_955],
-        payload: [18_188, 37_495],
-        added: [2_079, 12_800],
+        staged: [33_120, 30_665],
+        payload: [18_188, 27_205],
+        added: [2_079, 2_510],
         witness: [1_193, 0],
     },
 ];
@@ -487,7 +487,11 @@ fn decision_baseline_selection_boundaries() -> TestResult {
                 "{:?}:{kind:?}:{needed}",
                 costs.example
             );
-            assert!(!selection_attempt(&costs, kind, needed - 1)?);
+            assert!(
+                !selection_attempt(&costs, kind, needed - 1)?,
+                "{:?}:{kind:?}:{needed}",
+                costs.example
+            );
         }
         if costs.selection_replay != 0 {
             assert!(selection_attempt(

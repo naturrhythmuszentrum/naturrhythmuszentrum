@@ -14,7 +14,7 @@ use crate::scalar_model::{Claim, Relation};
 /// A sealed finite-snapshot cost claim, independent of mathematical witness validity.
 #[derive(Clone)]
 pub struct FrozenCertificate {
-    /// Exact ordered application manifest and complete cost-policy bytes.
+    /// Exact ordered application manifest and authenticated cost-policy identity.
     manifest: Vec<u8>,
     /// Complete positive policy pinned for this finite graph.
     policy: CostPolicy,
@@ -54,7 +54,7 @@ impl FrozenCertificate {
         self.settled
     }
 
-    /// Borrow the complete policy, including every primitive weight.
+    /// Borrow the authenticated catalog citation; only eligible rules have weights.
     #[must_use]
     pub const fn policy(&self) -> &CostPolicy {
         &self.policy
@@ -128,13 +128,13 @@ pub(crate) fn snapshot(
     for id in cas.state.indices.keys() {
         budget.work(1, AT)?;
         let node = cas.state.node(*id, budget)?;
-        let (application, cost) = match node {
-            Vertex::Application(value) => (value, policy.weight(value.primitive)?),
+        let (application, shortcut_cost) = match node {
+            Vertex::Application(value) => (value, None),
             Vertex::ScopedApplication(value) => {
                 let Some(value) = &value.scalar else {
                     continue;
                 };
-                (value, policy.weight(value.primitive)?)
+                (value, None)
             }
             Vertex::Shortcut { proof, cost } if default => {
                 if crate::known::native_proof(cas, *proof, budget)? {
@@ -142,7 +142,7 @@ pub(crate) fn snapshot(
                 }
                 (
                     crate::proof_storage::application(cas, *proof, budget)?,
-                    *cost,
+                    Some(*cost),
                 )
             }
             Vertex::PolicyShortcut {
@@ -162,14 +162,18 @@ pub(crate) fn snapshot(
                 }
                 (
                     crate::proof_storage::application(cas, *proof, budget)?,
-                    *cost,
+                    Some(*cost),
                 )
             }
             _ => continue,
         };
-        if application.context != context || application.relation != claim.relation {
+        if application.context != context
+            || application.relation != claim.relation
+            || policy.eligible_weight(application.primitive).is_none()
+        {
             continue;
         }
+        let cost = shortcut_cost.unwrap_or(policy.weight(application.primitive)?);
         let mut actual = crate::proof_check::claim(cas, application, budget)?;
         actual.left = claim.left.clone();
         actual.right = claim.right.clone();

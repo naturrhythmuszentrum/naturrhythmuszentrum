@@ -7,7 +7,7 @@
 //!
 //! Draft admission, proof checking and replay, and producer transactions use one append-only rollback journal instead of copying the accumulated store. Each checkpoint restores node and edge indices, logical indexes and retained counts, interning keys, policy identities, source keys, parent claims and all payload counters on refusal. An inner refusal undoes only its edits; an inner commit remains reversible by its enclosing transaction. Work covers touched payload, a fixed 256-unit counter checkpoint, logical key probes and validation, without a transaction charge proportional to unrelated records. Storage checks still include retained occupancy, pending drafts and journal reservation; nested transaction checkpoints reserve their bounded counter inventory under the existing staged-payload ceiling. Spent work is never refunded. Earlier handles and witness bytes survive invalid input and mid-batch exhaustion unchanged. Token-owned allocation high-water marks survive rollback so a captured discarded handle cannot authenticate a later object; retries can leave gaps in logical identifiers. Full store copies are available only to tests needing an untouched control. Copying a checked application charges its own typed payload and optional scalar cache. Substitution prepays each reached record and copied scope, accumulating draft and memo workspace under the existing staged-payload limit; unrelated stored syntax contributes no work.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -539,7 +539,7 @@ pub(crate) enum Vertex {
     Binder(Binding),
     /// A task whose algorithm may not be admitted yet.
     Request(RequestRecord),
-    /// Immutable positive weights for the complete primitive registry.
+    /// Immutable authenticated cost catalog identity.
     Policy(crate::cost::CostPolicy),
     /// A kernel-checked instantiated primitive.
     Application(crate::scalar_model::CheckedStep),
@@ -1252,6 +1252,10 @@ pub struct GraphCounts {
 
 /// The independently owned symbolic store; it has no engine-package dependency.
 pub struct Cas {
+    /// Explicitly admitted immutable custom cost catalogs, ordered by portable identity.
+    pub(crate) catalogs: BTreeMap<(String, u32), Arc<[crate::cost::PolicyRule]>>,
+    /// Retained custom catalog footprint under a separate finite byte ceiling.
+    pub(crate) catalog_bytes: u64,
     /// Checked receipt judgments are local runtime evidence, excluded from canonical graph bytes.
     pub(crate) receipt_records: std::sync::Mutex<crate::decision_kernel::cache::Cache>,
     /// Serialize one store's receipt validation and publication without changing its thread traits.
@@ -1286,6 +1290,8 @@ impl Cas {
     pub fn new(limits: Limits) -> Result<Self, Fault> {
         limits.validate()?;
         Ok(Self {
+            catalogs: BTreeMap::new(),
+            catalog_bytes: 0,
             receipt_records: std::sync::Mutex::default(),
             receipt_guard: std::sync::Mutex::default(),
             memo_owner: Arc::new(()),
@@ -1362,6 +1368,8 @@ impl Cas {
     #[cfg(test)]
     pub(crate) fn full_copy_for_test(&self) -> Self {
         Self {
+            catalogs: self.catalogs.clone(),
+            catalog_bytes: self.catalog_bytes,
             receipt_records: std::sync::Mutex::default(),
             receipt_guard: std::sync::Mutex::default(),
             memo_owner: Arc::new(()),

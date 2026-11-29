@@ -47,7 +47,15 @@ pub(crate) fn snapshot(
                     continue;
                 }
                 let value = crate::proof_storage::application(cas, *id, budget)?;
-                (*id, policy.weight(value.primitive)?)
+                {
+                    if value.context != context {
+                        continue;
+                    }
+                    let Some(weight) = policy.eligible_weight(value.primitive) else {
+                        continue;
+                    };
+                    (*id, weight)
+                }
             }
             Vertex::Shortcut { proof, cost } if default => (*proof, *cost),
             Vertex::PolicyShortcut {
@@ -70,7 +78,10 @@ pub(crate) fn snapshot(
             continue;
         }
         let value = crate::proof_storage::application(cas, proof, budget)?;
-        if value.context != context || value.relation != Relation::EqualOnDomain {
+        if value.context != context
+            || value.relation != Relation::EqualOnDomain
+            || policy.eligible_weight(value.primitive).is_none()
+        {
             continue;
         }
         let count = size(result.len(), AT)?

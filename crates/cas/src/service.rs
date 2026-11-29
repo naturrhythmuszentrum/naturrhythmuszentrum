@@ -82,7 +82,6 @@ impl Cas {
         limits: &Limits,
         generation: &mut Budget,
     ) -> Result<(Handle, bool), Fault> {
-        policy.costs.validate(generation)?;
         self.transaction(generation, |candidate, generation| {
             candidate.pin_policy(&policy.costs, generation)?;
             candidate.prepare_request(request, limits.clone(), generation)
@@ -447,7 +446,7 @@ fn envelope(
     budget: &mut Budget,
 ) -> Result<Vec<u8>, Fault> {
     let mut out = Encoder::output(budget, AT);
-    out.raw(b"NRZRUN04")?;
+    out.raw(b"NRZRUN05")?;
     result.policy.encode(&mut out)?;
     crate::wire::index(crate::solving::active_schema_bitmap(), &mut out)?;
     for kind in crate::budget::ALL_KINDS {

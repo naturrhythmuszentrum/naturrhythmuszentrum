@@ -190,10 +190,10 @@ fn reuse_resource_measurements() -> TestResult {
     assert_eq!(
         rows,
         [
-            // The policy inventory is included in the request and reuse key charges.
-            [0, 67_065, 3, 30, 12_304, 4_833, 3_179],
-            [1, 44_871, 2, 8, 11_984, 110, 3_179],
-            [2, 31_679, 1, 4, 15_020, 110, 3_179],
+            // Only the selected policy reference and requested proof records are charged.
+            [0, 57_311, 3, 30, 12_304, 4_833, 3_179],
+            [1, 35_117, 2, 8, 11_984, 110, 3_179],
+            [2, 19_403, 1, 4, 12_498, 110, 3_179],
         ]
     );
     Ok(())

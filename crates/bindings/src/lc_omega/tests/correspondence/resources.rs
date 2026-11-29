@@ -40,7 +40,7 @@ fn lc_omega_correspondence_resource_boundaries() -> TestResult {
             size_of::<nrz_cas::syntax::Declaration>(),
             size_of::<nrz_cas::Rational>()
         ),
-        (984, 328, 24, 144, 72)
+        (1_016, 328, 24, 144, 72)
     );
     let mut preparation = Budget::new(Limits::default())?;
     let f = fixture(&mut preparation)?;

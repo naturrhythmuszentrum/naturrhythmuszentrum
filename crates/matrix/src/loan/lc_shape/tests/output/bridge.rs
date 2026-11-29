@@ -33,7 +33,7 @@ fn originals<P: Scalar + 'static>() -> TestResult {
         oracle::token_work() + oracle::work(false)
     );
     assert_eq!(root.retained_bytes()?, 424 + oracle::retained(false));
-    assert_eq!(oracle::staged(false), 66_968);
+    assert_eq!(oracle::staged(false), 67_000);
     let before = s.account.usage().work;
     root.authenticate(&output, &s.registry, &mut s.account.ledger)?;
     // Three sealed visits plus fixed 5 and seven visits per original position.
@@ -49,7 +49,7 @@ fn originals<P: Scalar + 'static>() -> TestResult {
         oracle::token_work() + oracle::work(true)
     );
     assert_eq!(replay.retained_bytes()?, 424 + oracle::retained(true));
-    assert_eq!(oracle::staged(true), 77_310);
+    assert_eq!(oracle::staged(true), 77_342);
     let before = s.account.usage().work;
     replay.authenticate(&output, &s.registry, &mut s.account.ledger)?;
     assert_eq!(s.account.usage().work - before, 43);
@@ -558,13 +558,13 @@ fn byte_allowances(growing: bool, replay: bool) -> TestResult<(u64, u64)> {
     let external = if replay { 10_342 + 24 } else { 0 };
     let peak =
         (424 + oracle::retained(replay) + external + native).max(424 + oracle::staged(replay));
-    let expected_retained = if replay { 43_842 } else { 43_866 } + delta;
+    let expected_retained = if replay { 43_874 } else { 43_898 } + delta;
     assert_eq!(retained, expected_retained);
     let expected_peak = match (growing, replay) {
-        (false, false) => 67_392,
-        (false, true) => 77_734,
-        (true, false) => 83_690,
-        (true, true) => 94_032,
+        (false, false) => 67_424,
+        (false, true) => 77_766,
+        (true, false) => 83_722,
+        (true, true) => 94_064,
     };
     assert_eq!(peak, expected_peak);
     Ok((retained, peak))
@@ -1193,7 +1193,7 @@ fn published_overlap<P: Scalar + 'static>() -> TestResult {
     assert_eq!(certificate_report.observed_residence, Some(10_366));
     assert_eq!(
         construction.logical_allowance + certificate.retained_bytes(),
-        46_256
+        46_288
     );
     drop(source);
     let prepared = controls::retained_timeline_prepare(
@@ -1266,7 +1266,7 @@ fn check_published_overlap(
     assert_eq!(report.logical_allowance, Some(oracle::retained(true)));
     assert_eq!(
         416 + owner.retained_bytes() + certificate.retained_bytes(),
-        46_224
+        46_256
     );
     let same =
         report.same_allocation(&Observation::correspondence(&shared), &mut account.ledger)?;

@@ -9,9 +9,8 @@ use crate::graph::{Cas, Handle, size};
 use crate::proof_model::{
     ApplicationDraft, Certificate, CheckedApplication, DomainContract, Statement, VerifiedWitness,
 };
-use crate::rule::{PRIMITIVES, Primitive};
+use crate::rule::Primitive;
 use crate::wire_build::{Entity, envelope, indexed_table};
-use std::collections::BTreeSet;
 
 /// Exact portable bytes covering the original relation, declarations and every retained guard.
 ///
@@ -22,12 +21,12 @@ use std::collections::BTreeSet;
 pub struct ReuseKey {
     /// Authenticated proof root in the producing store, absent from the portable bytes.
     owner: Handle,
-    /// Existing canonical record table framed by the complete kernel revision manifest.
+    /// Existing canonical record table framed by the fixed kernel identity.
     bytes: Vec<u8>,
 }
 
 impl ReuseKey {
-    /// Borrow the complete collision-free canonical identity, without a lossy digest.
+    /// Borrow canonical record bytes qualified by a fixed non-cryptographic kernel identity.
     #[must_use]
     pub const fn as_bytes(&self) -> &[u8] {
         self.bytes.as_slice()
@@ -83,8 +82,8 @@ impl Cas {
     /// Key a checked original relation with all its retained requirements and used hypotheses.
     ///
     /// Proof derivation order is excluded. Exact representation syntax, declaration
-    /// snapshots, context/domain/stratum, denominator guards and every compiled rule
-    /// revision participate through the existing canonical record machinery.
+    /// snapshots, context/domain/stratum and denominator guards participate through the
+    /// canonical records, qualified by the fixed identity of compiled rule keys and revisions.
     /// # Errors
     /// Refuses foreign or altered witness caches and exhausted cumulative resources.
     pub fn witness_reuse_key(
@@ -143,18 +142,17 @@ impl Cas {
                 Entity::conclusion(None, judgment, application.conditions.hypotheses.clone());
             let (records, root, rules, assigned) = indexed_table(self, root, budget)?;
             let meter = super::inventory_budget::table_meter(&records, &assigned, budget)?;
-            budget.work(size(PRIMITIVES.len(), AT)?.saturating_mul(64), AT)?;
-            let revisions: BTreeSet<_> = PRIMITIVES.into_iter().collect();
             let bytes = meter.run(budget, |budget| {
                 let body = envelope(records, root, &rules, b"NRZJDG04", budget)?;
                 let previous = budget.reserve_temporary(size(body.len(), AT)?, AT)?;
-                let result = envelope(
-                    std::iter::once(body.as_slice()),
-                    0,
-                    &revisions,
-                    b"NRZREU04",
-                    budget,
-                );
+                let result = (|| {
+                    let mut out = Encoder::output(budget, AT);
+                    out.raw(b"NRZREU05")?;
+                    out.unsigned(crate::rule::KERNEL_ID)?;
+                    out.count(body.len())?;
+                    out.raw(&body)?;
+                    Ok(out.finish())
+                })();
                 budget.restore_limits(previous);
                 result
             })?;

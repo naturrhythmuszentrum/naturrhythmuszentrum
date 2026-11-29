@@ -341,17 +341,14 @@ mod tests {
         // The complete policy key includes its version; the same identity has one value.
         let mut cas = Cas::new(Limits::default())?;
         let mut ledger = Budget::new(Limits::default())?;
-        let mut policy = crate::cost::CostPolicy {
-            key: "backend-policy".into(),
-            version: 1,
-            ..crate::cost::CostPolicy::default()
-        };
+        let mut rules = crate::cost::CostPolicy::default().rules().to_vec();
+        let policy = cas.admit_cost_policy("backend-policy".into(), 1, &rules, &mut ledger)?;
         let first = cas.pin_policy(&policy, &mut ledger)?;
         assert_eq!(cas.pin_policy(&policy, &mut ledger)?, first);
         let canonical = cas.canonical_snapshot(&mut Budget::new(Limits::default())?)?;
-        policy.weights[0] += 1;
+        rules[0].weight += 1;
         assert_eq!(
-            cas.pin_policy(&policy, &mut ledger),
+            cas.admit_cost_policy("backend-policy".into(), 1, &rules, &mut ledger),
             Err(Fault::invalid(
                 InvalidCode::Policy,
                 Location::new("cost policy")
@@ -361,7 +358,7 @@ mod tests {
             cas.canonical_snapshot(&mut Budget::new(Limits::default())?)?,
             canonical
         );
-        policy.version = 2;
+        let policy = cas.admit_cost_policy("backend-policy".into(), 2, &rules, &mut ledger)?;
         let second = cas.pin_policy(&policy, &mut ledger)?;
         assert_ne!(first, second);
         assert_eq!(cas.state.policies.len(), 2);

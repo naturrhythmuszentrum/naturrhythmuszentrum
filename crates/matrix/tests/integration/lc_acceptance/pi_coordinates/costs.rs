@@ -16,21 +16,21 @@ fn pi_live_coordinate_owner_boundaries() -> TestResult {
     let plan = fixture::plan()?;
     boundaries::<f32>(
         &plan,
-        [216_805, 31_803, 5401],
-        [103_575, 81_108],
-        [118_776, 368],
-        [81_780, 81_748, 82_244],
-        [82_396, 82_388, 82_860],
-        [216_805, 30_174, 38_412],
+        [192_253, 29_281, 5401],
+        [79_023, 76_064],
+        [111_210, 368],
+        [76_736, 76_704, 77_200],
+        [77_352, 77_344, 77_816],
+        [192_253, 30_174, 38_412],
     )?;
     boundaries::<f64>(
         &plan,
-        [216_805, 31_803, 5401],
-        [103_575, 81_108],
-        [118_936, 496],
-        [82_084, 81_932, 82_708],
-        [82_860, 82_756, 83_484],
-        [216_805, 30_174, 38_412],
+        [192_253, 29_281, 5401],
+        [79_023, 76_064],
+        [111_370, 496],
+        [77_040, 76_888, 77_664],
+        [77_816, 77_712, 78_440],
+        [192_253, 30_174, 38_412],
     )
 }
 
@@ -41,21 +41,21 @@ fn pi_live_coordinate_point_owner_boundaries() -> TestResult {
     let plan = super::point::point_plan()?;
     boundaries::<f32>(
         &plan,
-        [306_303, 34_636, 5979],
-        [107_572, 83_533],
-        [124_612, 368],
-        [84_205, 84_173, 84_669],
-        [84_821, 84_813, 85_285],
-        [306_303, 33_017, 42_118],
+        [281_751, 32_114, 5979],
+        [83_020, 78_489],
+        [117_046, 368],
+        [79_161, 79_129, 79_625],
+        [79_777, 79_769, 80_241],
+        [281_751, 33_017, 42_118],
     )?;
     boundaries::<f64>(
         &plan,
-        [306_303, 34_636, 5979],
-        [107_572, 83_533],
-        [124_772, 496],
-        [84_509, 84_357, 85_133],
-        [85_285, 85_181, 85_909],
-        [306_303, 33_017, 42_118],
+        [281_751, 32_114, 5979],
+        [83_020, 78_489],
+        [117_206, 496],
+        [79_465, 79_313, 80_089],
+        [80_241, 80_137, 80_865],
+        [281_751, 33_017, 42_118],
     )
 }
 
@@ -200,9 +200,9 @@ fn pi_live_coordinate_constructor_retry_ledger() -> TestResult {
     let circle = pi::<f32>(&context, &mut ledger()?)?;
     let rational = fixture::with_scale(Scale::Exact(Rational::parse("1", &mut ledger()?)?))?;
     for (case, graph, original, parent) in [
-        (0, &rational.graph, &rational.contract, [19, 118_776, 368]),
-        (1, &plan.graph, &plan.contract, [19, 118_775, 368]),
-        (2, &plan.graph, &plan.contract, [19, 118_776, 367]),
+        (0, &rational.graph, &rational.contract, [19, 111_210, 368]),
+        (1, &plan.graph, &plan.contract, [19, 111_209, 368]),
+        (2, &plan.graph, &plan.contract, [19, 111_210, 367]),
     ] {
         let mut budget = prior(parent)?;
         for expected in [18, 19] {
@@ -210,7 +210,7 @@ fn pi_live_coordinate_constructor_retry_ledger() -> TestResult {
                 graph,
                 original,
                 &circle,
-                &policy([216_805, 31_803, 5401]),
+                &policy([192_253, 29_281, 5401]),
                 &context,
                 &mut budget,
             );
@@ -225,7 +225,7 @@ fn pi_live_coordinate_constructor_retry_ledger() -> TestResult {
             graph,
             original,
             &circle,
-            &policy([216_805, 31_803, 5401]),
+            &policy([192_253, 29_281, 5401]),
             &context,
             &mut budget,
         );
@@ -248,13 +248,13 @@ fn cumulative<P: Scalar + 'static>() -> TestResult {
     let plan = fixture::plan()?;
     let context = ArithmeticContext::new()?;
     let circle = pi::<P>(&context, &mut ledger()?)?;
-    for limit in [223_499, 223_498] {
-        let mut budget = prior([limit, 118_936, 82_756])?;
+    for limit in [198_947, 198_946] {
+        let mut budget = prior([limit, 111_370, 77_712])?;
         let contract = PiCoordinateContract::new(
             &plan.graph,
             &plan.contract,
             &circle,
-            &policy([216_805, 31_803, 5401]),
+            &policy([192_253, 29_281, 5401]),
             &context,
             &mut budget,
         )?;
@@ -277,7 +277,7 @@ fn cumulative<P: Scalar + 'static>() -> TestResult {
             normalized.coefficients().as_ptr(),
             warm.coefficients().as_ptr()
         ));
-        assert_eq!(budget.usage().work, 223_321);
+        assert_eq!(budget.usage().work, 198_769);
         let before = budget.usage();
         let result = heap.restore_certified_reading(
             &normalized,
@@ -286,7 +286,7 @@ fn cumulative<P: Scalar + 'static>() -> TestResult {
             &context,
             &mut budget,
         );
-        if limit == 223_499 {
+        if limit == 198_947 {
             result?;
             assert_eq!(budget.usage().work, limit);
         } else {
@@ -310,17 +310,17 @@ fn pi_live_coordinate_retry_ledger() -> TestResult {
         &plan.graph,
         &plan.contract,
         &circle,
-        &policy([216_805, 31_803, 5401]),
+        &policy([192_253, 29_281, 5401]),
         &context,
         &mut ledger()?,
     )?;
     let (heap, source) = fixture::imported::<f32>(&plan)?;
-    let mut positive = prior([17 + 2 * 3201, 82_244, 81_748])?;
+    let mut positive = prior([17 + 2 * 3201, 77_200, 76_704])?;
     for attempt in 1..=2 {
         let result = heap.normalize_certified_reading(
             &source,
             &contract,
-            &policy([3247, 81_780, 81_748]),
+            &policy([3247, 76_736, 76_704]),
             &context,
             &mut positive,
         );
@@ -348,7 +348,7 @@ fn early_refusals(
 ) -> TestResult {
     let foreign_plan = fixture::plan()?;
     let (_, foreign_source) = fixture::imported::<f32>(&foreign_plan)?;
-    let mut early = prior([19, 81_780, 81_748])?;
+    let mut early = prior([19, 76_736, 76_704])?;
     for expected in [18, 19] {
         let result = heap.normalize_certified_reading(
             &foreign_source,
@@ -371,7 +371,7 @@ fn early_refusals(
     assert_eq!(early.usage().work, 19);
 
     let empty = Heap::new(HeapLimits::default())?;
-    let mut prelocal = prior([18, 82_244, 81_748])?;
+    let mut prelocal = prior([18, 77_200, 76_704])?;
     let result = empty.normalize_certified_reading(
         source,
         contract,
@@ -382,12 +382,12 @@ fn early_refusals(
     assert!(matches!(result, Err(CoordinateError::Live(_))));
     assert_eq!(prelocal.usage().work, 18);
 
-    let mut storage = prior([17 + 3249, 82_243, 81_748])?;
+    let mut storage = prior([17 + 3249, 77_199, 76_704])?;
     let before = storage.usage().work;
     let result = heap.normalize_certified_reading(
         source,
         contract,
-        &policy([3248, 81_780, 81_748]),
+        &policy([3248, 76_736, 76_704]),
         context,
         &mut storage,
     );
@@ -413,11 +413,11 @@ fn early_refusals(
         &foreign_plan.graph,
         &foreign_plan.contract,
         &foreign_pi,
-        &policy([216_805, 31_803, 5401]),
+        &policy([192_253, 29_281, 5401]),
         context,
         &mut ledger()?,
     )?;
-    let mut foreign_restore = prior([19, 82_396, 82_388])?;
+    let mut foreign_restore = prior([19, 77_352, 77_344])?;
     for expected in [18, 19] {
         let result = heap.restore_certified_reading(
             &normalized,
@@ -438,7 +438,7 @@ fn early_refusals(
     );
     assert!(matches!(result, Err(CoordinateError::Exact(_))));
     assert_eq!(foreign_restore.usage().work, 19);
-    let mut identity = prior([18, 82_396, 82_388])?;
+    let mut identity = prior([18, 77_352, 77_344])?;
     let result = heap.restore_certified_reading(
         &restored,
         contract,

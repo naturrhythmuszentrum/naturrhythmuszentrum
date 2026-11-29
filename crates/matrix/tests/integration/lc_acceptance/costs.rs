@@ -10,9 +10,9 @@ const OWNERS: [[u64; 3]; 6] = [
     [169, 2_952, 0],
     [593_488, 65_170, 13_336],
     [2_574, 616, 0],
-    [45_564, 64_742, 64_950],
-    [42_491, 65_206, 65_414],
-    [42_539, 130_140, 130_316],
+    [33_288, 59_698, 59_906],
+    [30_215, 60_162, 60_370],
+    [30_263, 120_052, 120_228],
 ];
 
 /// Each operation charges its measured Work and refuses immediately below each positive resource boundary.
@@ -33,7 +33,8 @@ fn lc_acceptance_owner_costs_and_boundaries() -> TestResult {
             if needed > 0 {
                 assert!(
                     case.run(operation, &mut policy(kind, needed - 1, 0)?)
-                        .is_err()
+                        .is_err(),
+                    "operation {operation}, kind {kind}, needed {needed}"
                 );
             }
         }

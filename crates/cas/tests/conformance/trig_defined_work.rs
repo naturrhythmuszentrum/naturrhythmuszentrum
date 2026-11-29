@@ -241,7 +241,7 @@ fn trig_defined_absent_output_boundaries() -> TestResult {
     Ok(())
 }
 
-fn coverage_attempt(work: u64) -> TestResult<(bool, u64)> {
+fn coverage_attempt(work: u64) -> TestResult<(bool, u64, bool)> {
     use crate::testing::cases::Fixture;
     use nrz_cas::request::{Outcome, Task};
     use nrz_cas::syntax::Operator;
@@ -272,7 +272,7 @@ fn coverage_attempt(work: u64) -> TestResult<(bool, u64)> {
                     .count(),
                 3
             );
-            Ok((true, usage.work))
+            Ok((true, usage.work, result.response.is_some()))
         }
         Outcome::Exhausted {
             fault, usage, best, ..
@@ -285,7 +285,7 @@ fn coverage_attempt(work: u64) -> TestResult<(bool, u64)> {
                     ..
                 }
             ));
-            Ok((false, usage.work))
+            Ok((false, usage.work, false))
         }
         other => Err(format!("coverage outcome: {other:?}").into()),
     }
@@ -297,12 +297,15 @@ fn coverage_attempt(work: u64) -> TestResult<(bool, u64)> {
 /// map insertion Work, 18 identity insertions, 3 retained-kind insertions,
 /// and 18 vertex admissions. Lookup floors displace the former graph lookup
 /// floors equally. Other `Cas::run` ledgers are excluded from this receipt.
-/// The five Integer entries add 388 Work and the four later symbolic trig
-/// entries add 280 Work through the preexisting complete policy manifest.
-/// The final refusal prefix moves by the same amount.
+/// The policy reference is bounded; adding unrelated compiled rules does not
+/// change this request's Work. Only the reached three-node chain is charged.
+/// A proved result needs 196,966 Work; the next lower ceiling stops after
+/// 196,374. The optional 2,466-byte response begins fitting at 199,432.
 #[test]
 fn trig_defined_coverage_request_boundary() -> TestResult {
-    assert_eq!(coverage_attempt(204_057)?, (true, 204_057));
-    assert_eq!(coverage_attempt(204_056)?, (false, 203_465));
+    assert_eq!(coverage_attempt(196_966)?, (true, 196_966, false));
+    assert_eq!(coverage_attempt(196_965)?, (false, 196_374, false));
+    assert_eq!(coverage_attempt(199_432)?, (true, 199_432, true));
+    assert_eq!(coverage_attempt(199_431)?, (true, 199_431, false));
     Ok(())
 }

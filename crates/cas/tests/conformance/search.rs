@@ -271,12 +271,13 @@ fn versioned_cost_policies() -> TestResult {
     fixture
         .cas
         .register_derived(&proof, proof.judgment(), 1, &mut budget()?)?;
-    let mut policy = CostPolicy {
-        key: "fixture".into(),
-        version: 1,
-        ..CostPolicy::default()
-    };
-    policy.weights.fill(7);
+    let mut rules: Vec<_> = CostPolicy::default().rules().to_vec();
+    for rule in &mut rules {
+        rule.weight = 7;
+    }
+    let policy = fixture
+        .cas
+        .admit_cost_policy("fixture".into(), 1, &rules, &mut budget()?)?;
     let certificate = fixture
         .cas
         .certify_frozen_cost(proof.judgment(), &policy, &mut budget()?)?;
@@ -296,15 +297,18 @@ fn versioned_cost_policies() -> TestResult {
         Some(2),
     );
     let old = fixture.cas.counts();
-    *policy.weights.first_mut().ok_or("missing policy weight")? = 8;
+    rules.first_mut().ok_or("missing policy rule")?.weight = 8;
     assert!(
         fixture
             .cas
-            .certify_frozen_cost(proof.judgment(), &policy, &mut budget()?)
+            .admit_cost_policy("fixture".into(), 1, &rules, &mut budget()?)
             .is_err()
     );
     assert_eq!(fixture.cas.counts(), old);
-    policy.version = 2;
+    rules.first_mut().ok_or("missing policy rule")?.weight = 7;
+    let policy = fixture
+        .cas
+        .admit_cost_policy("fixture".into(), 2, &rules, &mut budget()?)?;
     assert_eq!(
         fixture
             .cas
@@ -315,38 +319,250 @@ fn versioned_cost_policies() -> TestResult {
     Ok(())
 }
 
-/// Empty, nonpositive and incomplete cost tables refuse before request publication.
-/// ´test:integration:cost-policy-refusals´
-#[test]
-fn cost_policy_refusals() -> TestResult {
-    let mut fixture = Fixture::new(&["x"])?;
-    let variable = fixture.variable("x")?;
-    let request = fixture.request(Task::Simplify, &[variable])?;
-    for case in 0..4 {
-        let mut costs = CostPolicy {
-            key: "invalid-fixture".into(),
-            version: 1,
-            ..CostPolicy::default()
-        };
-        match case {
-            0 => costs.weights.clear(),
-            1 => *costs.weights.first_mut().ok_or("missing weight")? = 0,
-            2 => costs.version = 0,
-            _ => costs.key.clear(),
-        }
-        let before = fixture.cas.counts();
-        assert!(matches!(
-            fixture.cas.run_with_policy(
-                &request,
-                &SearchPolicy {
-                    costs,
-                    allow_conditional: true
-                }
-            ),
-            Outcome::Invalid { .. }
-        ));
-        assert_eq!(fixture.cas.counts(), before);
+fn retain_unrelated_proof(fixture: &mut Fixture, jets: bool, shortcut: bool) -> TestResult {
+    let foreign_context = crate::testing::builders::core_context(
+        &mut fixture.cas,
+        crate::testing::builders::environment(Field::Real, &["y"]),
+        Vec::new(),
+        &mut budget()?,
+    )?;
+    let foreign_domain = fixture
+        .cas
+        .admissible_region(&foreign_context, &mut budget()?)?;
+    let variable = crate::testing::builders::expression(
+        &mut fixture.cas,
+        &foreign_context,
+        Operator::Free("y".into()),
+        real(),
+        &[],
+        &mut budget()?,
+    )?;
+    let zero =
+        crate::testing::builders::number(&mut fixture.cas, &foreign_context, real(), "0", budget)?;
+    let sum = crate::testing::builders::expression(
+        &mut fixture.cas,
+        &foreign_context,
+        Operator::Add,
+        real(),
+        &[variable.clone(), zero],
+        &mut budget()?,
+    )?;
+    let unrelated = fixture.cas.check_proof(
+        &foreign_context,
+        &[equality(
+            &foreign_context,
+            &foreign_domain,
+            if jets {
+                Primitive::Jets
+            } else {
+                Primitive::Reflexivity
+            },
+            if jets { &sum } else { &variable },
+            &variable,
+        )],
+        &mut budget()?,
+    )?;
+    if shortcut {
+        fixture.cas.register_derived_with_policy(
+            &unrelated,
+            unrelated.judgment(),
+            &CostPolicy::default(),
+            1,
+            &mut budget()?,
+        )?;
     }
+    Ok(())
+}
+
+fn measured_unrelated(
+    large: bool,
+    jets: bool,
+    shortcut: bool,
+) -> TestResult<(u64, u64, Option<u64>)> {
+    let mut fixture = Fixture::new(&["x"])?;
+    let one = fixture.number("1")?;
+    let local = fixture.cas.check_proof(
+        &fixture.context,
+        &[equality(
+            &fixture.context,
+            &fixture.domain,
+            Primitive::Reflexivity,
+            &one,
+            &one,
+        )],
+        &mut budget()?,
+    )?;
+    retain_unrelated_proof(&mut fixture, jets, shortcut)?;
+    let rules = if large {
+        CostPolicy::default().rules().to_vec()
+    } else {
+        CostPolicy::default()
+            .rules()
+            .iter()
+            .copied()
+            .filter(|rule| {
+                matches!(
+                    rule.primitive,
+                    Primitive::Reflexivity | Primitive::RationalIdentity
+                )
+            })
+            .collect()
+    };
+    let costs = fixture.cas.admit_cost_policy(
+        if large { "large-ids" } else { "small-ids" }.into(),
+        1,
+        &rules,
+        &mut budget()?,
+    )?;
+    let mut frozen_budget = budget()?;
+    let certificate =
+        fixture
+            .cas
+            .certify_frozen_cost(local.judgment(), &costs, &mut frozen_budget)?;
+    let request = fixture.request(Task::Simplify, &[one])?;
+    let work = match fixture.cas.run_with_policy(
+        &request,
+        &SearchPolicy {
+            costs,
+            ..SearchPolicy::default()
+        },
+    ) {
+        Outcome::Proved { usage, .. } => usage.work,
+        other => return Err(format!("unrelated proof affected search: {other:?}").into()),
+    };
+    Ok((
+        work,
+        frozen_budget.usage().work,
+        certificate.shortest_cost(),
+    ))
+}
+
+/// An unrelated retained rule omitted from a catalog changes neither search nor frozen Work.
+/// The same store shape, retained proof and shortcut hold the whole-store scan fixed.
+/// ´test:integration:omitted-rule-unrelated-retained-proof´
+#[test]
+fn omitted_rule_unrelated_retained_proof() -> TestResult {
+    assert_eq!(
+        measured_unrelated(false, true, true)?,
+        measured_unrelated(true, true, true)?
+    );
+    Ok(())
+}
+
+/// A proof using an omitted rule may be added without changing this request's Work.
+/// The absent side retains one different-context proof, fixing whole-store scan cost.
+/// ´test:integration:omitted-rule-proof-present-absent´
+#[test]
+fn omitted_rule_proof_present_absent() -> TestResult {
+    assert_eq!(
+        measured_unrelated(false, false, false)?,
+        measured_unrelated(false, true, false)?
+    );
+    Ok(())
+}
+
+/// Same-context omitted proofs and their shortcuts cannot enter a frozen cost or search route.
+/// An eligible proof still proves the request, while the omitted search action stays unavailable.
+/// ´test:integration:omitted-rule-same-context-filters´
+#[test]
+fn omitted_rule_same_context_filters() -> TestResult {
+    let mut fixture = Fixture::new(&["x"])?;
+    let x = fixture.variable("x")?;
+    let zero = fixture.number("0")?;
+    let sum = fixture.term(Operator::Add, &[x.clone(), zero])?;
+    let rules: Vec<_> = CostPolicy::default()
+        .rules()
+        .iter()
+        .copied()
+        .filter(|rule| rule.primitive == Primitive::Reflexivity)
+        .collect();
+    let costs =
+        fixture
+            .cas
+            .admit_cost_policy("reflexive-only".into(), 1, &rules, &mut budget()?)?;
+    let eligible = fixture.cas.check_proof(
+        &fixture.context,
+        &[equality(
+            &fixture.context,
+            &fixture.domain,
+            Primitive::Reflexivity,
+            &x,
+            &x,
+        )],
+        &mut budget()?,
+    )?;
+    let absent = fixture
+        .cas
+        .certify_frozen_cost(eligible.judgment(), &costs, &mut budget()?)?;
+    let omitted = fixture.cas.check_proof(
+        &fixture.context,
+        &[equality(
+            &fixture.context,
+            &fixture.domain,
+            Primitive::Jets,
+            &sum,
+            &x,
+        )],
+        &mut budget()?,
+    )?;
+    let after_proof =
+        fixture
+            .cas
+            .certify_frozen_cost(eligible.judgment(), &costs, &mut budget()?)?;
+    assert_eq!(after_proof.shortest_cost(), absent.shortest_cost());
+    assert_eq!(after_proof.manifest(), absent.manifest());
+    let target = fixture
+        .cas
+        .certify_frozen_cost(omitted.judgment(), &costs, &mut budget()?)?;
+    assert_eq!(target.shortest_cost(), None);
+    assert_eq!(target.settled(), 1);
+    fixture.cas.register_derived_with_policy(
+        &omitted,
+        omitted.judgment(),
+        &costs,
+        1,
+        &mut budget()?,
+    )?;
+    let after_shortcut =
+        fixture
+            .cas
+            .certify_frozen_cost(eligible.judgment(), &costs, &mut budget()?)?;
+    assert_eq!(after_shortcut.shortest_cost(), absent.shortest_cost());
+    assert_eq!(after_shortcut.manifest(), absent.manifest());
+    let target_after_shortcut =
+        fixture
+            .cas
+            .certify_frozen_cost(omitted.judgment(), &costs, &mut budget()?)?;
+    assert_eq!(target_after_shortcut.shortest_cost(), None);
+    assert_eq!(target_after_shortcut.manifest(), target.manifest());
+    let request = fixture.request(Task::Simplify, std::slice::from_ref(&x))?;
+    assert!(matches!(
+        fixture.cas.run_with_policy(
+            &request,
+            &SearchPolicy {
+                costs: costs.clone(),
+                ..SearchPolicy::default()
+            }
+        ),
+        Outcome::Proved { .. }
+    ));
+    let request = fixture.request(
+        Task::Equal {
+            domain: fixture.domain.clone(),
+            domain_contract: nrz_cas::proof::DomainContract::DefinedAndEqual,
+        },
+        &[sum, x],
+    )?;
+    assert!(!matches!(
+        fixture.cas.run_with_policy(
+            &request,
+            &SearchPolicy {
+                costs,
+                ..SearchPolicy::default()
+            }
+        ),
+        Outcome::Proved { .. } | Outcome::Conditional { .. } | Outcome::Invalid { .. }
+    ));
     Ok(())
 }
 

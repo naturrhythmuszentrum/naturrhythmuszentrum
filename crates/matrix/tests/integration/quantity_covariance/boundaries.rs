@@ -10,7 +10,7 @@ use nrz_bindings::{Budget, Descriptor, Limits};
 #[test]
 fn quantity_product_covariance_work_boundaries() -> TestResult {
     for (warm, required, charged, refused) in [
-        (false, 881_085, 835_438, 724_747),
+        (false, 866_903, 813_934, 710_334),
         (true, 10_488, 10_488, 8_807),
     ] {
         for accepted in [false, true] {

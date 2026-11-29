@@ -15,8 +15,8 @@ fn lc_source_composition_literal_owner_boundaries() -> TestResult {
     let mut budget = shared::policy()?;
     let mut fixture = Fixture::with_mapped_sources(budget.limits().clone())?;
     let contract = shared::derivative(&mut fixture, &mut budget)?;
-    boundaries::<f32>(&fixture, &contract, [175_197, 1_944])?;
-    boundaries::<f64>(&fixture, &contract, [176_221, 2_616])
+    boundaries::<f32>(&fixture, &contract, [162_587, 1_944])?;
+    boundaries::<f64>(&fixture, &contract, [163_611, 2_616])
 }
 
 /// Every budget dimension varies alone; consumed Work is never refunded after refusal.
@@ -28,10 +28,10 @@ fn boundaries<P: Scalar + 'static>(
     for full in [false, true] {
         let case = mapped::prepare::<P>(fixture, full, true)?;
         let binding = mapped::binding(fixture, contract, &case, [1, 5], &mut ledger()?)?;
-        assert_eq!(binding.retained_payload_bytes(), 172_857);
+        assert_eq!(binding.retained_payload_bytes(), 160_247);
         let context = ArithmeticContext::new()?;
         for (stage, required) in [
-            (false, [5_891, 172_857, 172_857]),
+            (false, [3_369, 160_247, 160_247]),
             (
                 true,
                 [

@@ -11,17 +11,16 @@ use nrz_matrix::OperationDraft;
 use nrz_scalar::LiteralLimits;
 
 /// Both public operations pin cumulative work and independent staged/output byte ceilings.
-/// Proving Work: 812,436 operation Work + 24 retained-kind counts + 24
-/// identity-index insertions + 24 vertex admissions = 812,508; the longer
-/// policy key and manifest walks add a measured 258, reaching 812,766. Replaced
-/// graph lookup floors equal the retained-map lookup floors. The second
-/// operation's measured Work reaches 110,477 for the same cause.
+/// The measured boundaries retain original exact preparation and charge only
+/// the selected policy citation; staged and output limits are independent.
+/// The numerical constructor loses 9,754 Work for one reuse-key construction
+/// and 2,522 for one copied key, or 12,276 Work per route.
 /// ´test:integration:reciprocal-operator-resource-boundaries´
 #[test]
 fn reciprocal_operator_resource_boundaries() -> TestResult {
     for (operation, profile) in [
-        (0, [813_595, 134_652, 46_544]),
-        (1, [111_559, 73_240, 52_993]),
+        (0, [803_841, 134_652, 44_022]),
+        (1, [99_283, 70_718, 50_471]),
     ] {
         boundaries(operation, profile)?;
     }
@@ -43,7 +42,10 @@ fn boundaries(operation: u32, [work, staged, output]: [u64; 3]) -> TestResult {
             1 => limits.staged_payload_bytes -= 1,
             _ => limits.output_bytes -= 1,
         }
-        assert!(attempt(operation, limits, 0, 0).is_err());
+        assert!(
+            attempt(operation, limits, 0, 0).is_err(),
+            "operation {operation}, resource {resource}"
+        );
     }
     assert!(
         attempt(

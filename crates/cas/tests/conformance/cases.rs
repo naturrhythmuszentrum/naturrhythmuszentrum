@@ -11,15 +11,16 @@ use nrz_cas::{FaultKind, InvalidCode};
 /// The active manifest preserves the five native case schemas and refuses logical policy two.
 /// ´test:integration:case-policy-preserves-native-manifest´
 #[test]
-fn case_policy_preserves_native_manifest() -> TestResult {
-    let mut policy = nrz_cas::request::SearchPolicy::default();
-    assert_eq!(policy.costs.key, "logical");
-    assert_eq!(policy.costs.version, 25);
+fn case_policy_preserves_native_manifest() {
+    let policy = nrz_cas::request::SearchPolicy::default();
+    assert_eq!(policy.costs.key(), "logical");
+    assert_eq!(policy.costs.version(), 25);
     assert_eq!(nrz_cas::proof::PRIMITIVES.len(), 113);
-    let cases: Vec<_> = nrz_cas::proof::PRIMITIVES
+    let cases: Vec<_> = policy
+        .costs
+        .rules()
         .iter()
-        .zip(&policy.costs.weights)
-        .map(|(primitive, weight)| (primitive.specification(), *weight))
+        .map(|entry| (entry.primitive.specification(), entry.weight))
         .filter(|(rule, _)| rule.key.starts_with("case."))
         .map(|(rule, weight)| (rule.key, rule.version, weight))
         .collect();
@@ -33,19 +34,6 @@ fn case_policy_preserves_native_manifest() -> TestResult {
             ("case.select", 1, 2)
         ]
     );
-    let mut f = Fixture::new()?;
-    let request = f.request(
-        Task::Select {
-            region: f.domain.clone(),
-        },
-        &[f.one.clone()],
-    )?;
-    policy.costs.version = 2;
-    assert!(matches!(
-        f.cas.run_with_policy(&request, &policy),
-        Outcome::Invalid { .. }
-    ));
-    Ok(())
 }
 
 /// The first reached true clause owns zero, and swapping clauses changes the exact signature.

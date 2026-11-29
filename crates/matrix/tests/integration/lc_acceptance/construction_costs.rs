@@ -13,16 +13,16 @@ fn lc_acceptance_construction_costs_and_boundaries() -> TestResult {
     let spectral = crate::spectral_testing::Fixture::new(["5", "1/10", "1/2000"])?;
     let entries = spectral.law.state().entries();
     let plan = state_fixture::plan(entries)?;
-    assert_eq!(plan.construction, [25_817, 52_260, 325_993, 498_157]);
+    assert_eq!(plan.construction, [25_817, 52_260, 325_993, 478_649]);
     assert_eq!(
         [
             plan.contract.frame().retained_payload_bytes(),
             plan.contract.normalization().retained_payload_bytes(),
             plan.contract.restoration().retained_payload_bytes()
         ],
-        [20_464, 32_243, 32_243]
+        [20_464, 29_721, 29_721]
     );
-    for (kind, needed) in [498_157, 187_933, 64_486].into_iter().enumerate() {
+    for (kind, needed) in [478_649, 185_411, 59_442].into_iter().enumerate() {
         for (limit, success) in [(needed, true), (needed - 1, false)] {
             let result = state_fixture::plan_with_budget(entries, &mut policy(kind, limit, 0)?);
             assert_eq!(
@@ -33,7 +33,7 @@ fn lc_acceptance_construction_costs_and_boundaries() -> TestResult {
             );
         }
     }
-    assert!(state_fixture::plan_with_budget(entries, &mut policy(0, 498_157, 1)?).is_err());
+    assert!(state_fixture::plan_with_budget(entries, &mut policy(0, 478_649, 1)?).is_err());
     Ok(())
 }
 

@@ -61,7 +61,7 @@ fn reciprocal_source_jacobian_reuses_original_graph() -> TestResult {
             budget.usage().work - first.usage().after.work,
             first.retained_payload_bytes()
         ),
-        (813_612, 331_935, 4_816_828, 9_143, 112_068)
+        (803_858, 304_861, 4_816_828, 4_099, 99_458)
     );
     Ok(())
 }
@@ -73,8 +73,8 @@ fn reciprocal_source_jacobian_reuses_original_graph() -> TestResult {
 #[test]
 fn reciprocal_source_jacobian_keeps_fixed_input_domains() -> TestResult {
     let limits = Limits {
-        work: 8_139_218,
-        replay_work: 8_139_218,
+        work: 8_018_646,
+        replay_work: 8_018_646,
         ..Limits::default()
     };
     let mut prepared = plan_with_policy(limits.clone(), false)?;
@@ -120,7 +120,7 @@ fn reciprocal_source_jacobian_keeps_fixed_input_domains() -> TestResult {
     assert_eq!(cache.len(), 2);
     assert_eq!(
         (costs, budget.usage().work),
-        (vec![3_849_986, 2_921_465], 8_139_218)
+        (vec![3_822_912, 2_889_347], 8_018_646)
     );
     Ok(())
 }
@@ -133,7 +133,7 @@ fn reciprocal_source_jacobian_cumulative_boundary() -> TestResult {
     let mut measured = Budget::new(policy())?;
     pipeline(&mut measured)?;
     let required = measured.usage().work;
-    assert_eq!(required, 5_971_518);
+    assert_eq!(required, 5_929_646);
     for ceiling in [required, required - 1] {
         let mut budget = Budget::new(Limits {
             work: ceiling,
@@ -170,8 +170,8 @@ fn pipeline(budget: &mut Budget) -> TestResult {
 /// Exact measured recipe, key, native derivative and one cache hit, including 17 prior Work.
 fn policy() -> Limits {
     Limits {
-        work: 5_971_518,
-        replay_work: 5_971_518,
+        work: 5_929_646,
+        replay_work: 5_929_646,
         ..Limits::default()
     }
 }

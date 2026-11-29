@@ -806,3 +806,38 @@ pub const PRIMITIVES: [Primitive; 113] = [
     Primitive::SinOdd,
     Primitive::TrigSupport,
 ];
+
+/// Compile-time fingerprint of the fixed rule keys and semantic revisions.
+///
+/// This qualifies a reading reuse candidate; retained proof ownership and complete
+/// canonical key equality still authenticate the candidate. No digest grants authority.
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "shared within the private crate module"
+)]
+pub(crate) const KERNEL_ID: u64 = kernel_id(&PRIMITIVES);
+
+/// Fold ordered rule keys and semantic revisions into one non-cryptographic build identity.
+/// It qualifies reuse across builds; an in-store owner and full key comparison authenticate it.
+const fn kernel_id(rules: &[Primitive]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    let mut index = 0;
+    while index < rules.len() {
+        let spec = rules[index].specification();
+        let key = spec.key.as_bytes();
+        let mut byte = 0;
+        while byte < key.len() {
+            hash = (hash ^ (key[byte] as u64)).wrapping_mul(0x0000_0100_0000_01b3);
+            byte += 1;
+        }
+        hash = (hash ^ 0xff).wrapping_mul(0x0000_0100_0000_01b3);
+        let version = spec.version.to_le_bytes();
+        byte = 0;
+        while byte < version.len() {
+            hash = (hash ^ (version[byte] as u64)).wrapping_mul(0x0000_0100_0000_01b3);
+            byte += 1;
+        }
+        index += 1;
+    }
+    hash
+}

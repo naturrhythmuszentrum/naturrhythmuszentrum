@@ -18,8 +18,8 @@ use fixture::{Fixture, ledger};
 #[test]
 fn exact_cache_anonymous_lemma_168_bytes() {
     assert_eq!(size_of::<super::AnonymousLemma>(), 168);
-    // Public Cas is pinned at 984 bytes; the test-only checkpoint adds 8 bytes.
-    assert_eq!(size_of::<crate::graph::Cas>(), 984 + 8);
+    // Public Cas is pinned at 1,016 bytes; the test-only checkpoint adds 8 bytes.
+    assert_eq!(size_of::<crate::graph::Cas>(), 1_016 + 8);
 }
 
 /// Every checked graph kind contributes once; portable proof retention has a separate owner.

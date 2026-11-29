@@ -119,7 +119,7 @@ pub(super) fn headers() -> [usize; 3] {
             size_of::<Option<Debit>>()
         ]
     );
-    assert_eq!(values, [2216, 144, 264]);
+    assert_eq!(values, [2248, 144, 264]);
     assert_eq!(size_of::<DebitMirror>(), size_of::<Debit>());
     assert_eq!(
         size_of::<Option<AttachmentMirror>>(),

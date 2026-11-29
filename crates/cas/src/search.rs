@@ -17,7 +17,7 @@ use crate::scalar_model::{Relation, VerifiedWitness};
 /// Request policy kept separate from the mathematical proof format.
 #[derive(Clone, Debug)]
 pub struct SearchPolicy {
-    /// Immutable complete primitive weights.
+    /// Immutable admitted weights for the rules this request may use.
     pub costs: CostPolicy,
     /// Whether results with the original domain's unresolved guards may be returned.
     pub allow_conditional: bool,
@@ -251,6 +251,14 @@ impl Search {
         checker: &mut Budget,
     ) -> Result<(), Fault> {
         if !action.plausible(cas, generation)? {
+            return Ok(());
+        }
+        if self
+            .policy
+            .costs
+            .eligible_weight(action.primitive)
+            .is_none()
+        {
             return Ok(());
         }
         let mut skipped = false;

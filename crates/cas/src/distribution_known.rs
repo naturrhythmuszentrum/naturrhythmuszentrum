@@ -53,6 +53,9 @@ pub(crate) fn snapshot(
         let DistributionStatement::Equality { left, right, .. } = value.as_ref() else {
             continue;
         };
+        if policy.eligible_weight(application.rule).is_none() {
+            continue;
+        }
         budget.check(
             BudgetKind::Transitions,
             size(result.len().saturating_add(1), AT)?,
@@ -70,7 +73,10 @@ pub(crate) fn snapshot(
             left: left.logical_id(),
             right: right.logical_id(),
             rule: application.rule,
-            cost: shortcut.unwrap_or(policy.weight(application.rule)?),
+            cost: match shortcut {
+                Some(value) => value,
+                None => policy.weight(application.rule)?,
+            },
             judgment: application.judgment,
             encoding,
         });

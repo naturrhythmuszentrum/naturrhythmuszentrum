@@ -11,6 +11,88 @@ use crate::syntax::{Draft, Environment, ExpressionDraft, Operator};
 use crate::testing::common::{TestResult, default_budget, real};
 use crate::{Cas, Rational, Reference};
 
+/// Same-context scalar proofs and policy shortcuts whose root rule is omitted stay out of reuse.
+/// ´test:crate:scalar-omitted-root-snapshot´
+#[test]
+fn scalar_omitted_root_snapshot() -> TestResult {
+    use crate::proof_model::{ApplicationDraft, Certificate, DomainContract, Statement};
+    use crate::rule::Primitive;
+    use crate::testing::native::{Fixture, fresh_budget, term};
+
+    let mut fixture = Fixture::new()?;
+    let sum = term(
+        &mut fixture.cas,
+        &fixture.header,
+        Operator::Add,
+        &[fixture.x.clone(), fixture.zero.clone()],
+    )?;
+    let proof = fixture.cas.check_proof(
+        &fixture.context,
+        &[ApplicationDraft {
+            rule: Primitive::Jets,
+            context: fixture.context.clone(),
+            conclusion: Statement::Equality {
+                left: sum,
+                right: fixture.x.clone(),
+                domain: fixture.domain.clone(),
+                domain_contract: DomainContract::DefinedAndEqual,
+            },
+            premises: Vec::new(),
+            substitutions: Vec::new(),
+            certificate: Certificate::None,
+        }],
+        &mut fresh_budget()?,
+    )?;
+    let full = crate::known::snapshot(
+        &fixture.cas,
+        fixture.context.logical_id(),
+        &crate::cost::CostPolicy::default(),
+        &mut fresh_budget()?,
+    )?;
+    assert!(
+        full.iter()
+            .any(|known| known.proof == proof.proof().logical_id())
+    );
+    let rules: Vec<_> = crate::cost::CostPolicy::default()
+        .rules()
+        .iter()
+        .copied()
+        .filter(|rule| rule.primitive == Primitive::Reflexivity)
+        .collect();
+    let policy = fixture.cas.admit_cost_policy(
+        "scalar-without-jets".into(),
+        1,
+        &rules,
+        &mut fresh_budget()?,
+    )?;
+    assert!(
+        crate::known::snapshot(
+            &fixture.cas,
+            fixture.context.logical_id(),
+            &policy,
+            &mut fresh_budget()?,
+        )?
+        .is_empty()
+    );
+    fixture.cas.register_derived_with_policy(
+        &proof,
+        proof.judgment(),
+        &policy,
+        1,
+        &mut fresh_budget()?,
+    )?;
+    assert!(
+        crate::known::snapshot(
+            &fixture.cas,
+            fixture.context.logical_id(),
+            &policy,
+            &mut fresh_budget()?,
+        )?
+        .is_empty()
+    );
+    Ok(())
+}
+
 /// Repacking physical indices cannot change the logical graph's canonical bytes.
 /// ´test:crate:physical-index-independence´
 #[test]

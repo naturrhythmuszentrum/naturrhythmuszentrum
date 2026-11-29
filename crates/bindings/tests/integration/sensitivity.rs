@@ -153,13 +153,12 @@ fn quantity_product_sensitivity_refusal_twins() -> TestResult {
 /// ´claim:bindings:quantity-product-sensitivity-work-boundary´ Product sensitivity accepts its literal cumulative allowance, charges only actual preparation and four service receipts, and preserves named exhaustion and spent Work one unit below.
 #[test]
 fn quantity_product_sensitivity_work_boundary() -> TestResult {
-    // The complete allowance is 880,625. The additional nine registry entries
-    // add 325 bytes to each encoded policy key and nine validation units per
-    // pin. The completed path charges 822,150 Work; the one-below refusal
-    // retains 724,287 Work. Both are measured on this exact fixture.
+    // The complete allowance is 866,443. The completed path charges
+    // 800,646 Work; the one-below refusal
+    // retains 709,874 Work. Both are measured on this exact fixture.
     for accepted in [false, true] {
         let mut budget = Budget::new(Limits {
-            work: if accepted { 880_625 } else { 880_624 },
+            work: if accepted { 866_443 } else { 866_442 },
             ..Limits::default()
         })?;
         let ratio = Descriptor::ratio();
@@ -170,12 +169,12 @@ fn quantity_product_sensitivity_work_boundary() -> TestResult {
         );
         if accepted {
             let proof = result?;
-            assert_eq!(budget.usage().work, 822_150);
+            assert_eq!(budget.usage().work, 800_646);
             assert_eq!(
                 proof.jacobian().work(),
                 nrz_bindings::SensitivityWork {
                     construction: 24_989,
-                    generation: 74_586,
+                    generation: 64_065,
                     replay: 218_348,
                     requests: 4,
                 }
@@ -196,7 +195,7 @@ fn quantity_product_sensitivity_work_boundary() -> TestResult {
                 *outcome,
                 nrz_cas::request::Outcome::Exhausted { .. }
             ));
-            assert_eq!(budget.usage().work, 724_287);
+            assert_eq!(budget.usage().work, 709_874);
         }
     }
     Ok(())

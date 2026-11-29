@@ -124,12 +124,9 @@ fn solve_wire_kind_namespace() -> TestResult {
 fn solve_policy_index_is_independent() -> TestResult {
     use crate::limits::{Budget, Limits};
     let mut cas = crate::Cas::new(Limits::default())?;
-    let mut policy = crate::cost::CostPolicy {
-        key: "indexed-fixture".into(),
-        version: 1,
-        ..crate::cost::CostPolicy::default()
-    };
     let mut ledger = Budget::new(Limits::default())?;
+    let mut rules = crate::cost::CostPolicy::default().rules().to_vec();
+    let policy = cas.admit_cost_policy("indexed-fixture".into(), 1, &rules, &mut ledger)?;
     let first = cas.pin_policy(&policy, &mut ledger)?;
     let mut before = Budget::new(Limits::default())?;
     assert_eq!(cas.pin_policy(&policy, &mut before)?, first);
@@ -144,9 +141,9 @@ fn solve_policy_index_is_independent() -> TestResult {
     assert_eq!(cas.pin_policy(&policy, &mut after)?, first);
     assert_eq!(before.usage(), after.usage());
     let counts = cas.counts();
-    *policy.weights.first_mut().ok_or("weight missing")? += 1;
+    rules.first_mut().ok_or("weight missing")?.weight += 1;
     let fault = cas
-        .pin_policy(&policy, &mut ledger)
+        .admit_cost_policy("indexed-fixture".into(), 1, &rules, &mut ledger)
         .err()
         .ok_or("conflicting policy accepted")?;
     assert_eq!(
@@ -165,16 +162,10 @@ fn solve_logical_policy_is_pinned() -> TestResult {
     let mut cas = crate::Cas::new(crate::limits::Limits::default())?;
     let mut ledger = crate::limits::Budget::new(crate::limits::Limits::default())?;
     for version in 0..9 {
-        let policy = crate::cost::CostPolicy {
-            version,
-            ..crate::cost::CostPolicy::default()
-        };
+        let mut policy = crate::cost::CostPolicy::default();
+        policy.version = version;
         assert!(cas.pin_policy(&policy, &mut ledger).is_err());
     }
-    assert_eq!(cas.counts().vertices, 0);
-    let mut policy = crate::cost::CostPolicy::default();
-    *policy.weights.first_mut().ok_or("weight missing")? += 1;
-    assert!(cas.pin_policy(&policy, &mut ledger).is_err());
     assert_eq!(cas.counts().vertices, 0);
     Ok(())
 }

@@ -78,7 +78,7 @@ impl Cas {
         self.register_scalar_derived(&witness, &expected, cost, budget)
     }
 
-    /// Register a replayed improvement with the exact complete policy identity and table.
+    /// Register a replayed improvement with the authenticated policy citation and its admitted interpretation.
     ///
     /// # Errors
     /// Refuses conflicting policies, incompatible theorem scopes and nonpositive costs.

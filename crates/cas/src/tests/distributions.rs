@@ -216,6 +216,52 @@ fn distribution_native_shortcut_snapshot() -> TestResult {
     Ok(())
 }
 
+/// A retained distribution equality in the request context is absent when its root rule is omitted.
+/// ´test:crate:distribution-omitted-root-snapshot´
+#[test]
+fn distribution_omitted_root_snapshot() -> TestResult {
+    let mut fixture = Fixture::new()?;
+    let input = fixture.absolute()?;
+    let formal = fixture.node(Operator::DistributionDerivative { order: 2 }, &[input])?;
+    let result = fixture.route(Task::Simplify, &[formal], false)?;
+    let proof = result.witness.proof().logical_id();
+    let root = crate::proof_view::application(&fixture.base.cas, proof, &mut fresh_budget()?)?.rule;
+    let full = crate::distribution_known::snapshot(
+        &fixture.base.cas,
+        fixture.base.context.logical_id(),
+        &crate::cost::CostPolicy::default(),
+        &mut fresh_budget()?,
+    )?;
+    assert!(full.iter().any(|known| known.proof == proof));
+    let rules: Vec<_> = crate::cost::CostPolicy::default()
+        .rules()
+        .iter()
+        .copied()
+        .filter(|rule| rule.primitive != root)
+        .collect();
+    let policy = fixture.base.cas.admit_cost_policy(
+        "distribution-without-root".into(),
+        1,
+        &rules,
+        &mut fresh_budget()?,
+    )?;
+    let filtered = crate::distribution_known::snapshot(
+        &fixture.base.cas,
+        fixture.base.context.logical_id(),
+        &policy,
+        &mut fresh_budget()?,
+    )?;
+    assert!(!filtered.iter().any(|known| known.proof == proof));
+    assert!(filtered.iter().all(|known| known.rule != root));
+    let certificate = fixture.base.cas.certify_frozen_cost(
+        result.witness.judgment(),
+        &policy,
+        &mut fresh_budget()?,
+    )?;
+    assert_eq!(certificate.shortest_cost(), None);
+    Ok(())
+}
+
 /// Reversing a reconstructed value jump cannot turn a valid first derivative into another theorem.
 /// ´test:crate:distribution-jump-sign-tampering´
 #[test]

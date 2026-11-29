@@ -352,10 +352,10 @@ fn restored_coordinate_owner_costs_and_boundaries() -> TestResult {
     let ordinary = super::state_fixture::plan(fixture.law.state().entries())?;
     let statistical = super::state_fixture::covariance_plan(fixture.law.state().entries())?;
     for (plan, covariance, operation, profile) in [
-        (&ordinary, false, 2, [13_500, 84_931, 77_542]),
-        (&statistical, true, 0, [53_778, 82_262, 82_110]),
-        (&statistical, true, 1, [50_699, 83_038, 82_934]),
-        (&statistical, true, 2, [13_500, 105_139, 97_750]),
+        (&ordinary, false, 2, [13_500, 79_887, 72_498]),
+        (&statistical, true, 0, [41_502, 77_218, 77_066]),
+        (&statistical, true, 1, [38_423, 77_994, 77_890]),
+        (&statistical, true, 2, [13_500, 100_095, 92_706]),
     ] {
         owner_boundaries(plan, covariance, operation, profile)?;
     }
@@ -401,7 +401,10 @@ fn owner_boundaries(
     assert_eq!(resources.usage().work, profile[0]);
     for (kind, needed) in profile.into_iter().enumerate() {
         attempt(&mut super::costs::policy(kind, needed, 0)?)?;
-        assert!(attempt(&mut super::costs::policy(kind, needed - 1, 0)?).is_err());
+        assert!(
+            attempt(&mut super::costs::policy(kind, needed - 1, 0)?).is_err(),
+            "covariance {covariance}, operation {operation}, kind {kind}, needed {needed}"
+        );
     }
     assert!(attempt(&mut super::costs::policy(0, profile[0], 1)?).is_err());
     Ok(())

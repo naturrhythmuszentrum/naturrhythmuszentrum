@@ -222,7 +222,7 @@ pub(super) fn staged(replay: bool) -> u64 {
         freeze,
     ];
     let maximum = phases.into_iter().max().unwrap_or_default();
-    assert_eq!(maximum, if replay { 77_310 } else { 66_968 });
+    assert_eq!(maximum, if replay { 77_342 } else { 67_000 });
     maximum
 }
 

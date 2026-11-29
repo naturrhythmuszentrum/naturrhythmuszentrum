@@ -127,7 +127,7 @@ const EXPECTED: [(&str, u64); 113] = [
 #[test]
 fn active_policy_complete_manifest() -> TestResult {
     let policy = CostPolicy::default();
-    assert_eq!(policy.version, 25);
+    assert_eq!(policy.version(), 25);
     assert_eq!(PRIMITIVES.len(), EXPECTED.len());
     let actual: Vec<_> = PRIMITIVES
         .iter()
@@ -162,7 +162,11 @@ fn active_policy_complete_manifest() -> TestResult {
         .collect();
     assert_eq!(actual, EXPECTED);
     assert_eq!(
-        policy.weights,
+        policy
+            .rules()
+            .iter()
+            .map(|entry| entry.weight)
+            .collect::<Vec<_>>(),
         EXPECTED
             .iter()
             .map(|(_, weight)| *weight)
@@ -171,43 +175,80 @@ fn active_policy_complete_manifest() -> TestResult {
     let mut fixture = crate::testing::cases::Fixture::new()?;
     let one = fixture.one.clone();
     let request = fixture.request(nrz_cas::request::Task::Simplify, std::slice::from_ref(&one))?;
-    let mut search = nrz_cas::request::SearchPolicy::default();
-    for version in [17, 18, 19, 20, 21, 22] {
-        search.costs.version = version;
-        assert!(matches!(
-            fixture.cas.run_with_policy(&request, &search),
-            nrz_cas::request::Outcome::Invalid {
-                fault: nrz_cas::Fault {
-                    kind: nrz_cas::FaultKind::Invalid(nrz_cas::InvalidCode::Policy),
-                    ..
-                },
-                ..
+    let costs = fixture.cas.admit_cost_policy(
+        "residual-custom".into(),
+        24,
+        &[nrz_cas::request::PolicyRule {
+            primitive: nrz_cas::proof::Primitive::Reflexivity,
+            weight: 1,
+        }],
+        &mut nrz_cas::limits::Budget::new(nrz_cas::limits::Limits::default())?,
+    )?;
+    let search = nrz_cas::request::SearchPolicy {
+        costs,
+        ..Default::default()
+    };
+    assert!(!matches!(
+        fixture.cas.run_with_policy(&request, &search),
+        nrz_cas::request::Outcome::Invalid { .. }
+    ));
+    assert!(!matches!(
+        fixture
+            .cas
+            .run_with_policy(&request, &nrz_cas::request::SearchPolicy::default()),
+        nrz_cas::request::Outcome::Invalid { .. }
+    ));
+    Ok(())
+}
+
+/// Unused admitted rules do not change a complete request's first or retained charge.
+/// ´test:integration:policy-catalog-unused-rule-request-work´
+#[test]
+fn policy_catalog_unused_rule_request_work() -> TestResult {
+    use nrz_cas::limits::{Budget, Limits};
+    use nrz_cas::request::{Outcome, SearchPolicy, Task};
+
+    fn measured(large: bool) -> TestResult<(u64, u64)> {
+        let mut fixture = crate::testing::cases::Fixture::new()?;
+        let rules = if large {
+            CostPolicy::default().rules().to_vec()
+        } else {
+            CostPolicy::default()
+                .rules()
+                .iter()
+                .copied()
+                .filter(|rule| {
+                    matches!(
+                        rule.primitive,
+                        nrz_cas::proof::Primitive::Reflexivity
+                            | nrz_cas::proof::Primitive::RationalIdentity
+                    )
+                })
+                .collect()
+        };
+        let costs = fixture.cas.admit_cost_policy(
+            if large { "large-ids" } else { "small-ids" }.into(),
+            1,
+            &rules,
+            &mut Budget::new(Limits::default())?,
+        )?;
+        let search = SearchPolicy {
+            costs,
+            ..SearchPolicy::default()
+        };
+        let one = fixture.one.clone();
+        let request = fixture.request(Task::Simplify, std::slice::from_ref(&one))?;
+        let mut work = Vec::new();
+        for _ in 0..2 {
+            let outcome = fixture.cas.run_with_policy(&request, &search);
+            match outcome {
+                Outcome::Proved { usage, .. } => work.push(usage.work),
+                other => return Err(format!("policy request did not prove: {other:?}").into()),
             }
-        ));
-    }
-    search.costs.version = 24;
-    search.costs.weights[0] += 1;
-    assert!(matches!(
-        fixture.cas.run_with_policy(&request, &search),
-        nrz_cas::request::Outcome::Invalid {
-            fault: nrz_cas::Fault {
-                kind: nrz_cas::FaultKind::Invalid(nrz_cas::InvalidCode::Policy),
-                ..
-            },
-            ..
         }
-    ));
-    search.costs.key = "residual-custom".into();
-    assert!(!matches!(
-        fixture.cas.run_with_policy(&request, &search),
-        nrz_cas::request::Outcome::Invalid { .. }
-    ));
-    search.costs.key = "logical".into();
-    search.costs.version = 25;
-    search.costs.weights[0] -= 1;
-    assert!(!matches!(
-        fixture.cas.run_with_policy(&request, &search),
-        nrz_cas::request::Outcome::Invalid { .. }
-    ));
+        Ok((work[0], work[1]))
+    }
+
+    assert_eq!(measured(false)?, measured(true)?);
     Ok(())
 }

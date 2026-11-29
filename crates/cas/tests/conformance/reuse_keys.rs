@@ -180,16 +180,17 @@ fn reuse_key_keeps_original_cancelled_denominator() -> TestResult {
     let one = case.term(Operator::Rational(Rational::one()), real(), &[])?;
     assert_ne!(key(&mut case, &cancelled)?, key(&mut case, &one)?);
     let bytes = key(&mut case, &cancelled)?;
-    assert!(bytes.as_bytes().starts_with(b"NRZREU04"));
-    for primitive in nrz_cas::proof::PRIMITIVES {
-        let specification = primitive.specification();
-        assert!(
-            bytes
-                .as_bytes()
-                .windows(specification.key.len())
-                .any(|window| window == specification.key.as_bytes())
-        );
-    }
+    assert!(bytes.as_bytes().starts_with(b"NRZREU05"));
+    let unused = nrz_cas::proof::Primitive::TrigSupport
+        .specification()
+        .key
+        .as_bytes();
+    assert!(
+        !bytes
+            .as_bytes()
+            .windows(unused.len())
+            .any(|window| window == unused)
+    );
     Ok(())
 }
 

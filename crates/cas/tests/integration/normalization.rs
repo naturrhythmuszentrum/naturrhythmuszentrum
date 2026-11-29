@@ -240,10 +240,9 @@ fn normalization_resource_measurements() -> TestResult {
         u64::try_from(key.as_bytes().len())?,
     ];
     // Proof Work is 573,160 + 24 = 573,184; replay is 683,997 + 24
-    // = 684,021. Each increment is 8 retained kinds, 8 identity insertions,
-    // and 8 vertex admissions from the policy manifest.
-    // The five Integer entries made the key 4,383 bytes and 159,156 Work.
-    // Four symbolic trig entries add 104 key bytes and 360 encoding Work.
-    assert_eq!(row, [573_184, 684_021, 1_882, 159_516, 4_487]);
+    // = 684,021. The retained-kind and proof-admission events are unchanged.
+    // The reading key loses 2,522 revision-envelope bytes and their encoding
+    // Work, plus the 64*113 = 7,232 inventory debit: 159,516 - 9,754 = 149,762.
+    assert_eq!(row, [573_184, 684_021, 1_882, 149_762, 1_965]);
     Ok(())
 }

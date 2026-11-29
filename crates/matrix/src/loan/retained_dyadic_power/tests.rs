@@ -323,10 +323,10 @@ fn retained_dyadic_power_inventory() -> TestResult {
         ],
         [h, e, keys, u]
     );
-    assert_eq!([h, u, row], [1808, 160, 264]);
+    assert_eq!([h, u, row], [1840, 160, 264]);
     assert_eq!(e, 2549);
     assert_eq!(keys, 3474);
-    assert_eq!(h + e + keys + u + 2 * row, 8519);
+    assert_eq!(h + e + keys + u + 2 * row, 8551);
     assert!(first.graph_bytes > 0);
     assert!(first.use_bytes > 0);
     assert_eq!(first.uses, 1);
@@ -921,7 +921,7 @@ fn complete_owner_boundary() -> TestResult {
     let judgments = cas.retained_judgment_bytes();
     let [header, use_header, row] = bytes::headers();
     let staged = u64::try_from(header + 3474 + 2549 + use_header + 2 * row)?;
-    assert_eq!(staged, 8519);
+    assert_eq!(staged, 8551);
     let boundary = PREFIX + UNRELATED + graph + staged;
     for short in [0, 1] {
         let mut budget = Budget::new(nrz_bindings::Limits {
@@ -1426,7 +1426,7 @@ fn retained_dyadic_power_observation() -> TestResult {
         );
         assert_eq!(
             observer.field(cold_span, "owner_bytes").as_deref(),
-            Some("1808")
+            Some("1840")
         );
         let cold_lower = observer
             .spans("nrz.lower")
@@ -1652,7 +1652,7 @@ fn retained_dyadic_power_observation() -> TestResult {
             observer.field(id, "result").as_deref(),
             Some("\"accepted\"")
         );
-        assert_eq!(observer.field(id, "owner_bytes").as_deref(), Some("1808"));
+        assert_eq!(observer.field(id, "owner_bytes").as_deref(), Some("1840"));
         assert_eq!(
             observer.field(id, "evidence_bytes").as_deref(),
             Some("2549")
