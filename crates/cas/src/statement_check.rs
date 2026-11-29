@@ -63,6 +63,7 @@ pub(crate) fn validate(cas: &Cas, statement: &Statement, budget: &mut Budget) ->
     crate::work_observation::observe!(budget, Location::new("statement object roles"), {
         budget.work(1, Location::new("statement object roles"))?;
         match statement {
+            Statement::Integer(value) => crate::integer::validate(cas, value, budget)?,
             Statement::WaveformSupport(value) => {
                 crate::trig::support::validate(cas, value, budget)?;
             }

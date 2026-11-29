@@ -4,6 +4,16 @@
 /// A compiled checker whose mathematical meaning is fixed by its semantic version.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Primitive {
+    /// Euclidean quotient and remainder theorem for an Integer family.
+    IntegerEuclideanDivision,
+    /// Check six independently proved residue-witness premises.
+    IntegerResidueWitness,
+    /// Partition a Euclidean remainder into all guarded residues.
+    IntegerResidueCover,
+    /// Finite affine Integer definedness, equality, order and transport.
+    IntegerAffine,
+    /// Transport every guarded source residue through local witnesses.
+    IntegerResidueTransport,
     /// Registered exact rational trigonometric source origin laws.
     SeriesSource,
     /// Fixed-order derivative of a rational finite object.
@@ -177,6 +187,8 @@ pub enum Primitive {
 /// Typed conclusion family selected by an executable checker.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConclusionKind {
+    /// Retained universal Integer family proposition.
+    Integer,
     /// Exact finite object congruence or coefficient value.
     Series,
     /// An exact predicate established throughout the stated region.
@@ -216,6 +228,8 @@ pub enum ConclusionKind {
 /// Premise shape is explicit independently of certificate representation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PremiseShape {
+    /// Mode-dependent ordered Integer proof slots, checked by the native checker.
+    IntegerEvidence,
     /// Ordered object restrictions or ordinary scalar-definedness evidence.
     SeriesEvidence,
     /// Ordered solving evidence consumed by the exact certificate subtype and mode.
@@ -237,6 +251,8 @@ pub enum PremiseShape {
 /// The sole auxiliary schema admitted by one primitive.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CertificateSchema {
+    /// Finite Integer affine mode and its arithmetic evidence.
+    IntegerAffine,
     /// Complete finite series arithmetic rows.
     Series,
     /// Repeated half-Pi statement and ordered definedness/equality premise slots.
@@ -296,6 +312,11 @@ impl Primitive {
         matches!(
             self,
             Self::Solve(_)
+                | Self::IntegerEuclideanDivision
+                | Self::IntegerResidueWitness
+                | Self::IntegerResidueCover
+                | Self::IntegerAffine
+                | Self::IntegerResidueTransport
                 | Self::SeriesTruncate
                 | Self::SeriesAdd
                 | Self::SeriesScale
@@ -354,8 +375,14 @@ impl Primitive {
 
     /// Read the pinned schema metadata.
     #[must_use]
+    #[expect(clippy::too_many_lines, reason = "closed registry key inventory")]
     pub const fn specification(self) -> RuleSpec {
         let (key, weight) = match self {
+            Self::IntegerEuclideanDivision => ("integer.euclidean-division", 4),
+            Self::IntegerResidueWitness => ("integer.residue-witness", 4),
+            Self::IntegerResidueCover => ("integer.residue-cover", 4),
+            Self::IntegerAffine => ("integer.affine", 4),
+            Self::IntegerResidueTransport => ("integer.residue-transport", 4),
             Self::SeriesTruncate => ("series.truncate", 2),
             Self::SeriesAdd => ("series.add", 4),
             Self::SeriesScale => ("series.scale", 4),
@@ -460,6 +487,11 @@ impl Primitive {
     /// Identify the exact proposition family without inspecting untrusted payloads.
     const fn conclusion_kind(self) -> ConclusionKind {
         match self {
+            Self::IntegerEuclideanDivision
+            | Self::IntegerResidueWitness
+            | Self::IntegerResidueCover
+            | Self::IntegerAffine
+            | Self::IntegerResidueTransport => ConclusionKind::Integer,
             Self::DefinedTotal | Self::TrigDefined => ConclusionKind::Predicate,
             Self::HalfPiWitness => ConclusionKind::HalfPiWitness,
             Self::TrigSupport => ConclusionKind::WaveformSupport,
@@ -517,6 +549,8 @@ impl Primitive {
     /// Fixed and dependent ordered-premise arities remain visible in the registry.
     const fn premise_shape(self) -> PremiseShape {
         match self {
+            Self::IntegerAffine | Self::IntegerResidueTransport => PremiseShape::IntegerEvidence,
+            Self::IntegerResidueWitness => PremiseShape::Exact(6),
             Self::SeriesTruncate
             | Self::SeriesAdd
             | Self::SeriesScale
@@ -562,7 +596,9 @@ impl Primitive {
             | Self::DifferentiateQuotient
             | Self::DerivativeTransport => PremiseShape::Exact(2),
             Self::TrigReduction => PremiseShape::Exact(3),
-            Self::SeriesResidual
+            Self::IntegerEuclideanDivision
+            | Self::IntegerResidueCover
+            | Self::SeriesResidual
             | Self::Symmetry
             | Self::SinOdd
             | Self::CosEven
@@ -583,6 +619,7 @@ impl Primitive {
     /// Certificate meaning is independent of a statement's wire representation.
     const fn certificate_schema(self) -> CertificateSchema {
         match self {
+            Self::IntegerAffine => CertificateSchema::IntegerAffine,
             Self::SeriesTruncate
             | Self::SeriesAdd
             | Self::SeriesScale
@@ -627,7 +664,7 @@ impl Primitive {
 }
 
 /// Every registered primitive, in ASCII key order; availability is separate metadata.
-pub const PRIMITIVES: [Primitive; 104] = [
+pub const PRIMITIVES: [Primitive; 109] = [
     Primitive::CaseCongruence,
     Primitive::CaseDomain,
     Primitive::CaseEliminate,
@@ -684,6 +721,11 @@ pub const PRIMITIVES: [Primitive; 104] = [
     Primitive::Solve(crate::solving::SolveSchema::RootAdjunction),
     Primitive::Solve(crate::solving::SolveSchema::ComponentSplit),
     Primitive::Solve(crate::solving::SolveSchema::ExtensionUnit),
+    Primitive::IntegerAffine,
+    Primitive::IntegerEuclideanDivision,
+    Primitive::IntegerResidueCover,
+    Primitive::IntegerResidueTransport,
+    Primitive::IntegerResidueWitness,
     Primitive::IntegralCaseSplit,
     Primitive::JetPolynomial,
     Primitive::LimitCaseRestrict,

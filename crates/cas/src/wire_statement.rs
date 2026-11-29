@@ -26,6 +26,7 @@ pub(crate) fn statement(
     records: &[Decoded],
 ) -> Result<Statement, Fault> {
     Ok(match reader.byte()? {
+        34 => Statement::Integer(Box::new(crate::integer_wire::decode(reader, records)?)),
         33 => Statement::WaveformSupport(Box::new(crate::trig::support::decode(reader, records)?)),
         31 => Statement::HalfPiWitness {
             u: object(reader, records)?,
@@ -257,6 +258,7 @@ pub(crate) fn certificate(
     records: &[Decoded],
 ) -> Result<Certificate, Fault> {
     Ok(match reader.byte()? {
+        21 => Certificate::IntegerAffine(Box::new(crate::integer_wire::decode_affine(reader)?)),
         19 => Certificate::HalfPiWitness {
             u: object(reader, records)?,
             k: Box::new(integer(reader)?),

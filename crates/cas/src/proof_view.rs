@@ -510,6 +510,7 @@ pub(crate) fn premise_arity(
             count >= if formal_close { 1 } else { u64::from(minimum) }
         }
         PremiseShape::SolveEvidence
+        | PremiseShape::IntegerEvidence
         | PremiseShape::DistributionEvidence
         | PremiseShape::BoundaryEvidence
         | PremiseShape::CaseEvidence
@@ -620,6 +621,9 @@ pub(crate) fn measure(
                 lattice_selection_objects(value, budget)?
             }
             Statement::LatticeCover(value) => lattice_cover_objects(value, budget)?,
+            Statement::Integer(integer) => {
+                crate::integer::measure(integer, &value.certificate, budget)?
+            }
             Statement::IntegerSelection(value) => 7 + usize::from(value.family.count.is_some()),
             Statement::IntegerFamily(value) => 6 + usize::from(value.count.is_some()),
             Statement::BoundaryPartition(value) => {
@@ -685,6 +689,11 @@ pub(crate) fn validate_judgment(
     budget: &mut Budget,
 ) -> Result<(), Fault> {
     crate::statement_check::validate(cas, &value.statement, budget)?;
+    if let Statement::Integer(integer) = &value.statement
+        && integer.frame.context != value.context
+    {
+        return Err(Fault::invalid(InvalidCode::Context, AT));
+    }
     if let Statement::HalfPiWitness { context, .. } = &value.statement
         && *context != value.context
     {
@@ -726,6 +735,7 @@ pub(crate) fn validate_judgment(
                 if matches!(
                     &value.statement,
                     Statement::LatticeCover(_)
+                        | Statement::Integer(_)
                         | Statement::HalfPiWitness { .. }
                         | Statement::LatticeSelection(_)
                         | Statement::LatticeNearestSelection(_)

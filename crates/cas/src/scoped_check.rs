@@ -174,6 +174,19 @@ fn rule_conditions(
 ) -> Result<(ScopedConditions, Option<crate::scalar_model::CheckedStep>), Fault> {
     let mut scalar_view = None;
     let conditions = match draft.rule {
+        Primitive::IntegerEuclideanDivision => {
+            crate::integer_check::division(cas, draft, premises, budget)?
+        }
+        Primitive::IntegerResidueWitness => {
+            crate::integer_check::witness(cas, draft, premises, budget)?
+        }
+        Primitive::IntegerResidueCover => {
+            crate::integer_check::cover(cas, draft, premises, budget)?
+        }
+        Primitive::IntegerAffine => crate::integer_check::affine(cas, draft, premises, budget)?,
+        Primitive::IntegerResidueTransport => {
+            crate::integer_transport::check(cas, draft, premises, budget)?
+        }
         Primitive::SeriesTruncate
         | Primitive::SeriesAdd
         | Primitive::SeriesScale

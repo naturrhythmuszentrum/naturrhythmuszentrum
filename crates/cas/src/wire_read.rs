@@ -440,6 +440,8 @@ impl<'a, 'b> Reader<'a, 'b> {
             58 => Ok(Operator::Sine),
             59 => Ok(Operator::Cosine),
             60 => Ok(Operator::Arctangent),
+            61 => Ok(Operator::IntegerEuclideanQuotient),
+            62 => Ok(Operator::IntegerEuclideanRemainder),
             10 => Ok(Operator::GeneralPower(self.branch()?)),
             11 => Ok(Operator::Call(self.name()?)),
             12 => Ok(Operator::Derivative(self.name()?)),

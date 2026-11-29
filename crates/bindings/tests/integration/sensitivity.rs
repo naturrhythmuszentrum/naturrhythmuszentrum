@@ -164,7 +164,7 @@ fn quantity_product_sensitivity_work_boundary() -> TestResult {
     // accepted reservation of 879,289.
     for accepted in [false, true] {
         let mut budget = Budget::new(Limits {
-            work: if accepted { 879_289 } else { 879_288 },
+            work: if accepted { 880_065 } else { 880_064 },
             ..Limits::default()
         })?;
         let ratio = Descriptor::ratio();
@@ -175,12 +175,12 @@ fn quantity_product_sensitivity_work_boundary() -> TestResult {
         );
         if accepted {
             let proof = result?;
-            assert_eq!(budget.usage().work, 820_128);
+            assert_eq!(budget.usage().work, 821_302);
             assert_eq!(
                 proof.jacobian().work(),
                 nrz_bindings::SensitivityWork {
                     construction: 24_989,
-                    generation: 73_593,
+                    generation: 74_170,
                     replay: 218_348,
                     requests: 4,
                 }
@@ -201,7 +201,7 @@ fn quantity_product_sensitivity_work_boundary() -> TestResult {
                 *outcome,
                 nrz_cas::request::Outcome::Exhausted { .. }
             ));
-            assert_eq!(budget.usage().work, 722_933);
+            assert_eq!(budget.usage().work, 723_719);
         }
     }
     Ok(())

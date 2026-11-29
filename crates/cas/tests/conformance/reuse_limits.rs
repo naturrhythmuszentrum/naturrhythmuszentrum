@@ -190,10 +190,10 @@ fn reuse_resource_measurements() -> TestResult {
     assert_eq!(
         rows,
         [
-            // Operation 0: 65963 Work + 3 kinds + 6 identity + 6 vertices = 65978 Work.
-            [0, 66_236, 3, 30, 12_304, 4_833, 3_179],
-            [1, 44_042, 2, 8, 11_984, 110, 3_179],
-            [2, 30_597, 1, 4, 14_767, 110, 3_179],
+            // Operation 0 includes the measured five-entry policy extension.
+            [0, 66_705, 3, 30, 12_304, 4_833, 3_179],
+            [1, 44_511, 2, 8, 11_984, 110, 3_179],
+            [2, 31_215, 1, 4, 14_916, 110, 3_179],
         ]
     );
     Ok(())

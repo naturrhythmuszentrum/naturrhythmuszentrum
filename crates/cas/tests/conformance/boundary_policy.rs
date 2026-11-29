@@ -6,7 +6,7 @@ use nrz_cas::proof::PRIMITIVES;
 use nrz_cas::request::CostPolicy;
 
 /// Complete independent expected weights for all registered semantic-version-one schemas.
-const EXPECTED: [(&str, u64); 104] = [
+const EXPECTED: [(&str, u64); 109] = [
     ("case.congruence", 4),
     ("case.domain", 2),
     ("case.eliminate", 4),
@@ -63,6 +63,11 @@ const EXPECTED: [(&str, u64); 104] = [
     ("extension.adjoin", 8),
     ("extension.split", 12),
     ("extension.unit", 8),
+    ("integer.affine", 4),
+    ("integer.euclidean-division", 4),
+    ("integer.residue-cover", 4),
+    ("integer.residue-transport", 4),
+    ("integer.residue-witness", 4),
     ("integral.case-split", 8),
     ("jet.polynomial", 4),
     ("limit.case-restrict", 2),
@@ -118,7 +123,7 @@ const EXPECTED: [(&str, u64); 104] = [
 #[test]
 fn active_policy_complete_manifest() -> TestResult {
     let policy = CostPolicy::default();
-    assert_eq!(policy.version, 23);
+    assert_eq!(policy.version, 24);
     assert_eq!(PRIMITIVES.len(), EXPECTED.len());
     let actual: Vec<_> = PRIMITIVES
         .iter()
@@ -176,7 +181,7 @@ fn active_policy_complete_manifest() -> TestResult {
             }
         ));
     }
-    search.costs.version = 23;
+    search.costs.version = 24;
     search.costs.weights[0] += 1;
     assert!(matches!(
         fixture.cas.run_with_policy(&request, &search),
@@ -194,7 +199,7 @@ fn active_policy_complete_manifest() -> TestResult {
         nrz_cas::request::Outcome::Invalid { .. }
     ));
     search.costs.key = "logical".into();
-    search.costs.version = 23;
+    search.costs.version = 25;
     search.costs.weights[0] -= 1;
     assert!(!matches!(
         fixture.cas.run_with_policy(&request, &search),

@@ -64,6 +64,18 @@ pub mod exact_cache;
 )]
 mod exact_constant;
 mod formal_register;
+/// Exact universal Integer family statement shapes; syntax alone grants no theorem.
+pub mod integer;
+mod integer_affine;
+mod integer_check;
+/// Checked proof construction for the first periodic Integer families.
+pub mod integer_producer;
+mod integer_transport;
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "portable Integer codec is crate-internal"
+)]
+mod integer_wire;
 #[expect(
     clippy::redundant_pub_crate,
     reason = "ordered scratch is shared by private CAS modules"

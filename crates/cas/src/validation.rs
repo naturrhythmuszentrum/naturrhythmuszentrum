@@ -519,6 +519,13 @@ pub(crate) fn expression(
                 .ok_or_else(|| Fault::capacity(BudgetKind::PeakExpressionSize, AT))?;
             children.push(child);
         }
+        if matches!(
+            draft.operator,
+            Operator::IntegerEuclideanQuotient | Operator::IntegerEuclideanRemainder
+        ) && children.iter().any(|child| child.header != context)
+        {
+            return Err(Fault::invalid(InvalidCode::Context, AT));
+        }
         budget.check(BudgetKind::Depth, depth, AT)?;
         budget.check(BudgetKind::PeakExpressionSize, unfolded, AT)?;
         binding_sorts(draft, &children)?;
@@ -742,6 +749,10 @@ fn binding_shape(
 }
 
 /// Validate operator sorts after scope and arity accounting.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the closed operator sort inventory is visible together"
+)]
 fn operator_sorts(
     operator: &Operator,
     result: &Sort,
@@ -821,6 +832,9 @@ fn operator_sorts(
                 && first.is_some_and(|child| child.sort == Sort::Value(AtomicSort::Integer))
                 && matches!(result, Sort::Value(AtomicSort::Scalar(_)))
         }
+        Operator::IntegerEuclideanQuotient | Operator::IntegerEuclideanRemainder => {
+            euclidean_sorts(result, children)
+        }
         Operator::Predicate(kind) => {
             let sorts: Vec<_> = children.iter().map(|child| &child.sort).collect();
             *result == Sort::Value(AtomicSort::Boolean) && predicate_sorts(kind, &sorts).is_ok()
@@ -861,6 +875,16 @@ fn real_operator_sorts(operator: &Operator, result: &Sort, children: &[&Expressi
     children.len() == arity
         && *result == Sort::Value(AtomicSort::Scalar(Field::Real))
         && children.iter().all(|child| child.sort == *result)
+}
+
+/// Syntax checks the modulus while leaving the quotient and remainder unproved.
+fn euclidean_sorts(result: &Sort, children: &[&Expression]) -> bool {
+    children.len() == 2
+        && *result == Sort::Value(AtomicSort::Integer)
+        && children.iter().all(|child| child.sort == *result)
+        && children.get(1).is_some_and(|child| {
+            matches!(&child.operator, Operator::Rational(m) if m.is_integer() && !m.is_zero() && !m.is_negative())
+        })
 }
 
 /// Named constants remain operand-free values in a real or complex scalar field.
@@ -1268,6 +1292,7 @@ mod tests {
     use crate::error::FaultKind;
     use crate::graph::{Cas, Handle};
     use crate::model::{Declaration, Extent, SymbolRelation};
+    use crate::number::Rational;
 
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -1328,6 +1353,70 @@ mod tests {
             operands: vec![Reference::Existing(result), Reference::Existing(target)],
         };
         Ok((cas, draft))
+    }
+
+    /// ´test:unit:integer-euclidean-admission´
+    /// ´claim:cas:integer-euclidean-admission´ Integer quotient and remainder syntax requires a positive literal modulus.
+    #[test]
+    fn integer_euclidean_admission() -> TestResult {
+        let mut cas = Cas::new(Limits::default())?;
+        let integer = Sort::Value(AtomicSort::Integer);
+        let (header, n) = symbol(&mut cas, "n", integer.clone(), Vec::new())?;
+        let make = |operator, modulus: &Handle| ExpressionDraft {
+            space: None,
+            operator,
+            sort: integer.clone(),
+            header: Reference::Existing(header.clone()),
+            scope: Vec::new(),
+            binding: None,
+            operands: vec![
+                Reference::Existing(n.clone()),
+                Reference::Existing(modulus.clone()),
+            ],
+        };
+        let literal = |value: i64| -> TestResult<ExpressionDraft> {
+            Ok(ExpressionDraft {
+                space: None,
+                operator: Operator::Rational(Rational::from_ratio(value, 1, &mut ledger()?)?),
+                sort: integer.clone(),
+                header: Reference::Existing(header.clone()),
+                scope: Vec::new(),
+                binding: None,
+                operands: Vec::new(),
+            })
+        };
+        let four = cas.admit(&[Draft::Expression(literal(4)?)], &mut ledger()?)?[0].clone();
+        for operator in [
+            Operator::IntegerEuclideanQuotient,
+            Operator::IntegerEuclideanRemainder,
+        ] {
+            cas.admit(&[Draft::Expression(make(operator, &four))], &mut ledger()?)?;
+        }
+        for value in [0, -4] {
+            let modulus =
+                cas.admit(&[Draft::Expression(literal(value)?)], &mut ledger()?)?[0].clone();
+            assert!(
+                cas.admit(
+                    &[Draft::Expression(make(
+                        Operator::IntegerEuclideanRemainder,
+                        &modulus,
+                    ))],
+                    &mut ledger()?
+                )
+                .is_err()
+            );
+        }
+        assert!(
+            cas.admit(
+                &[Draft::Expression(make(
+                    Operator::IntegerEuclideanQuotient,
+                    &n
+                ))],
+                &mut ledger()?
+            )
+            .is_err()
+        );
+        Ok(())
     }
 
     /// Require the named structural refusal and prove the failed batch changed nothing.

@@ -322,6 +322,10 @@ pub enum Operator {
     Sub,
     /// Ordered scalar or integer multiplication.
     Mul,
+    /// Integer quotient with a positive exact literal modulus; syntax alone proves no value.
+    IntegerEuclideanQuotient,
+    /// Integer remainder with a positive exact literal modulus; syntax alone proves no value.
+    IntegerEuclideanRemainder,
     /// Scalar division with explicit definedness obligations.
     Div,
     /// A fixed signed integer power under the context convention.

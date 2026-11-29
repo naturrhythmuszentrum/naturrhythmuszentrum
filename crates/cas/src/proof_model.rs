@@ -36,6 +36,8 @@ pub enum Ownership {
 /// A mathematical statement with exactly the objects needed by its proposition.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Statement {
+    /// Typed symbolic Integer family judgment.
+    Integer(Box<crate::integer::Statement>),
     /// Complete Pi critical-index cover conditional on the explicitly supplied support.
     WaveformSupport(Box<crate::trig::support::WaveformSupport>),
     /// Exact finite computation in an admitted increment ring.
@@ -271,6 +273,8 @@ pub struct Judgment {
 /// Independently checked evidence tied to a closed primitive schema.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Certificate {
+    /// Untrusted finite Integer affine mode and arithmetic weights.
+    IntegerAffine(Box<crate::integer::AffineMode>),
     /// Complete finite object arithmetic rows.
     Series(Box<crate::series::SeriesCertificate>),
     /// Exact recognition payload and ordered slots in the ordinary premise list.

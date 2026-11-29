@@ -107,10 +107,10 @@ fn decision_certified_selection_costs() -> TestResult {
         [
             (
                 "Integer".into(),
-                ("proved".into(), 385_553, 1_439_080, 3_186)
+                ("proved".into(), 386_130, 1_439_080, 3_186)
             ),
-            ("Sign".into(), ("proved".into(), 126_485, 614_936, 1_844)),
-            ("Phase".into(), ("pending".into(), 129_046, 0, 0)),
+            ("Sign".into(), ("proved".into(), 127_062, 614_936, 1_844)),
+            ("Phase".into(), ("pending".into(), 129_434, 0, 0)),
         ]
     );
     Ok(())
@@ -313,10 +313,10 @@ fn decision_certified_selection_boundaries() -> TestResult {
     for (example, amounts) in [
         (
             Example::Integer,
-            [377_984, 1_439_080, 166_333, 94_585, 3_186],
+            [378_372, 1_439_080, 166_333, 95_152, 3_186],
         ),
-        (Example::Sign, [120_258, 614_936, 161_277, 47_499, 1_844]),
-        (Example::Phase, [129_046, 0, 92_590, 90_009, 0]),
+        (Example::Sign, [120_646, 614_936, 161_277, 48_066, 1_844]),
+        (Example::Phase, [129_434, 0, 93_157, 90_576, 0]),
     ] {
         for (kind, amount) in [
             BudgetKind::Work,

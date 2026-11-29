@@ -317,6 +317,8 @@ const fn operator_tag(value: &Operator) -> u8 {
         Operator::Sine => 58,
         Operator::Cosine => 59,
         Operator::Arctangent => 60,
+        Operator::IntegerEuclideanQuotient => 61,
+        Operator::IntegerEuclideanRemainder => 62,
         Operator::Exponential => 52,
         Operator::Sigmoid => 53,
         Operator::Tanh => 54,
@@ -378,6 +380,10 @@ const fn operator_tag(value: &Operator) -> u8 {
 }
 
 /// Encode every operator payload using explicit v1 discriminants.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the closed operator wire inventory is visible together"
+)]
 pub(crate) fn operator(value: &Operator, out: &mut Encoder<'_>) -> Result<(), Fault> {
     out.byte(operator_tag(value))?;
     match value {
@@ -462,6 +468,8 @@ pub(crate) fn operator(value: &Operator, out: &mut Encoder<'_>) -> Result<(), Fa
         | Operator::Add
         | Operator::Sub
         | Operator::Mul
+        | Operator::IntegerEuclideanQuotient
+        | Operator::IntegerEuclideanRemainder
         | Operator::Div
         | Operator::Sum
         | Operator::Transpose
@@ -570,11 +578,32 @@ mod trig_tests {
             assert_eq!(reader.operator()?, value);
             reader.finished()?;
         }
-        for bytes in [&[][..], &[61][..], &[255][..]] {
+        for bytes in [&[][..], &[63][..], &[255][..]] {
             let mut budget = Budget::new(Limits::default())?;
             let mut reader = Reader::new(bytes, &mut budget)?;
             let fault = reader.operator().err().ok_or("unknown tag admitted")?;
             assert_eq!(fault.kind, FaultKind::Invalid(InvalidCode::Encoding));
+        }
+        Ok(())
+    }
+
+    /// ´test:unit:integer-euclidean-wire-tags´
+    /// ´claim:cas:integer-euclidean-wire-tags´ The two Integer atoms use distinct payload-free tags.
+    #[test]
+    fn integer_euclidean_wire_tags() -> Result<(), Box<dyn std::error::Error>> {
+        for (value, tag) in [
+            (Operator::IntegerEuclideanQuotient, 61),
+            (Operator::IntegerEuclideanRemainder, 62),
+        ] {
+            assert_eq!(operator_tag(&value), tag);
+            let mut budget = Budget::new(Limits::default())?;
+            let mut encoder = Encoder::new(&mut budget, Location::new("integer wire test"));
+            operator(&value, &mut encoder)?;
+            let bytes = encoder.finish();
+            assert_eq!(bytes, [tag]);
+            let mut reader = Reader::new(&bytes, &mut budget)?;
+            assert_eq!(reader.operator()?, value);
+            reader.finished()?;
         }
         Ok(())
     }

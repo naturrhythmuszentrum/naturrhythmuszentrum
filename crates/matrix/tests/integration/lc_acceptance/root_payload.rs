@@ -18,13 +18,13 @@ fn lc_root_covariance_payload_boundaries() -> TestResult {
     numerical::<f32>(
         &fixture,
         &contract,
-        [[155_182, 155_182], [157_862, 1448]],
+        [[155_927, 155_927], [158_607, 1448]],
         &mut budget,
     )?;
     numerical::<f64>(
         &fixture,
         &contract,
-        [[155_206, 155_206], [158_134, 1504]],
+        [[155_951, 155_951], [158_879, 1504]],
         &mut budget,
     )
 }

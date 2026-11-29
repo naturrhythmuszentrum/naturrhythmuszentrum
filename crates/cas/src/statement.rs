@@ -9,11 +9,24 @@ use crate::encoding::{self, Encoder};
 use crate::error::{Fault, InvalidCode, Location};
 use crate::graph::{Cas, Edge, Handle, encode_id, size};
 use crate::proof_model::{
-    Certificate, CheckedApplication, GuardedObligation, Judgment, ScopedConditions, Statement,
+    ApplicationDraft, Certificate, CheckedApplication, GuardedObligation, Judgment,
+    ScopedConditions, Statement,
 };
 
 /// Scoped key and validation location.
 const AT: Location = Location::new("typed statement");
+
+/// Reject unexpected certificate or substitution payload at a rule's location.
+pub(crate) fn no_payload(
+    draft: &ApplicationDraft,
+    code: InvalidCode,
+    at: Location,
+) -> Result<(), Fault> {
+    if draft.certificate != Certificate::None || !draft.substitutions.is_empty() {
+        return Err(Fault::invalid(code, at));
+    }
+    Ok(())
+}
 
 /// Encode one already validated local mathematical reference.
 pub(crate) fn handle(value: &Handle, out: &mut Encoder<'_>) -> Result<(), Fault> {
@@ -129,6 +142,19 @@ pub(crate) fn merge(
     canonical_hypotheses(cas, &mut target.hypotheses, budget)
 }
 
+/// Merge conditions from ordered checked premises without changing their ownership.
+pub(crate) fn premise_conditions(
+    cas: &Cas,
+    premises: &[CheckedApplication],
+    budget: &mut Budget,
+) -> Result<ScopedConditions, Fault> {
+    let mut result = ScopedConditions::default();
+    for premise in premises {
+        merge(cas, &mut result, &premise.conditions, budget)?;
+    }
+    Ok(result)
+}
+
 /// Sort exact qualified frame/slot references without collapsing names in sibling frames.
 pub(crate) fn canonical_hypotheses(
     cas: &Cas,
@@ -204,6 +230,7 @@ pub(crate) fn certificate(
     mut write: impl FnMut(&Handle, &mut Encoder<'_>) -> Result<(), Fault>,
 ) -> Result<(), Fault> {
     match value {
+        Certificate::IntegerAffine(value) => crate::integer_wire::encode_affine(value, out),
         Certificate::Series(value) => {
             out.byte(20)?;
             crate::series::codec::certificate(value, out)
@@ -321,6 +348,7 @@ pub(crate) fn encode(
     mut write: impl FnMut(&Handle, &mut Encoder<'_>) -> Result<(), Fault>,
 ) -> Result<(), Fault> {
     match value {
+        Statement::Integer(value) => crate::integer_wire::encode(value, out, &mut write)?,
         Statement::WaveformSupport(value) => {
             crate::trig::support::encode(value, out, &mut write)?;
         }
@@ -586,6 +614,7 @@ fn encode_boundary(
 /// Enumerate every mathematical object referenced by a typed statement.
 pub(crate) fn objects(value: &Statement) -> Vec<&Handle> {
     match value {
+        Statement::Integer(value) => value.objects(),
         Statement::WaveformSupport(value) => vec![&value.argument, &value.domain],
         Statement::Series(value) => value.objects(),
         Statement::HalfPiWitness {
@@ -766,7 +795,7 @@ fn boundary_objects(value: &Statement) -> Vec<&Handle> {
 /// Reconstruct semantic roles from positions in a validated statement's object sequence.
 pub(crate) const fn edge_role(value: &Statement, position: u32) -> Edge {
     match (value, position) {
-        (Statement::HalfPiWitness { .. }, 1) => Edge::InContext,
+        (Statement::Integer(_), 0) | (Statement::HalfPiWitness { .. }, 1) => Edge::InContext,
         (
             Statement::BoundaryPartition(_)
             | Statement::CaseDerivative(_)
@@ -833,7 +862,8 @@ pub(crate) const fn edge_role(value: &Statement, position: u32) -> Edge {
 pub(crate) const fn layer(value: &Statement) -> Layer {
     match value {
         Statement::Distribution(_) => Layer::Distribution,
-        Statement::Series(_)
+        Statement::Integer(_)
+        | Statement::Series(_)
         | Statement::WaveformSupport(_)
         | Statement::LatticeSelection(_)
         | Statement::LatticeNearestSelection(_)

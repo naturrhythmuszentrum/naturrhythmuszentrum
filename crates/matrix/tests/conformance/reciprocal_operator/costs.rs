@@ -20,8 +20,8 @@ use nrz_scalar::LiteralLimits;
 #[test]
 fn reciprocal_operator_resource_boundaries() -> TestResult {
     for (operation, profile) in [
-        (0, [812_766, 134_652, 46_291]),
-        (1, [110_477, 72_987, 52_740]),
+        (0, [813_235, 134_652, 46_440]),
+        (1, [111_095, 73_136, 52_889]),
     ] {
         boundaries(operation, profile)?;
     }

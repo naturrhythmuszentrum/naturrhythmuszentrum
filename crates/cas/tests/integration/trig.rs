@@ -140,7 +140,7 @@ fn trig_replay_mutations() -> TestResult {
         Some([0, 1, 0, 0, 0].as_slice())
     );
     let mut unknown = bytes.clone();
-    *unknown.get_mut(sine.start + 22).ok_or("operator")? = 61;
+    *unknown.get_mut(sine.start + 22).ok_or("operator")? = 63;
     let mut changed = bytes.clone();
     changed
         .get_mut(sine.start + 28..sine.start + 32)

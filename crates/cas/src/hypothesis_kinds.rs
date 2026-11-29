@@ -109,6 +109,8 @@ pub enum HypothesisKind {
     BoundaryEvidence,
     /// The retained case facts hold on their exact regions.
     CaseEvidence,
+    /// Mode-dependent ordered premises of a retained Integer family proof.
+    IntegerEvidence,
     /// Every member of the exact ordered premise sequence holds.
     ExactPremises,
     /// The fixed premise prefix and every explicitly consumed discharge fact hold.
@@ -128,7 +130,7 @@ pub enum HypothesisKind {
 }
 
 /// Every formal hypothesis kind in register order.
-pub const HYPOTHESIS_KINDS: [HypothesisKind; 54] = [
+pub const HYPOTHESIS_KINDS: [HypothesisKind; 55] = [
     HypothesisKind::DomainGuard,
     HypothesisKind::NonZero,
     HypothesisKind::StrictSign,
@@ -183,10 +185,11 @@ pub const HYPOTHESIS_KINDS: [HypothesisKind; 54] = [
     HypothesisKind::Enclosure,
     HypothesisKind::HalfPiWitness,
     HypothesisKind::SeriesEvidence,
+    HypothesisKind::IntegerEvidence,
 ];
 
 /// The named assumed shape of every supported hypothesis kind.
-pub static HYPOTHESIS_SCHEMAS: [LemmaSchema; 54] = [
+pub static HYPOTHESIS_SCHEMAS: [LemmaSchema; 55] = [
     LemmaSchema {
         name: "hyp.domain-guard",
         label: "assum:cas:hyp-domain-guard",
@@ -619,6 +622,14 @@ pub static HYPOTHESIS_SCHEMAS: [LemmaSchema; 54] = [
         statement: "The exact finite object computation, including zero-constant composition powers and accumulations, source congruence or complete polynomial seed holds at its recorded order.",
         premises: "Original metadata and domains; exact zero witness and ordered composition restrictions; closed ordered source/object/ordinary-domain premise vectors for lifted inference, polynomial seeds and the three admitted origin laws; classification supplies no proof.",
     },
+    LemmaSchema {
+        name: "hyp.integer-evidence",
+        label: "assum:cas:hyp-integer-evidence",
+        version: 1,
+        standing: crate::proof::Standing::Hypothesis,
+        statement: "The exact ordered Integer family premise sequence has the mode-dependent checked shape.",
+        premises: "The registered native checker checks each ordered proof source, frame, guard and arithmetic role; this classification supplies no proof.",
+    },
 ];
 
 impl HypothesisKind {
@@ -626,6 +637,7 @@ impl HypothesisKind {
     #[must_use]
     pub const fn formal_schema(self) -> &'static LemmaSchema {
         match self {
+            Self::IntegerEvidence => &HYPOTHESIS_SCHEMAS[54],
             Self::SeriesEvidence => &HYPOTHESIS_SCHEMAS[53],
             Self::HalfPiWitness => &HYPOTHESIS_SCHEMAS[52],
             Self::Enclosure => &HYPOTHESIS_SCHEMAS[51],
@@ -689,6 +701,7 @@ impl PremiseShape {
     #[must_use]
     pub const fn hypothesis_kind(self) -> HypothesisKind {
         match self {
+            Self::IntegerEvidence => HypothesisKind::IntegerEvidence,
             Self::SeriesEvidence => HypothesisKind::SeriesEvidence,
             Self::SolveEvidence => HypothesisKind::SolveEvidence,
             Self::DistributionEvidence => HypothesisKind::DistributionEvidence,

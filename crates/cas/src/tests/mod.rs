@@ -66,6 +66,7 @@ mod wire_memo;
 
 mod half_pi;
 mod half_pi_work;
+mod integer_euclidean;
 mod reading_memo;
 mod trig;
 mod trig_joint;
