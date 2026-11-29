@@ -128,7 +128,7 @@ impl<P: Scalar + 'static> PiCoordinateContract<P> {
     pub fn same_region(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
     }
-    /// Reject graph substitution before either caller usage or numerical input access.
+    /// Reject graph substitution before numerical input access, after the caller entry debit.
     pub(super) fn check(
         &self,
         input: &ReadingBinding<P>,

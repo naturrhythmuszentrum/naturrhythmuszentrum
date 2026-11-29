@@ -61,7 +61,9 @@ fn changes<P: Scalar + 'static>() -> TestResult {
             )
             .is_err()
         );
-        assert_eq!(budget.usage(), before);
+        let mut expected = before;
+        expected.work += 1;
+        assert_eq!(budget.usage(), expected);
         assert!(
             heap.normalize_certified_reading(
                 &inputs[0],
@@ -72,14 +74,15 @@ fn changes<P: Scalar + 'static>() -> TestResult {
             )
             .is_err()
         );
-        assert_eq!(budget.usage(), before);
+        expected.work += 1;
+        assert_eq!(budget.usage(), expected);
         assert!(heap.coordinate_origin(&selected).is_err());
         assert!(heap.value_by_symbol(selected.symbol(), &selected).is_err());
         assert!(
             heap.select_restored_reading(&restored, &inputs[1], &context, &mut budget)
                 .is_err()
         );
-        assert_eq!(budget.usage(), before);
+        assert_eq!(budget.usage(), expected);
         assert!(contract.constant().same_region(&circle));
     }
     Ok(())
@@ -167,7 +170,9 @@ fn substitutions<P: Scalar + 'static>() -> TestResult {
         ),
         Err(CoordinateError::Identity)
     ));
-    assert_eq!(budget.usage(), before);
+    let mut expected = before;
+    expected.work += 1;
+    assert_eq!(budget.usage(), expected);
     Ok(())
 }
 
@@ -219,7 +224,9 @@ fn graph_and_direction<P: Scalar + 'static>() -> TestResult {
         ),
         Err(CoordinateError::Identity)
     ));
-    assert_eq!(budget.usage(), before);
+    let mut expected = before;
+    expected.work += 1;
+    assert_eq!(budget.usage(), expected);
     let foreign = fixture::plan()?;
     let (foreign_heap, foreign_source) = fixture::imported::<P>(&foreign)?;
     assert!(matches!(
@@ -232,7 +239,8 @@ fn graph_and_direction<P: Scalar + 'static>() -> TestResult {
         ),
         Err(CoordinateError::Identity)
     ));
-    assert_eq!(budget.usage(), before);
+    expected.work += 1;
+    assert_eq!(budget.usage(), expected);
     Ok(())
 }
 

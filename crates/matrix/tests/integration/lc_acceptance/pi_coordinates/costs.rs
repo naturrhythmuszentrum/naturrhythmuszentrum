@@ -3,7 +3,7 @@
 
 use super::{TestResult, fixture, ledger, pi};
 use nrz_bindings::{Budget, Limits, LimitsOverride, readings::algebra::Location};
-use nrz_matrix::PiCoordinateContract;
+use nrz_matrix::{CoordinateError, Heap, HeapLimits, PiCoordinateContract, ReadingBinding};
 use nrz_scalar::{ArithmeticContext, Scalar};
 
 /// Both formats pin cold graph owners and independent live consumer schedules.
@@ -101,8 +101,8 @@ fn boundaries<P: Scalar + 'static>(
             Ok(())
         },
         normalize,
-        [3248, normalization[2], normalization[1]],
-        [[0; 3]; 2],
+        [3249, normalization[2], normalization[1]],
+        [[3201, 3105, 3249], [3201, 1, 1]],
     )?;
     let normalized = heap.normalize_certified_reading(
         &source,
@@ -117,8 +117,8 @@ fn boundaries<P: Scalar + 'static>(
             Ok(())
         },
         [177, restoration[0], restoration[1]],
-        [177, restoration[2], restoration[1]],
-        [[0; 3]; 2],
+        [178, restoration[2], restoration[1]],
+        [[130, 34, 178], [130, 1, 1]],
     )?;
     assert_eq!(
         plan.contract.normalization().retained_payload_bytes()
@@ -161,7 +161,11 @@ fn boundary(
                 attempt(&policy(child_limit), &mut budget).is_err(),
                 "owner {owner}, resource {resource}, child {child:?}, parent {parent:?}"
             );
-            assert_eq!(budget.usage().work, before.work + spent);
+            assert_eq!(
+                budget.usage().work,
+                before.work + spent,
+                "owner {owner}, resource {resource}"
+            );
         }
     }
     Ok(())
@@ -197,7 +201,7 @@ fn cumulative<P: Scalar + 'static>() -> TestResult {
     let plan = fixture::plan()?;
     let context = ArithmeticContext::new()?;
     let circle = pi::<P>(&context, &mut ledger()?)?;
-    for limit in [223_495, 223_494] {
+    for limit in [223_498, 223_497] {
         let mut budget = prior([limit, 118_936, 82_756])?;
         let contract = PiCoordinateContract::new(
             &plan.graph,
@@ -226,7 +230,7 @@ fn cumulative<P: Scalar + 'static>() -> TestResult {
             normalized.coefficients().as_ptr(),
             warm.coefficients().as_ptr()
         ));
-        assert_eq!(budget.usage().work, 223_318);
+        assert_eq!(budget.usage().work, 223_320);
         let before = budget.usage();
         let result = heap.restore_certified_reading(
             &normalized,
@@ -235,13 +239,167 @@ fn cumulative<P: Scalar + 'static>() -> TestResult {
             &context,
             &mut budget,
         );
-        if limit == 223_495 {
+        if limit == 223_498 {
             result?;
             assert_eq!(budget.usage().work, limit);
         } else {
             assert!(result.is_err());
-            assert_eq!(budget.usage(), before);
+            let mut expected = before;
+            expected.work += 130;
+            assert_eq!(budget.usage(), expected);
         }
     }
+    Ok(())
+}
+
+/// Entry debits bound zero-spend refusals and transfer bounds positive-spend retries.
+/// ´test:integration:pi-live-coordinate-retry-ledger´
+#[test]
+fn pi_live_coordinate_retry_ledger() -> TestResult {
+    let plan = fixture::plan()?;
+    let context = ArithmeticContext::new()?;
+    let circle = pi::<f32>(&context, &mut ledger()?)?;
+    let contract = PiCoordinateContract::new(
+        &plan.graph,
+        &plan.contract,
+        &circle,
+        &policy([216_805, 31_803, 5401]),
+        &context,
+        &mut ledger()?,
+    )?;
+    let (heap, source) = fixture::imported::<f32>(&plan)?;
+    let mut positive = prior([17 + 2 * 3201, 82_244, 81_748])?;
+    for attempt in 1..=2 {
+        let result = heap.normalize_certified_reading(
+            &source,
+            &contract,
+            &policy([3247, 81_780, 81_748]),
+            &context,
+            &mut positive,
+        );
+        assert!(matches!(result, Err(CoordinateError::Exact(_))));
+        assert_eq!(positive.usage().work, 17 + attempt * 3201);
+    }
+    let result = heap.normalize_certified_reading(
+        &source,
+        &contract,
+        &fixture::execution(),
+        &context,
+        &mut positive,
+    );
+    assert!(matches!(result, Err(CoordinateError::Exact(_))));
+    assert_eq!(positive.usage().work, 17 + 2 * 3201);
+    early_refusals(&heap, &source, &contract, &context)
+}
+
+/// Identity, live storage and parent capacity refusals still consume their entry event.
+fn early_refusals(
+    heap: &Heap,
+    source: &ReadingBinding<f32>,
+    contract: &PiCoordinateContract<f32>,
+    context: &ArithmeticContext,
+) -> TestResult {
+    let foreign_plan = fixture::plan()?;
+    let (_, foreign_source) = fixture::imported::<f32>(&foreign_plan)?;
+    let mut early = prior([19, 81_780, 81_748])?;
+    for expected in [18, 19] {
+        let result = heap.normalize_certified_reading(
+            &foreign_source,
+            contract,
+            &fixture::execution(),
+            context,
+            &mut early,
+        );
+        assert!(matches!(result, Err(CoordinateError::Identity)));
+        assert_eq!(early.usage().work, expected);
+    }
+    let result = heap.normalize_certified_reading(
+        &foreign_source,
+        contract,
+        &fixture::execution(),
+        context,
+        &mut early,
+    );
+    assert!(matches!(result, Err(CoordinateError::Exact(_))));
+    assert_eq!(early.usage().work, 19);
+
+    let empty = Heap::new(HeapLimits::default())?;
+    let mut prelocal = prior([18, 82_244, 81_748])?;
+    let result = empty.normalize_certified_reading(
+        source,
+        contract,
+        &fixture::execution(),
+        context,
+        &mut prelocal,
+    );
+    assert!(matches!(result, Err(CoordinateError::Live(_))));
+    assert_eq!(prelocal.usage().work, 18);
+
+    let mut storage = prior([17 + 3249, 82_243, 81_748])?;
+    let before = storage.usage().work;
+    let result = heap.normalize_certified_reading(
+        source,
+        contract,
+        &policy([3248, 81_780, 81_748]),
+        context,
+        &mut storage,
+    );
+    assert!(matches!(result, Err(CoordinateError::Exact(_))));
+    assert_eq!(storage.usage().work - before, 1);
+
+    let normalized = heap.normalize_certified_reading(
+        source,
+        contract,
+        &fixture::execution(),
+        context,
+        &mut ledger()?,
+    )?;
+    let restored = heap.restore_certified_reading(
+        &normalized,
+        contract,
+        &fixture::execution(),
+        context,
+        &mut ledger()?,
+    )?;
+    let foreign_pi = pi::<f32>(context, &mut ledger()?)?;
+    let foreign_contract = PiCoordinateContract::new(
+        &foreign_plan.graph,
+        &foreign_plan.contract,
+        &foreign_pi,
+        &policy([216_805, 31_803, 5401]),
+        context,
+        &mut ledger()?,
+    )?;
+    let mut foreign_restore = prior([19, 82_396, 82_388])?;
+    for expected in [18, 19] {
+        let result = heap.restore_certified_reading(
+            &normalized,
+            &foreign_contract,
+            &fixture::execution(),
+            context,
+            &mut foreign_restore,
+        );
+        assert!(matches!(result, Err(CoordinateError::Identity)));
+        assert_eq!(foreign_restore.usage().work, expected);
+    }
+    let result = heap.restore_certified_reading(
+        &normalized,
+        &foreign_contract,
+        &fixture::execution(),
+        context,
+        &mut foreign_restore,
+    );
+    assert!(matches!(result, Err(CoordinateError::Exact(_))));
+    assert_eq!(foreign_restore.usage().work, 19);
+    let mut identity = prior([18, 82_396, 82_388])?;
+    let result = heap.restore_certified_reading(
+        &restored,
+        contract,
+        &fixture::execution(),
+        context,
+        &mut identity,
+    );
+    assert!(matches!(result, Err(CoordinateError::Identity)));
+    assert_eq!(identity.usage().work, 18);
     Ok(())
 }

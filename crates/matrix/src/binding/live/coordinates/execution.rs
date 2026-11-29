@@ -20,7 +20,8 @@ impl Heap {
     /// from the certificate owner. Each consumer retains its own selected revisions.
     /// # Errors
     /// Refuses foreign graphs, changed definitions, stale inputs, unsupported companions,
-    /// numerical overflow and all explicit resources without changing caller usage.
+    /// numerical overflow and all explicit resources. Every attempt the caller can fund spends one
+    /// caller Work unit; any child Work spent before refusal also remains charged.
     pub fn normalize_certified_reading<P: Scalar + 'static>(
         &self,
         binding: &ReadingBinding<P>,
@@ -29,6 +30,7 @@ impl Heap {
         context: &ArithmeticContext,
         budget: &mut Budget,
     ) -> Result<CoordinateReading<P>, CoordinateError> {
+        budget.work(1, AT)?;
         contract.check(binding, context)?;
         let lowered = contract.lowered(false);
         let bytes = super::resources::normalization(binding, contract.contract(), &lowered)?;
@@ -51,6 +53,7 @@ impl Heap {
     /// # Errors
     /// Refuses a different certificate, repeated restoration, foreign or stale inputs,
     /// changed arithmetic and exhausted resources without publishing a partial result.
+    /// Every attempt the caller can fund spends one caller Work unit; child Work remains charged on refusal.
     pub fn restore_certified_reading<P: Scalar + 'static>(
         &self,
         input: &CoordinateReading<P>,
@@ -59,6 +62,7 @@ impl Heap {
         context: &ArithmeticContext,
         budget: &mut Budget,
     ) -> Result<CoordinateReading<P>, CoordinateError> {
+        budget.work(1, AT)?;
         contract.check(input.source(), context)?;
         let direction = input.direction() == CoordinateDirection::Normalize;
         let same_node = Rc::ptr_eq(&input.0.lowered, &contract.lowered(false));
@@ -107,7 +111,7 @@ fn atomic<P: Scalar + 'static, T>(
         .work
         .min(budget.limits().work.saturating_sub(budget.usage().work));
     let mut local = Budget::new(limits)?;
-    let result = operation(&mut local)?;
+    let result = operation(&mut local);
     budget.work(local.usage().work, AT)?;
-    Ok(result)
+    result
 }
