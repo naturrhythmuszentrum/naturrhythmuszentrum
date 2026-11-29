@@ -242,8 +242,8 @@ fn normalization_resource_measurements() -> TestResult {
     // Proof Work is 573,160 + 24 = 573,184; replay is 683,997 + 24
     // = 684,021. Each increment is 8 retained kinds, 8 identity insertions,
     // and 8 vertex admissions from the policy manifest.
-    // The five Integer entries make the measured key 4,192 + 191 = 4,383
-    // bytes and its construction 158,517 + 639 = 159,156 Work.
-    assert_eq!(row, [573_184, 684_021, 1_882, 159_156, 4_383]);
+    // The five Integer entries made the key 4,383 bytes and 159,156 Work.
+    // Four symbolic trig entries add 104 key bytes and 360 encoding Work.
+    assert_eq!(row, [573_184, 684_021, 1_882, 159_516, 4_487]);
     Ok(())
 }

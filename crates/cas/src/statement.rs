@@ -342,6 +342,7 @@ pub(crate) fn case_cells(
 }
 
 /// Encode a typed proposition using caller-selected local or portable references.
+#[expect(clippy::too_many_lines, reason = "closed statement tag dispatch")]
 pub(crate) fn encode(
     value: &Statement,
     out: &mut Encoder<'_>,
@@ -349,6 +350,12 @@ pub(crate) fn encode(
 ) -> Result<(), Fault> {
     match value {
         Statement::Integer(value) => crate::integer_wire::encode(value, out, &mut write)?,
+        Statement::SymbolicHalfPi(value) => {
+            crate::trig::symbolic::encode_half_pi(value, out, &mut write)?;
+        }
+        Statement::TrigQuadrantFamily(value) => {
+            crate::trig::symbolic::encode_quadrant(value, out, &mut write)?;
+        }
         Statement::WaveformSupport(value) => {
             crate::trig::support::encode(value, out, &mut write)?;
         }
@@ -615,6 +622,8 @@ fn encode_boundary(
 pub(crate) fn objects(value: &Statement) -> Vec<&Handle> {
     match value {
         Statement::Integer(value) => value.objects(),
+        Statement::SymbolicHalfPi(value) => crate::trig::symbolic::half_pi_objects(value),
+        Statement::TrigQuadrantFamily(value) => crate::trig::symbolic::quadrant_objects(value),
         Statement::WaveformSupport(value) => vec![&value.argument, &value.domain],
         Statement::Series(value) => value.objects(),
         Statement::HalfPiWitness {
@@ -795,7 +804,11 @@ fn boundary_objects(value: &Statement) -> Vec<&Handle> {
 /// Reconstruct semantic roles from positions in a validated statement's object sequence.
 pub(crate) const fn edge_role(value: &Statement, position: u32) -> Edge {
     match (value, position) {
-        (Statement::Integer(_), 0) | (Statement::HalfPiWitness { .. }, 1) => Edge::InContext,
+        (
+            Statement::Integer(_) | Statement::SymbolicHalfPi(_) | Statement::TrigQuadrantFamily(_),
+            0,
+        )
+        | (Statement::HalfPiWitness { .. }, 1) => Edge::InContext,
         (
             Statement::BoundaryPartition(_)
             | Statement::CaseDerivative(_)
@@ -863,6 +876,8 @@ pub(crate) const fn layer(value: &Statement) -> Layer {
     match value {
         Statement::Distribution(_) => Layer::Distribution,
         Statement::Integer(_)
+        | Statement::SymbolicHalfPi(_)
+        | Statement::TrigQuadrantFamily(_)
         | Statement::Series(_)
         | Statement::WaveformSupport(_)
         | Statement::LatticeSelection(_)

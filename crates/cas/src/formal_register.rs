@@ -42,7 +42,7 @@ const fn named(
 /// Every native and solving primitive in the same ASCII key order as `PRIMITIVES`.
 ///
 /// Unavailable schemas remain represented assumptions and cannot certify an application.
-pub static PRIMITIVE_SCHEMAS: [PrimitiveSchema; 109] = [
+pub static PRIMITIVE_SCHEMAS: [PrimitiveSchema; 113] = [
     named(
         Primitive::CaseCongruence,
         "thm:cas:primitive-case-congruence",
@@ -662,16 +662,40 @@ pub static PRIMITIVE_SCHEMAS: [PrimitiveSchema; 109] = [
         "One ordered original `DomainGuard` in the identical context, scope and domain; every original child obligation remains attached.",
     ),
     named(
+        Primitive::SymbolicHalfPi,
+        "thm:cas:primitive-trig-half-pi-symbolic",
+        "The original Real operand equals Pi times half the embedded symbolic Integer throughout the complete family frame.",
+        "Ordered Integer definedness, original Real definedness and exact original equality in one frame; the checker replays the `IntegerEmbed` syntax and retains all conditions.",
+    ),
+    named(
         Primitive::HalfPiWitness,
         "thm:cas:primitive-trig-half-pi-witness",
         "The original Real operand equals the exact named Pi times half its retained concrete integer. The coefficient check accepts literal Mul(Pi, q) operand order; producers reach other spellings through checked equality.",
         "Ordered original definedness and checked equality in the identical context and domain, retaining every original divisor guard; canonical integer payload and exact repeated statement.",
     ),
     named(
+        Primitive::TrigPeriodic,
+        "thm:cas:primitive-trig-periodic",
+        "Both original circular values are unchanged by an exactly certified full turn on the complete Integer family.",
+        "Original definedness, symbolic half-Pi, original sum equality and fixed zero-residue witness, all in one frame.",
+    ),
+    named(
         Primitive::TrigJoint,
         "thm:cas:primitive-trig-pythagorean",
         "One original Real argument has an exact unit-coefficient sum of its sine and cosine squares equal to rational one on its original defined domain.",
         "One ordered original `DomainGuard` on the exact source region; both closed nodes share its original operand and retain all conditions.",
+    ),
+    named(
+        Primitive::TrigQuadrantCover,
+        "thm:cas:primitive-trig-quadrant-cover",
+        "Both circular values have the exact swap and sign on every guarded residue alternative.",
+        "Original definedness, symbolic half-Pi, original sum equality and complete checked residue cover, replayed edge by edge.",
+    ),
+    named(
+        Primitive::TrigQuadrantFixed,
+        "thm:cas:primitive-trig-quadrant-fixed",
+        "Both circular values have the exact swap and sign for one certified fixed residue throughout the family.",
+        "Original definedness, symbolic half-Pi, original sum equality and fixed checked residue witness.",
     ),
     named(
         Primitive::TrigReduction,
@@ -728,12 +752,16 @@ impl Primitive {
             Self::CosEven => &PRIMITIVE_SCHEMAS[100],
             Self::CosHalfPi => &PRIMITIVE_SCHEMAS[101],
             Self::TrigDefined => &PRIMITIVE_SCHEMAS[102],
-            Self::HalfPiWitness => &PRIMITIVE_SCHEMAS[103],
-            Self::TrigJoint => &PRIMITIVE_SCHEMAS[104],
-            Self::SinHalfPi => &PRIMITIVE_SCHEMAS[106],
-            Self::SinOdd => &PRIMITIVE_SCHEMAS[107],
-            Self::TrigReduction => &PRIMITIVE_SCHEMAS[105],
-            Self::TrigSupport => &PRIMITIVE_SCHEMAS[108],
+            Self::SymbolicHalfPi => &PRIMITIVE_SCHEMAS[103],
+            Self::HalfPiWitness => &PRIMITIVE_SCHEMAS[104],
+            Self::TrigPeriodic => &PRIMITIVE_SCHEMAS[105],
+            Self::TrigJoint => &PRIMITIVE_SCHEMAS[106],
+            Self::TrigQuadrantCover => &PRIMITIVE_SCHEMAS[107],
+            Self::TrigQuadrantFixed => &PRIMITIVE_SCHEMAS[108],
+            Self::TrigReduction => &PRIMITIVE_SCHEMAS[109],
+            Self::SinHalfPi => &PRIMITIVE_SCHEMAS[110],
+            Self::SinOdd => &PRIMITIVE_SCHEMAS[111],
+            Self::TrigSupport => &PRIMITIVE_SCHEMAS[112],
             Self::Solve(schema) => solving(schema),
             Self::CaseCongruence => &PRIMITIVE_SCHEMAS[0],
             Self::CaseDomain => &PRIMITIVE_SCHEMAS[1],

@@ -6,7 +6,7 @@ use nrz_cas::proof::PRIMITIVES;
 use nrz_cas::request::CostPolicy;
 
 /// Complete independent expected weights for all registered semantic-version-one schemas.
-const EXPECTED: [(&str, u64); 109] = [
+const EXPECTED: [(&str, u64); 113] = [
     ("case.congruence", 4),
     ("case.domain", 2),
     ("case.eliminate", 4),
@@ -110,8 +110,12 @@ const EXPECTED: [(&str, u64); 109] = [
     ("trig.cos-even", 2),
     ("trig.cos-half-pi", 2),
     ("trig.defined", 2),
+    ("trig.half-pi-symbolic", 4),
     ("trig.half-pi-witness", 2),
+    ("trig.periodic", 4),
     ("trig.pythagorean", 2),
+    ("trig.quadrant-cover", 4),
+    ("trig.quadrant-fixed", 4),
     ("trig.reduction", 2),
     ("trig.sin-half-pi", 2),
     ("trig.sin-odd", 2),
@@ -123,7 +127,7 @@ const EXPECTED: [(&str, u64); 109] = [
 #[test]
 fn active_policy_complete_manifest() -> TestResult {
     let policy = CostPolicy::default();
-    assert_eq!(policy.version, 24);
+    assert_eq!(policy.version, 25);
     assert_eq!(PRIMITIVES.len(), EXPECTED.len());
     let actual: Vec<_> = PRIMITIVES
         .iter()

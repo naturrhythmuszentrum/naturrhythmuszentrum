@@ -211,8 +211,8 @@ impl Frame {
 #[test]
 fn integer_case_family_boundary() -> TestResult {
     for (bounded, declaration, admission, partition, selection) in [
-        (false, 16_330, 6_924, 530, 648_254),
-        (true, 18_542, 7_560, 1_390, 703_817),
+        (false, 16_330, 6_924, 530, 648_534),
+        (true, 18_542, 7_560, 1_390, 704_097),
     ] {
         let mut frame = Frame::new()?;
         let (region, [coordinate, value]) = frame.relation(bounded)?;

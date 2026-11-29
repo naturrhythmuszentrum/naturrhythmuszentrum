@@ -62,6 +62,14 @@ pub enum Primitive {
     AtanOne,
     /// Recognize an exact concrete integer multiple of half Pi from two checked premises.
     HalfPiWitness,
+    /// Recognize a symbolic Integer half-Pi family from exact original premises.
+    SymbolicHalfPi,
+    /// Reconstruct both circular values for one checked fixed residue.
+    TrigQuadrantFixed,
+    /// Reconstruct both circular values on every checked residue guard.
+    TrigQuadrantCover,
+    /// Reconstruct full-turn periodicity from a checked fixed zero residue.
+    TrigPeriodic,
     /// One registered solving schema, available only when its owning checker is enabled.
     Solve(crate::solving::SolveSchema),
     /// Affine delta pullback with both spaces, inverse and absolute Jacobian.
@@ -195,6 +203,10 @@ pub enum ConclusionKind {
     Predicate,
     /// Original Real operand with its concrete exact integer half-Pi witness.
     HalfPiWitness,
+    /// Original Real operand with symbolic Integer half-Pi correspondence.
+    SymbolicHalfPi,
+    /// Both circular identities on a complete guarded residue family.
+    TrigQuadrantFamily,
     /// Conditional Pi critical-index covers on supplied finite rational support.
     WaveformSupport,
     /// Native typed solution, coefficient, root, family or local fact.
@@ -337,6 +349,10 @@ impl Primitive {
                 | Self::TrigSupport
                 | Self::TrigReduction
                 | Self::HalfPiWitness
+                | Self::SymbolicHalfPi
+                | Self::TrigQuadrantFixed
+                | Self::TrigQuadrantCover
+                | Self::TrigPeriodic
                 | Self::SinHalfPi
                 | Self::CosHalfPi
                 | Self::AtanZero
@@ -403,6 +419,10 @@ impl Primitive {
             Self::TrigSupport => ("trig.support", 2),
             Self::TrigReduction => ("trig.reduction", 2),
             Self::HalfPiWitness => ("trig.half-pi-witness", 2),
+            Self::SymbolicHalfPi => ("trig.half-pi-symbolic", 4),
+            Self::TrigQuadrantFixed => ("trig.quadrant-fixed", 4),
+            Self::TrigQuadrantCover => ("trig.quadrant-cover", 4),
+            Self::TrigPeriodic => ("trig.periodic", 4),
             Self::SinHalfPi => ("trig.sin-half-pi", 2),
             Self::CosHalfPi => ("trig.cos-half-pi", 2),
             Self::AtanZero => ("trig.atan-zero", 2),
@@ -494,6 +514,10 @@ impl Primitive {
             | Self::IntegerResidueTransport => ConclusionKind::Integer,
             Self::DefinedTotal | Self::TrigDefined => ConclusionKind::Predicate,
             Self::HalfPiWitness => ConclusionKind::HalfPiWitness,
+            Self::SymbolicHalfPi => ConclusionKind::SymbolicHalfPi,
+            Self::TrigQuadrantFixed | Self::TrigQuadrantCover | Self::TrigPeriodic => {
+                ConclusionKind::TrigQuadrantFamily
+            }
             Self::TrigSupport => ConclusionKind::WaveformSupport,
             Self::Solve(_) => ConclusionKind::Solve,
             Self::SeriesTruncate
@@ -595,7 +619,10 @@ impl Primitive {
             | Self::DifferentiateProduct
             | Self::DifferentiateQuotient
             | Self::DerivativeTransport => PremiseShape::Exact(2),
-            Self::TrigReduction => PremiseShape::Exact(3),
+            Self::TrigReduction | Self::SymbolicHalfPi => PremiseShape::Exact(3),
+            Self::TrigQuadrantFixed | Self::TrigQuadrantCover | Self::TrigPeriodic => {
+                PremiseShape::Exact(4)
+            }
             Self::IntegerEuclideanDivision
             | Self::IntegerResidueCover
             | Self::SeriesResidual
@@ -664,7 +691,7 @@ impl Primitive {
 }
 
 /// Every registered primitive, in ASCII key order; availability is separate metadata.
-pub const PRIMITIVES: [Primitive; 109] = [
+pub const PRIMITIVES: [Primitive; 113] = [
     Primitive::CaseCongruence,
     Primitive::CaseDomain,
     Primitive::CaseEliminate,
@@ -768,8 +795,12 @@ pub const PRIMITIVES: [Primitive; 109] = [
     Primitive::CosEven,
     Primitive::CosHalfPi,
     Primitive::TrigDefined,
+    Primitive::SymbolicHalfPi,
     Primitive::HalfPiWitness,
+    Primitive::TrigPeriodic,
     Primitive::TrigJoint,
+    Primitive::TrigQuadrantCover,
+    Primitive::TrigQuadrantFixed,
     Primitive::TrigReduction,
     Primitive::SinHalfPi,
     Primitive::SinOdd,

@@ -26,6 +26,12 @@ pub(crate) fn statement(
     records: &[Decoded],
 ) -> Result<Statement, Fault> {
     Ok(match reader.byte()? {
+        35 => Statement::SymbolicHalfPi(Box::new(crate::trig::symbolic::decode_half_pi(
+            reader, records,
+        )?)),
+        36 => Statement::TrigQuadrantFamily(Box::new(crate::trig::symbolic::decode_quadrant(
+            reader, records,
+        )?)),
         34 => Statement::Integer(Box::new(crate::integer_wire::decode(reader, records)?)),
         33 => Statement::WaveformSupport(Box::new(crate::trig::support::decode(reader, records)?)),
         31 => Statement::HalfPiWitness {

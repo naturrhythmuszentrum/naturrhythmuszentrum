@@ -38,6 +38,10 @@ pub enum Ownership {
 pub enum Statement {
     /// Typed symbolic Integer family judgment.
     Integer(Box<crate::integer::Statement>),
+    /// Original Real half-Pi equality indexed by a retained symbolic Integer family.
+    SymbolicHalfPi(Box<crate::trig::symbolic::HalfPiFamily>),
+    /// Both circular quadrant identities on every retained residue guard.
+    TrigQuadrantFamily(Box<crate::trig::symbolic::QuadrantFamily>),
     /// Complete Pi critical-index cover conditional on the explicitly supplied support.
     WaveformSupport(Box<crate::trig::support::WaveformSupport>),
     /// Exact finite computation in an admitted increment ring.

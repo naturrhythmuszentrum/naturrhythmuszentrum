@@ -352,10 +352,10 @@ fn restored_coordinate_owner_costs_and_boundaries() -> TestResult {
     let ordinary = super::state_fixture::plan(fixture.law.state().entries())?;
     let statistical = super::state_fixture::covariance_plan(fixture.law.state().entries())?;
     for (plan, covariance, operation, profile) in [
-        (&ordinary, false, 2, [13_500, 84_723, 77_334]),
-        (&statistical, true, 0, [53_314, 82_054, 81_902]),
-        (&statistical, true, 1, [50_235, 82_830, 82_726]),
-        (&statistical, true, 2, [13_500, 104_931, 97_542]),
+        (&ordinary, false, 2, [13_500, 84_931, 77_542]),
+        (&statistical, true, 0, [53_778, 82_262, 82_110]),
+        (&statistical, true, 1, [50_699, 83_038, 82_934]),
+        (&statistical, true, 2, [13_500, 105_139, 97_750]),
     ] {
         owner_boundaries(plan, covariance, operation, profile)?;
     }

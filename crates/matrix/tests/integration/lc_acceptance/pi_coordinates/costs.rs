@@ -13,21 +13,21 @@ fn pi_live_coordinate_owner_boundaries() -> TestResult {
     let plan = fixture::plan()?;
     boundaries::<f32>(
         &plan,
-        [215_877, 31_699, 5401],
-        [102_647, 80_900],
-        [118_464, 368],
-        [81_572, 81_540, 82_036],
-        [82_188, 82_180, 82_652],
-        [215_876, 30_173, 38_411],
+        [216_805, 31_803, 5401],
+        [103_575, 81_108],
+        [118_776, 368],
+        [81_780, 81_748, 82_244],
+        [82_396, 82_388, 82_860],
+        [216_804, 30_173, 38_411],
     )?;
     boundaries::<f64>(
         &plan,
-        [215_877, 31_699, 5401],
-        [102_647, 80_900],
-        [118_624, 496],
-        [81_876, 81_724, 82_500],
-        [82_652, 82_548, 83_276],
-        [215_876, 30_173, 38_411],
+        [216_805, 31_803, 5401],
+        [103_575, 81_108],
+        [118_936, 496],
+        [82_084, 81_932, 82_708],
+        [82_860, 82_756, 83_484],
+        [216_804, 30_173, 38_411],
     )
 }
 
@@ -38,21 +38,21 @@ fn pi_live_coordinate_point_owner_boundaries() -> TestResult {
     let plan = super::point::point_plan()?;
     boundaries::<f32>(
         &plan,
-        [305_375, 34_532, 5979],
-        [106_644, 83_325],
-        [124_300, 368],
-        [83_997, 83_965, 84_461],
-        [84_613, 84_605, 85_077],
-        [305_374, 33_016, 42_117],
+        [306_303, 34_636, 5979],
+        [107_572, 83_533],
+        [124_612, 368],
+        [84_205, 84_173, 84_669],
+        [84_821, 84_813, 85_285],
+        [306_302, 33_016, 42_117],
     )?;
     boundaries::<f64>(
         &plan,
-        [305_375, 34_532, 5979],
-        [106_644, 83_325],
-        [124_460, 496],
-        [84_301, 84_149, 84_925],
-        [85_077, 84_973, 85_701],
-        [305_374, 33_016, 42_117],
+        [306_303, 34_636, 5979],
+        [107_572, 83_533],
+        [124_772, 496],
+        [84_509, 84_357, 85_133],
+        [85_285, 85_181, 85_909],
+        [306_302, 33_016, 42_117],
     )
 }
 
@@ -197,13 +197,13 @@ fn cumulative<P: Scalar + 'static>() -> TestResult {
     let plan = fixture::plan()?;
     let context = ArithmeticContext::new()?;
     let circle = pi::<P>(&context, &mut ledger()?)?;
-    for limit in [222_567, 222_566] {
-        let mut budget = prior([limit, 118_624, 82_548])?;
+    for limit in [223_495, 223_494] {
+        let mut budget = prior([limit, 118_936, 82_756])?;
         let contract = PiCoordinateContract::new(
             &plan.graph,
             &plan.contract,
             &circle,
-            &policy([215_877, 31_699, 5401]),
+            &policy([216_805, 31_803, 5401]),
             &context,
             &mut budget,
         )?;
@@ -226,7 +226,7 @@ fn cumulative<P: Scalar + 'static>() -> TestResult {
             normalized.coefficients().as_ptr(),
             warm.coefficients().as_ptr()
         ));
-        assert_eq!(budget.usage().work, 222_390);
+        assert_eq!(budget.usage().work, 223_318);
         let before = budget.usage();
         let result = heap.restore_certified_reading(
             &normalized,
@@ -235,7 +235,7 @@ fn cumulative<P: Scalar + 'static>() -> TestResult {
             &context,
             &mut budget,
         );
-        if limit == 222_567 {
+        if limit == 223_495 {
             result?;
             assert_eq!(budget.usage().work, limit);
         } else {

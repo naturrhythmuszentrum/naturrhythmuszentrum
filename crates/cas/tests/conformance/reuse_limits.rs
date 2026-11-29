@@ -190,10 +190,10 @@ fn reuse_resource_measurements() -> TestResult {
     assert_eq!(
         rows,
         [
-            // Operation 0 includes the measured five-entry policy extension.
-            [0, 66_705, 3, 30, 12_304, 4_833, 3_179],
-            [1, 44_511, 2, 8, 11_984, 110, 3_179],
-            [2, 31_215, 1, 4, 14_916, 110, 3_179],
+            // The policy inventory is included in the request and reuse key charges.
+            [0, 67_065, 3, 30, 12_304, 4_833, 3_179],
+            [1, 44_871, 2, 8, 11_984, 110, 3_179],
+            [2, 31_679, 1, 4, 15_020, 110, 3_179],
         ]
     );
     Ok(())

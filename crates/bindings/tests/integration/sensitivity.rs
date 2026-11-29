@@ -153,18 +153,13 @@ fn quantity_product_sensitivity_refusal_twins() -> TestResult {
 /// ´claim:bindings:quantity-product-sensitivity-work-boundary´ Product sensitivity accepts its literal cumulative allowance, charges only actual preparation and four service receipts, and preserves named exhaustion and spent Work one unit below.
 #[test]
 fn quantity_product_sensitivity_work_boundary() -> TestResult {
-    // Complete preparation is 818,887 + 677 = 819,564 Work, where 677 is
-    // 162 retained kinds + 39 local kinds + 240 identities + 220 vertices
-    // + 8 occurrences + 6 sources + 2 policy. The measured policy manifest
-    // walk adds 564, reaching 820,128. At the N-1 refusal, the spent prefix is
-    // 721,941 + 152 + 32 + 216 + 198 + 8 + 6 + 2 = 722,555; its measured
-    // manifest walk adds 378, reaching 722,933. The service split reserves 878,136
-    // service allowance + 399 local-entry Work before service three + 2*191
-    // replay Work = 878,917; its measured manifest walk adds 372, reaching the
-    // accepted reservation of 879,289.
+    // The complete allowance is 880,625. The additional nine registry entries
+    // add 325 bytes to each encoded policy key and nine validation units per
+    // pin. The completed path charges 822,150 Work; the one-below refusal
+    // retains 724,287 Work. Both are measured on this exact fixture.
     for accepted in [false, true] {
         let mut budget = Budget::new(Limits {
-            work: if accepted { 880_065 } else { 880_064 },
+            work: if accepted { 880_625 } else { 880_624 },
             ..Limits::default()
         })?;
         let ratio = Descriptor::ratio();
@@ -175,12 +170,12 @@ fn quantity_product_sensitivity_work_boundary() -> TestResult {
         );
         if accepted {
             let proof = result?;
-            assert_eq!(budget.usage().work, 821_302);
+            assert_eq!(budget.usage().work, 822_150);
             assert_eq!(
                 proof.jacobian().work(),
                 nrz_bindings::SensitivityWork {
                     construction: 24_989,
-                    generation: 74_170,
+                    generation: 74_586,
                     replay: 218_348,
                     requests: 4,
                 }
@@ -201,7 +196,7 @@ fn quantity_product_sensitivity_work_boundary() -> TestResult {
                 *outcome,
                 nrz_cas::request::Outcome::Exhausted { .. }
             ));
-            assert_eq!(budget.usage().work, 723_719);
+            assert_eq!(budget.usage().work, 724_287);
         }
     }
     Ok(())

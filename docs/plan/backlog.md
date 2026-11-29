@@ -14,10 +14,6 @@ The engine tile/mask surface, enclosed kernels, exact cache, reusable lowerings,
 
 - Low priority: Conceptualize scoped receiving-index search and maintenance Work under (`open:nrz:cas-global-index-search-work`). Derive any comparison, shift, relocation or inverse-shift tariff from the request under (`rule:nrz:work-independent-of-global-state`). The broader open item does not block LC certification. LC replacements follow (`dec:nrz:lc-work-machine-bound`): shared-index search/movement has no Work debit or refusing counter, actual store capacity bounds it, and request-local scratch prepays an order-independent bound. (`tab:nrz:lc-work-commit-dependencies`) governs those LC changes.
 
-**Step (Symbolic waveform integer families)** · `step:nrz:backlog-lc-waveform-integers`
-
-Closes (`claim:nrz:lc-closing-waveform-integers`) only with checked Integer, equality/order and residue-cover replay under (`req:nrz:cas-trig-design-symbolic-integers`). This precedes universal one-term periodic families, while numerical trigonometry has no dependency on it (`tab:nrz:lc-evaluation-waveform-implementation-next`).
-
 **Step (General enclosed sine and cosine)** · `step:nrz:backlog-lc-waveform-trigonometry`
 
 Closes (`claim:nrz:lc-closing-waveform-trigonometry`) only with the closed general kernel member, whole-support/joint laws, reduction and both-format numerical/resource controls (`dec:nrz:transcendental-waveform-standing`), (`req:nrz:transcendental-waveform-resources`). This precedes numerical LC forward execution and bounded finite-sum isolation, independently of symbolic integer-family evidence (`tab:nrz:lc-evaluation-waveform-implementation-next`).
@@ -36,7 +32,7 @@ Closes (`claim:nrz:lc-closing-waveform-isolation`) only with finite-window cover
 
 **Step (Exact one-term LC event families)** · `step:nrz:backlog-lc-waveform-one-term`
 
-Closes (`claim:nrz:lc-closing-waveform-one-term`) only with complete level/crossing/extremum branches, rest and tangency cases, symbolic aliases and certified cosine member brackets (`req:nrz:lc-evaluation-waveform-events`). It follows (`step:nrz:backlog-lc-waveform-integers`) and (`step:nrz:backlog-lc-waveform-trigonometry`); the initial-state amplitude/phase route additionally follows (`step:nrz:backlog-lc-waveform-phase-recovery`), while a supplied-phase route does not.
+Closes (`claim:nrz:lc-closing-waveform-one-term`) only with complete level/crossing/extremum branches, rest and tangency cases, symbolic aliases and certified cosine member brackets (`req:nrz:lc-evaluation-waveform-events`). It uses the met symbolic authority (`claim:nrz:lc-closing-waveform-integers`) and follows (`step:nrz:backlog-lc-waveform-trigonometry`); the initial-state amplitude/phase route additionally follows (`step:nrz:backlog-lc-waveform-phase-recovery`), while a supplied-phase route does not.
 
 **Step (Measured waveform inference)** · `step:nrz:backlog-lc-waveform-inference`
 

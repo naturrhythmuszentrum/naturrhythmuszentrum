@@ -33,7 +33,7 @@ pub(crate) fn quadrant(k: &Rational, budget: &mut Budget) -> Result<(Rational, u
 }
 
 /// Check the two closed trigonometric nodes and the parity sign on the base.
-fn function(
+pub(crate) fn function(
     cas: &Cas,
     left: &Handle,
     right: &Handle,

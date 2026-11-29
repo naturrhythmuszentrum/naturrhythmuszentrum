@@ -575,6 +575,10 @@ fn lattice_cover_objects(
 }
 
 /// Bound the number and payload of a typed application before caller-owned copies.
+#[expect(
+    clippy::too_many_lines,
+    reason = "all typed payload charges are explicit"
+)]
 pub(crate) fn measure(
     cas: &Cas,
     value: &ApplicationDraft,
@@ -623,6 +627,10 @@ pub(crate) fn measure(
             Statement::LatticeCover(value) => lattice_cover_objects(value, budget)?,
             Statement::Integer(integer) => {
                 crate::integer::measure(integer, &value.certificate, budget)?
+            }
+            Statement::SymbolicHalfPi(value) => crate::trig::symbolic::half_pi_objects(value).len(),
+            Statement::TrigQuadrantFamily(value) => {
+                crate::trig::symbolic::quadrant_objects(value).len()
             }
             Statement::IntegerSelection(value) => 7 + usize::from(value.family.count.is_some()),
             Statement::IntegerFamily(value) => 6 + usize::from(value.count.is_some()),
@@ -694,6 +702,16 @@ pub(crate) fn validate_judgment(
     {
         return Err(Fault::invalid(InvalidCode::Context, AT));
     }
+    if let Statement::SymbolicHalfPi(family) = &value.statement
+        && family.frame.context != value.context
+    {
+        return Err(Fault::invalid(InvalidCode::Context, AT));
+    }
+    if let Statement::TrigQuadrantFamily(family) = &value.statement
+        && family.frame.context != value.context
+    {
+        return Err(Fault::invalid(InvalidCode::Context, AT));
+    }
     if let Statement::HalfPiWitness { context, .. } = &value.statement
         && *context != value.context
     {
@@ -736,6 +754,8 @@ pub(crate) fn validate_judgment(
                     &value.statement,
                     Statement::LatticeCover(_)
                         | Statement::Integer(_)
+                        | Statement::SymbolicHalfPi(_)
+                        | Statement::TrigQuadrantFamily(_)
                         | Statement::HalfPiWitness { .. }
                         | Statement::LatticeSelection(_)
                         | Statement::LatticeNearestSelection(_)

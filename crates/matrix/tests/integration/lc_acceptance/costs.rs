@@ -10,9 +10,9 @@ const OWNERS: [[u64; 3]; 6] = [
     [169, 2_952, 0],
     [593_488, 65_170, 13_336],
     [2_574, 616, 0],
-    [45_100, 64_534, 64_742],
-    [42_027, 64_998, 65_206],
-    [42_075, 129_724, 129_900],
+    [45_564, 64_742, 64_950],
+    [42_491, 65_206, 65_414],
+    [42_539, 130_140, 130_316],
 ];
 
 /// Each operation charges its measured Work and refuses immediately below each positive resource boundary.

@@ -209,6 +209,12 @@ fn rule_conditions(
         Primitive::TrigSupport => crate::trig::support::check(cas, draft, premises, budget)?,
         Primitive::TrigReduction => crate::trig::reduction::check(cas, draft, premises, budget)?,
         Primitive::HalfPiWitness => crate::trig::check(cas, draft, premises, budget)?,
+        Primitive::SymbolicHalfPi => {
+            crate::trig::symbolic::check_half_pi(cas, draft, premises, budget)?
+        }
+        Primitive::TrigQuadrantFixed | Primitive::TrigQuadrantCover | Primitive::TrigPeriodic => {
+            crate::trig::symbolic::check_quadrant(cas, draft, premises, budget)?
+        }
         Primitive::SinHalfPi | Primitive::CosHalfPi | Primitive::AtanZero | Primitive::AtanOne => {
             crate::trig::value_check(cas, draft, premises, budget)?
         }

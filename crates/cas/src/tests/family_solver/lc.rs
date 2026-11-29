@@ -96,7 +96,7 @@ fn lc_original_missing_domain_refuses() -> TestResult {
     }
     assert_eq!(
         (domain_work, sign_work),
-        (10_448, vec![([0, 1], 459_006), ([1, 0], 456_594)])
+        (10_728, vec![([0, 1], 459_286), ([1, 0], 456_874)])
     );
     Ok(())
 }

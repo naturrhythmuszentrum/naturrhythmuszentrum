@@ -94,6 +94,9 @@ fn series_source_complete_resource_boundaries() -> TestResult {
 }
 
 /// Checking, fresh production, retained production, export and fresh replay, in dimension order.
+/// Source three retains the complete policy vertex: the four new entries add
+/// 136 encoded manifest bytes, three retained copies (408 bytes), and 408
+/// staged bytes on the two producer paths. Other source rows are unchanged.
 const PINS: &[(usize, usize, [u64; 18], [u64; 18])] = &[
     (
         0,
@@ -132,7 +135,7 @@ const PINS: &[(usize, usize, [u64; 18], [u64; 18])] = &[
         0,
         3,
         [
-            121_719, 48_145, 34_418, 46, 122, 46, 122, 1718, 919, 4, 392, 2, 4, 5, 26, 4, 0, 5,
+            121_719, 48_145, 34_826, 46, 122, 46, 122, 1718, 919, 4, 392, 2, 4, 5, 26, 4, 0, 5,
         ],
         [
             121_715, 113_599, 41_583, 41_583, 41_240, 41_583, 41_240, 121_715, 41_240, 5784,
@@ -264,7 +267,7 @@ const PINS: &[(usize, usize, [u64; 18], [u64; 18])] = &[
         1,
         3,
         [
-            198_410, 97_225, 34_418, 46, 122, 46, 122, 1718, 919, 4, 688, 2, 4, 5, 52, 4, 0, 5,
+            198_410, 97_633, 34_826, 46, 122, 46, 122, 1718, 919, 4, 688, 2, 4, 5, 52, 4, 0, 5,
         ],
         [
             198_406, 78_148, 118_274, 118_274, 117_931, 118_274, 117_931, 198_406, 117_931, 38_419,
@@ -396,7 +399,7 @@ const PINS: &[(usize, usize, [u64; 18], [u64; 18])] = &[
         2,
         3,
         [
-            198_107, 99_509, 204, 33, 129, 46, 129, 1718, 1838, 4, 686, 2, 4, 5, 52, 4, 0, 5,
+            198_107, 99_917, 204, 33, 129, 46, 129, 1718, 1838, 4, 686, 2, 4, 5, 52, 4, 0, 5,
         ],
         [
             198_103, 76_142, 147_227, 189_970, 117_639, 70_728, 117_639, 198_103, 117_639, 38_419,

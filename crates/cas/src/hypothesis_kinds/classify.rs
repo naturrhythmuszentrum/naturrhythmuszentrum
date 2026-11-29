@@ -100,7 +100,10 @@ impl Cas {
     ) -> Result<HypothesisKind, Fault> {
         Ok(match value {
             Statement::Series(_) => HypothesisKind::SeriesEvidence,
-            Statement::Integer(_) | Statement::WaveformSupport(_) => return Err(invalid()),
+            Statement::Integer(_)
+            | Statement::SymbolicHalfPi(_)
+            | Statement::TrigQuadrantFamily(_)
+            | Statement::WaveformSupport(_) => return Err(invalid()),
             Statement::HalfPiWitness { .. } => HypothesisKind::HalfPiWitness,
             Statement::PredicateFact {
                 predicate: condition,
