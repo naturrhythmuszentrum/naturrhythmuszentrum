@@ -53,6 +53,16 @@ Renders, derived datasets, and the lock file belong in the commit that causes th
 
 Contributors fold their working squash commits before shipping a named series. They never appear on main, and the gate rejects squash prefixes. This keeps the shipped history composed of meaningful, independently green units rather than intermediate working fragments (`gate:nrz:verification-of-candidate`). The signed import of the named series follows (`alg:nrz:import-commit-series`).
 
+## Engine Work · `sec:nrz:contributing-engine-work`
+
+**Definition (An operation's request scope)** · `def:nrz:work-request-scope`
+
+A Work operation's request scope consists of its explicit inputs, the dependency closure needed from those inputs for its result, the nodes and edges it creates, and the output it produces. A lookup or scan does not add incidental visited entries to that closure. A request names a whole population only when that population is the subject of its result or effect, such as an inventory, sweep or reclaim; naming the index searched for a particular identity does not make the request population-scoped. Such a request includes its named members, but not vacant slots, owners outside that population or restarts caused by other operations. An input whose required size is fixed by a registry or policy inventory remains inventory-dependent rather than independent request content. A request's own lineage consists of receipts and entitlements that it owns or that were transferred to it.
+
+**Rule (Work independent of global state)** · `rule:nrz:work-independent-of-global-state`
+
+Every Work charge, floor, allowance, tariff, prepayment and credit for a performed operation is determined by its request scope (`def:nrz:work-request-scope`). No calculation depends on state outside its request scope: retained population, registry or policy inventory size, cache or index occupancy, allocator or physical capacity, unrelated residents, or the history and order of earlier unrelated operations. Which operations run may depend on whether the request's own exact identity or a shared subterm is retained, or its own lineage prepaid an obligation; each performed operation keeps a request-derived charge. A charge recorded as nonconforming in (`step:nrz:backlog-work-global-state-conformance`) remains nonconforming until its reviewed replacement under (`rule:nrz:reviewed-figure-changes`). Every other charge must conform; a charge found later to depend on global state is nonconforming and is added to that record. Storage residence may still determine capacity refusal. Searches, movements and relocation still consume real machine resources without authorizing global-state-dependent Work.
+
 ## Documentation · `sec:nrz:contributing-documentation`
 
 **Rule (Edit documentation sources)** · `rule:nrz:edit-documentation-sources`
@@ -83,7 +93,7 @@ Use the existing label and citation form (`rule:nrz:stable-labels-and-citations`
 |--------|-----|
 |`docs/design/cas-design.md`|Retained-index target coverage (`inv:nrz:cas-backend-target-coverage`).|
 
-A property cited under another kind, such as a rule, decision or requirement, is already written authority and needs no entry here. Stable collection order is such a rule (`rule:nrz:stable-collection-order`).
+A property cited under another kind, such as a rule, decision or requirement, is already written authority and needs no entry here. Stable collection order (`rule:nrz:stable-collection-order`) and Work independence from global state (`rule:nrz:work-independent-of-global-state`) are such rules.
 
 ## Verification · `sec:nrz:contributing-verification`
 
