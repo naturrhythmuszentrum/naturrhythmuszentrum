@@ -146,6 +146,37 @@ fn mixed_coordinate_restoration_refuses_stale_source() -> TestResult {
     Ok(())
 }
 
+/// A late frame-kind refusal consumes one unit per funded attempt on the same caller ledger.
+/// ´test:unit:mixed-coordinate-late-frame-retry-ledger´
+#[test]
+fn mixed_coordinate_late_frame_retry_ledger() -> TestResult {
+    let (heap, binding, contract, metric) = fixture::incompatible_metric_imported()?;
+    let context = ArithmeticContext::new()?;
+    let normalized = heap.normalize_reading(&binding, &contract, &context, &mut ledger()?)?;
+    let restored = heap.restore_reading(&normalized, &context, &mut ledger()?)?;
+    let mut budget = Budget::new(Limits {
+        work: 19,
+        ..Limits::default()
+    })?;
+    budget.work(
+        17,
+        nrz_bindings::readings::algebra::Location::new("prior coordinate work"),
+    )?;
+    for expected in [18, 19] {
+        assert!(matches!(
+            heap.coordinate_norm(&restored, &metric, NormKind::One, &context, &mut budget),
+            Err(CoordinateError::Reading(_))
+        ));
+        assert_eq!(budget.usage().work, expected);
+    }
+    assert!(matches!(
+        heap.coordinate_norm(&restored, &metric, NormKind::One, &context, &mut budget),
+        Err(CoordinateError::Exact(_))
+    ));
+    assert_eq!(budget.usage().work, 19);
+    Ok(())
+}
+
 /// Every new numerical entry point shares cumulative Work and joint retained payload boundaries.
 /// ´test:unit:mixed-coordinate-resource-boundaries´
 #[test]

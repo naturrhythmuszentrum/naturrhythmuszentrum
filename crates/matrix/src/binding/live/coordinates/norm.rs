@@ -76,6 +76,7 @@ impl Heap {
     /// # Errors
     /// Refuses stale inputs, unrestored coordinates, incompatible kinds or arithmetic revisions,
     /// `Frobenius`, non-rational references, zero-containing divisors, overflow and finite limits.
+    /// A funded attempt spends one caller Work unit before input validation; later charges remain.
     pub fn coordinate_norm<P: Scalar + 'static>(
         &self,
         input: &CoordinateReading<P>,
@@ -84,6 +85,7 @@ impl Heap {
         context: &ArithmeticContext,
         budget: &mut Budget,
     ) -> Result<CoordinateNorm<P>, CoordinateError> {
+        budget.work(1, Location::new("coordinate norm"))?;
         self.validate_reading(&input.0.source)?;
         if input.0.direction != CoordinateDirection::Restore
             || input.0.revision != context.revision()

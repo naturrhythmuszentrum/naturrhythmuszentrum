@@ -82,6 +82,7 @@ fn changes<P: Scalar + 'static>() -> TestResult {
             heap.select_restored_reading(&restored, &inputs[1], &context, &mut budget)
                 .is_err()
         );
+        expected.work += 1;
         assert_eq!(budget.usage(), expected);
         assert!(contract.constant().same_region(&circle));
     }

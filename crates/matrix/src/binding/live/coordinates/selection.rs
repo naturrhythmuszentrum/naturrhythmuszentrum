@@ -82,6 +82,7 @@ impl Heap {
     /// # Errors
     /// Refuses normalized or stale snapshots, changed precision/arithmetic, unrelated views,
     /// mixed or point selections and cumulative resource or allocation failures atomically.
+    /// A funded attempt spends one caller Work unit before either input validation.
     pub fn select_restored_reading<P: Scalar + 'static>(
         &mut self,
         restored: &CoordinateReading<P>,
@@ -89,6 +90,7 @@ impl Heap {
         context: &ArithmeticContext,
         budget: &mut Budget,
     ) -> Result<ValueBinding<P>, CoordinateError> {
+        budget.work(1, AT)?;
         self.validate_reading(restored.source())?;
         self.validate_reading(selected)?;
         if restored.direction() != nrz_bindings::readings::CoordinateDirection::Restore

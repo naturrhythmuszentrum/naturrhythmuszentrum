@@ -352,13 +352,88 @@ fn restored_coordinate_owner_costs_and_boundaries() -> TestResult {
     let ordinary = super::state_fixture::plan(fixture.law.state().entries())?;
     let statistical = super::state_fixture::covariance_plan(fixture.law.state().entries())?;
     for (plan, covariance, operation, profile) in [
-        (&ordinary, false, 2, [13_500, 79_887, 72_498]),
-        (&statistical, true, 0, [41_502, 77_218, 77_066]),
-        (&statistical, true, 1, [38_423, 77_994, 77_890]),
-        (&statistical, true, 2, [13_500, 100_095, 92_706]),
+        (&ordinary, false, 2, [13_501, 79_887, 72_498]),
+        (&statistical, true, 0, [41_503, 77_218, 77_066]),
+        (&statistical, true, 1, [38_424, 77_994, 77_890]),
+        (&statistical, true, 2, [13_501, 100_095, 92_706]),
     ] {
         owner_boundaries(plan, covariance, operation, profile)?;
     }
+    Ok(())
+}
+
+/// A changed last state entry bounds retries for small and large selections and every consumer.
+/// ´test:integration:ordinary-coordinate-stale-last-entry-retry-ledger´
+#[test]
+fn ordinary_coordinate_stale_last_entry_retry_ledger() -> TestResult {
+    use nrz_accuracy::NormKind;
+    use nrz_bindings::{Budget, Limits, readings::algebra::Location};
+    use nrz_matrix::CoordinateError;
+
+    let fixture = Fixture::new(["5", "1/10", "1/2000"])?;
+    let plan = super::state_fixture::plan(fixture.law.state().entries())?;
+    let mut heap = Heap::new(HeapLimits::new(5, 1_048_576, 4096))?;
+    let state = super::state_fixture::import(&plan, &mut heap, DependencyPolicy::Entries)?;
+    let context = ArithmeticContext::new()?;
+    let whole = &state.bindings()[0];
+    let small = &state.bindings()[2];
+    let normalized = heap.normalize_reading(whole, &plan.contract, &context, &mut ledger()?)?;
+    let restored = heap.restore_reading(&normalized, &context, &mut ledger()?)?;
+    heap.replace_reading_entries(small, &[0.25], &mut ledger()?)?;
+
+    let mut budget = Budget::new(Limits {
+        work: 27,
+        ..Limits::default()
+    })?;
+    budget.work(17, Location::new("prior ordinary coordinate work"))?;
+    for expected in 18..=27 {
+        let result = match (expected - 18) % 5 {
+            0 => heap
+                .normalize_reading(whole, &plan.contract, &context, &mut budget)
+                .map(|_| ()),
+            1 => heap
+                .normalize_reading(small, &plan.contract, &context, &mut budget)
+                .map(|_| ()),
+            2 => heap
+                .restore_reading(&normalized, &context, &mut budget)
+                .map(|_| ()),
+            3 => heap
+                .coordinate_norm(
+                    &restored,
+                    &plan.contract,
+                    NormKind::One,
+                    &context,
+                    &mut budget,
+                )
+                .map(|_| ()),
+            _ => heap
+                .select_restored_reading(&restored, small, &context, &mut budget)
+                .map(|_| ()),
+        };
+        assert!(matches!(result, Err(CoordinateError::Live(_))));
+        assert_eq!(budget.usage().work, expected);
+    }
+    assert!(matches!(
+        heap.restore_reading(&normalized, &context, &mut budget),
+        Err(CoordinateError::Exact(_))
+    ));
+    assert_eq!(budget.usage().work, 27);
+    // A validation refusal must not consume a descriptor slot or publish an output.
+    for _ in 0..2 {
+        heap.import_represented(
+            Extent::new(1, 1)?,
+            &nrz_bindings::Descriptor::ratio(),
+            &[1.0_f64],
+        )?;
+    }
+    assert!(
+        heap.import_represented(
+            Extent::new(1, 1)?,
+            &nrz_bindings::Descriptor::ratio(),
+            &[1.0_f64],
+        )
+        .is_err()
+    );
     Ok(())
 }
 

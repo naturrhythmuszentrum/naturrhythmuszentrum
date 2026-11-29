@@ -19,7 +19,8 @@ use crate::{Coverage, Heap, HeapError};
 use nrz_bindings::{
     Budget,
     readings::{
-        CoordinateDirection, CoordinateImage, CoordinateNormalization, ReadingError, algebra::Cas,
+        CoordinateDirection, CoordinateImage, CoordinateNormalization, ReadingError,
+        algebra::{Cas, Location},
     },
 };
 use nrz_scalar::{ArithmeticContext, LiteralLimits, Scalar};
@@ -257,6 +258,7 @@ impl Heap {
     /// # Errors
     /// Refuses stale inputs, changed references, noncoherent input measures, nonidentity readings,
     /// unsupported companion maps, non-rational export, overflow and finite resources.
+    /// A funded attempt spends one caller Work unit before input validation; later charges remain.
     pub fn normalize_reading<P: Scalar + 'static>(
         &self,
         binding: &ReadingBinding<P>,
@@ -264,6 +266,7 @@ impl Heap {
         context: &ArithmeticContext,
         budget: &mut Budget,
     ) -> Result<CoordinateReading<P>, CoordinateError> {
+        budget.work(1, Location::new("coordinate execution"))?;
         self.validate_reading(binding)?;
         let covariance_indices = input::check(binding, contract, budget)?;
         let lowered = lowering::prepare::<P>(
@@ -337,12 +340,14 @@ impl Heap {
     /// # Errors
     /// Refuses stale selected copies, repeated restoration, changed arithmetic revision,
     /// unavailable rational coefficients, overflow and finite resource limits atomically.
+    /// A funded attempt spends one caller Work unit before input validation; later charges remain.
     pub fn restore_reading<P: Scalar + 'static>(
         &self,
         input: &CoordinateReading<P>,
         context: &ArithmeticContext,
         budget: &mut Budget,
     ) -> Result<CoordinateReading<P>, CoordinateError> {
+        budget.work(1, Location::new("coordinate execution"))?;
         self.validate_reading(&input.0.source)?;
         if input.0.direction != CoordinateDirection::Normalize
             || input.0.revision != context.revision()

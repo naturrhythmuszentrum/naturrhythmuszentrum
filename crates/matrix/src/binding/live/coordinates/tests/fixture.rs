@@ -186,6 +186,32 @@ pub(super) fn imported<P: Scalar + 'static>(
     import(plan()?, bounded, P::from_u8(3))
 }
 
+/// A metric that agrees in its first entry and changes only the last physical kind.
+pub(super) fn incompatible_metric_imported() -> TestResult<(
+    Heap,
+    ReadingBinding<f64>,
+    CoordinateContract,
+    CoordinateContract,
+)> {
+    let entries = meanings(false)?;
+    let mut metric_entries = meanings(true)?;
+    let descriptor = Descriptor::new(
+        Kind::Named(
+            "temperature".into(),
+            Box::new(Dimension::integers([0, 0, 0, 0, 1, 0, 0])?),
+        ),
+        Measure::coherent(),
+        Role::Difference,
+    )?;
+    let reference = ReferenceDefinition::new(
+        "temperature-reference",
+        &descriptor,
+        Scale::Exact(Rational::one()),
+    )?;
+    metric_entries[1] = EntryMeaning::new(descriptor, reference, None, &mut ledger()?)?;
+    import(build(&entries, &metric_entries)?, true, 3.0)
+}
+
 /// Use an affine temperature point beside a current difference without changing the storage recipe.
 pub(super) fn point_imported<P: Scalar + 'static>() -> TestResult<(
     Heap,
