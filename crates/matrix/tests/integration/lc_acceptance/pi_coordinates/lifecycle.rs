@@ -309,7 +309,7 @@ fn unsupported<P: Scalar + 'static>(plan: &super::state_fixture::Plan, spent: u6
             nrz_bindings::MapError::Units(nrz_bindings::UnitError::UnsupportedExactConstantExport)
         )))
     ));
-    assert_eq!(budget.usage().work, before.work + spent);
+    assert_eq!(budget.usage().work, before.work + 1 + spent);
     Ok(())
 }
 

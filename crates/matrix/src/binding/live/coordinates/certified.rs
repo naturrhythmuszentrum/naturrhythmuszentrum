@@ -39,11 +39,13 @@ impl<P: Scalar + 'static> PiCoordinateContract<P> {
     /// Authenticate both exact nodes and lower their coefficients before any input float is read.
     ///
     /// Exact arithmetic uses the explicit child policy; consumed child Work is
-    /// reconciled on every outcome. Existing exact declarations and pi are shared.
+    /// reconciled on every outcome. An attempt the caller can fund first spends one
+    /// caller Work unit, including when identity or resource sizing refuses early.
+    /// Existing exact declarations and pi are shared.
     /// # Errors
     /// Refuses foreign graph authority, rational-only contracts, unsupported constants,
     /// mismatched arithmetic, nonpositive scales and exhausted resources without
-    /// publishing an owner. Earlier admitted Work remains on the caller ledger.
+    /// publishing an owner. The entry unit and earlier admitted Work remain on the caller ledger.
     pub fn new(
         graph: &Rc<Cas>,
         original: &CoordinateContract,
@@ -52,6 +54,7 @@ impl<P: Scalar + 'static> PiCoordinateContract<P> {
         context: &ArithmeticContext,
         budget: &mut Budget,
     ) -> Result<Self, CoordinateError> {
+        budget.work(1, AT)?;
         let changed = pi.arithmetic_revision() != context.revision();
         let rational = original
             .normalization()

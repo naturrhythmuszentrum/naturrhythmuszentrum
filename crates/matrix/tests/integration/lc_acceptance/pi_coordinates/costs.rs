@@ -2,7 +2,10 @@
 //! Literal child and parent ceilings preserve prior spend and atomic output on refusal.
 
 use super::{TestResult, fixture, ledger, pi};
-use nrz_bindings::{Budget, Limits, LimitsOverride, readings::algebra::Location};
+use nrz_bindings::{
+    Budget, Limits, LimitsOverride, Scale,
+    readings::algebra::{Location, Rational},
+};
 use nrz_matrix::{CoordinateError, Heap, HeapLimits, PiCoordinateContract, ReadingBinding};
 use nrz_scalar::{ArithmeticContext, Scalar};
 
@@ -18,7 +21,7 @@ fn pi_live_coordinate_owner_boundaries() -> TestResult {
         [118_776, 368],
         [81_780, 81_748, 82_244],
         [82_396, 82_388, 82_860],
-        [216_804, 30_173, 38_411],
+        [216_805, 30_174, 38_412],
     )?;
     boundaries::<f64>(
         &plan,
@@ -27,7 +30,7 @@ fn pi_live_coordinate_owner_boundaries() -> TestResult {
         [118_936, 496],
         [82_084, 81_932, 82_708],
         [82_860, 82_756, 83_484],
-        [216_804, 30_173, 38_411],
+        [216_805, 30_174, 38_412],
     )
 }
 
@@ -43,7 +46,7 @@ fn pi_live_coordinate_point_owner_boundaries() -> TestResult {
         [124_612, 368],
         [84_205, 84_173, 84_669],
         [84_821, 84_813, 85_285],
-        [306_302, 33_016, 42_117],
+        [306_303, 33_017, 42_118],
     )?;
     boundaries::<f64>(
         &plan,
@@ -52,7 +55,7 @@ fn pi_live_coordinate_point_owner_boundaries() -> TestResult {
         [124_772, 496],
         [84_509, 84_357, 85_133],
         [85_285, 85_181, 85_909],
-        [306_302, 33_016, 42_117],
+        [306_303, 33_017, 42_118],
     )
 }
 
@@ -82,8 +85,8 @@ fn boundaries<P: Scalar + 'static>(
             Ok(())
         },
         exact,
-        [exact[0], certificate[0], certificate[1]],
-        [failed_work, [failed_work[0], 0, 0]],
+        [exact[0] + 1, certificate[0], certificate[1]],
+        [failed_work, [failed_work[0], 1, 1]],
     )?;
     let contract = PiCoordinateContract::new(
         &plan.graph,
@@ -188,6 +191,50 @@ fn prior(profile: [u64; 3]) -> TestResult<Budget> {
     Ok(budget)
 }
 
+/// Constructor identity and both parent byte ceilings spend one entry unit per funded retry.
+/// ´test:integration:pi-live-coordinate-constructor-retry-ledger´
+#[test]
+fn pi_live_coordinate_constructor_retry_ledger() -> TestResult {
+    let plan = fixture::plan()?;
+    let context = ArithmeticContext::new()?;
+    let circle = pi::<f32>(&context, &mut ledger()?)?;
+    let rational = fixture::with_scale(Scale::Exact(Rational::parse("1", &mut ledger()?)?))?;
+    for (case, graph, original, parent) in [
+        (0, &rational.graph, &rational.contract, [19, 118_776, 368]),
+        (1, &plan.graph, &plan.contract, [19, 118_775, 368]),
+        (2, &plan.graph, &plan.contract, [19, 118_776, 367]),
+    ] {
+        let mut budget = prior(parent)?;
+        for expected in [18, 19] {
+            let result = PiCoordinateContract::new(
+                graph,
+                original,
+                &circle,
+                &policy([216_805, 31_803, 5401]),
+                &context,
+                &mut budget,
+            );
+            if case == 0 {
+                assert!(matches!(result, Err(CoordinateError::Identity)));
+            } else {
+                assert!(matches!(result, Err(CoordinateError::Exact(_))));
+            }
+            assert_eq!(budget.usage().work, expected, "case {case}");
+        }
+        let result = PiCoordinateContract::new(
+            graph,
+            original,
+            &circle,
+            &policy([216_805, 31_803, 5401]),
+            &context,
+            &mut budget,
+        );
+        assert!(matches!(result, Err(CoordinateError::Exact(_))));
+        assert_eq!(budget.usage().work, 19, "case {case}");
+    }
+    Ok(())
+}
+
 /// Repeated consumers pay only their live schedule while both coefficient arrays stay shared.
 /// ´test:integration:pi-live-coordinate-cumulative-reuse-boundary´
 #[test]
@@ -201,7 +248,7 @@ fn cumulative<P: Scalar + 'static>() -> TestResult {
     let plan = fixture::plan()?;
     let context = ArithmeticContext::new()?;
     let circle = pi::<P>(&context, &mut ledger()?)?;
-    for limit in [223_498, 223_497] {
+    for limit in [223_499, 223_498] {
         let mut budget = prior([limit, 118_936, 82_756])?;
         let contract = PiCoordinateContract::new(
             &plan.graph,
@@ -230,7 +277,7 @@ fn cumulative<P: Scalar + 'static>() -> TestResult {
             normalized.coefficients().as_ptr(),
             warm.coefficients().as_ptr()
         ));
-        assert_eq!(budget.usage().work, 223_320);
+        assert_eq!(budget.usage().work, 223_321);
         let before = budget.usage();
         let result = heap.restore_certified_reading(
             &normalized,
@@ -239,7 +286,7 @@ fn cumulative<P: Scalar + 'static>() -> TestResult {
             &context,
             &mut budget,
         );
-        if limit == 223_498 {
+        if limit == 223_499 {
             result?;
             assert_eq!(budget.usage().work, limit);
         } else {
