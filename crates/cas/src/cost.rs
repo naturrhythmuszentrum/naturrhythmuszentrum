@@ -158,7 +158,9 @@ impl Cas {
     /// request whose charged rule is omitted refuses with `Invalid(Policy)` and keeps spent Work.
     /// Existing identity reuse compares
     /// the complete supplied catalog and refuses changed content. This operation charges
-    /// the supplied key and every entry even if validation later refuses. Stored catalog
+    /// the supplied key and every entry even if validation later refuses. A supplied list
+    /// longer than the compiled registry refuses by a fixed check without charging Work.
+    /// Stored catalog
     /// count reuses the configured vertex ceiling; catalog bytes have a separate total
     /// ceiling equal to the configured payload-byte ceiling, without consuming graph payload.
     /// # Errors

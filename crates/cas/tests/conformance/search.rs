@@ -464,6 +464,10 @@ fn omitted_rule_proof_present_absent() -> TestResult {
 /// Same-context omitted proofs and their shortcuts cannot enter a frozen cost or search route.
 /// An eligible proof still proves the request, while the omitted search action stays unavailable.
 /// ´test:integration:omitted-rule-same-context-filters´
+#[expect(
+    clippy::too_many_lines,
+    reason = "both policy outcomes share the same proof and request fixture"
+)]
 #[test]
 fn omitted_rule_same_context_filters() -> TestResult {
     let mut fixture = Fixture::new(&["x"])?;
@@ -563,6 +567,10 @@ fn omitted_rule_same_context_filters() -> TestResult {
         ),
         Outcome::Proved { .. } | Outcome::Conditional { .. } | Outcome::Invalid { .. }
     ));
+    let default = fixture
+        .cas
+        .run_with_policy(&request, &SearchPolicy::default());
+    assert!(matches!(default, Outcome::Proved { .. }));
     Ok(())
 }
 
