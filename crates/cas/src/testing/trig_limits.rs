@@ -11,7 +11,8 @@ pub(crate) fn boundary(
     mut attempt: impl FnMut(u64) -> TestResult<(bool, u64)>,
 ) -> TestResult {
     if kind == BudgetKind::Work {
-        assert!(!attempt(cost + 36)?.0);
+        let (admitted, spent) = attempt(cost + 36)?;
+        assert!(!admitted, "Work cost {cost}, spent {spent}");
         let (accepted, spent) = attempt(cost + 37)?;
         assert!(accepted);
         assert_eq!(spent, cost + 37);

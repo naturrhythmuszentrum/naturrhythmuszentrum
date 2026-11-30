@@ -32,14 +32,14 @@ fn lc_root_original_admission_cumulative_boundary() -> TestResult {
             assert_eq!(fixture.cas.counts(), before);
         }
     }
-    // Prior 19 + admission 4,473 + replay/export 1,423,646.
-    let required = 1_428_138;
+    // Prior 19 + admission 4,473 + replay/export 1,421,348.
+    let required = 1_425_840;
     for ceiling in [required, required - 1] {
         let (mut fixture, request) = original([1, 1], &mut ledger()?)?;
         let set = proposal(&mut fixture, &theorem)?;
         let mut budget = Budget::new(Limits {
             work: ceiling,
-            replay_work: 1_417_505,
+            replay_work: 1_415_207,
             ..Limits::default()
         })?;
         budget.work(19, Location::new("prior caller work"))?;
@@ -92,7 +92,7 @@ fn replay_limit(theorem: &Theorem, kind: BudgetKind, limit: u64, prior: u64) -> 
     let problem = RootProblem::check(&mut fixture.cas, request, &mut ledger()?)?;
     let mut limits = Limits {
         work: 1_417_506,
-        replay_work: 1_417_505,
+        replay_work: 1_415_207,
         ..Limits::default()
     };
     match kind {

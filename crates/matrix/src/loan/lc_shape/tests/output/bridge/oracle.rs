@@ -92,7 +92,7 @@ pub(super) fn work(replay: bool) -> u64 {
     // Adapter: four extra nodes, six operand visits, eight allocation/cleanup
     // visits and eight returned-handle edge visits add 26 to the source inventory821.
     let total = 847 + rational_pool + rational_match + admission() + registered;
-    assert_eq!(total, if replay { 357_346 } else { 336_554 });
+    assert_eq!(total, if replay { 344_606 } else { 323_814 });
     total
 }
 
@@ -119,7 +119,7 @@ fn admission() -> u64 {
             let comparison = if boolean { 7 } else { 8 };
             let sort = if boolean { 1 } else { 2 };
             let arithmetic = if (13..18).contains(&index) { 32 } else { 0 };
-            let free = if index < 13 { 5 * 256 + 6 } else { 0 };
+            let free = if index < 13 { 12 } else { 0 };
             let copies = if matches!(index, 34 | 35) { 1 } else { 2 };
             3 * arity
                 + sort
@@ -129,10 +129,10 @@ fn admission() -> u64 {
                 + copies * (2 * KEY[index] + 1 + arithmetic)
         })
         .sum::<u64>();
-    assert_eq!((header, insert, expressions), (13_629, 1152, 27_188));
+    assert_eq!((header, insert, expressions), (13_629, 1152, 14_448));
     let local_map = 78 + 88 + 5 + 88;
     let total = encoded + 5 * 32 + pending + 256 + 44 + header + insert + expressions + local_map;
-    assert_eq!(total, 60_908);
+    assert_eq!(total, 48_168);
     total
 }
 

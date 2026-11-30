@@ -12,7 +12,10 @@ use nrz_matrix::*;
 use nrz_scalar::Scalar;
 
 pub(super) fn run<P: Scalar + 'static>() -> Result {
-    // Prior work leaves 300000 units before account creation; construction alone needs 336554.
+    // Pre-account construction needs 154_513 Work. The 275_448 remainder pays
+    // 91_486 input inventory + 13_091 graph admission + 5_838 host setup,
+    // leaving 165_033 for drive. Drive spends 164_569 before a 1_600-Work
+    // exact preparation, so the same-step refusal spans 274_984..=276_583.
     let Setup {
         mut heap,
         mut account,
@@ -22,7 +25,7 @@ pub(super) fn run<P: Scalar + 'static>() -> Result {
         radian,
         certificate,
         ..
-    } = Setup::<P>::with_remaining(false, false, Limits::default(), [2, 3, 2], Some(300_000))?;
+    } = Setup::<P>::with_remaining(false, false, Limits::default(), [2, 3, 2], Some(275_448))?;
     let (mut owner, _) = fixture::admit(
         &inventory,
         &axes,

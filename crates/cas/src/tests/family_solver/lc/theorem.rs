@@ -24,7 +24,7 @@ fn generation(work: u64, arithmetic_steps: u64, denominator_factors: u64) -> Bud
 
 fn replay() -> BudgetUsage {
     BudgetUsage {
-        work: 1_417_505,
+        work: 1_415_207,
         arithmetic_steps: 15_576,
         condition_steps: 43,
         case_arms: 1,
@@ -62,7 +62,7 @@ fn lc_original_root_factor_theorem_replays() -> TestResult {
     super::replay::fresh(&source.cas, &answer.set, &bytes, &mut checking)?;
     assert_eq!(
         (usage, checking.usage(), bytes.len()),
-        (generation(817_575, 3_350, 4), replay(), 6_140)
+        (generation(810_681, 3_350, 4), replay(), 6_140)
     );
     Ok(())
 }
@@ -107,7 +107,7 @@ fn lc_root_theorem_separate_ledgers() -> TestResult {
             rules
         ),
         (
-            generation(272_948, 3_346, 2),
+            generation(266_054, 3_346, 2),
             BudgetUsage {
                 work: 1_079_918,
                 arithmetic_steps: 15_810,

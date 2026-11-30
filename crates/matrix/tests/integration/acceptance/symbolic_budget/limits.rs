@@ -49,9 +49,10 @@ fn full_ladder_symbolic_work_has_explicit_boundary() -> ResultOf {
         // Construction receipt: 1,703,795 + 524 retained-kind counts + 524 identity
         // insertions + 322 occurrence admissions + 66 vertex admissions - 0 displaced
         // graph charges = 1,705,231. The interning-lookup floor is 20,726 on both sides.
-        // Replay maximum: 2,174,460 + 380 retained-kind counts + 7 local counts
-        // + 394 identity insertions + 394 vertex admissions = 2,175,635.
-        (4_916_420, 1_705_231, 4_919_088, 2_175_635)
+        // Replay maximum: 2,154,784 remaining operation Work + 380 retained-kind
+        // counts + 7 local counts + 394 identity insertions + 394 vertex
+        // admissions = 2,155,959.
+        (4_916_420, 1_705_231, 4_919_088, 2_155_959)
     );
     Ok(())
 }

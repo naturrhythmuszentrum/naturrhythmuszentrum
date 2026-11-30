@@ -16,8 +16,8 @@ enum Recipe {
 
 /// Minimum cold allowance, actual charge and warm charge for each recipe.
 const COSTS: [(Recipe, u64, u64, u64); 2] = [
-    (Recipe::Quotient, 1_917_316, 1_677_362, 11_036),
-    (Recipe::Root, 1_366_230, 1_260_110, 9_677),
+    (Recipe::Quotient, 1_907_116, 1_665_950, 8_804),
+    (Recipe::Root, 1_354_743, 1_247_923, 7_445),
 ];
 
 /// Literal cold and warm retained provenance totals.
@@ -61,7 +61,7 @@ fn quantity_nonlinear_covariance_work_boundaries() -> TestResult {
     for (recipe, cold, charge, hot) in COSTS {
         for warm in [false, true] {
             let (required, charged) = if warm { (hot, hot) } else { (cold, charge) };
-            for accepted in [false, true] {
+            for accepted in [true, false] {
                 let mut case = fixture(recipe, warm)?;
                 let before = case.heap.provenance_usage();
                 let stamp = case.values[0].view(&case.heap)?.stamp();
@@ -141,7 +141,7 @@ fn quantity_nonlinear_covariance_provenance_boundaries() -> TestResult {
     for (recipe, cold, hot) in BYTES {
         for warm in [false, true] {
             let required = if warm { hot } else { cold };
-            for accepted in [false, true] {
+            for accepted in [true, false] {
                 let mut case = fixture(recipe, warm)?;
                 case.heap
                     .set_provenance_limits(nrz_matrix::ProvenanceLimits::new(

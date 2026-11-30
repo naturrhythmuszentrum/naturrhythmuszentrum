@@ -187,7 +187,7 @@ replay	overhead	statement object roles	1
 replay	overhead.judgment-comparison	typed proof admission	88
 replay	syntax admission	context hypotheses	8
 replay	syntax admission	draft references	57
-replay	syntax admission	draft validation	16649
+replay	syntax admission	draft validation	14351
 replay	syntax admission	exact coefficients	179
 replay	syntax admission	interning lookup	6879
 replay	syntax admission	local family evaluation	9
@@ -322,7 +322,7 @@ replay	overhead	statement object roles	2
 replay	overhead.judgment-comparison	typed proof admission	88
 replay	syntax admission	context hypotheses	4
 replay	syntax admission	draft references	0
-replay	syntax admission	draft validation	783
+replay	syntax admission	draft validation	529
 replay	syntax admission	interning lookup	284
 replay	syntax admission	scalar family admission	0
 replay	syntax admission	semantic header	20
@@ -377,7 +377,7 @@ replay	overhead.judgment-comparison	typed proof admission	88
 replay	syntax admission	context frame	8
 replay	syntax admission	context hypotheses	197
 replay	syntax admission	draft references	1
-replay	syntax admission	draft validation	835
+replay	syntax admission	draft validation	581
 replay	syntax admission	hypothesis atom	19
 replay	syntax admission	interning lookup	353
 replay	syntax admission	scalar family admission	0
@@ -418,7 +418,7 @@ replay	overhead	statement object roles	2
 replay	overhead.judgment-comparison	typed proof admission	88
 replay	syntax admission	context hypotheses	4
 replay	syntax admission	draft references	0
-replay	syntax admission	draft validation	1862
+replay	syntax admission	draft validation	1352
 replay	syntax admission	interning lookup	310
 replay	syntax admission	scalar family admission	0
 replay	syntax admission	semantic header	33
@@ -469,7 +469,7 @@ replay	overhead	statement object roles	2
 replay	overhead.judgment-comparison	typed proof admission	88
 replay	syntax admission	context hypotheses	4
 replay	syntax admission	draft references	0
-replay	syntax admission	draft validation	783
+replay	syntax admission	draft validation	529
 replay	syntax admission	interning lookup	284
 replay	syntax admission	scalar family admission	0
 replay	syntax admission	semantic header	20
@@ -509,7 +509,7 @@ replay	overhead	statement object roles	2
 replay	overhead.judgment-comparison	typed proof admission	88
 replay	syntax admission	context hypotheses	4
 replay	syntax admission	draft references	0
-replay	syntax admission	draft validation	783
+replay	syntax admission	draft validation	529
 replay	syntax admission	interning lookup	284
 replay	syntax admission	scalar family admission	0
 replay	syntax admission	semantic header	20
@@ -585,7 +585,7 @@ replay	overhead	statement object roles	2
 replay	overhead.judgment-comparison	typed proof admission	88
 replay	syntax admission	context hypotheses	4
 replay	syntax admission	draft references	2
-replay	syntax admission	draft validation	1139
+replay	syntax admission	draft validation	885
 replay	syntax admission	interning lookup	396
 replay	syntax admission	rational constructor	128
 replay	syntax admission	rational encoding	96
@@ -628,7 +628,7 @@ replay	overhead	statement object roles	2
 replay	overhead.judgment-comparison	typed proof admission	88
 replay	syntax admission	context hypotheses	4
 replay	syntax admission	draft references	1
-replay	syntax admission	draft validation	854
+replay	syntax admission	draft validation	600
 replay	syntax admission	interning lookup	395
 replay	syntax admission	scalar family admission	0
 replay	syntax admission	semantic header	23
@@ -668,7 +668,7 @@ replay	overhead	statement object roles	2
 replay	overhead.judgment-comparison	typed proof admission	88
 replay	syntax admission	context hypotheses	4
 replay	syntax admission	draft references	0
-replay	syntax admission	draft validation	783
+replay	syntax admission	draft validation	529
 replay	syntax admission	interning lookup	284
 replay	syntax admission	scalar family admission	0
 replay	syntax admission	semantic header	20
@@ -708,7 +708,7 @@ replay	overhead	statement object roles	2
 replay	overhead.judgment-comparison	typed proof admission	88
 replay	syntax admission	context hypotheses	4
 replay	syntax admission	draft references	0
-replay	syntax admission	draft validation	783
+replay	syntax admission	draft validation	529
 replay	syntax admission	interning lookup	284
 replay	syntax admission	scalar family admission	0
 replay	syntax admission	semantic header	20
@@ -748,7 +748,7 @@ replay	overhead	statement object roles	2
 replay	overhead.judgment-comparison	typed proof admission	88
 replay	syntax admission	context hypotheses	4
 replay	syntax admission	draft references	0
-replay	syntax admission	draft validation	783
+replay	syntax admission	draft validation	529
 replay	syntax admission	interning lookup	284
 replay	syntax admission	scalar family admission	0
 replay	syntax admission	semantic header	20
@@ -788,7 +788,7 @@ replay	overhead	statement object roles	2
 replay	overhead.judgment-comparison	typed proof admission	88
 replay	syntax admission	context hypotheses	4
 replay	syntax admission	draft references	0
-replay	syntax admission	draft validation	783
+replay	syntax admission	draft validation	529
 replay	syntax admission	interning lookup	284
 replay	syntax admission	scalar family admission	0
 replay	syntax admission	semantic header	20
@@ -828,7 +828,7 @@ replay	overhead	statement object roles	2
 replay	overhead.judgment-comparison	typed proof admission	88
 replay	syntax admission	context hypotheses	4
 replay	syntax admission	draft references	0
-replay	syntax admission	draft validation	783
+replay	syntax admission	draft validation	529
 replay	syntax admission	interning lookup	284
 replay	syntax admission	scalar family admission	0
 replay	syntax admission	semantic header	20
@@ -868,7 +868,7 @@ replay	overhead	statement object roles	2
 replay	overhead.judgment-comparison	typed proof admission	88
 replay	syntax admission	context hypotheses	4
 replay	syntax admission	draft references	0
-replay	syntax admission	draft validation	783
+replay	syntax admission	draft validation	529
 replay	syntax admission	interning lookup	284
 replay	syntax admission	scalar family admission	0
 replay	syntax admission	semantic header	20
@@ -908,7 +908,7 @@ replay	overhead	statement object roles	2
 replay	overhead.judgment-comparison	typed proof admission	88
 replay	syntax admission	context hypotheses	4
 replay	syntax admission	draft references	0
-replay	syntax admission	draft validation	783
+replay	syntax admission	draft validation	529
 replay	syntax admission	interning lookup	284
 replay	syntax admission	scalar family admission	0
 replay	syntax admission	semantic header	20
@@ -990,7 +990,7 @@ replay	overhead	proof transaction	256
 replay	syntax admission	context hypotheses	4
 replay	syntax admission	domain admission	27
 replay	syntax admission	draft references	12
-replay	syntax admission	draft validation	7995
+replay	syntax admission	draft validation	6463
 replay	syntax admission	interning lookup	2600
 replay	syntax admission	native case admission	8
 replay	syntax admission	rational constructor	256
@@ -1381,7 +1381,7 @@ replay	overhead	statement object roles	1
 replay	overhead.judgment-comparison	typed proof admission	88
 replay	syntax admission	context hypotheses	8
 replay	syntax admission	draft references	57
-replay	syntax admission	draft validation	16649
+replay	syntax admission	draft validation	14351
 replay	syntax admission	exact coefficients	179
 replay	syntax admission	interning lookup	6879
 replay	syntax admission	local family evaluation	9
@@ -1569,7 +1569,7 @@ replay	overhead	statement object roles	1
 replay	overhead.judgment-comparison	typed proof admission	88
 replay	syntax admission	context hypotheses	8
 replay	syntax admission	draft references	57
-replay	syntax admission	draft validation	16649
+replay	syntax admission	draft validation	14351
 replay	syntax admission	exact coefficients	179
 replay	syntax admission	interning lookup	6879
 replay	syntax admission	local family evaluation	9
@@ -1757,7 +1757,7 @@ replay	overhead	statement object roles	1
 replay	overhead.judgment-comparison	typed proof admission	88
 replay	syntax admission	context hypotheses	8
 replay	syntax admission	draft references	57
-replay	syntax admission	draft validation	16649
+replay	syntax admission	draft validation	14351
 replay	syntax admission	exact coefficients	179
 replay	syntax admission	interning lookup	6879
 replay	syntax admission	local family evaluation	9
@@ -1945,7 +1945,7 @@ replay	overhead	statement object roles	1
 replay	overhead.judgment-comparison	typed proof admission	88
 replay	syntax admission	context hypotheses	8
 replay	syntax admission	draft references	57
-replay	syntax admission	draft validation	16649
+replay	syntax admission	draft validation	14351
 replay	syntax admission	exact coefficients	179
 replay	syntax admission	interning lookup	6879
 replay	syntax admission	local family evaluation	9
@@ -2133,7 +2133,7 @@ replay	overhead	statement object roles	1
 replay	overhead.judgment-comparison	typed proof admission	88
 replay	syntax admission	context hypotheses	8
 replay	syntax admission	draft references	57
-replay	syntax admission	draft validation	16649
+replay	syntax admission	draft validation	14351
 replay	syntax admission	exact coefficients	179
 replay	syntax admission	interning lookup	6879
 replay	syntax admission	local family evaluation	9

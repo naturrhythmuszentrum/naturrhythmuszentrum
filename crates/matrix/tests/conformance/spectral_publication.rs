@@ -111,9 +111,9 @@ fn attempt(
 fn lc_spectral_construction_phase_boundaries() -> TestResult {
     use crate::spectral_testing::construction;
     let expected = [
-        [108_424, 434_881, 466_135, 1_000_675, 0, 4_945, 2_010_115],
-        [37_295, 336_231, 366_973, 864_538, 54_245, 2_972, 1_659_282],
-        [37_295, 336_231, 366_973, 864_538, 54_245, 2_972, 1_659_282],
+        [103_054, 434_881, 464_345, 1_000_675, 0, 4_945, 2_002_955],
+        [33_461, 336_231, 365_695, 864_538, 54_245, 2_972, 1_654_170],
+        [33_461, 336_231, 365_695, 864_538, 54_245, 2_972, 1_654_170],
     ];
     for (mode, row) in expected.into_iter().enumerate() {
         assert_eq!(construction(mode, [Limits::default().work; 5])?, row);
@@ -183,7 +183,7 @@ fn lc_spectral_result_definition_boundaries() -> TestResult {
 /// ´test:integration:lc-spectral-complete-construction-work-boundaries´
 #[test]
 fn lc_spectral_complete_construction_work_boundaries() {
-    for (phase, required) in [1_605_037, 933_148].into_iter().enumerate() {
+    for (phase, required) in [1_599_925, 892_518].into_iter().enumerate() {
         for work in [required, required - 1] {
             let mut limits = [Limits::default().work; 2];
             limits[phase] = work;
@@ -245,14 +245,14 @@ fn lc_spectral_output_construction_costs() -> TestResult {
         ),
         (
             &crate::spectral_testing::Costs {
-                setup: 63_812,
+                setup: 62_292,
                 views: [
-                    [105_334, 92_103],
-                    [106_135, 93_053],
-                    [58_802, 50_931],
-                    [58_896, 51_025],
-                    [59_762, 48_913],
-                    [59_125, 48_244]
+                    [102_308, 92_103],
+                    [103_109, 93_053],
+                    [57_289, 50_931],
+                    [57_383, 51_025],
+                    [56_746, 48_913],
+                    [56_109, 48_244]
                 ],
                 components: [
                     [51_413, 50_411],
@@ -269,14 +269,14 @@ fn lc_spectral_output_construction_costs() -> TestResult {
                     [17_633, 15_381]
                 ],
                 companions: [
-                    [11_568, 5_173],
-                    [11_568, 5_173],
-                    [11_600, 5_205],
-                    [11_600, 5_205],
-                    [10_582, 3_985],
-                    [10_582, 3_985],
-                    [10_614, 4_017],
-                    [10_614, 4_017]
+                    [8_558, 5_173],
+                    [8_558, 5_173],
+                    [8_590, 5_205],
+                    [8_590, 5_205],
+                    [7_592, 3_985],
+                    [7_592, 3_985],
+                    [7_624, 4_017],
+                    [7_624, 4_017]
                 ],
                 adapters: 718,
             },

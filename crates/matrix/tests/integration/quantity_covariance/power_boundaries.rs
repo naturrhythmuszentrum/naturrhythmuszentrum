@@ -7,12 +7,12 @@ use nrz_matrix::{Quantity, QuantityError};
 
 /// Minimum cold allowance, actual cold charge and warm caller charge by exponent.
 const COSTS: [(i64, u64, u64, u64); 6] = [
-    (-2, 1_132_518, 925_022, 11_230),
-    (-1, 1_093_168, 888_033, 10_185),
-    (0, 341_762, 314_039, 9_702),
-    (1, 273_400, 258_861, 9_666),
-    (2, 755_678, 645_994, 10_711),
-    (3, 492_784, 464_662, 11_724),
+    (-2, 1_130_486, 921_012, 8_998),
+    (-1, 1_091_136, 884_023, 7_953),
+    (0, 340_492, 310_791, 7_470),
+    (1, 272_638, 255_867, 7_434),
+    (2, 753_646, 641_984, 8_479),
+    (3, 491_260, 461_160, 9_492),
 ];
 
 /// Literal cold and warm retained provenance byte totals by exponent.
@@ -53,7 +53,7 @@ fn quantity_power_covariance_work_boundaries() -> TestResult {
     for (exponent, cold, charge, hot) in COSTS {
         for warm in [false, true] {
             let (required, charged) = if warm { (hot, hot) } else { (cold, charge) };
-            for accepted in [false, true] {
+            for accepted in [true, false] {
                 let mut case = fixture(exponent, warm)?;
                 let before = case.heap.provenance_usage();
                 let stamp = case.values[0].view(&case.heap)?.stamp();
@@ -133,7 +133,7 @@ fn quantity_power_covariance_provenance_boundaries() -> TestResult {
     for (exponent, cold, hot) in BYTES {
         for warm in [false, true] {
             let required = if warm { hot } else { cold };
-            for accepted in [false, true] {
+            for accepted in [true, false] {
                 let mut case = fixture(exponent, warm)?;
                 case.heap
                     .set_provenance_limits(nrz_matrix::ProvenanceLimits::new(

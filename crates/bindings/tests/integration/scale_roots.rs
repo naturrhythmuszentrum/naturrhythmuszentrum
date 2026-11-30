@@ -62,20 +62,57 @@ fn scale_root_reuse_canonical_evidence() -> TestResult {
     Ok(())
 }
 
+/// Unrelated retained roots and their policies do not change one request's Work.
+/// ´test:integration:scale-root-request-local-discovery´
+#[test]
+fn scale_root_request_local_discovery() -> TestResult {
+    let target = descriptor(4, "target")?;
+    for hit in [false, true] {
+        let mut measured = Vec::new();
+        for occupied in [0, 3] {
+            let registry = Registry::new(ExponentPolicy::Rational);
+            // Occupied hits put a same-policy miss before the target.
+            for scale in [9, 16, 25].into_iter().take(occupied) {
+                let mut other = if scale == 9 {
+                    ledger()?
+                } else {
+                    Budget::new(Limits {
+                        name_bytes: 255,
+                        ..Limits::default()
+                    })?
+                };
+                registry.coordinate_square_root(&descriptor(scale, "other")?, &mut other)?;
+            }
+            if hit {
+                registry.coordinate_square_root(&target, &mut ledger()?)?;
+            }
+            let mut budget = ledger()?;
+            let result = registry.coordinate_square_root(&target, &mut budget)?;
+            assert_eq!(
+                result.measure().rational_scale()?,
+                &Rational::from_ratio(2, 1, &mut ledger()?)?
+            );
+            measured.push(budget.usage().work);
+        }
+        assert_eq!(measured[0], measured[1], "same request and hit state");
+    }
+    Ok(())
+}
+
 /// Literal boundaries cover preparation, content reuse, scale misses and policy misses.
 /// ´test:integration:scale-root-reuse-work-boundaries´
 /// ´claim:bindings:scale-root-reuse-work-boundaries´ First, repeated, changed-scale and changed-policy roots preserve literal N and N-minus-one Work boundaries with unchanged exact evidence and atomic refusal.
 #[test]
 fn scale_root_reuse_work_boundaries() -> TestResult {
-    // The irrational warm scale-two miss adds 12 retained kind + 6 local kind
-    // + 18 identity + 24 vertex charges - 6 unjournaled inverses = 56_916 Work over unchanged operation Work 56_862.
+    // The irrational warm scale-two miss retains its exact checker and pays
+    // one requested-key allowance independent of the preceding scale-4 slot.
     for (primed, scale, changed, required) in [
-        (false, 4, false, 17_472),
-        (true, 4, false, 332),
-        (true, 9, false, 17_546),
-        (true, 4, true, 17_543),
+        (false, 4, false, 17_475),
+        (true, 4, false, 261),
+        (true, 9, false, 17_475),
+        (true, 4, true, 17_475),
         (false, 1, false, 176),
-        (true, 2, false, 56_916),
+        (true, 2, false, 56_845),
     ] {
         for admitted in [false, true] {
             let registry = Registry::new(ExponentPolicy::Rational);
@@ -157,11 +194,11 @@ fn scale_root_reuse_policy_refusal() -> TestResult {
         ));
     }
     let mut warm = Budget::new(Limits {
-        work: 332,
+        work: 261,
         ..Limits::default()
     })?;
     registry.coordinate_square_root(&source, &mut warm)?;
-    assert_eq!(warm.usage().work, 332);
+    assert_eq!(warm.usage().work, 261);
     Ok(())
 }
 
@@ -232,14 +269,14 @@ fn scale_root_reuse_expression_content() -> TestResult {
 #[test]
 fn scale_root_reuse_alternation_boundaries() -> TestResult {
     let sequence = [
-        (4, 17_472),
-        (9, 17_546),
-        (4, 332),
-        (9, 406),
-        (16, 17_812),
-        (25, 17_886),
-        (36, 17_960),
-        (4, 17_768),
+        (4, 17_475),
+        (9, 17_475),
+        (4, 261),
+        (9, 261),
+        (16, 17_667),
+        (25, 17_667),
+        (36, 17_667),
+        (4, 17_475),
     ];
     for (position, (scale, required)) in sequence.iter().enumerate() {
         for admitted in [false, true] {
@@ -272,6 +309,6 @@ fn scale_root_reuse_stale_publication() -> TestResult {
     );
     let mut warm = ledger()?;
     registry.coordinate_square_root(&second, &mut warm)?;
-    assert_eq!(warm.usage().work, 332);
+    assert_eq!(warm.usage().work, 261);
     Ok(())
 }

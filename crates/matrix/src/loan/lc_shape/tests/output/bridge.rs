@@ -837,10 +837,10 @@ fn work_cases(growing: bool, replay: bool) -> (u64, u64, [(u64, u64); 9]) {
     assert_eq!(
         exact,
         match (growing, replay) {
-            (false, false) => 338_245,
-            (false, true) => 359_037,
-            (true, false) => 338_263,
-            (true, true) => 359_055,
+            (false, false) => 325_505,
+            (false, true) => 346_297,
+            (true, false) => 325_523,
+            (true, true) => 346_315,
         }
     );
     let constructed = 2 + 1_017 + binding;

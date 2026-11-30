@@ -105,9 +105,8 @@ fn source_jacobian_work_and_payload_boundaries() -> TestResult {
 
 /// Record new operation costs without relying on numerical timing as proof authority.
 /// Key: 60,448 Work is measured below; this fixture does not isolate its
-/// operation and interning contributions. Derivative: unchanged operation Work
-/// 621,092 +128 retained counts +7 first-kind insertions +142 identity
-/// insertions +142 admissions = 621,511. Old/new interning lookup floors match.
+/// operation and interning contributions. Derivative: remaining operation Work 618,028 +128 retained counts
+/// +7 first-kind insertions +142 identity insertions +142 admissions = 618,447.
 /// ´test:integration:source-jacobian-resource-measurements´
 #[test]
 fn source_jacobian_resource_measurements() -> TestResult {
@@ -129,7 +128,7 @@ fn source_jacobian_resource_measurements() -> TestResult {
         measurements,
         [
             [0, 46_985, 0, 12, 12_284, 5_537, 2_683],
-            [1, 621_511, 780, 155, 50_008, 21_558, 9_304],
+            [1, 618_447, 780, 155, 50_008, 21_558, 9_304],
         ]
     );
     Ok(())

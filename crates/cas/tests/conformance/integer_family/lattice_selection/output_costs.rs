@@ -8,8 +8,8 @@ use nrz_cas::{Cas, FaultKind, Location};
 /// Kind, output construction Work, fresh identity inspection Work and identity witness bytes.
 const COSTS: [(u32, u64, u64, usize); 4] = [
     (1, 117_936, 182_236, 1_426),
-    (2, 79_003, 140_181, 1_255),
-    (4, 76_315, 135_390, 1_208),
+    (2, 79_003, 138_649, 1_255),
+    (4, 76_315, 133_858, 1_208),
     (5, 99_709, 161_374, 1_389),
 ];
 
@@ -76,7 +76,12 @@ fn replay(bytes: &[u8], amount: u64, succeeds: bool) -> TestResult {
         assert_eq!(budget.usage().work, amount);
         assert_eq!(receiver.export_witness(&result?, &mut ledger()?)?, bytes);
     } else {
-        let fault = result.err().ok_or("identity replay exceeded Work")?;
+        let fault = result.err().ok_or_else(|| {
+            format!(
+                "identity replay exceeded Work: spent {}",
+                budget.usage().work
+            )
+        })?;
         assert!(matches!(
             fault.kind,
             FaultKind::Exhausted {

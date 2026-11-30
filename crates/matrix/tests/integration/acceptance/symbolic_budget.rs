@@ -48,11 +48,11 @@ fn integrated_full_ladder_retains_symbolic_work_refusal() -> ResultOf {
         return Err("expected exhausted symbolic replay".into());
     };
     assert_eq!(fault.location.operation, "typed witness DAG");
-    // Local-entry work reaches the cap before the next typed DAG encoding charge:
-    // 2,000,000 + 36 = 2,000,036. `needed` names this earlier denied prefix.
+    // Local-entry work reaches the cap before the next typed DAG encoding charge.
+    // That one-Work charge requires 2,000,001 against the 2,000,000 limit.
     assert_eq!(
         format!("{:?}", fault.kind),
-        "Exhausted { reason: Limit, budget: ReplayWork, limit: 2000000, needed: 2000036 }"
+        "Exhausted { reason: Limit, budget: ReplayWork, limit: 2000000, needed: 2000001 }"
     );
     assert_eq!(heap.provenance_usage().records(), 0);
     Ok(())

@@ -21,7 +21,7 @@ pub(super) fn run<P: Scalar + 'static>() -> Result {
     let equal_inventory =
         LcInputInventory::<P, 5>::declare(&equal_question, [2, 3, 2], &mut account)?;
     let question = inventory.input(0).ok_or("original question")?.question();
-    // Complete numerical cycles share the unchanged two-million-unit ledger.
+    // Complete numerical cycles share the two-million-unit caller ledger.
     for round in 0..2 {
         let inventory = LcInputInventory::<P, 5>::declare(question, [2, 3, 2], &mut account)?;
         let (mut owner, masks) = fixture::admit(

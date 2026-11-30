@@ -119,7 +119,7 @@ fn integer_family_pi_costs() -> TestResult {
         receiver.inspect(&bytes, &mut replay)?;
         rows.push((budget.usage().work, replay.usage().work, bytes.len()));
     }
-    assert_eq!(rows, [(168_637, 249_217, 1_562), (201_510, 301_721, 1_812)]);
+    assert_eq!(rows, [(168_637, 248_197, 1_562), (201_510, 300_701, 1_812)]);
     Ok(())
 }
 
@@ -206,9 +206,9 @@ fn resource_attempt(
 fn integer_family_pi_resources() -> TestResult {
     for (bounded, replay, work) in [
         (false, false, 168_637),
-        (false, true, 249_217),
+        (false, true, 248_197),
         (true, false, 201_510),
-        (true, true, 301_721),
+        (true, true, 300_701),
     ] {
         resource_attempt(bounded, replay, work, 0, true)?;
         resource_attempt(bounded, replay, work - 1, 0, false)?;

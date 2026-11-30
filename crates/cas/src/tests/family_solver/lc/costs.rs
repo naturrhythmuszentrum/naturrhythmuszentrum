@@ -83,7 +83,7 @@ fn lc_replay_work_attribution() -> TestResult {
             totals(rows.iter().filter(|row| row.rule == "solve.product"))?
         ],
         [
-            [221_241, 75_578, 75_977, 1_044_709],
+            [221_241, 75_578, 75_977, 1_042_411],
             [190_520, 129, 672, 0],
             [30_721, 61_906, 800, 0]
         ]

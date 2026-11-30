@@ -10,10 +10,10 @@ use nrz_bindings::{Budget, Descriptor, Limits};
 #[test]
 fn quantity_product_covariance_work_boundaries() -> TestResult {
     for (warm, required, charged, refused) in [
-        (false, 866_903, 813_934, 710_334),
-        (true, 10_488, 10_488, 8_807),
+        (false, 860_783, 805_582, 704_724),
+        (true, 8_256, 8_256, 6_575),
     ] {
-        for accepted in [false, true] {
+        for accepted in [true, false] {
             let ratio = Descriptor::ratio();
             let mut case = pair::<f64>([&ratio, &ratio])?;
             if warm {
@@ -73,8 +73,8 @@ fn exhaustion(fault: nrz_matrix::QuantityError<f64>, warm: bool) {
             fault.kind,
             FaultKind::Exhausted {
                 budget: BudgetKind::Work,
-                limit: 10_487,
-                needed: 10_488,
+                limit: 8_255,
+                needed: 8_256,
                 ..
             }
         ));
@@ -110,7 +110,7 @@ fn exhaustion(fault: nrz_matrix::QuantityError<f64>, warm: bool) {
 #[test]
 fn quantity_product_covariance_provenance_boundaries() -> TestResult {
     for (warm, required) in [(false, 2_873), (true, 5_746)] {
-        for accepted in [false, true] {
+        for accepted in [true, false] {
             let ratio = Descriptor::ratio();
             let mut case = pair::<f64>([&ratio, &ratio])?;
             if warm {

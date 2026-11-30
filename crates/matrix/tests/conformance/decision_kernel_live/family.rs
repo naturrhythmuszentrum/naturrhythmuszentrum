@@ -199,7 +199,7 @@ fn kernel_physical_family_lifecycle() -> TestResult {
     };
     assert!(matches!(fault, LiveDecisionError::Retired));
     assert_eq!(heap.provenance_usage(), heap_before);
-    assert_eq!(setup.usage().work, 94_236);
+    assert_eq!(setup.usage().work, 89_772);
     assert_eq!(captured - 17, 2952);
     assert_eq!(traced - captured, 313_036);
     assert_eq!(selected - traced, 330_240);
@@ -208,10 +208,10 @@ fn kernel_physical_family_lifecycle() -> TestResult {
     assert_eq!(current - publication, 191);
     assert_eq!(budget.usage().work - current, 35);
     assert_eq!(budget.usage().work, 652_035);
-    assert_eq!(setup.usage().work + budget.usage().work - 17, 746_254);
+    assert_eq!(setup.usage().work + budget.usage().work - 17, 741_790);
     assert_eq!(retained, 8672);
     assert_eq!(exported, 2487);
     assert_eq!(bytes.len(), 2487);
-    assert_eq!(replayed, 487_211);
+    assert_eq!(replayed, 484_429);
     Ok(())
 }

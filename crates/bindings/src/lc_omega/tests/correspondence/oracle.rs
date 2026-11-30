@@ -72,7 +72,7 @@ pub(super) fn work(replay: bool) -> u64 {
         509 + syntax + scope + wire + (wire + 1191) + (wire + 3) + 256 + 5
     };
     let total = 821 + rational_pool + rational_match + admission() + registered;
-    assert_eq!(total, if replay { 343_917 } else { 323_571 });
+    assert_eq!(total, if replay { 331_177 } else { 310_831 });
     total
 }
 
@@ -96,7 +96,7 @@ fn admission() -> u64 {
             let comparison = if boolean { 7 } else { 8 };
             let sort = if boolean { 1 } else { 2 };
             let arithmetic = if (13..18).contains(&index) { 32 } else { 0 };
-            let free = if index < 13 { 5 * 256 + 6 } else { 0 };
+            let free = if index < 13 { 12 } else { 0 };
             let copies = if matches!(index, 25 | 26) { 1 } else { 2 };
             3 * arity
                 + sort
@@ -106,10 +106,10 @@ fn admission() -> u64 {
                 + copies * (2 * KEY[index] + 1 + arithmetic)
         })
         .sum::<u64>();
-    assert_eq!((header, insert, expressions), (13629, 1152, 25718));
+    assert_eq!((header, insert, expressions), (13629, 1152, 12978));
     let local_map = 70 + 80 + 5 + 80;
     let total = encoded + 5 * 32 + pending + 256 + 40 + header + insert + expressions + local_map;
-    assert_eq!(total, 57802);
+    assert_eq!(total, 45062);
     total
 }
 

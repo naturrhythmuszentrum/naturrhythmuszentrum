@@ -80,13 +80,55 @@ fn drafts(header: HeaderDraft) -> Vec<Draft> {
     result
 }
 
+/// Resolving one Free name has the same tariff across unrelated declarations.
+/// ´test:unit:free-name-lookup-request-local-work´
+#[test]
+fn free_name_lookup_request_local_work() -> TestResult {
+    let key = "q00000000000000000000_2";
+    let needed = u64::try_from(key.len())? + 1;
+    for count in [3, 33] {
+        let declarations = environment(count).declarations;
+        let at = crate::Location::new("free name lookup control");
+        let mut exact = Budget::new(Limits {
+            work: needed,
+            ..Limits::default()
+        })?;
+        assert_eq!(
+            crate::header::declaration_index(&declarations, key, &mut exact, at)?,
+            Some(2)
+        );
+        assert_eq!(exact.usage().work, needed);
+        let mut one_below = Budget::new(Limits {
+            work: needed - 1,
+            ..Limits::default()
+        })?;
+        assert!(matches!(
+            crate::header::declaration_index(&declarations, key, &mut one_below, at),
+            Err(crate::Fault {
+                kind: crate::FaultKind::Exhausted {
+                    budget: crate::limits::BudgetKind::Work,
+                    ..
+                },
+                ..
+            })
+        ));
+        let mut absent = Budget::new(Limits::default())?;
+        assert_eq!(
+            crate::header::declaration_index(&declarations, "missing", &mut absent, at)?,
+            None
+        );
+        assert_eq!(absent.usage().work, 8);
+    }
+    Ok(())
+}
+
 /// Freeze and admission retain literal boundaries even with thirty unused declarations.
 /// ´test:unit:frozen-environment-work-boundaries´
-/// ´claim:cas:frozen-environment-work´ Three and thirty-three declarations freeze at 3046 and 67240 Work and admit fresh graphs at 7915 and 13237, preserving canonical bytes.
+/// ´claim:cas:frozen-environment-work´ Three and thirty-three declarations freeze at 3046 and 67240 Work and admit fresh graphs at 5683 and 7933, preserving canonical bytes.
 #[test]
 fn frozen_environment_work_boundaries() -> TestResult {
     for (count, freeze_work, admission_work, complete_work) in
-        [(3, 3_046, 7_915, 10_961), (33, 67_240, 13_237, 80_477)]
+        [(3, 3_046, 5_683, 8_729), (33, 67_240, 7_933, 75_173)]
     {
         let original = environment(count);
         for limit in [freeze_work, freeze_work - 1] {

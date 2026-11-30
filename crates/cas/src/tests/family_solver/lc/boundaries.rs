@@ -32,7 +32,7 @@ fn checked(result: TestResult, used: u64, required: u64, short: u64) -> TestResu
 /// ´test:crate:stable-collection-lc-request-work-boundaries´
 #[test]
 fn request_work_boundaries() -> TestResult {
-    for (signs, required) in [([1, 1], 817_575), ([0, 1], 452_195), ([1, 0], 449_783)] {
+    for (signs, required) in [([1, 1], 810_681), ([0, 1], 452_195), ([1, 0], 449_783)] {
         for short in [0, 1] {
             let (mut source, mut request) = super::fixture::request(signs, true)?;
             request.limits.work = Some(required - short);
@@ -59,10 +59,10 @@ fn identity_work_boundaries() -> TestResult {
     for short in [0, 1] {
         let (mut source, request) = super::fixture::request([1, 1], true)?;
         let claim = super::expected::identity(&mut source, &request)?;
-        let mut checking = capped(749_474 - short)?;
+        let mut checking = capped(747_176 - short)?;
         let result =
             super::identity::prove(&mut source, &claim, &mut super::ledger()?, &mut checking);
-        checked(result.map(|_| ()), checking.usage().work, 749_474, short)?;
+        checked(result.map(|_| ()), checking.usage().work, 747_176, short)?;
     }
     let (mut source, request) = super::fixture::request([1, 1], true)?;
     let claim = super::expected::identity(&mut source, &request)?;
@@ -76,12 +76,12 @@ fn identity_work_boundaries() -> TestResult {
     for short in [0, 1] {
         let (mut target, request) = super::fixture::request([1, 1], true)?;
         let claim = super::expected::identity(&mut target, &request)?;
-        let mut budget = capped(375_236 - short)?;
+        let mut budget = capped(372_938 - short)?;
         let result = target.cas.replay(&bytes, &claim, &mut budget);
         checked(
             result.map(|_| ()).map_err(Into::into),
             budget.usage().work,
-            375_236,
+            372_938,
             short,
         )?;
     }
@@ -105,12 +105,12 @@ fn cold_cache_work_boundary() -> TestResult {
             crate::testing::replay_answer::proposal(&source.cas, &answer.set, &mut target.cas)?;
         let expected = super::replay::expected(&target, &request, &set)?;
         let mut cache = crate::proof::AnonymousLemmaCache::new();
-        let mut budget = capped(1_599_398 - short)?;
+        let mut budget = capped(1_597_100 - short)?;
         let result = cache.replay(&mut target.cas, &bytes, &expected, &mut budget);
         checked(
             result.map(|_| ()).map_err(Into::into),
             budget.usage().work,
-            1_599_398,
+            1_597_100,
             short,
         )?;
     }

@@ -133,7 +133,7 @@ pub(in crate::lc_omega) fn source_tariffs(
     let expected = translated.admit(&mut cas, original.positions, budget)?;
     assert_eq!(
         budget.usage().work - before,
-        57_567 + 128 + 70 + 80 + 5 + 80,
+        44_827 + 128 + 70 + 80 + 5 + 80,
         "batch admission and expected request"
     );
     let before = budget.usage().work;

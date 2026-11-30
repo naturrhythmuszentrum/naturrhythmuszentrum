@@ -16,7 +16,7 @@ use std::rc::Rc;
 /// ´test:integration:lc-root-preparation-cumulative-work-boundary´
 #[test]
 fn lc_root_preparation_cumulative_work_boundary() -> TestResult {
-    const REQUIRED: u64 = 5_590_669;
+    const REQUIRED: u64 = 5_580_445;
     for (available, prior, success) in [
         (REQUIRED, 0, true),
         (REQUIRED - 1, 0, false),
@@ -45,7 +45,7 @@ fn preparation(budget: &mut Budget) -> TestResult {
     let exact = cache.get_or_derive(graph, &key, budget)?;
     assert_eq!(
         exact.usage().after.work - exact.usage().before.work,
-        5_183_948
+        5_173_724
     );
     let before = budget.usage().work;
     let cached = cache.get_or_derive(graph, &key, budget)?;
@@ -148,7 +148,7 @@ pub(super) fn policy(kind: usize, available: u64, prior: u64) -> TestResult<Budg
 /// ´test:integration:lc-root-publication-cumulative-work-boundary´
 #[test]
 fn lc_root_publication_cumulative_work_boundary() -> TestResult {
-    const REQUIRED: u64 = 5_714_924;
+    const REQUIRED: u64 = 5_704_700;
     for (available, prior, success) in [
         (REQUIRED, 0, true),
         (REQUIRED - 1, 0, false),

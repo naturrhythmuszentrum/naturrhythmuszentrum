@@ -61,7 +61,7 @@ fn reciprocal_source_jacobian_reuses_original_graph() -> TestResult {
             budget.usage().work - first.usage().after.work,
             first.retained_payload_bytes()
         ),
-        (803_858, 304_861, 4_816_828, 4_099, 99_458)
+        (803_858, 304_861, 4_810_700, 4_099, 99_458)
     );
     Ok(())
 }
@@ -73,8 +73,8 @@ fn reciprocal_source_jacobian_reuses_original_graph() -> TestResult {
 #[test]
 fn reciprocal_source_jacobian_keeps_fixed_input_domains() -> TestResult {
     let limits = Limits {
-        work: 8_018_646,
-        replay_work: 8_018_646,
+        work: 8_008_688,
+        replay_work: 8_008_688,
         ..Limits::default()
     };
     let mut prepared = plan_with_policy(limits.clone(), false)?;
@@ -120,7 +120,7 @@ fn reciprocal_source_jacobian_keeps_fixed_input_domains() -> TestResult {
     assert_eq!(cache.len(), 2);
     assert_eq!(
         (costs, budget.usage().work),
-        (vec![3_822_912, 2_889_347], 8_018_646)
+        (vec![3_817_550, 2_884_751], 8_008_688)
     );
     Ok(())
 }
@@ -133,7 +133,7 @@ fn reciprocal_source_jacobian_cumulative_boundary() -> TestResult {
     let mut measured = Budget::new(policy())?;
     pipeline(&mut measured)?;
     let required = measured.usage().work;
-    assert_eq!(required, 5_929_646);
+    assert_eq!(required, 5_923_518);
     for ceiling in [required, required - 1] {
         let mut budget = Budget::new(Limits {
             work: ceiling,
@@ -170,17 +170,17 @@ fn pipeline(budget: &mut Budget) -> TestResult {
 /// Exact measured recipe, key, native derivative and one cache hit, including 17 prior Work.
 fn policy() -> Limits {
     Limits {
-        work: 5_929_646,
-        replay_work: 5_929_646,
+        work: 5_923_518,
+        replay_work: 5_923_518,
         ..Limits::default()
     }
 }
 
 /// Exported representation and derivative witnesses replay independently under one explicit audit ledger.
-/// Representation replay: unchanged operation Work 695,696 +54 retained counts +8 first-kind
-/// insertions +70 identity insertions +70 admissions = 695,898. Derivative
-/// replay: unchanged operation Work 947,622 +166 +8 +182 +182 = 948,160. Old/new lookup
-/// floors match; wire lengths remain 1,981 and 3,796 bytes.
+/// Representation replay: remaining operation Work 694,164 +54 retained counts
+/// +8 first-kind insertions +70 identity insertions +70 admissions = 694,366.
+/// Derivative replay: remaining operation Work 946,090 +166 +8 +182 +182 = 946,628. Wire lengths
+/// remain 1,981 and 3,796 bytes.
 /// ´test:integration:reciprocal-source-jacobian-fresh-witness-costs´
 #[test]
 fn reciprocal_source_jacobian_fresh_witness_costs() -> TestResult {
@@ -214,6 +214,6 @@ fn reciprocal_source_jacobian_fresh_witness_costs() -> TestResult {
         assert_eq!(expected.as_bytes(), actual.as_bytes());
         costs.push((bytes.len(), cost));
     }
-    assert_eq!(costs, vec![(1_981, 695_898), (3_796, 948_160)]);
+    assert_eq!(costs, vec![(1_981, 694_366), (3_796, 946_628)]);
     Ok(())
 }

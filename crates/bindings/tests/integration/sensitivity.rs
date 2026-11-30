@@ -153,12 +153,12 @@ fn quantity_product_sensitivity_refusal_twins() -> TestResult {
 /// ´claim:bindings:quantity-product-sensitivity-work-boundary´ Product sensitivity accepts its literal cumulative allowance, charges only actual preparation and four service receipts, and preserves named exhaustion and spent Work one unit below.
 #[test]
 fn quantity_product_sensitivity_work_boundary() -> TestResult {
-    // The complete allowance is 866,443. The completed path charges
-    // 800,646 Work; the one-below refusal
-    // retains 709,874 Work. Both are measured on this exact fixture.
-    for accepted in [false, true] {
+    // The complete allowance is 860,323. The completed path charges
+    // 794,526 Work; the one-below refusal
+    // retains 704,264 Work. Both are measured on this exact fixture.
+    for accepted in [true, false] {
         let mut budget = Budget::new(Limits {
-            work: if accepted { 866_443 } else { 866_442 },
+            work: if accepted { 860_323 } else { 860_322 },
             ..Limits::default()
         })?;
         let ratio = Descriptor::ratio();
@@ -169,13 +169,13 @@ fn quantity_product_sensitivity_work_boundary() -> TestResult {
         );
         if accepted {
             let proof = result?;
-            assert_eq!(budget.usage().work, 800_646);
+            assert_eq!(budget.usage().work, 794_526);
             assert_eq!(
                 proof.jacobian().work(),
                 nrz_bindings::SensitivityWork {
                     construction: 24_989,
-                    generation: 64_065,
-                    replay: 218_348,
+                    generation: 63_555,
+                    replay: 217_328,
                     requests: 4,
                 }
             );
@@ -195,7 +195,7 @@ fn quantity_product_sensitivity_work_boundary() -> TestResult {
                 *outcome,
                 nrz_cas::request::Outcome::Exhausted { .. }
             ));
-            assert_eq!(budget.usage().work, 709_874);
+            assert_eq!(budget.usage().work, 704_264);
         }
     }
     Ok(())

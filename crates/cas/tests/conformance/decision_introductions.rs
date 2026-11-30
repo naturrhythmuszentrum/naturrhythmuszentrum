@@ -270,7 +270,7 @@ fn decision_introduction_lifecycle_integer() -> TestResult {
             ("frame", 1_660, 1_255, 0),
             ("interned", 1_646, 0, 0),
             ("membership", 113_806, 1_060, 2_927),
-            ("import", 539_524, 33_902, 2_927),
+            ("import", 539_270, 33_902, 2_927),
         ],
     )
 }
@@ -286,7 +286,7 @@ fn decision_introduction_lifecycle_sign() -> TestResult {
             ("frame", 1_660, 1_255, 0),
             ("interned", 1_646, 0, 0),
             ("membership", 65_249, 1_060, 1_630),
-            ("import", 239_044, 18_368, 1_630),
+            ("import", 238_790, 18_368, 1_630),
         ],
     )
 }
@@ -302,7 +302,7 @@ fn decision_introduction_lifecycle_phase() -> TestResult {
             ("frame", 2_414, 1_426, 0),
             ("interned", 2_400, 0, 0),
             ("membership", 100_417, 1_111, 2_402),
-            ("import", 361_111, 28_454, 2_402),
+            ("import", 360_091, 28_454, 2_402),
         ],
     )
 }

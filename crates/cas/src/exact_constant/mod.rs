@@ -61,6 +61,18 @@ impl From<Rational> for ExactConstant {
 }
 
 impl ExactConstant {
+    /// Size of this normalized structural key for request-local lookup accounting.
+    #[must_use]
+    pub fn structural_key_bytes(&self) -> u64 {
+        match &self.0 {
+            Value::Rational(value) => {
+                let (top, bottom) = value.component_bits();
+                top.div_ceil(8).saturating_add(bottom.div_ceil(8))
+            }
+            Value::Expression(value) => u64::try_from(value.key.len()).unwrap_or(u64::MAX),
+        }
+    }
+
     /// Compare the existing normalized structural identity on a caller's ledger.
     ///
     /// This is exact representation equality, not a general mathematical identity proof.

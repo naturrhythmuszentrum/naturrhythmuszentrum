@@ -384,7 +384,7 @@ fn header_edges(header: &Header) -> Result<Vec<(LogicalId, Edge)>, Fault> {
     Ok(edges)
 }
 
-/// Binary lookup prepays ceil(log2(n))+1 complete key comparisons, including singleton tables.
+/// Charge the requested name and one probe; the admitted declaration table bounds binary search.
 pub(crate) fn declaration_index(
     declarations: &[Declaration],
     key: &str,
@@ -392,14 +392,10 @@ pub(crate) fn declaration_index(
     at: Location,
 ) -> Result<Option<usize>, Fault> {
     crate::work_observation::observe!(budget, at, {
-        let comparisons = if declarations.is_empty() {
-            0
-        } else {
-            u64::from((declarations.len() - 1).bit_width()) + 1
-        };
+        let bytes = u64::try_from(key.len()).map_err(|_| Fault::capacity(BudgetKind::Work, at))?;
         budget.work(
-            comparisons
-                .checked_mul(budget.limits().name_bytes)
+            bytes
+                .checked_add(1)
                 .ok_or_else(|| Fault::capacity(BudgetKind::Work, at))?,
             at,
         )?;

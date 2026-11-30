@@ -602,7 +602,7 @@ fn emptiness_resource_measurements() -> TestResult {
         // Unchanged operation Work: [5010, 43200, 72682, 789, 789, 3178].
         // Check/replay each add 8 retained kinds + 2 local kinds
         // + 12 identity insertions + 12 vertex admissions = 34 Work.
-        [5_010, 43_234, 72_716, 789, 789, 3_178]
+        [5_010, 43_234, 72_206, 789, 789, 3_178]
     );
     Ok(())
 }

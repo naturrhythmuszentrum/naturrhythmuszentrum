@@ -184,12 +184,12 @@ fn kernel_live_trace_lifecycle() -> TestResult {
     assert_eq!(current - counted, 66);
     assert_eq!(current, 657_705);
     assert_eq!(exported, 1900);
-    assert_eq!(inspected - exported, 479_834);
+    assert_eq!(inspected - exported, 478_814);
     assert_eq!(trace_bytes, 8320);
     assert_eq!(bytes.len(), 1900);
-    assert_eq!(physical.usage().work, 107_334);
+    assert_eq!(physical.usage().work, 102_870);
     assert_eq!(budget.usage().work - current, 35);
-    assert_eq!(physical.usage().work + budget.usage().work - 17, 765_057);
+    assert_eq!(physical.usage().work + budget.usage().work - 17, 760_593);
     Ok(())
 }
 

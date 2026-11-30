@@ -23,7 +23,7 @@ const LOOKUP_WORK: u64 = (CAPACITY * 2 + 2) as u64;
 #[derive(Debug)]
 pub(super) struct ScaleRoots(Mutex<Entries>);
 
-/// Fixed slot order also fixes the order and cost of exact content comparisons.
+/// Fixed slot order bounds the uncharged key comparisons to four.
 #[derive(Clone, Debug)]
 struct Entries {
     /// At most four independently checked content-and-policy judgments.
@@ -98,6 +98,7 @@ impl ScaleRoots {
         budget.work(POLICY_WORK, AT)?;
         let mut policy = budget.limits().clone();
         policy.work = 0;
+        budget.work(source.value().structural_key_bytes().saturating_add(1), AT)?;
         let old_bytes = previous
             .slots
             .iter()
@@ -106,13 +107,7 @@ impl ScaleRoots {
                 total.saturating_add(entry.bytes)
             });
         for entry in previous.slots.iter().flatten() {
-            budget.work(POLICY_WORK, AT)?;
-            if entry.policy == policy
-                && entry
-                    .source
-                    .value()
-                    .structurally_equal(source.value(), budget)?
-            {
+            if entry.policy == policy && entry.source.value() == source.value() {
                 retained(old_bytes, budget)?;
                 budget.work(1, AT)?;
                 return Ok(RootUse::Retained {

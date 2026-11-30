@@ -268,8 +268,8 @@ fn integer_family_parameter_cover() -> TestResult {
     assert_eq!(
         measured,
         [
-            (2, 204_661, 0, 3_479, 1_896, 328_118, 22_810),
-            (-2, 204_565, 0, 3_479, 1_896, 328_022, 22_810),
+            (2, 204_661, 0, 3_479, 1_896, 325_054, 22_810),
+            (-2, 204_565, 0, 3_479, 1_896, 324_958, 22_810),
         ]
     );
     Ok(())
@@ -322,7 +322,7 @@ fn resource_attempt(replay: bool, kind: BudgetKind, amount: u64, prior: u64) -> 
 fn integer_family_parameter_resource_boundaries() -> TestResult {
     for (replay, work, staged, payload) in [
         (false, 204_661, 110_680, 22_810),
-        (true, 328_118, 109_976, 22_810),
+        (true, 325_054, 109_976, 22_810),
     ] {
         for (kind, amount) in [
             (BudgetKind::Work, work),
