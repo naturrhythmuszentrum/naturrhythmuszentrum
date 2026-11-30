@@ -33,37 +33,61 @@ pub(crate) struct Form {
     pub(crate) terms: Vec<Term>,
 }
 
-/// Compare formal exponent vectors, charging the complete key scan.
-fn compare(left: &Term, right: &Term, budget: &mut Budget) -> Result<Ordering, CoefficientFailure> {
-    crate::work_observation::observe!(budget, AT, {
-        budget.work(
-            add(size(left.powers.len(), AT)?, size(right.powers.len(), AT)?)?,
-            AT,
-        )?;
-        let degree = |term: &Term| {
-            term.powers.iter().try_fold(0_u64, |total, (_, exponent)| {
-                add(total, u64::from(*exponent))
-            })
-        };
-        let order = degree(left)?.cmp(&degree(right)?);
-        if order != Ordering::Equal {
-            return Ok(order);
-        }
-        let mut first = left.powers.iter().peekable();
-        let mut second = right.powers.iter().peekable();
-        while let (Some(a), Some(b)) = (first.peek(), second.peek()) {
-            match a.0.cmp(&b.0) {
-                Ordering::Less => return Ok(Ordering::Greater),
-                Ordering::Greater => return Ok(Ordering::Less),
-                Ordering::Equal if a.1 != b.1 => return Ok(a.1.cmp(&b.1)),
-                Ordering::Equal => {
-                    let _first = first.next();
-                    let _second = second.next();
-                }
+/// Compare formal exponent vectors inside a charged supplied-term batch.
+fn compare(left: &Term, right: &Term) -> Result<Ordering, CoefficientFailure> {
+    let degree = |term: &Term| {
+        term.powers.iter().try_fold(0_u64, |total, (_, exponent)| {
+            add(total, u64::from(*exponent))
+        })
+    };
+    let order = degree(left)?.cmp(&degree(right)?);
+    if order != Ordering::Equal {
+        return Ok(order);
+    }
+    let mut first = left.powers.iter().peekable();
+    let mut second = right.powers.iter().peekable();
+    while let (Some(a), Some(b)) = (first.peek(), second.peek()) {
+        match a.0.cmp(&b.0) {
+            Ordering::Less => return Ok(Ordering::Greater),
+            Ordering::Greater => return Ok(Ordering::Less),
+            Ordering::Equal if a.1 != b.1 => return Ok(a.1.cmp(&b.1)),
+            Ordering::Equal => {
+                let _first = first.next();
+                let _second = second.next();
             }
         }
-        Ok(first.len().cmp(&second.len()))
-    })
+    }
+    Ok(first.len().cmp(&second.len()))
+}
+
+/// One prepaid event per supplied term, including merge tails and zero terms.
+fn term_events(terms: &[Term]) -> Result<u64, CoefficientFailure> {
+    Ok(terms.iter().try_fold(0_u64, |total, term| {
+        add(total, add(size(term.powers.len(), AT)?, 1)?)
+    })?)
+}
+
+/// Exact union length of two supplied sparse keys, independent of serial rank.
+fn product_key_length(left: &Term, right: &Term) -> Result<u64, CoefficientFailure> {
+    let mut a = left.powers.iter().peekable();
+    let mut b = right.powers.iter().peekable();
+    let mut count = 0_u64;
+    while let (Some(x), Some(y)) = (a.peek(), b.peek()) {
+        count = add(count, 1)?;
+        match x.0.cmp(&y.0) {
+            Ordering::Less => {
+                a.next();
+            }
+            Ordering::Greater => {
+                b.next();
+            }
+            Ordering::Equal => {
+                a.next();
+                b.next();
+            }
+        }
+    }
+    Ok(add(count, add(size(a.len(), AT)?, size(b.len(), AT)?)?)?)
 }
 
 impl Term {
@@ -85,8 +109,8 @@ impl Term {
         crate::work_observation::observe!(budget, AT, {
             let mut powers = super::storage::copied(&self.powers, budget)?;
             super::storage::reserve(&mut powers, other.powers.len(), budget)?;
+            budget.work(size(other.powers.len(), AT)?.saturating_mul(2), AT)?;
             for (variable, exponent) in &other.powers {
-                budget.work(size(powers.len(), AT)?.max(1), AT)?;
                 match powers.binary_search_by_key(variable, |entry| entry.0) {
                     Ok(index) => {
                         let entry = powers.get_mut(index).ok_or_else(invalid)?;
@@ -165,11 +189,17 @@ impl Form {
     ) -> Result<Self, CoefficientFailure> {
         let count = add(size(self.terms.len(), AT)?, size(other.terms.len(), AT)?)?;
         budget.check(BudgetKind::PolynomialTerms, count, AT)?;
+        // Pay each supplied event's unit before enumerating variable-key lengths.
+        budget.work(count, AT)?;
+        budget.work(
+            add(term_events(&self.terms)?, term_events(&other.terms)?)? - count,
+            AT,
+        )?;
         let mut terms = vector(usize::try_from(count).map_err(|_| invalid())?, budget)?;
         let mut left = self.terms.iter().peekable();
         let mut right = other.terms.iter().peekable();
         while let (Some(a), Some(b)) = (left.peek(), right.peek()) {
-            match compare(a, b, budget)? {
+            match compare(a, b)? {
                 Ordering::Greater => {
                     terms.push(a.copy(engine, budget)?);
                     let _left = left.next();
@@ -213,7 +243,7 @@ impl Form {
         Ok(Self { terms })
     }
 
-    /// At most mn term products and mn accumulator insertions, each using charged key comparisons.
+    /// At most mn term products and mn accumulator events, with batch-prepaid keys.
     pub(crate) fn mul(
         &self,
         other: &Self,
@@ -337,7 +367,7 @@ impl Form {
         })
     }
 
-    /// Insert an owned term without recopying every unrelated accumulated coefficient.
+    /// Insert an owned term after its caller prepays the supplied-key event, without recopying unrelated coefficients.
     fn accumulate(
         &mut self,
         term: Term,
@@ -352,7 +382,7 @@ impl Form {
             let mut last = self.terms.len();
             while first < last {
                 let middle = first.midpoint(last);
-                match compare(&self.terms[middle], &term, budget)? {
+                match compare(&self.terms[middle], &term)? {
                     Ordering::Greater => first = middle + 1,
                     Ordering::Less => last = middle,
                     Ordering::Equal => {
@@ -362,7 +392,6 @@ impl Form {
                             budget,
                         )?;
                         if engine.formal_zero(&coefficient, budget)? {
-                            budget.work(size(self.terms.len() - middle, AT)?, AT)?;
                             self.terms.remove(middle);
                         } else {
                             self.terms[middle].coefficient = coefficient;
@@ -377,7 +406,6 @@ impl Form {
                 AT,
             )?;
             super::storage::reserve(&mut self.terms, 1, budget)?;
-            budget.work(size(self.terms.len() - first, AT)?, AT)?;
             self.terms.insert(first, term);
             Ok(())
         })
@@ -396,6 +424,9 @@ impl Form {
         ) {
             return Err(invalid().into());
         }
+        let count = size(other.terms.len(), AT)?;
+        budget.work(count, AT)?;
+        budget.work(term_events(&other.terms)? - count, AT)?;
         for term in other.terms {
             self.accumulate(term, engine, budget)?;
         }
@@ -412,6 +443,13 @@ impl Form {
         let mut result = Self {
             terms: vector(0, budget)?,
         };
+        let mut events = 0_u64;
+        for left in &self.terms {
+            for right in &other.terms {
+                events = add(events, add(product_key_length(left, right)?, 1)?)?;
+            }
+        }
+        budget.work(events, AT)?;
         for left in &self.terms {
             for right in &other.terms {
                 result.accumulate(left.mul(right, engine, budget)?, engine, budget)?;
@@ -447,6 +485,7 @@ impl Form {
 #[cfg(test)]
 mod tests {
     use super::{Engine, Form, Term, Variable};
+    use crate::graph::{LogicalId, VertexKind};
     use crate::{Rational, budget::Budget, limits::Limits};
 
     /// Owned insertion preserves graded order and cancels mixed terms independently of operand order.
@@ -545,6 +584,44 @@ mod tests {
                 ..
             })
         ));
+        Ok(())
+    }
+
+    /// A fraction product with one cancelling pair has equal Work at either atom rank.
+    /// ´test:unit:fraction-product-single-cancellation-rank-work´
+    #[test]
+    fn fraction_product_single_cancellation_rank_work() -> Result<(), Box<dyn std::error::Error>> {
+        let (fixture, _) = crate::testing::solve_blind::symbolic(&["p"])?;
+        let engine = Engine {
+            state: &fixture.cas.state,
+            domain: &fixture.algebra,
+        };
+        let mut costs = Vec::new();
+        for ranks in [[10, 20], [20, 10]] {
+            let mut budget = Budget::new(Limits::blind_cubic())?;
+            let atoms = ranks.map(|serial| {
+                Variable::Atom(LogicalId {
+                    kind: VertexKind::Expression,
+                    serial,
+                })
+            });
+            assert_eq!(atoms[0] < atoms[1], ranks[0] < ranks[1]);
+            let x = Form::variable(atoms[0], &engine, &mut budget)?;
+            let y = Form::variable(atoms[1], &engine, &mut budget)?;
+            let before = budget.usage().work;
+            let joined = x.add(&y, &engine, &mut budget)?;
+            let merged = budget.usage().work - before;
+            let one = Form::constant(engine.constant(true, &mut budget)?, &engine, &mut budget)?;
+            let left = joined.add(&one, &engine, &mut budget)?;
+            let right = x
+                .add(&y.neg(&engine, &mut budget)?, &engine, &mut budget)?
+                .add(&one, &engine, &mut budget)?;
+            let before = budget.usage().work;
+            let result = left.mul(&right, &engine, &mut budget)?;
+            assert_eq!(result.terms.len(), 4);
+            costs.push((merged, budget.usage().work - before));
+        }
+        assert_eq!(costs, [(36, 4_850); 2]);
         Ok(())
     }
 

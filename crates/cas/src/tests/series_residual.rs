@@ -881,15 +881,18 @@ fn residual_complete_owned_payload() -> TestResult {
                 Ok((result, budget.usage().work))
             };
             let (ceiling, needed, success_work, failure_work) = [
-                (122_578, 24_731, 459_639, 319_992),
-                (109_048, 23_015, 647_594, 506_337),
-                (110_434, 23_569, 847_578, 505_530),
+                (122_578, 24_731, 459_659, 320_012),
+                (109_048, 23_015, 647_614, 506_357),
+                (110_434, 23_569, 847_598, 505_550),
             ][mode];
             let (failure, work) = attempt(ceiling - 1)?;
+            let fault = failure.expect_err("production owns every premise through publication");
             assert_eq!(
-                failure
-                    .expect_err("production owns every premise through publication")
-                    .kind,
+                fault.location,
+                crate::error::Location::new("vertex admission")
+            );
+            assert_eq!(
+                fault.kind,
                 FaultKind::Exhausted {
                     reason: crate::error::Exhaustion::Limit,
                     budget: BudgetKind::StagedPayloadBytes,

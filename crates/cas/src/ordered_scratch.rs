@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Fallible key-ordered scratch with charged comparisons and element movement.
+//! Fallible key-ordered scratch with request-key event charges.
 
 use crate::budget::{Budget, BudgetKind};
 use crate::error::{Fault, Location};
@@ -7,7 +7,7 @@ use crate::graph::size;
 use std::borrow::Borrow;
 use std::cmp::Ordering;
 
-/// Upper bound on bytes inspected by one comparison with this query.
+/// Request-derived key allowance for one logical map event.
 pub(crate) trait Key: Ord {
     /// Fixed-width keys cost one comparison; textual queries also charge their bytes.
     fn comparison_work(&self) -> u64;
@@ -88,11 +88,11 @@ impl<K: Key, V> Map<K, V> {
         self.entries.iter().map(|(key, _)| key)
     }
 
-    /// Prepay live-entry relocation at explicit doubling boundaries, then reserve fallibly.
+    /// Check full logical backing before reserving fallibly.
     pub(crate) fn reserve(
         &mut self,
         additional: usize,
-        budget: &mut Budget,
+        budget: &Budget,
         at: Location,
     ) -> Result<(), Fault> {
         let count = self
@@ -114,7 +114,6 @@ impl<K: Key, V> Map<K, V> {
             .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, at))?;
         budget.check(BudgetKind::StagedPayloadBytes, bytes, at)?;
         if count > self.reserved {
-            budget.work(size(self.entries.len(), at)?, at)?;
             self.entries
                 .try_reserve_exact(target - self.entries.len())
                 .map_err(|_| Fault::allocation(at))?;
@@ -123,13 +122,8 @@ impl<K: Key, V> Map<K, V> {
         Ok(())
     }
 
-    /// Binary search charges before each comparison, including unsuccessful lookup.
-    fn locate<Q: Key + ?Sized>(
-        &self,
-        key: &Q,
-        budget: &mut Budget,
-        at: Location,
-    ) -> Result<Result<usize, usize>, Fault>
+    /// Binary search within a caller-prepaid logical event.
+    fn locate<Q: Key + ?Sized>(&self, key: &Q) -> Result<usize, usize>
     where
         K: Borrow<Q>,
     {
@@ -137,14 +131,13 @@ impl<K: Key, V> Map<K, V> {
         let mut high = self.entries.len();
         while low < high {
             let middle = low + (high - low) / 2;
-            budget.work(key.comparison_work(), at)?;
             match self.entries[middle].0.borrow().cmp(key) {
                 Ordering::Less => low = middle + 1,
-                Ordering::Equal => return Ok(Ok(middle)),
+                Ordering::Equal => return Ok(middle),
                 Ordering::Greater => high = middle,
             }
         }
-        Ok(Err(low))
+        Err(low)
     }
 
     /// Look up a value without changing the collection.
@@ -157,10 +150,16 @@ impl<K: Key, V> Map<K, V> {
     where
         K: Borrow<Q>,
     {
-        Ok(self
-            .locate(key, budget, at)?
-            .ok()
-            .map(|index| &self.entries[index].1))
+        budget.work(key.comparison_work().saturating_add(1), at)?;
+        Ok(self.get_prepaid(key))
+    }
+
+    /// Look up after the enclosing caller prepays this exact supplied event.
+    pub(crate) fn get_prepaid<Q: Key + ?Sized>(&self, key: &Q) -> Option<&V>
+    where
+        K: Borrow<Q>,
+    {
+        self.locate(key).ok().map(|index| &self.entries[index].1)
     }
 
     /// Look up a value for mutation without changing key order.
@@ -173,13 +172,21 @@ impl<K: Key, V> Map<K, V> {
     where
         K: Borrow<Q>,
     {
-        Ok(self
-            .locate(key, budget, at)?
-            .ok()
-            .map(|index| &mut self.entries[index].1))
+        budget.work(key.comparison_work().saturating_add(1), at)?;
+        Ok(self.get_mut_prepaid(key))
     }
 
-    /// Insert or replace after prepaying every shifted element and reserving fallibly.
+    /// Mutably look up after the enclosing caller prepays this exact supplied event.
+    pub(crate) fn get_mut_prepaid<Q: Key + ?Sized>(&mut self, key: &Q) -> Option<&mut V>
+    where
+        K: Borrow<Q>,
+    {
+        self.locate(key)
+            .ok()
+            .map(|index| &mut self.entries[index].1)
+    }
+
+    /// Insert or replace after prepaying one logical event and reserving fallibly.
     pub(crate) fn insert(
         &mut self,
         key: K,
@@ -187,13 +194,21 @@ impl<K: Key, V> Map<K, V> {
         budget: &mut Budget,
         at: Location,
     ) -> Result<Option<V>, Fault> {
-        match self.locate(&key, budget, at)? {
-            Ok(index) => {
-                budget.work(2, at)?;
-                Ok(Some(std::mem::replace(&mut self.entries[index].1, value)))
-            }
+        budget.work(key.comparison_work().saturating_add(1), at)?;
+        self.insert_prepaid(key, value, budget, at)
+    }
+
+    /// Insert or update after the enclosing caller prepays this exact supplied event.
+    pub(crate) fn insert_prepaid(
+        &mut self,
+        key: K,
+        value: V,
+        budget: &Budget,
+        at: Location,
+    ) -> Result<Option<V>, Fault> {
+        match self.locate(&key) {
+            Ok(index) => Ok(Some(std::mem::replace(&mut self.entries[index].1, value))),
             Err(index) => {
-                budget.work(size(self.entries.len() - index, at)?.saturating_add(1), at)?;
                 self.reserve(1, budget, at)?;
                 self.entries.insert(index, (key, value));
                 Ok(None)
@@ -201,7 +216,7 @@ impl<K: Key, V> Map<K, V> {
         }
     }
 
-    /// Remove after prepaying the returned element and every element shifted left.
+    /// Remove after prepaying one logical event, including a miss.
     pub(crate) fn remove<Q: Key + ?Sized>(
         &mut self,
         key: &Q,
@@ -211,11 +226,19 @@ impl<K: Key, V> Map<K, V> {
     where
         K: Borrow<Q>,
     {
-        let Ok(index) = self.locate(key, budget, at)? else {
-            return Ok(None);
+        budget.work(key.comparison_work().saturating_add(1), at)?;
+        Ok(self.remove_prepaid(key))
+    }
+
+    /// Remove after the enclosing caller prepays this exact supplied event.
+    pub(crate) fn remove_prepaid<Q: Key + ?Sized>(&mut self, key: &Q) -> Option<V>
+    where
+        K: Borrow<Q>,
+    {
+        let Ok(index) = self.locate(key) else {
+            return None;
         };
-        budget.work(size(self.entries.len() - index, at)?, at)?;
-        Ok(Some(self.entries.remove(index).1))
+        Some(self.entries.remove(index).1)
     }
 }
 

@@ -522,10 +522,10 @@ fn positive_cofactor_work_boundary() -> TestResult {
         .cas
         .check_proof(&baseline.base.context, &baseline.steps, &mut measured)?;
     let required = measured.usage().work;
-    // Unchanged operation Work 298,753 +20 retained-kind replacements +2 first-kind entries
-    // +24 identity-index insertions +24 admissions = 298,823. The old/new
-    // interning lookup floor is equal; arithmetic remains unchanged.
-    assert_eq!(required, 298_823);
+    // Remaining operation Work 299,481 after the listed event increments;
+    // +20 retained-kind replacements +2 first-kind entries
+    // +24 identity-index insertions +24 admissions = 299,551.
+    assert_eq!(required, 299_551);
     for cap in [
         required,
         required.checked_sub(1).ok_or("empty positive ledger")?,
@@ -599,10 +599,10 @@ fn real_witness_work_boundary() -> TestResult {
         .cas
         .check_proof(&fixture.base.context, &fixture.steps, &mut measured)?;
     let required = measured.usage().work;
-    // Unchanged operation Work 127,037 +8 retained-kind replacements +2 first-kind entries
-    // +12 identity-index insertions +12 admissions = 127,071. The old/new
-    // interning lookup floor is equal; arithmetic remains unchanged.
-    assert_eq!(required, 127_071);
+    // Remaining operation Work 127,216 after the listed event increments;
+    // +8 retained-kind replacements +2 first-kind entries
+    // +12 identity-index insertions +12 admissions = 127,250.
+    assert_eq!(required, 127_250);
     for cap in [
         required,
         required.checked_sub(1).ok_or("empty inclusion ledger")?,

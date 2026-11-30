@@ -24,7 +24,7 @@ fn generation(work: u64, arithmetic_steps: u64, denominator_factors: u64) -> Bud
 
 fn replay() -> BudgetUsage {
     BudgetUsage {
-        work: 1_415_201,
+        work: 1_414_807,
         arithmetic_steps: 15_576,
         condition_steps: 43,
         case_arms: 1,
@@ -62,7 +62,7 @@ fn lc_original_root_factor_theorem_replays() -> TestResult {
     super::replay::fresh(&source.cas, &answer.set, &bytes, &mut checking)?;
     assert_eq!(
         (usage, checking.usage(), bytes.len()),
-        (generation(810_681, 3_350, 4), replay(), 6_140)
+        (generation(800_172, 3_350, 4), replay(), 6_140)
     );
     Ok(())
 }
@@ -109,7 +109,7 @@ fn lc_root_theorem_separate_ledgers() -> TestResult {
         (
             generation(266_054, 3_346, 2),
             BudgetUsage {
-                work: 1_079_918,
+                work: 1_079_529,
                 arithmetic_steps: 15_810,
                 condition_steps: 53,
                 coefficient_ops: 19_717,
@@ -124,18 +124,18 @@ fn lc_root_theorem_separate_ledgers() -> TestResult {
             replay(),
             6_140,
             vec![
-                ("real.sign", 1_529),
+                ("real.sign", 1_496),
                 ("extension.unit", 9_484),
-                ("real.sign", 5_617),
-                ("real.sign", 1_362),
+                ("real.sign", 5_261),
+                ("real.sign", 1_026),
                 ("extension.unit", 9_490),
                 ("extension.adjoin", 1_595),
                 ("region.construct", 556),
                 ("ctx.weaken", 3_354),
                 ("ctx.weaken", 4_042),
-                ("root.select", 191_321),
-                ("coeff.identity", 51_019),
-                ("solve.product", 93_427),
+                ("root.select", 191_482),
+                ("coeff.identity", 51_045),
+                ("solve.product", 93_571),
             ]
         )
     );
