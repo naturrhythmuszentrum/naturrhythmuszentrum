@@ -267,7 +267,7 @@ const COSTS: [(u32, u64, usize, u64, u64); 6] = [
     (2, 154_306, 3_005, 2_135, 557_657), // Identity basis, parameter/count intersection.
     (3, 150_191, 2_910, 2_251, 694_630), // Translated determinant-one basis.
     (4, 157_515, 3_110, 2_251, 720_768), // Translated negative-determinant skew basis.
-    (5, 182_942, 3_577, 2_266, 738_906), // Exact 2Pi phase, Pi offset, parameter range.
+    (5, 183_140, 3_577, 2_266, 739_104), // Exact 2Pi phase, Pi offset, parameter range.
 ];
 
 /// Measured finite composition and fresh replay costs name every fixture and preserve all old pins.

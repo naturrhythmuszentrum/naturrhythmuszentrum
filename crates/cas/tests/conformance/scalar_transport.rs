@@ -49,29 +49,29 @@ fn scalar_transport_checking_nonwork_boundaries() -> TestResult {
     for (depth, work, rows) in [
         (
             1,
-            68_400,
+            68_532,
             [
-                (StagedPayloadBytes, 24_435, 62_527),
+                (StagedPayloadBytes, 24_435, 62_659),
                 (Depth, 3, 24_169),
-                (ConditionSteps, 62, 27_369),
+                (ConditionSteps, 62, 27_501),
             ],
         ),
         (
             2,
-            91_659,
+            91_791,
             [
-                (StagedPayloadBytes, 32_227, 82_311),
+                (StagedPayloadBytes, 32_227, 82_443),
                 (Depth, 4, 34_196),
-                (ConditionSteps, 97, 37_398),
+                (ConditionSteps, 97, 37_530),
             ],
         ),
         (
             3,
-            116_272,
+            116_404,
             [
-                (StagedPayloadBytes, 40_019, 102_670),
+                (StagedPayloadBytes, 40_019, 102_802),
                 (Depth, 5, 44_798),
-                (ConditionSteps, 141, 48_002),
+                (ConditionSteps, 141, 48_134),
             ],
         ),
     ] {
@@ -97,8 +97,8 @@ fn scalar_transport_checking_resource_boundaries() -> TestResult {
     // The complete check is not prepaid; these totals include 37 prior Work and 19 live bytes.
     for (depth, total, prefix) in [
         (0, 33_498, 33_490),
-        (1, 68_400, 68_396),
-        (3, 116_272, 116_268),
+        (1, 68_532, 68_528),
+        (3, 116_404, 116_400),
     ] {
         assert_eq!(attempt(depth, Operation::Check, total)?, (true, total));
         assert_eq!(

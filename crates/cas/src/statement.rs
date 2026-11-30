@@ -89,7 +89,8 @@ pub(crate) fn union(
     values: &[GuardedObligation],
     budget: &mut Budget,
 ) -> Result<Vec<GuardedObligation>, Fault> {
-    budget.check(BudgetKind::ConditionAtoms, size(values.len(), AT)?, AT)?;
+    let supplied = size(values.len(), AT)?;
+    budget.check(BudgetKind::ConditionAtoms, supplied, AT)?;
     let mut ordered = BTreeMap::new();
     let mut retained = 0_u64;
     for value in values {
@@ -104,11 +105,7 @@ pub(crate) fn union(
         budget.check(BudgetKind::StagedPayloadBytes, retained, AT)?;
         budget.condition(
             bytes
-                .checked_mul(
-                    size(ordered.len(), AT)?
-                        .checked_add(1)
-                        .ok_or_else(|| Fault::capacity(BudgetKind::ConditionSteps, AT))?,
-                )
+                .checked_mul(supplied)
                 .ok_or_else(|| Fault::capacity(BudgetKind::ConditionSteps, AT))?,
             AT,
         )?;

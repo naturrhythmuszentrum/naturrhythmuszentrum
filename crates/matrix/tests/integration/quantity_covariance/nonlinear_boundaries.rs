@@ -16,12 +16,10 @@ enum Recipe {
 
 /// Minimum cold allowance, actual charge and warm charge for each recipe.
 const COSTS: [(Recipe, u64, u64, u64); 2] = [
-    // Cold allowances cover matrix admission and the proof's generation/replay
-    // reservation: quotient 1,902,684 -> 1,902,685 and root 1,343,904 ->
-    // 1,343,905. Actual matrix, graph and service charges are quotient
-    // 1,662,222 -> 1,662,223 and root 1,239,829 -> 1,239,830. Each new
-    // ledger includes one outer entry; warm reuse skips the proof constructor.
-    (Recipe::Quotient, 1_902_685, 1_662_223, 8_804),
+    // The registry public entry adds one to each cold quotient and root ledger.
+    // The supplied-count union adds 1,881 to quotient allowance and 1,485 to
+    // quotient charge. Warm reuse skips the proof constructor.
+    (Recipe::Quotient, 1_904_566, 1_663_708, 8_804),
     (Recipe::Root, 1_343_905, 1_239_830, 7_445),
 ];
 
