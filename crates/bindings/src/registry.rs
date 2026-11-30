@@ -9,9 +9,11 @@
 
 mod catalog;
 mod coordinates;
+mod limits;
 mod relation;
 mod scale_roots;
 
+pub use limits::{RegistryLimit, RegistryLimits};
 pub use relation::{FrequencyDirection, FrequencyRelation};
 
 use std::collections::BTreeMap;
@@ -42,6 +44,8 @@ pub enum BinaryOp {
 /// TODO ´todo:code:expose-semantic-rule-snapshot-identities-for´: expose semantic rule snapshot identities for reusable client plan checks under rule:nrz:plan-validation.
 #[derive(Clone, Debug)]
 pub struct Registry {
+    /// Bounds every retained entry before any whole-inventory copy.
+    limits: RegistryLimits,
     /// Explicitly registered measure descriptors, separate from names of semantic kinds.
     measures: BTreeMap<String, Descriptor>,
     /// The checked full-cycle angle definition, present only in the explicit standard catalog.
@@ -63,6 +67,7 @@ impl Registry {
     #[must_use]
     pub const fn new(policy: ExponentPolicy) -> Self {
         Self {
+            limits: RegistryLimits::DEFAULT,
             measures: BTreeMap::new(),
             full_cycle: None,
             policy,
@@ -73,6 +78,95 @@ impl Registry {
         }
     }
 
+    /// Construct an empty registry under explicit positive capacity limits.
+    ///
+    /// # Errors
+    /// Refuses a zero count or byte limit.
+    pub const fn with_limits(
+        policy: ExponentPolicy,
+        limits: RegistryLimits,
+    ) -> Result<Self, UnitError> {
+        if !limits.valid() {
+            return Err(UnitError::InvalidRegistryLimits);
+        }
+        let mut registry = Self::new(policy);
+        registry.limits = limits;
+        Ok(registry)
+    }
+
+    /// The finite inventory policy retained by registry clones.
+    #[must_use]
+    pub const fn limits(&self) -> RegistryLimits {
+        self.limits
+    }
+
+    /// Apply smaller or larger limits without evicting any retained declaration.
+    ///
+    /// # Errors
+    /// Refuses invalid limits or a limit below any current entry or count.
+    pub fn set_limits(&mut self, limits: RegistryLimits) -> Result<(), UnitError> {
+        if !limits.valid() {
+            return Err(UnitError::InvalidRegistryLimits);
+        }
+        self.check_count_at(limits, 0)?;
+        for (name, dimension) in &self.names {
+            limits::Size::name(name, dimension, limits.entry_bytes)?;
+        }
+        for ((_, left, right), result) in &self.binary {
+            limits::Size::binary(left, right, result, limits.entry_bytes)?;
+        }
+        for ((base, exponent), result) in &self.powers {
+            limits::Size::power(base, exponent, result, limits.entry_bytes)?;
+        }
+        for (key, descriptor) in &self.measures {
+            limits::Size::measure_entry(key, descriptor, limits.entry_bytes)?;
+        }
+        if let Some(descriptor) = &self.full_cycle {
+            limits::Size::cycle(descriptor, limits.entry_bytes)?;
+        }
+        self.limits = limits;
+        Ok(())
+    }
+
+    /// Number of retained registry entries across all inventories, with checked arithmetic.
+    fn count(&self) -> Result<usize, UnitError> {
+        [
+            self.names.len(),
+            self.binary.len(),
+            self.powers.len(),
+            self.measures.len(),
+            usize::from(self.full_cycle.is_some()),
+        ]
+        .into_iter()
+        .try_fold(0usize, |total, count| {
+            total
+                .checked_add(count)
+                .ok_or(UnitError::RegistryCapacity(RegistryLimit::Entries))
+        })
+    }
+
+    /// Check the combined current and proposed entry count.
+    fn check_count_at(&self, limits: RegistryLimits, extra: usize) -> Result<(), UnitError> {
+        if self
+            .count()?
+            .checked_add(extra)
+            .is_none_or(|count| count > limits.entries)
+        {
+            Err(UnitError::RegistryCapacity(RegistryLimit::Entries))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Check proposed kind names and combined capacity before cloning inventory.
+    fn preflight(&self, kinds: &[&Kind], extra: usize) -> Result<(), UnitError> {
+        for kind in kinds {
+            kind.dimension()?.admit(self.policy)?;
+        }
+        let new_names = limits::collect_names(&self.names, kinds, self.limits.entry_bytes)?;
+        self.check_count_at(self.limits, new_names.len().saturating_add(extra))
+    }
+
     /// Admit a descriptor and bind all named kinds to invariant dimensions.
     ///
     /// TODO ´todo:code:advance-rule-snapshot-identity-after-successful´: advance rule snapshot identity after successful kind inventory changes under rule:nrz:plan-validation.
@@ -80,6 +174,7 @@ impl Registry {
     /// # Errors
     /// Refuses conflicting names, unsupported dimensions and malformed kinds.
     pub fn admit(&mut self, descriptor: &Descriptor) -> Result<(), UnitError> {
+        self.preflight(&[descriptor.kind()], 0)?;
         let mut names = self.names.clone();
         Self::bind(&mut names, descriptor.kind(), self.policy)?;
         self.names = names;
@@ -153,6 +248,8 @@ impl Registry {
         if self.binary.iter().any(|(old, _)| old == &key) {
             return Err(UnitError::DuplicateRule);
         }
+        limits::Size::binary(&key.1, &key.2, &result, self.limits.entry_bytes)?;
+        self.preflight(&[&key.1, &key.2, &result], 1)?;
         let mut names = self.names.clone();
         for kind in [&key.1, &key.2, &result] {
             Self::bind(&mut names, kind, self.policy)?;
@@ -192,6 +289,8 @@ impl Registry {
         if self.powers.iter().any(|(old, _)| old == &key) {
             return Err(UnitError::DuplicateRule);
         }
+        limits::Size::power(&key.0, &key.1, &result, self.limits.entry_bytes)?;
+        self.preflight(&[&key.0, &result], 1)?;
         let mut names = self.names.clone();
         Self::bind(&mut names, &key.0, self.policy)?;
         Self::bind(&mut names, &result, self.policy)?;

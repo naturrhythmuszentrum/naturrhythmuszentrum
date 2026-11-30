@@ -7,7 +7,7 @@
 
 use nrz_cas::{ExactConstant, Rational};
 
-use super::{BinaryOp, Registry};
+use super::{BinaryOp, Registry, RegistryLimits, limits};
 use crate::exact::{budget, ratio};
 use crate::{Descriptor, ExponentPolicy, Kind, Measure, Role, Scale, UnitError};
 
@@ -20,7 +20,18 @@ impl Registry {
     /// # Errors
     /// Refuses exact graph, descriptor or rule admission failures.
     pub fn with_angle_frequency(policy: ExponentPolicy) -> Result<Self, UnitError> {
-        let mut registry = Self::new(policy);
+        Self::with_angle_frequency_limits(policy, RegistryLimits::DEFAULT)
+    }
+
+    /// Build the standard catalog under explicit finite registry limits.
+    ///
+    /// # Errors
+    /// Refuses invalid limits or a catalog entry that exceeds either capacity.
+    pub fn with_angle_frequency_limits(
+        policy: ExponentPolicy,
+        limits: RegistryLimits,
+    ) -> Result<Self, UnitError> {
+        let mut registry = Self::with_limits(policy, limits)?;
         let pi = Scale::pi()?.value()?;
         let degree = pi.div(&ratio(180, 1)?.into(), &mut budget()?)?;
         let turn = pi.mul(&ratio(2, 1)?.into(), &mut budget()?)?;
@@ -58,7 +69,11 @@ impl Registry {
         if self.measures.contains_key(&key) {
             return Err(UnitError::DuplicateRule);
         }
-        self.admit(descriptor)?;
+        limits::Size::measure_entry(&key, descriptor, self.limits.entry_bytes)?;
+        self.preflight(&[descriptor.kind()], 1)?;
+        let mut names = self.names.clone();
+        Self::bind(&mut names, descriptor.kind(), self.policy)?;
+        self.names = names;
         self.measures.insert(key, descriptor.clone());
         Ok(())
     }
@@ -87,7 +102,10 @@ impl Registry {
             angular.clone(),
         )?;
         self.register_binary(BinaryOp::Divide, angular, Kind::Angle, Kind::rate()?)?;
-        self.full_cycle = self.measures.get("turn").cloned();
+        if let Some(turn) = self.measures.get("turn") {
+            self.check_count_at(self.limits, 1)?;
+            self.full_cycle = Some(turn.clone());
+        }
         Ok(())
     }
 }

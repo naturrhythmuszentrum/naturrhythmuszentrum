@@ -3,11 +3,19 @@
 
 use nrz_cas::Fault;
 
+use crate::RegistryLimit;
+
 /// A mechanical descriptor check failed.
 ///
 /// TODO ´todo:code:represent-unsupported-shape-kinds-and-pairing´: represent unsupported shape kinds and pairing relations distinctly from scalar dimension mismatch under rule:nrz:shape-entry-contract and rule:nrz:shape-transpose-and-duality.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum UnitError {
+    /// Registry limits must both be positive.
+    #[error("registry limits must be positive")]
+    InvalidRegistryLimits,
+    /// A declaration registry would exceed the named capacity limit.
+    #[error("registry capacity exhausted: {0:?}")]
+    RegistryCapacity(RegistryLimit),
     /// Recursive kind relationships exceeded the supported structural depth.
     #[error("kind relationship depth exceeds 128")]
     KindDepth,

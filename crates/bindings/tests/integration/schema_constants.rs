@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Frozen named maps and matrix-shaped schema exports share one bindings evidence boundary.
 
-use nrz_bindings::{Descriptor, Kind, OriginDefinition, PairingWitness, ReferenceDefinition, Role};
+use nrz_bindings::{
+    Context, Descriptor, Dimension, ExponentPolicy, Kind, MapError, OriginDefinition,
+    PairingWitness, ReferenceDefinition, Registry, RegistryLimit, RegistryLimits, Role, UnitError,
+};
 use nrz_cas::limits::{Budget, Limits, LimitsOverride};
 
 use crate::testing::constants::{constant, difference, point};
@@ -83,6 +86,45 @@ fn schema_point_entry_and_origin_correction_lifecycle() -> TestResult {
     assert_eq!(owner.id(), &captured);
     assert_eq!(owner.declarations().len(), 0);
     centers.validate_snapshot(&owner)?;
+    Ok(())
+}
+
+/// Temporary schema admission retains its owner's finite registry policy.
+#[test]
+fn schema_quotient_temporary_registry_capacity() -> TestResult {
+    let registry = Registry::with_limits(
+        ExponentPolicy::Rational,
+        RegistryLimits {
+            entries: 1,
+            entry_bytes: RegistryLimits::DEFAULT.entry_bytes,
+        },
+    )?;
+    let owner = Context::with_real_symbols(registry, Limits::default(), &[])?.freeze()?;
+    let identity = owner.id().clone();
+    let named = |name: &str| {
+        Descriptor::new(
+            Kind::Named(name.into(), Box::new(Dimension::zero())),
+            nrz_bindings::Measure::coherent(),
+            Role::Difference,
+        )
+    };
+    let first = named("first")?;
+    let second = named("second")?;
+    let row = ReferenceDefinition::unit("row", &first)?;
+    let column = ReferenceDefinition::unit("column", &second)?;
+    let quotient = PairingWitness::sensitivity(&first, &second)?;
+    let limits = LimitsOverride::default();
+    assert_eq!(
+        owner.quotient_normalization_map(&quotient, &row, &column, None, &limits),
+        Err(MapError::Units(UnitError::RegistryCapacity(
+            RegistryLimit::Entries
+        )))
+    );
+    assert_eq!(owner.id(), &identity);
+    let ratio = ReferenceDefinition::unit("ratio", &Descriptor::ratio())?;
+    let allowed = PairingWitness::sensitivity(&first, ratio.descriptor())?;
+    owner.quotient_normalization_map(&allowed, &row, &ratio, None, &limits)?;
+    assert_eq!(owner.id(), &identity);
     Ok(())
 }
 
