@@ -24,6 +24,7 @@ fn read_affine(reader: &mut Reader<'_, '_>) -> Result<PiAffine, Fault> {
 }
 /// Bind the exact reference, coordinate, epoch, inventory and original fibre certificates.
 pub(super) fn scope(request: &FutureRayRequest, b: &mut Budget) -> Result<Vec<u8>, Fault> {
+    b.work(1, AT)?;
     let mut certificates = Vec::new();
     certificates
         .try_reserve_exact(request.branches.len())

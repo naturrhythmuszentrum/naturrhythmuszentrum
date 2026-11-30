@@ -130,6 +130,7 @@ pub(super) fn sources(
     request: &FutureRayRequest,
     b: &mut Budget,
 ) -> Result<(Vec<SourceReceipt>, Vec<claim::SourcePoints>), Fault> {
+    b.work(1, AT)?;
     let mut receipts = Vec::new();
     let mut points = Vec::new();
     receipts

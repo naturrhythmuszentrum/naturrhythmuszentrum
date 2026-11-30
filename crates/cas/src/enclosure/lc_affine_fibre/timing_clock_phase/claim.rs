@@ -368,6 +368,7 @@ pub(super) fn rows(
     if request.revision != 1 || request.epoch.is_empty() || request.observations.is_empty() {
         return Err(invalid());
     }
+    b.work(1, AT)?;
     verify_sources(request, b)?;
     for (effective, declared) in [
         (&request.rate, &request.rate_declarations),

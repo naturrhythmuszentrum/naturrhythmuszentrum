@@ -271,8 +271,8 @@ fn lc_affine_clock_phase_expected_claim() -> TestResult {
     let mut apply = wide()?;
     let (same, _) = receipt.apply(&cas, &original, &mut apply)?;
     assert!(matches!(same, std::borrow::Cow::Borrowed(_)));
-    assert_eq!(construction.usage().work, 483_564_796);
-    assert_eq!(replay.usage().work, 282_267_194);
+    assert_eq!(construction.usage().work, 483_564_799);
+    assert_eq!(replay.usage().work, 282_267_196);
     assert_eq!(apply.usage().work, 3_310);
 
     let mut by_pass = wide()?;
@@ -300,11 +300,11 @@ fn lc_affine_clock_phase_expected_claim() -> TestResult {
             storage_work
         ],
         [
-            201_326_688,
-            36_765_183,
+            201_326_689,
+            36_765_184,
             1_390,
             7_082,
-            244_363_852,
+            244_363_853,
             1_100_601
         ]
     );
@@ -328,7 +328,7 @@ fn lc_affine_clock_phase_expected_claim() -> TestResult {
             receive_predicates,
             receive_storage
         ],
-        [1_390, 35_912, 36_765_183, 244_363_852, 1_100_857]
+        [1_390, 35_912, 36_765_184, 244_363_853, 1_100_857]
     );
     Ok(())
 }
@@ -374,7 +374,7 @@ fn lc_affine_clock_phase_copy_limits() -> TestResult {
     let topology = receipt.topology(&cas, &mut wide()?)?;
     let mut budget = wide()?;
     assert_eq!(&topology.copy_charged(&mut budget)?, topology);
-    let bytes = budget.usage().work;
+    let bytes = budget.usage().work - 1;
     let short_output = Limits {
         output_bytes: bytes - 1,
         ..Limits::blind_cubic()

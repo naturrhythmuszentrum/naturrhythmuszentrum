@@ -176,7 +176,7 @@ fn lc_root_registered_boundaries() -> TestResult {
     assert_eq!(receiver.cas.retained_judgment_bytes(), 8086);
     assert_eq!(
         (build.usage().work, replay.usage().work),
-        (173_208, 187_383)
+        (173_209, 187_384)
     );
     let events = |rows: Vec<crate::testing::work_trace::Row>| {
         rows.into_iter()
@@ -200,6 +200,7 @@ fn lc_root_registered_boundaries() -> TestResult {
             ("proof transaction", 257),
             ("publication", 8135),
             ("rational encoding", 128),
+            ("scope", 1),
             ("typed witness DAG", 137_965),
             ("typed witness record", 5366),
         ])
@@ -216,6 +217,7 @@ fn lc_root_registered_boundaries() -> TestResult {
             ("proof transaction", 7293),
             ("publication", 8111),
             ("rational encoding", 128),
+            ("scope", 1),
             ("typed witness DAG", 137_965),
             ("typed witness record", 5366),
             ("witness decoding", 7308),
@@ -225,13 +227,13 @@ fn lc_root_registered_boundaries() -> TestResult {
     // Transfer: candidate888 + 2*7038 key buffers + 16 Arc counts + 24 Vec + 16 Arc.
     // Append: retained8110 + (18*4+24) dependency buffer. Transfer is the larger peak.
     // Replay retains the supplied 7036+24 bytes and reserves one fewer binder handle (24).
-    boundaries(&certificate, 0, 173_208, 41_803)?;
+    boundaries(&certificate, 0, 173_209, 41_803)?;
     // The receiving service reserves this getter, not a separately copied buffer.
     assert_eq!(certificate.retained_bytes(), 7036 + 24);
     boundaries(
         &certificate,
         1,
-        187_383,
+        187_384,
         41_803 + certificate.retained_bytes() - 24,
     )?;
     rollback()?;

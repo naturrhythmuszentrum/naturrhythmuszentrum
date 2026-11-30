@@ -61,6 +61,7 @@ impl Topology {
     /// # Errors
     /// Refuses exhausted Work, output/staging bytes or allocation capacity.
     pub fn copy_charged(&self, b: &mut Budget) -> Result<Self, Fault> {
+        b.work(1, AT)?;
         let mut work = size_of::<Self>() as u64;
         work = work.saturating_add((self.vertices.len() * size_of::<Vertex>()) as u64);
         work = work.saturating_add((self.edges.len() * size_of::<Edge>()) as u64);

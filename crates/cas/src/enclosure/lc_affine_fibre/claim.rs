@@ -260,6 +260,7 @@ pub(super) fn rows(
     if request.revision != 1 {
         return Err(Fault::invalid(InvalidCode::UnsupportedVersion, AT));
     }
+    b.work(1, AT)?;
     let base_sources = request
         .rate_declarations
         .len()

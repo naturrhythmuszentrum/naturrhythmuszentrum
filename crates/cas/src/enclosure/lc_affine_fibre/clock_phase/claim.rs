@@ -325,6 +325,7 @@ pub(super) fn rows(
     if request.revision != 1 || request.epoch.is_empty() || request.observations.is_empty() {
         return Err(invalid());
     }
+    b.work(1, AT)?;
     verify_sources(request, b)?;
     common_range(&request.rate, &request.rate_declarations, b)?;
     common_range(&request.initial, &request.initial_declarations, b)?;

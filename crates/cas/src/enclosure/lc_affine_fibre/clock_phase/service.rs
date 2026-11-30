@@ -82,6 +82,7 @@ impl ClockPhaseTopology {
     /// # Errors
     /// Refuses exhausted output, staging, Work or allocation limits.
     pub fn copy_charged(&self, b: &mut Budget) -> Result<Self, Fault> {
+        b.work(1, AT)?;
         let mut bytes = size_of::<Self>() as u64;
         for vertex in &self.vertices {
             bytes = bytes

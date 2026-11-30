@@ -85,15 +85,15 @@ pub(super) fn work(replay: bool) -> u64 {
     // Both routes therefore spend two fewer registered visits than the bindings fixture.
     let registered = if replay {
         // Reader reads Q bytes, allocates twice the 28-byte name and ten 24-byte handles.
-        343 + (wire + 296) + syntax + scope + 2 * wire + (wire + 1167) + (wire + 3) + 256 + 5
+        343 + (wire + 296) + syntax + scope + 2 * wire + (wire + 1167) + (wire + 3) + 256 + 5 + 1
     } else {
-        507 + syntax + scope + wire + (wire + 1191) + (wire + 3) + 256 + 5
+        507 + syntax + scope + wire + (wire + 1191) + (wire + 3) + 256 + 5 + 1
     };
     // Adapter: four extra nodes, six operand visits, eight allocation/cleanup
     // visits and eight returned-handle edge visits add 26 to the source inventory821.
     // Three ledger owner registration visits replace absent-owner scans.
     let total = 847 + rational_pool + rational_match + admission() + registered + 3;
-    assert_eq!(total, if replay { 344_609 } else { 323_817 });
+    assert_eq!(total, if replay { 344_610 } else { 323_818 });
     total
 }
 

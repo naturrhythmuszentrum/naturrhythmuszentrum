@@ -18,6 +18,7 @@ pub(super) fn scope(cas: &Cas, request: &Request, budget: &mut Budget) -> Result
     budget.check(BudgetKind::MatrixEntries, count as u64, AT)?;
     let mut live = (count as u64).saturating_mul(size_of::<Vec<u8>>() as u64);
     budget.check(BudgetKind::StagedPayloadBytes, live, AT)?;
+    budget.work(1, AT)?;
     let mut keys = Vec::new();
     keys.try_reserve_exact(count)
         .map_err(|_| Fault::allocation(AT))?;

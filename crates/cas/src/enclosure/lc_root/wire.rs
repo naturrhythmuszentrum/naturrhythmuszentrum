@@ -21,6 +21,7 @@ pub(super) fn scope(cas: &Cas, request: &Request, budget: &mut Budget) -> Result
         .saturating_add(1)
         .saturating_mul(size_of::<Vec<u8>>() as u64);
     budget.check(BudgetKind::StagedPayloadBytes, headers, AT)?;
+    budget.work(1, AT)?;
     let mut blobs = Vec::new();
     blobs
         .try_reserve_exact(count)

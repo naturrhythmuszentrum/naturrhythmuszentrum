@@ -140,7 +140,7 @@ pub(in crate::lc_omega) fn source_tariffs(
     let receipt = cas.construct_lc_root(&expected, budget)?;
     assert_eq!(
         budget.usage().work - before,
-        259_400 + 2 + 1 + 2 + 3,
+        259_400 + 2 + 1 + 2 + 3 + 1,
         "registered construction"
     );
     let before = budget.usage().work;

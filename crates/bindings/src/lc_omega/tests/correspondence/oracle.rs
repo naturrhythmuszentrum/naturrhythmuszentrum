@@ -67,13 +67,13 @@ pub(super) fn work(replay: bool) -> u64 {
     assert_eq!((syntax, scope, wire), (217_160, 9_924, 10_119));
     let registered = if replay {
         // Reader reads Q bytes, allocates twice the 28-byte name and ten 24-byte handles.
-        345 + (wire + 296) + syntax + scope + 2 * wire + (wire + 1167) + (wire + 3) + 256 + 5
+        345 + (wire + 296) + syntax + scope + 2 * wire + (wire + 1167) + (wire + 3) + 256 + 5 + 1
     } else {
-        509 + syntax + scope + wire + (wire + 1191) + (wire + 3) + 256 + 5
+        509 + syntax + scope + wire + (wire + 1191) + (wire + 3) + 256 + 5 + 1
     };
     // Five owner registration visits replace the prior absent-owner scans.
     let total = 821 + rational_pool + rational_match + admission() + registered + 3;
-    assert_eq!(total, if replay { 331_180 } else { 310_834 });
+    assert_eq!(total, if replay { 331_181 } else { 310_835 });
     total
 }
 

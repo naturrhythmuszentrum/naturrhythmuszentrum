@@ -97,6 +97,54 @@ fn request(cas: &Cas) -> Result<FutureRayRequest, Fault> {
         }],
     })
 }
+/// Scope and source entries refuse at zero Work; later refusals retain the debit.
+/// ´test:unit:lc-future-ray-entry-work-before-allocations´
+#[test]
+fn lc_future_ray_entry_work_before_allocations() -> TestResult {
+    let mut cas = Cas::new(Limits::blind_cubic())?;
+    let input = request(&cas)?;
+    let mut zero = Budget::new(Limits {
+        work: 0,
+        ..Limits::blind_cubic()
+    })?;
+    let fault = wire::scope(&input, &mut zero).expect_err("scope entry Work");
+    assert!(matches!(
+        fault.kind,
+        FaultKind::Exhausted {
+            budget: crate::budget::BudgetKind::Work,
+            ..
+        }
+    ));
+    assert_eq!(zero.usage().work, 0);
+    let mut zero = Budget::new(Limits {
+        work: 0,
+        ..Limits::blind_cubic()
+    })?;
+    let fault = service::sources(&mut cas, &input, &mut zero).expect_err("source entry Work");
+    assert!(matches!(
+        fault.kind,
+        FaultKind::Exhausted {
+            budget: crate::budget::BudgetKind::Work,
+            ..
+        }
+    ));
+    assert_eq!(zero.usage().work, 0);
+    let mut late = Budget::new(Limits {
+        work: 1,
+        ..Limits::blind_cubic()
+    })?;
+    let fault = service::sources(&mut cas, &input, &mut late).expect_err("later source refusal");
+    assert!(matches!(
+        fault.kind,
+        FaultKind::Exhausted {
+            budget: crate::budget::BudgetKind::Work,
+            ..
+        }
+    ));
+    assert_eq!(late.usage().work, 1);
+    Ok(())
+}
+
 #[test]
 fn lc_future_ray_plain() -> TestResult {
     let mut cas = Cas::new(Limits::blind_cubic())?;
@@ -838,9 +886,9 @@ fn lc_future_ray_work_passes() -> TestResult {
             encode_work,
             retain_work
         ],
-        [1_262_720, 99_730, 80_611, 1_625, 2_918, 10_979]
+        [1_262_724, 99_730, 80_611, 1_626, 2_918, 10_979]
     );
-    assert_eq!(construction, 1_458_583);
+    assert_eq!(construction, 1_458_588);
     assert_eq!(retain_work, 10_979);
     let mut full = wide()?;
     let actual = cas.construct_lc_future_ray(&input, &mut full)?;
@@ -870,9 +918,9 @@ fn lc_future_ray_work_passes() -> TestResult {
             receive_verify,
             receive_retain
         ],
-        [1_625, 12_694, 1_262_720, 80_611, 10_979]
+        [1_626, 12_694, 1_262_724, 80_611, 10_979]
     );
-    assert_eq!(replay, 1_368_629);
+    assert_eq!(replay, 1_368_634);
     let mut full_replay = wide()?;
     let certificate = actual.certificate(&cas, &mut wide()?)?;
     let _rechecked = cas.check_lc_future_ray(&input, &certificate, &mut full_replay)?;
@@ -900,7 +948,7 @@ fn lc_future_ray_work_passes() -> TestResult {
         std::borrow::Cow::Owned(_)
     ));
     assert_eq!(unchanged.usage().work, 84_623);
-    assert_eq!(changed.usage().work, 1_458_459);
+    assert_eq!(changed.usage().work, 1_458_464);
     assert_eq!(bytes.len(), 1_382);
     let exact_limits = Limits {
         work: construction,

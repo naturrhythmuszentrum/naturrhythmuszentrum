@@ -343,7 +343,7 @@ mod tests {
         let work = b.usage().work - before;
         // Complete two-observation original and ray, with its 6,430-Work scope
         // encoding charged once, with the cloned request inventoried separately.
-        assert_eq!(work, 2_858_612_197);
+        assert_eq!(work, 2_858_612_206);
         assert!(work > Limits::default().work);
         assert!(ray.original().shares_allocation(question.relation()));
         assert_ne!(ray.proposal(&cas, b)?.vertices.len(), 0);
