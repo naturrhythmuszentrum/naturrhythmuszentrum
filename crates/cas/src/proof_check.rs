@@ -121,7 +121,7 @@ fn preflight(
 }
 
 /// Validate one scalar schema shape equally for direct admission and wire replay.
-fn preflight_step(
+pub(crate) fn preflight_step(
     cas: &Cas,
     context: LogicalId,
     step: &ProofStep,

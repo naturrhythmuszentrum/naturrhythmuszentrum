@@ -142,7 +142,7 @@ fn source_jacobian_lc_operator_replays() -> TestResult {
 /// A matrix with no entries does not traverse its unused literal axis.
 /// Zero columns: current operation Work 131,233 +16 retained counts +14 first-kind entries
 /// +44 identity entries +44 admissions = 131,351. Two or maximal unused
-/// columns: current operation Work 131,366 +18 +14 +46 +46 = 131,490. Lookup floors match.
+/// columns: current operation Work 131,366 +18 +14 +46 +46 = 131,490.
 /// ´test:integration:source-jacobian-empty-matrix-axis-is-bounded´
 #[test]
 fn source_jacobian_empty_matrix_axis_is_bounded() -> TestResult {

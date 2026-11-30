@@ -54,6 +54,7 @@ fn declaration_header(cas: &mut Cas) -> TestResult<Handle> {
 /// ´test:unit:selected-declaration-preflight-request-local-work´
 #[test]
 fn selected_declaration_preflight_request_local_work() -> TestResult {
+    let mut whole = Vec::new();
     for extra in [1, 24] {
         let mut cas = Cas::new(limits())?;
         let base = admit(
@@ -93,8 +94,81 @@ fn selected_declaration_preflight_request_local_work() -> TestResult {
         let context = fixture_context(&mut cas, &target, false)?;
         check_selected_request_validation(&cas, &base, &target, &context)?;
         check_selected_coordinate_and_replacement(&mut cas, &target)?;
+        whole.push(check_whole_preflight(&mut cas, &target, &context)?);
     }
+    assert_eq!(whole[0], whole[1]);
     Ok(())
+}
+
+fn check_whole_preflight(
+    cas: &mut Cas,
+    header: &Handle,
+    context: &Handle,
+) -> TestResult<(u64, u64)> {
+    let original = crate::parser::parse_original(cas, "input", "x", header, &mut ledger()?)?;
+    let task = crate::task::Task::Jacobian(vec!["x".into()]);
+    let mut request = ledger()?;
+    crate::request_model::validate(
+        &cas.state,
+        &task,
+        context.logical_id(),
+        &[original.root.logical_id()],
+        &limits(),
+        &mut request,
+    )?;
+    let request_work = request.usage().work;
+    let mut one_below = Budget::new(Limits {
+        work: request_work - 1,
+        ..limits()
+    })?;
+    assert!(matches!(
+        crate::request_model::validate(
+            &cas.state,
+            &task,
+            context.logical_id(),
+            &[original.root.logical_id()],
+            &limits(),
+            &mut one_below,
+        ),
+        Err(crate::Fault {
+            kind: crate::FaultKind::Exhausted {
+                budget: crate::budget::BudgetKind::Work,
+                ..
+            },
+            ..
+        })
+    ));
+
+    let expression_id = scalar(cas, header, Operator::Free("x".into()), &[])?;
+    let expression = cas.handle(expression_id);
+    let step = crate::scalar_model::ProofStep {
+        primitive: crate::rule::Primitive::Reflexivity,
+        relation: crate::scalar_model::Relation::EqualOnDomain,
+        left: expression.clone(),
+        right: expression,
+        premises: Vec::new(),
+        path: Vec::new(),
+        substitutions: Vec::new(),
+        certificate: None,
+    };
+    let mut proof = ledger()?;
+    crate::proof_check::preflight_step(cas, context.logical_id(), &step, &mut proof)?;
+    let proof_work = proof.usage().work;
+    let mut one_below = Budget::new(Limits {
+        work: proof_work - 1,
+        ..limits()
+    })?;
+    assert!(matches!(
+        crate::proof_check::preflight_step(cas, context.logical_id(), &step, &mut one_below),
+        Err(crate::Fault {
+            kind: crate::FaultKind::Exhausted {
+                budget: crate::budget::BudgetKind::Work,
+                ..
+            },
+            ..
+        })
+    ));
+    Ok((request_work, proof_work))
 }
 
 fn check_selected_request_validation(
