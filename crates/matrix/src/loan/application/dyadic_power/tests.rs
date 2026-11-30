@@ -925,7 +925,7 @@ fn dyadic_application_resources() -> TestResult {
         &reading,
         &mut Budget::new(crate::loan::retained_expm1::tests::limits())?,
     )?;
-    let persistent = cas.retained_judgment_bytes() + 64 + memos::memo_bytes()?;
+    let persistent = cas.retained_judgment_bytes() + 128 + memos::memo_bytes()?;
     assert!(persistent > 0);
     for shell in [false, true] {
         let staged = u64::try_from(if shell {

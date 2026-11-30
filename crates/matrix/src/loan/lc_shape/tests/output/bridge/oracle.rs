@@ -91,8 +91,9 @@ pub(super) fn work(replay: bool) -> u64 {
     };
     // Adapter: four extra nodes, six operand visits, eight allocation/cleanup
     // visits and eight returned-handle edge visits add 26 to the source inventory821.
-    let total = 847 + rational_pool + rational_match + admission() + registered;
-    assert_eq!(total, if replay { 344_606 } else { 323_814 });
+    // Three ledger owner registration visits replace absent-owner scans.
+    let total = 847 + rational_pool + rational_match + admission() + registered + 3;
+    assert_eq!(total, if replay { 344_609 } else { 323_817 });
     total
 }
 

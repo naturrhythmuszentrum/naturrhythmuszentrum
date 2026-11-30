@@ -200,7 +200,7 @@ fn retained_law_persistent_memo_ledger_composition_boundary() -> TestResult {
     let judgments = exemplar.retained_judgment_bytes();
     let [header, use_header, row] = bytes::headers();
     let staged = u64::try_from(header + evidence + use_header + 2 * row)?;
-    let persistent = 2 * (judgments + 64) + memo_bytes()?;
+    let persistent = 2 * (judgments + 128) + memo_bytes()?;
     let boundary = PREFIX + (graph - judgments) + persistent + staged;
     for short in [0, 1] {
         let (mut cas, request, reading, _) = seed()?;

@@ -376,7 +376,7 @@ fn exact_cache_substitution_mutable_second_preparation() -> TestResult {
             .sum::<u64>()
     };
     assert_eq!(phase_work("scope-key"), 154_896);
-    assert_eq!(phase_work("root-proof-key"), 14_072);
+    assert_eq!(phase_work("root-proof-key"), 14_073);
     assert_eq!(phase_work("proof-encoding-key"), 13_777);
     assert_eq!(phase_work("probe"), 41_006);
     assert_eq!(phase_work("authentication"), 0);
@@ -392,7 +392,7 @@ fn exact_cache_substitution_mutable_second_preparation() -> TestResult {
     assert_eq!(cas.counts(), before);
     assert_eq!(session.len(), 2);
     assert!(warm.usage().work < cold.usage().work);
-    assert_eq!(warm.usage().work, 237_562);
+    assert_eq!(warm.usage().work, 237_563);
     assert_eq!(session.retained_bytes(), 13_778);
     Ok(())
 }
@@ -685,8 +685,8 @@ fn exact_cache_root_substitution_boundaries() -> TestResult {
         cas.construct_lc_source_substitution_indexed(&mut session, &request, &root, &mut short,)
             .is_err()
     );
-    assert_eq!(work, 237_562);
-    assert_eq!(short.usage().work, 223_758);
+    assert_eq!(work, 237_563);
+    assert_eq!(short.usage().work, 223_759);
     assert_eq!(cas.counts(), before);
     let output = cas
         .retained_judgment_bytes()
@@ -990,12 +990,12 @@ fn exact_cache_warm_byte_work_neighbors() -> TestResult {
     )?;
     let root_work = root_hit.usage().work;
     let sub_work = sub_hit.usage().work;
-    assert_eq!(root_cold.usage().work, 351_107);
+    assert_eq!(root_cold.usage().work, 351_110);
     assert_eq!(root_work, 163_994);
-    assert_eq!(sub_cold.usage().work, 294_136);
-    assert_eq!(sub_work, 237_562);
-    assert_eq!(root_ordinary.usage().work, 173_205);
-    assert_eq!(sub_ordinary.usage().work, 196_585);
+    assert_eq!(sub_cold.usage().work, 294_139);
+    assert_eq!(sub_work, 237_563);
+    assert_eq!(root_ordinary.usage().work, 173_208);
+    assert_eq!(sub_ordinary.usage().work, 196_586);
     assert_eq!(warm.retained_bytes(), 13_794);
     let scope = wire::scope(&cas, &request, &mut ledger()?)?;
     let mut exact_bytes = Budget::new(Limits {
@@ -1079,7 +1079,7 @@ fn exact_cache_warm_byte_work_neighbors() -> TestResult {
         assert!(refused);
         assert_eq!(
             short.usage().work,
-            if root_call { 157_156 } else { 223_758 }
+            if root_call { 157_156 } else { 223_759 }
         );
     }
     let root_peak = warm_staged_limit(|budget| {
@@ -1102,7 +1102,7 @@ fn exact_cache_warm_byte_work_neighbors() -> TestResult {
         .map(|_| ())
     })?;
     assert_eq!(root_peak, 24_168);
-    assert_eq!(sub_peak, 59_340);
+    assert_eq!(sub_peak, 59_468);
     let session_root_peak = warm_staged_limit(|budget| {
         cas.construct_lc_root_indexed(&mut session, &request.root, budget)
             .map(|_| ())
@@ -1112,7 +1112,7 @@ fn exact_cache_warm_byte_work_neighbors() -> TestResult {
             .map(|_| ())
     })?;
     assert_eq!(session_root_peak, 24_168);
-    assert_eq!(session_sub_peak, 59_340);
+    assert_eq!(session_sub_peak, 59_468);
     check_crowded_warm_history()?;
     let (mut other, other_request) = source_request_fixture(Tag::MappedCover)?;
     let mut crowded = ExactWarmIndex::new();

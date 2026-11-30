@@ -143,8 +143,8 @@ fn bindings_decision_admission() -> TestResult {
         (physical_work, case_work, admission_work),
         (52_662, 32_349, 208)
     );
-    assert_eq!(proof_end - physical_work - case_work, 168_637);
-    assert_eq!(budget.usage().work, 253_856);
+    assert_eq!(proof_end - physical_work - case_work, 168_639);
+    assert_eq!(budget.usage().work, 253_858);
     assert_eq!(selected.retained_payload_bytes(), 13_842);
     assert_eq!(selected.usage()[1].work - selected.usage()[0].work, 208);
     let mut reused = ledger()?;
@@ -400,7 +400,7 @@ fn bindings_decision_snapshot_boundaries() -> TestResult {
 #[test]
 fn bindings_decision_cumulative_boundary() -> TestResult {
     let owner = physical_source("LC nominal reference", false)?;
-    for (work, accepted) in [(253_873, true), (253_872, false)] {
+    for (work, accepted) in [(253_875, true), (253_874, false)] {
         let mut source = fixture(false, "3", "10/Pi")?;
         let mut budget = nrz_bindings::Budget::new(nrz_bindings::Limits {
             work,
@@ -423,7 +423,7 @@ fn bindings_decision_cumulative_boundary() -> TestResult {
         let result = case.admit(Arc::clone(&graph), witness, case.attachment(), &mut budget);
         assert_eq!(result.is_ok(), accepted);
         if accepted {
-            assert_eq!(budget.usage().work, 253_873);
+            assert_eq!(budget.usage().work, 253_875);
         }
         assert_eq!(
             graph.lock().map_err(|_| "graph owner poisoned")?.counts(),

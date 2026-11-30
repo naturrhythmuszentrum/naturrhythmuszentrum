@@ -224,8 +224,8 @@ fn prepared_expm1_live_payload() -> TestResult {
     }
     assert_eq!(f.cas.retained_judgment_count(), 3);
     let h = f.cas.retained_judgment_bytes();
-    // Six vertex-kind counters and one ledger registration need 6*64+64 bytes.
-    let cap = h + 384 + 64;
+    // Six vertex-kind counters and one ledger registration need 6*64+128 bytes.
+    let cap = h + 384 + 128;
     let mut limits = b.limits().clone();
     limits.staged_payload_bytes = cap;
     let mut warm = Budget::new(limits)?;
@@ -265,7 +265,7 @@ fn prepared_expm1_inventory_order() -> TestResult {
     proof.stages = vec![proof.stages[0].clone(); 1_000_000];
     let mut counts = Counts::default();
     let mut b = Budget::new(Limits {
-        work: 256,
+        work: 257,
         ..ledger()?.limits().clone()
     })?;
     let error = f
@@ -279,7 +279,7 @@ fn prepared_expm1_inventory_order() -> TestResult {
     proof.stages.truncate(1);
     let mut counts = Counts::default();
     let mut b = Budget::new(Limits {
-        work: 256,
+        work: 257,
         ..ledger()?.limits().clone()
     })?;
     let error = f
@@ -292,8 +292,8 @@ fn prepared_expm1_inventory_order() -> TestResult {
         FaultKind::Exhausted {
             reason: Exhaustion::Limit,
             budget: BudgetKind::Work,
-            limit: 256,
-            needed: 263
+            limit: 257,
+            needed: 264
         }
     );
     assert_eq!(counts.proof_records, 0);
@@ -308,7 +308,7 @@ fn prepared_expm1_inventory_order() -> TestResult {
     for route in [2, 0, 1] {
         let mut counts = Counts::default();
         let mut b = Budget::new(Limits {
-            work: 256,
+            work: 257,
             matrix_entries: 16,
             ..ledger()?.limits().clone()
         })?;
@@ -388,7 +388,8 @@ fn prepared_expm1_publication_peak() -> TestResult {
     let peak = 320 + 256 + proof_bytes + scope + 2 * prepared_bytes + 2 * key;
     assert!(peak < 10 * scope + 65_536);
     for extra in [0, 1] {
-        for allowance in [peak - 1, peak] {
+        let exact = peak + if extra == 0 { 128 } else { 64 };
+        for allowance in [exact - 1, exact] {
             let mut dest = Fixture::with_names_and_limits(&[&name], limits.clone())?;
             let claim = request(&mut dest, Rational::zero(), 40)?;
             let held = if extra == 1 {
@@ -422,7 +423,7 @@ fn prepared_expm1_publication_peak() -> TestResult {
                 &mut budget,
                 &mut Counts::default(),
             );
-            if allowance == peak {
+            if allowance == exact {
                 let ready = result?;
                 assert_eq!(ready.statement_key().len() as u64, statement);
             } else {
@@ -433,8 +434,8 @@ fn prepared_expm1_publication_peak() -> TestResult {
                     FaultKind::Exhausted {
                         reason: Exhaustion::Limit,
                         budget: BudgetKind::StagedPayloadBytes,
-                        limit: key - 1 + if extra == 1 { held - 64 } else { 0 },
-                        needed: key + if extra == 1 { held - 64 } else { 0 }
+                        limit: key + 127 + if extra == 1 { held - 128 } else { 0 },
+                        needed: key + 128 + if extra == 1 { held - 128 } else { 0 }
                     }
                 );
             }

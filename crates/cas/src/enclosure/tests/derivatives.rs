@@ -378,9 +378,9 @@ fn enclosure_derivative_work_pins() -> TestResult {
     )?;
     assert_eq!(
         (cold.work, warm.work, replay.work),
-        (133_348, 26_819, 75_550)
+        (133_351, 26_820, 75_552)
     );
-    for (is_warm, pin) in [(false, 133_348), (true, 26_819)] {
+    for (is_warm, pin) in [(false, 133_351), (true, 26_820)] {
         for (available, passes) in [(pin, true), (pin - 1, false)] {
             let (mut store, request) = derivative_case(false, 1, 1)?;
             if is_warm {
@@ -410,7 +410,7 @@ fn enclosure_derivative_work_pins() -> TestResult {
             }
         }
     }
-    for (available, passes) in [(75_550, true), (75_549, false)] {
+    for (available, passes) in [(75_552, true), (75_551, false)] {
         let (mut store, request) = derivative_case(false, 1, 1)?;
         let before = store.cas.canonical_snapshot(&mut ledger()?)?;
         let report = store.cas.check_enclosure(
@@ -546,11 +546,11 @@ fn enclosure_derivative_size_pins() -> TestResult {
                     ..Limits::default()
                 },
                 1 => Limits {
-                    staged_payload_bytes: available,
+                    staged_payload_bytes: available + 128,
                     ..Limits::default()
                 },
                 _ => Limits {
-                    work: available + 10,
+                    work: available + 11,
                     ..Limits::default()
                 },
             };

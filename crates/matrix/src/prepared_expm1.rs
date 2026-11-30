@@ -67,9 +67,8 @@ pub enum PreparedExpm1Error {
 /// The immutable borrow prevents mutation of the graph for this owner's entire
 /// lifetime. There is no admission of a separately supplied `Prepared`, no new
 /// CAS authentication API, and no region, binding or masked-application authority.
-/// The admission and batch preludes deliberately use `Cas::with_retained_graph`:
-/// only CAS can distinguish a ledger's existing registration from a fresh owner.
-/// This bookkeeping exception never reaches the native cell loop.
+/// The admission and batch preludes use `Cas::with_retained_graph` to register
+/// or refresh the retained owner once. This visit never reaches the native cell loop.
 #[derive(Debug)]
 pub struct PreparedExpm1<'a> {
     /// Frozen producing graph; never read by the numerical execution loop.

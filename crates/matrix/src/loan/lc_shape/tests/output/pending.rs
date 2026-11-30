@@ -297,7 +297,9 @@ pub(super) fn bytes<P: Scalar + 'static>() -> TestResult {
         for staged in [false, true] {
             for short in [false, true] {
                 let required = u64::try_from(if staged { peak } else { retained })?;
-                let limit = required - u64::from(short);
+                let native_limit = required - u64::from(short);
+                // The pending native plan follows the previously registered source owners.
+                let limit = native_limit + if staged { 11_640 } else { 0 };
                 let mut limits = Limits::default();
                 if staged {
                     limits.staged_payload_bytes = limit;
@@ -334,6 +336,8 @@ pub(super) fn bytes<P: Scalar + 'static>() -> TestResult {
                 assert_eq!(s.heap.descriptors.slots.scan_work(), 80);
                 assert_eq!(s.heap.descriptors.slots.owned_bytes()?, 120 * 256);
                 assert_eq!(s.heap.loans.groups.capacity(), 30);
+                assert_eq!(s.account.ledger.registered_judgment_bytes(), 11_640);
+                let residence = s.heap.resource_bytes()?;
                 let injection = short.then(|| crate::loan::fault::Injection::after(0));
                 let result = prepared.admit(&mut s.heap, selected, &mut s.account);
                 if short {
@@ -341,9 +345,10 @@ pub(super) fn bytes<P: Scalar + 'static>() -> TestResult {
                         .expect_err("one below native byte boundary")
                         .into_parts();
                     assert!(
-                        matches!(error, LoanError::Heap(crate::HeapError::ResourceBytes { staged: actual, used, limit: actual_limit }) if actual == staged && used == required && actual_limit == limit)
+                        matches!(error, LoanError::Heap(crate::HeapError::ResourceBytes { staged: actual, used, limit: actual_limit }) if actual == staged && used == required && actual_limit == native_limit)
                     );
                     assert_eq!(crate::loan::fault::Injection::attempts(), 0);
+                    assert_eq!(s.heap.resource_bytes()?, residence);
                     drop(prepared);
                 } else {
                     let mut pending = result.map_err(|f| f.into_parts().1)?;

@@ -498,8 +498,7 @@ fn preflight(
             PendingJudgment::NewEnclosure(_) | PendingJudgment::NewExpm1(_) => {
                 let total = cas.state.judgment_bytes.saturating_add(bytes);
                 budget.check(BudgetKind::OutputBytes, total, AT)?;
-                let unregistered = cas.judgment_reservation(total, budget, AT)?;
-                budget.check(BudgetKind::StagedPayloadBytes, unregistered, AT)?;
+                cas.judgment_reservation(total, budget, AT)?;
             }
             PendingJudgment::RecheckedEnclosure(id) => {
                 cas.enclosure_inventory(*id, budget)?;

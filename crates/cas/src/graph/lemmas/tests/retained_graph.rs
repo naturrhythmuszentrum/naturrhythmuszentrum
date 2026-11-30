@@ -5,7 +5,7 @@ use super::{BudgetKind, Fault, FaultKind, Fixture, Limits, TestResult, ledger, r
 use crate::budget::Budget;
 use crate::{Exhaustion, Location};
 
-/// A fresh ledger includes every graph judgment without a registration discount.
+/// A fresh ledger registers every graph judgment before entering the callback.
 /// ´test:unit:retained-graph-fresh´
 #[test]
 fn retained_graph_fresh() -> TestResult {
@@ -35,9 +35,9 @@ fn retained_graph_caller() -> TestResult {
     boundary(true, true, 31)
 }
 
-/// The fixture has J=4,600 judgment bytes per graph and 64 per registration.
+/// The fixture has J=4,600 judgment bytes per graph and 128 per registration.
 /// G is the complete graph inventory before the wrapper runs; the exact live
-/// peak is G + 64 when registered, plus 4,664 for an unrelated owner, plus P.
+/// peak is G + 128 for this owner, plus 4,728 for an unrelated owner, plus P.
 /// The callback's zero scratch fits; one scratch byte must fail at that peak.
 /// These expectations never use the wrapper's computed additional reservation.
 /// # Panics
@@ -49,8 +49,8 @@ fn boundary(registered: bool, unrelated: bool, prefix: u64) -> TestResult {
     other.retain_graph(&mut ledger()?)?;
     assert_eq!(fixture.cas.retained_judgment_bytes(), 4_600);
     let graph = fixture.cas.counts().payload_bytes;
-    let registrations = u64::from(registered) * 4_664 + u64::from(unrelated) * 4_664;
-    let peak = graph + u64::from(registered) * 64 + u64::from(unrelated) * 4_664;
+    let registrations = 4_728 + u64::from(unrelated) * 4_728;
+    let peak = graph + 128 + u64::from(unrelated) * 4_728;
     for short in [0, 1] {
         for callback_error in [false, true] {
             let limit = peak + prefix - short;
@@ -92,7 +92,7 @@ fn boundary(registered: bool, unrelated: bool, prefix: u64) -> TestResult {
                     assert_eq!(budget.limits().staged_payload_bytes, limit - prefix);
                     result
                 });
-            let visits = u64::from(unrelated) + u64::from(registered);
+            let visits = 1 + u64::from(unrelated) + u64::from(registered);
             if short == 1 {
                 assert!(!entered);
                 let fault = result.expect_err("one-below graph footprint");

@@ -70,7 +70,7 @@ fn mapped(scale: i64) -> TestResult<(Fixture, RationalEnclosure)> {
 /// ´claim:cas:decision-kernel-mapped-family-receipt´
 #[test]
 fn decision_kernel_mapped_family_receipt() -> TestResult {
-    receipt(2, [10_233, 10_232])
+    receipt(2, [10_234, 10_233])
 }
 
 /// A negative scale reverses the exact endpoint images while preserving complete family coverage.
@@ -78,7 +78,7 @@ fn decision_kernel_mapped_family_receipt() -> TestResult {
 /// ´claim:cas:decision-kernel-mapped-family-negative-scale´
 #[test]
 fn decision_kernel_mapped_family_negative_scale() -> TestResult {
-    receipt(-2, [10_297, 10_296])
+    receipt(-2, [10_298, 10_297])
 }
 
 /// Independent unchanged-limit ledgers measure exact affine receipt ownership.
@@ -162,6 +162,6 @@ fn forgery(offset: bool) -> TestResult {
     );
     assert_eq!(fault.location, Location::new("scalar kernel reading map"));
     assert_eq!(source.cas.counts(), before);
-    assert_eq!(budget.usage().work, 4_688);
+    assert_eq!(budget.usage().work, 4_689);
     Ok(())
 }

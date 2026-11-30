@@ -499,8 +499,6 @@ fn capture_work<P: Scalar + 'static>() -> TestResult {
 /// ´test:unit:lc-origin-retained-staged-boundaries´
 #[test]
 fn lc_origin_retained_staged_boundaries() -> TestResult {
-    super::publication::uses::<f32>()?;
-    super::publication::uses::<f64>()?;
     super::execution::lifetime::heap_first::<f32>()?;
     super::execution::lifetime::heap_first::<f64>()?;
     super::pending::unwind::<f32>()?;
@@ -513,6 +511,22 @@ fn lc_origin_retained_staged_boundaries() -> TestResult {
     prepared_bytes::<f64>()?;
     scope_boundaries::<f32>()?;
     scope_boundaries::<f64>()
+}
+
+/// A fresh Use counts beside registered owners before its first allocation.
+/// ´test:unit:lc-origin-nonspare-native-staged-boundary´
+#[test]
+fn lc_origin_nonspare_native_staged_boundary() -> TestResult {
+    super::publication::uses::<f32>(false)?;
+    super::publication::uses::<f64>(false)
+}
+
+/// Reusing debit capacity still allocates a new Use beside registered owners.
+/// ´test:unit:lc-origin-spare-native-staged-boundary´
+#[test]
+fn lc_origin_spare_native_staged_boundary() -> TestResult {
+    super::publication::uses::<f32>(true)?;
+    super::publication::uses::<f64>(true)
 }
 fn prepared_bytes<P: Scalar + 'static>() -> TestResult {
     for growing in [false, true] {
@@ -555,16 +569,21 @@ fn byte_allowances(growing: bool, replay: bool) -> TestResult<(u64, u64)> {
     let native = phases.into_iter().max().ok_or("phase inventory")?;
     assert_eq!(native, if growing { 47_800 } else { 9_944 });
     let retained = 424 + oracle::retained(replay) + 128 + 48 + 5 * 1_560 + delta;
-    let external = if replay { 10_342 + 24 } else { 0 };
-    let peak =
-        (424 + oracle::retained(replay) + external + native).max(424 + oracle::staged(replay));
+    // The replay Vec header is already in the native phase; only its payload
+    // remains external when replacement and replay coexist.
+    let external = if replay { 10_342 } else { 0 };
+    let peak = (424 + oracle::retained(replay) + external + native)
+        .max(424 + oracle::staged(replay))
+        + 128
+        + if replay { 11_640 } else { 0 }
+        + if growing { 11_512 } else { 0 };
     let expected_retained = if replay { 43_874 } else { 43_898 } + delta;
     assert_eq!(retained, expected_retained);
     let expected_peak = match (growing, replay) {
-        (false, false) => 67_424,
-        (false, true) => 77_766,
-        (true, false) => 83_722,
-        (true, true) => 94_064,
+        (false, false) => 67_552,
+        (false, true) => 89_534,
+        (true, false) => 95_362,
+        (true, true) => 117_320,
     };
     assert_eq!(peak, expected_peak);
     Ok((retained, peak))
@@ -636,6 +655,7 @@ fn prepared_byte_case<P: Scalar + 'static>(
         })?;
     assert_eq!(s.account.limits().staged_payload_bytes, original_limit);
     if short {
+        assert!(crate::loan::fault::Injection::active());
         let (_, error) = result
             .expect_err("one byte below bridge maximum")
             .into_parts();
@@ -837,10 +857,10 @@ fn work_cases(growing: bool, replay: bool) -> (u64, u64, [(u64, u64); 9]) {
     assert_eq!(
         exact,
         match (growing, replay) {
-            (false, false) => 325_505,
-            (false, true) => 346_297,
-            (true, false) => 325_523,
-            (true, true) => 346_315,
+            (false, false) => 325_508,
+            (false, true) => 346_300,
+            (true, false) => 325_526,
+            (true, true) => 346_318,
         }
     );
     let constructed = 2 + 1_017 + binding;

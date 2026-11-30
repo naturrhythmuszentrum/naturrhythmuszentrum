@@ -39,11 +39,11 @@ pub(crate) struct ResourcePolicy {
     pub(crate) staged: u64,
 }
 impl ResourcePolicy {
-    /// Read effective scoped ceilings without modifying the original ledger.
+    /// Read effective scoped ceilings, including the shared retained ledger.
     pub(crate) const fn from_budget(budget: &Budget) -> Self {
         Self {
             output: budget.limits().output_bytes,
-            staged: budget.limits().staged_payload_bytes,
+            staged: budget.staged_payload_headroom(),
         }
     }
     /// Legacy no-account resource policy.

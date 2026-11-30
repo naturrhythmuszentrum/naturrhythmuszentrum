@@ -47,7 +47,10 @@ where
     }
     if result.is_err() && cas.memo_epoch != epoch {
         records(cas)?.clear();
-        budget.checked_records.forget(&cas.memo_owner);
+        budget.checked_records.restore(
+            &cas.memo_owner,
+            reservation.map(|_| cas.retained_judgment_bytes()),
+        );
     }
     result
 }

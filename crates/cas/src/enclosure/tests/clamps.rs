@@ -468,9 +468,9 @@ fn enclosure_clamp_work_pins() -> TestResult {
     )?;
     assert_eq!(
         (cold.work, warm.work, replay.work),
-        (185_520, 33_774, 102_233)
+        (185_523, 33_775, 102_235)
     );
-    for (is_warm, pin) in [(false, 185_520), (true, 33_774)] {
+    for (is_warm, pin) in [(false, 185_523), (true, 33_775)] {
         for (available, passes) in [(pin, true), (pin - 1, false)] {
             let (mut store, request) = clamp_case(0, 0, true)?;
             if is_warm {
@@ -498,7 +498,7 @@ fn enclosure_clamp_work_pins() -> TestResult {
             }
         }
     }
-    for (available, passes) in [(102_233, true), (102_232, false)] {
+    for (available, passes) in [(102_235, true), (102_234, false)] {
         let (mut store, request) = clamp_case(0, 0, true)?;
         let before = store.cas.canonical_snapshot(&mut ledger()?)?;
         let report = store.cas.check_enclosure(
@@ -632,11 +632,11 @@ fn enclosure_clamp_size_pins() -> TestResult {
                     ..Limits::default()
                 },
                 1 => Limits {
-                    staged_payload_bytes: available,
+                    staged_payload_bytes: available + 128,
                     ..Limits::default()
                 },
                 _ => Limits {
-                    work: available + 10,
+                    work: available + 11,
                     ..Limits::default()
                 },
             };

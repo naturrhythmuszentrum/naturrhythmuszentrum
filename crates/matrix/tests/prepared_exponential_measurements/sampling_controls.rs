@@ -115,10 +115,10 @@ fn fresh_work(
     Ok(Some(budget.usage().work))
 }
 
-/// Witness the reservation scan independently of batch input traversal.
+/// Witness the fixed owner registration visit independently of batch input traversal.
 /// # Panics
-/// Panics if a single registered owner does not cost one visited entry.
-fn registration_scan() -> TestResult<u64> {
+/// Panics if either a present or absent owner does not cost one visit.
+fn registration_visit() -> TestResult {
     let mut fixture = Fixture::new()?;
     let request = broad(&mut fixture, 40)?;
     let mut budget = ledger()?;
@@ -154,9 +154,9 @@ fn registration_scan() -> TestResult<u64> {
     fixture.cas.with_retained_graph(&mut fresh, |_| {
         Ok::<_, nrz_bindings::readings::algebra::Fault>(())
     })?;
-    assert_eq!(fresh.usage().work, 0);
+    assert_eq!(fresh.usage().work, 1);
     assert_eq!(visited, 1);
-    Ok(visited)
+    Ok(())
 }
 
 /// Each item is the full unsorted block; fresh execution owns exactly one ledger.
@@ -202,7 +202,7 @@ fn prepared_exponential_sampling_blocks() -> TestResult {
         exp: &exp,
         arithmetic: &arithmetic,
     };
-    let scan = registration_scan()?;
+    registration_visit()?;
     let mut changed = inputs(4)?;
     changed.rotate_left(1);
     changed[0] = -0.75;
@@ -226,7 +226,7 @@ fn prepared_exponential_sampling_blocks() -> TestResult {
             inspect: Some(inspect),
         };
         for (block, ordinary, shape) in &cases {
-            exercise(&prepared, block, ordinary, *shape, scan, &mut adapter)?;
+            exercise(&prepared, block, ordinary, *shape, &mut adapter)?;
         }
     }
     Ok(())
@@ -298,7 +298,6 @@ fn exercise(
     block: &Block,
     ordinary: &[Observation],
     shape: [usize; 1],
-    scan: u64,
     adapter: &mut Adapter,
 ) -> TestResult {
     let phase = adapter.phase;
@@ -307,12 +306,7 @@ fn exercise(
         .find(|r| r.phase == phase.name())
         .ok_or("ordinary phase")?;
     let fresh = fresh_work(prepared, &block.values, phase)?;
-    let difference = if matches!(phase, Phase::BatchExpm1 | Phase::BatchExp) {
-        scan
-    } else {
-        0
-    };
-    assert_eq!(row.work, fresh.map(|work| work + difference));
+    assert_eq!(row.work, fresh);
     let expected: Vec<_> = row
         .results
         .iter()

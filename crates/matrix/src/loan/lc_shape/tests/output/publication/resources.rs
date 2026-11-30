@@ -107,84 +107,84 @@ fn spare<P: Scalar + 'static>(
     Ok(())
 }
 /// Staged byte neighbors and every allocation prefix preserve the original use in both growth histories.
-pub(in crate::loan::lc_shape::tests::output) fn uses<P: Scalar + 'static>() -> TestResult {
-    for spare_slot in [false, true] {
-        for case in 0..6 {
-            let mut s = setup::<P>(Limits::default(), [2, 3, 2])?;
-            let output = LcOmegaOutput::declare(
-                &s.inventory,
-                request(&s.registry, &s.radian),
+pub(in crate::loan::lc_shape::tests::output) fn uses<P: Scalar + 'static>(
+    spare_slot: bool,
+) -> TestResult {
+    for case in 0..6 {
+        let mut s = setup::<P>(Limits::default(), [2, 3, 2])?;
+        let output = LcOmegaOutput::declare(
+            &s.inventory,
+            request(&s.registry, &s.radian),
+            &mut s.account,
+        )?;
+        let members = super::super::super::inventory::readers::publish(
+            &s.inventory,
+            &s.axes,
+            &mut s.heap,
+            &mut s.account,
+            2,
+            1,
+        )?;
+        let prepared = output
+            .prepare(
+                &mut s.heap,
+                &members.references(),
+                &s.registry,
                 &mut s.account,
-            )?;
-            let members = super::super::super::inventory::readers::publish(
-                &s.inventory,
-                &s.axes,
+            )
+            .map_err(|f| f.into_parts().1)?;
+        let mask = demand(&mut s.heap, &s.axes, &[0, 3, 11], &mut s.account)?;
+        let pending = prepared
+            .admit(&mut s.heap, mask, &mut s.account)
+            .map_err(|f| f.into_parts().1)?;
+        let candidate = pending
+            .evaluate(&mut s.account)
+            .map_err(super::super::execution::failure)?;
+        let result = candidate
+            .publish(&mut s.heap, &mut s.account)
+            .map_err(|f| f.error)?;
+        if spare_slot {
+            spare(&result, &mut s.heap, &mut s.account)?;
+        }
+        let ticket = result.ticket();
+        if case == 5 {
+            crate::loan::lc_origin::pending::publication::checks::receipt(
+                &result,
                 &mut s.heap,
                 &mut s.account,
-                2,
-                1,
             )?;
-            let prepared = output
-                .prepare(
-                    &mut s.heap,
-                    &members.references(),
-                    &s.registry,
-                    &mut s.account,
-                )
-                .map_err(|f| f.into_parts().1)?;
-            let mask = demand(&mut s.heap, &s.axes, &[0, 3, 11], &mut s.account)?;
-            let pending = prepared
-                .admit(&mut s.heap, mask, &mut s.account)
-                .map_err(|f| f.into_parts().1)?;
-            let candidate = pending
-                .evaluate(&mut s.account)
-                .map_err(super::super::execution::failure)?;
-            let result = candidate
-                .publish(&mut s.heap, &mut s.account)
-                .map_err(|f| f.error)?;
-            if spare_slot {
-                spare(&result, &mut s.heap, &mut s.account)?;
-            }
-            let ticket = result.ticket();
-            if case == 5 {
-                crate::loan::lc_origin::pending::publication::checks::receipt(
-                    &result,
-                    &mut s.heap,
-                    &mut s.account,
-                )?;
-            } else if case < 2 {
-                crate::loan::lc_origin::pending::publication::checks::staged(
-                    &result,
-                    &mut s.heap,
-                    &mut s.account,
-                    spare_slot,
-                    u64::try_from(case)?,
-                )?;
+        } else if case < 2 {
+            crate::loan::lc_origin::pending::publication::checks::staged(
+                &result,
+                &mut s.heap,
+                &mut s.account,
+                spare_slot,
+                u64::try_from(case)?,
+            )?;
+        } else {
+            let prefix = case - 2;
+            let sites = if spare_slot { 1 } else { 2 };
+            let injection = crate::loan::fault::Injection::after(prefix);
+            let extra = result.retain(&mut s.heap, &mut s.account);
+            if prefix < sites {
+                assert!(matches!(extra, Err(LoanError::AllocationRefused)));
+                let retained = usize::from(!spare_slot && prefix > 0);
+                assert_eq!(
+                    crate::loan::fault::Injection::prefix(),
+                    [prefix, retained, prefix - retained]
+                );
             } else {
-                let prefix = case - 2;
-                let sites = if spare_slot { 1 } else { 2 };
-                let injection = crate::loan::fault::Injection::after(prefix);
-                let extra = result.retain(&mut s.heap, &mut s.account);
-                if prefix < sites {
-                    assert!(matches!(extra, Err(LoanError::AllocationRefused)));
-                    let retained = usize::from(!spare_slot && prefix > 0);
-                    assert_eq!(
-                        crate::loan::fault::Injection::prefix(),
-                        [prefix, retained, prefix - retained]
-                    );
-                } else {
-                    drop(extra?);
-                }
-                drop(injection);
+                drop(extra?);
             }
-            assert_eq!(result.ticket(), ticket);
-            assert!(
-                result
-                    .current_reader(&s.heap, &mut s.account)?
-                    .view(LcOutcomeKind::Filled)
-                    .contains(0, &mut s.account)?
-            );
+            drop(injection);
         }
+        assert_eq!(result.ticket(), ticket);
+        assert!(
+            result
+                .current_reader(&s.heap, &mut s.account)?
+                .view(LcOutcomeKind::Filled)
+                .contains(0, &mut s.account)?
+        );
     }
     Ok(())
 }

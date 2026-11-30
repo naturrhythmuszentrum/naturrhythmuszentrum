@@ -17,6 +17,10 @@ fn fixture(kind: usize, reordered: bool, output: bool) -> TestResult<Fixture> {
 }
 
 /// Every retry starts from identical syntax, earlier facts, reuse state and prior caller usage.
+#[expect(
+    clippy::too_many_lines,
+    reason = "The complete source attempt keeps its route and caller-scope control together"
+)]
 pub(crate) fn attempt(
     mode: usize,
     kind: usize,
@@ -84,33 +88,41 @@ pub(crate) fn attempt(
     }
     let before = f.base.cas.canonical_snapshot(&mut default_budget()?)?;
     let expected = f.expected.as_ref().map(statement).transpose()?;
-    let result = budget.with_retained_payload(113, at, |budget| match mode {
-        0 => f
-            .base
-            .cas
-            .check_series_source(
-                expected.ok_or_else(|| crate::test_api::Fault::invalid(InvalidCode::Rule, at))?,
-                &f.certificate,
-                &f.proofs,
-                budget,
-            )
-            .map(|_| ()),
-        1 | 2 => f
-            .base
-            .cas
-            .expand_series_source(&f.request, &f.proofs, budget)
-            .map(|_| ()),
-        3 => f
-            .base
-            .cas
-            .export_witness(
-                prior
-                    .as_ref()
-                    .ok_or_else(|| crate::test_api::Fault::invalid(InvalidCode::Rule, at))?,
-                budget,
-            )
-            .map(|_| ()),
-        _ => Err(crate::test_api::Fault::invalid(InvalidCode::Rule, at)),
+    let result = budget.with_retained_payload(113, at, |budget| {
+        let caller_scope = budget.limits().staged_payload_bytes;
+        let result = match mode {
+            0 => f
+                .base
+                .cas
+                .check_series_source(
+                    expected
+                        .ok_or_else(|| crate::test_api::Fault::invalid(InvalidCode::Rule, at))?,
+                    &f.certificate,
+                    &f.proofs,
+                    budget,
+                )
+                .map(|_| ()),
+            1 | 2 => f
+                .base
+                .cas
+                .expand_series_source(&f.request, &f.proofs, budget)
+                .map(|_| ()),
+            3 => f
+                .base
+                .cas
+                .export_witness(
+                    prior
+                        .as_ref()
+                        .ok_or_else(|| crate::test_api::Fault::invalid(InvalidCode::Rule, at))?,
+                    budget,
+                )
+                .map(|_| ()),
+            _ => Err(crate::test_api::Fault::invalid(InvalidCode::Rule, at)),
+        };
+        if mode == 0 {
+            assert_eq!(budget.limits().staged_payload_bytes, caller_scope);
+        }
+        result
     });
     Ok(result_row(
         result,
@@ -134,8 +146,51 @@ fn result_row(
     amount: u64,
 ) -> (bool, u64) {
     match result {
-        Ok(()) => (true, budget.usage().work),
+        Ok(()) => {
+            if kind == 3 && dimension == BudgetKind::StagedPayloadBytes {
+                let registered = match mode {
+                    0 | 1 | 4 => 919 + 128,
+                    2 => 2 * 919 + 128,
+                    // Export reads the existing owner without registering it
+                    // in this request ledger.
+                    3 => 0,
+                    _ => unreachable!("source route"),
+                };
+                assert_eq!(budget.registered_judgment_bytes(), registered);
+            }
+            (true, budget.usage().work)
+        }
         Err(fault) => {
+            if kind == 3 && dimension == BudgetKind::StagedPayloadBytes {
+                // The refusing transaction returns its provisional owner to the
+                // original ledger; the next attempt begins without that debit.
+                assert_eq!(budget.registered_judgment_bytes(), 0);
+                let exact = match (mode, amount) {
+                    // 2,961 temporary + 45,184 scratch + 919 judgment + 128 slot.
+                    (0, 49_191) => Some((46_230, 46_231, "typed witness DAG")),
+                    // 61,913 temporary + 25,430 scratch + 128 new slot.
+                    (1, 87_470) => Some((25_557, 25_558, "vertex admission")),
+                    // Retained production reuses the prior judgment and adds
+                    // one new owner slot at the transaction boundary.
+                    (2, 88_835) => Some((26_858, 26_859, "transaction")),
+                    // Export has no new owner registration.
+                    (3, 1_830) => Some((1_717, 1_718, "typed proof admission")),
+                    // Replay checks the received judgment and its owner slot.
+                    (4, 59_068) => Some((57_595, 57_596, "typed witness DAG")),
+                    _ => None,
+                };
+                if let Some((limit, needed, operation)) = exact {
+                    assert_eq!(
+                        fault,
+                        crate::test_api::Fault::exhausted(
+                            BudgetKind::StagedPayloadBytes,
+                            limit,
+                            needed,
+                            Location::new(operation),
+                        )
+                    );
+                }
+            }
             assert!(
                 matches!(fault.kind,FaultKind::Exhausted { budget: actual,.. } if actual == dimension || (dimension == BudgetKind::IntermediateBits && actual == BudgetKind::ComponentBits)),
                 "source {mode}/{kind} {dimension:?} {amount}: {fault:?}"

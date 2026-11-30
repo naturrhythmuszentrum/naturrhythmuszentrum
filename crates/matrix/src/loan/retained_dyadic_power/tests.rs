@@ -428,9 +428,9 @@ fn retained_dyadic_power_resources() -> TestResult {
         assert_eq!(
             [constructor_work, inspected_work, account.usage().work],
             if warm {
-                [169_039, 169_045, 169_061]
+                [169_044, 169_050, 169_066]
             } else {
-                [127_549, 127_555, 127_571]
+                [127_553, 127_559, 127_575]
             }
         );
         assert!(account.usage().work > inspected_work);
@@ -445,7 +445,7 @@ fn retained_dyadic_power_resources() -> TestResult {
             h + expected_e + keys + 2 * u + heap.loans.debits.capacity() * row
         );
     }
-    for (warm, exact) in [(false, 127_549), (true, 169_039)] {
+    for (warm, exact) in [(false, 127_553), (true, 169_044)] {
         for short in [0, 1] {
             let mut heap = crate::Heap::new(HeapLimits::default())?;
             let mut account = crate::ExecutionAccount::new(Budget::new(nrz_bindings::Limits {
@@ -507,7 +507,9 @@ fn public_constructor_boundary() -> TestResult {
     let occupied = 1025_usize;
     let managed = header + evidence + keys + use_header + 2 * row + 2 * occupied * row;
     let graph = producing.counts().payload_bytes;
-    let boundary = graph + u64::try_from(managed)?;
+    let judgments = producing.retained_judgment_bytes();
+    // The first owner remains registered while the second owner is admitted.
+    let boundary = graph + judgments + 256 + u64::try_from(managed)?;
     drop((parts, producing));
     for short in [0, 1] {
         let mut heap = crate::Heap::new(HeapLimits::default())?;
@@ -516,6 +518,8 @@ fn public_constructor_boundary() -> TestResult {
             ..fixture::limits()
         })?)?;
         let (seed, seed_target, seed_context) = warm_original()?;
+        let first_graph = seed.counts().payload_bytes;
+        let first_judgments = seed.retained_judgment_bytes();
         let first = heap
             .prepare_retained_dyadic_power(
                 seed,
@@ -565,8 +569,8 @@ fn public_constructor_boundary() -> TestResult {
                 nrz_bindings::readings::algebra::FaultKind::Exhausted {
                     reason: nrz_bindings::readings::algebra::Exhaustion::Limit,
                     budget: nrz_bindings::readings::algebra::limits::BudgetKind::StagedPayloadBytes,
-                    limit: u64::try_from(managed - 1)?,
-                    needed: u64::try_from(managed)?,
+                    limit: boundary - (first_graph - first_judgments) - 1,
+                    needed: boundary - (first_graph - first_judgments),
                 }
             );
             returned.expression(&target, &mut Budget::new(fixture::limits())?)?;
@@ -582,7 +586,9 @@ fn public_use_boundary() -> TestResult {
     use nrz_bindings::readings::algebra::{Exhaustion, FaultKind, limits::BudgetKind};
     let [_, use_header, row] = bytes::headers();
     let occupied = 1025_usize;
-    let staged = use_header + row + 2 * occupied * row;
+    let (_, _, probe) = fixture::prepare()?;
+    let registered = usize::try_from(probe.frozen()?.graph.retained_judgment_bytes() + 128)?;
+    let staged = use_header + row + 2 * occupied * row + registered;
     for short in [0, 1] {
         let mut heap = crate::Heap::new(HeapLimits::default())?;
         let mut account = crate::ExecutionAccount::new(Budget::new(nrz_bindings::Limits {
@@ -922,7 +928,8 @@ fn complete_owner_boundary() -> TestResult {
     let [header, use_header, row] = bytes::headers();
     let staged = u64::try_from(header + 3474 + 2549 + use_header + 2 * row)?;
     assert_eq!(staged, 8551);
-    let boundary = PREFIX + UNRELATED + graph + staged;
+    // Graph is already in the scoped peak; registration adds one token slot.
+    let boundary = PREFIX + UNRELATED + graph + staged + 128;
     for short in [0, 1] {
         let mut budget = Budget::new(nrz_bindings::Limits {
             staged_payload_bytes: boundary - short,
@@ -963,13 +970,14 @@ fn complete_owner_boundary() -> TestResult {
             else {
                 return Err("typed owner boundary refusal".into());
             };
+            // The fault includes 734 unpublished judgment bytes in the owner token.
             assert_eq!(
                 fault.kind,
                 FaultKind::Exhausted {
                     reason: Exhaustion::Limit,
                     budget: BudgetKind::StagedPayloadBytes,
-                    limit: staged - 1,
-                    needed: staged,
+                    limit: staged + graph - judgments + 734 + 127,
+                    needed: staged + graph - judgments + 734 + 128,
                 }
             );
             assert_eq!(Injection::attempts(), 0);
@@ -1418,7 +1426,7 @@ fn retained_dyadic_power_observation() -> TestResult {
         tracing::callsite::rebuild_interest_cache();
         let (mut heap, mut account, law) = fixture::prepare()?;
         let cold_total = account.usage().work;
-        assert_eq!(cold_total, 127_549);
+        assert_eq!(cold_total, 127_553);
         let cold_span = observer.spans("nrz.prepare")[0];
         assert_eq!(
             observer.field(cold_span, "result").as_deref(),
@@ -1502,7 +1510,7 @@ fn retained_dyadic_power_observation() -> TestResult {
         assert_eq!(seed_budget.usage().work - seed_total, repeated_work);
         let warm = fixture::prepare_on(&mut warm_heap, &mut warm_account, true)?;
         assert_eq!(warm.authority()?.retained_bytes(), 2549);
-        assert_eq!(warm_account.usage().work, 169_039);
+        assert_eq!(warm_account.usage().work, 169_044);
         let warm_delta = warm_account.usage().work - seed_total;
         let warm_span = *observer.spans("nrz.prepare").last().ok_or("warm span")?;
         assert_eq!(

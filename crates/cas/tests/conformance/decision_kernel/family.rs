@@ -114,7 +114,7 @@ fn decision_kernel_family_receipt() -> TestResult {
         assert_eq!(premise.slot, u32::try_from(index)?);
     }
     assert_eq!(source.cas.counts(), before);
-    assert_eq!(budget.usage().work, 22_026);
+    assert_eq!(budget.usage().work, 22_027);
     Ok(())
 }
 
@@ -123,7 +123,7 @@ fn decision_kernel_family_receipt() -> TestResult {
 /// ´claim:cas:decision-kernel-family-work-boundary´
 #[test]
 fn decision_kernel_family_work_boundary() -> TestResult {
-    for work in [22_026, 22_026] {
+    for work in [22_027, 22_026] {
         let (mut source, request) = family()?;
         let before = source.cas.counts();
         let mut budget = nrz_cas::limits::Budget::new(Limits {
@@ -133,7 +133,7 @@ fn decision_kernel_family_work_boundary() -> TestResult {
         let limits = budget.limits().clone();
         budget.work(17, Location::new("prior family boundary"))?;
         let result = source.cas.check_rational_enclosure(&request, &mut budget);
-        if work == 22_026 {
+        if work == 22_027 {
             assert_eq!(result?.contract(), &request);
             assert_eq!(budget.usage().work, work);
         } else {
@@ -151,7 +151,7 @@ fn decision_kernel_family_work_boundary() -> TestResult {
             };
             assert_eq!(kind, BudgetKind::Work);
             assert_eq!(limit, work);
-            assert_eq!(needed, 22_026);
+            assert_eq!(needed, 22_027);
             assert_eq!(fault.location, Location::new("exact rational enclosure"));
             assert!(budget.usage().work >= 17);
         }
@@ -170,7 +170,7 @@ fn decision_kernel_family_box_forgery() -> TestResult {
         0,
         InvalidCode::EndpointMismatch,
         "scalar kernel family premise",
-        1460,
+        1461,
     )
 }
 
@@ -183,7 +183,7 @@ fn decision_kernel_family_nominal_forgery() -> TestResult {
         1,
         InvalidCode::DecisionBox,
         "scalar kernel family coverage",
-        3322,
+        3323,
     )
 }
 
@@ -196,7 +196,7 @@ fn decision_kernel_family_source_forgery() -> TestResult {
         2,
         InvalidCode::EndpointMismatch,
         "scalar kernel family premise",
-        1460,
+        1461,
     )
 }
 
@@ -205,7 +205,7 @@ fn decision_kernel_family_source_forgery() -> TestResult {
 /// ´claim:cas:decision-kernel-family-original-forgery´
 #[test]
 fn decision_kernel_family_original_forgery() -> TestResult {
-    for work in [11_919, 11_919] {
+    for work in [11_920, 11_919] {
         let (mut source, mut request) = family()?;
         let other = source.term(Operator::Free("b".into()), &[])?;
         let quarter = source.number(1, 4)?;
@@ -222,7 +222,7 @@ fn decision_kernel_family_original_forgery() -> TestResult {
         let Err(fault) = source.cas.check_rational_enclosure(&request, &mut budget) else {
             panic!("a different original source must refuse");
         };
-        if work == 11_919 {
+        if work == 11_920 {
             assert_eq!(
                 fault.kind,
                 FaultKind::Invalid(InvalidCode::EndpointMismatch)
@@ -244,7 +244,7 @@ fn decision_kernel_family_original_forgery() -> TestResult {
             };
             assert_eq!(kind, BudgetKind::Work);
             assert_eq!(limit, work);
-            assert_eq!(needed, 11_919);
+            assert_eq!(needed, 11_920);
             assert!(budget.usage().work >= 17);
         }
         assert_eq!(source.cas.counts(), before);

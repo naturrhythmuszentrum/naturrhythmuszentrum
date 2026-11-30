@@ -109,8 +109,8 @@ fn retained_law_public_constructor_work_boundaries() -> TestResult {
         // One coefficient visit, two numbers per stage, six bounds and two coordinate endpoints.
         let inventory = degree + 2 * (2 * degree - 1) + 6 + 2;
         let lowering = inventory + arithmetic(&authority)?;
-        // Both with_retained_graph calls visit the single warm registration; cold has none.
-        let registration = u64::from(warm) + u64::from(warm);
+        // Both graph scopes register or refresh once, including a cold owner.
+        let registration = 2;
         let shells = 1 + 3 + 2 * 2 + 2;
         let work = preparation.usage().work + lowering + registration + shells;
         for short in [0, 1] {

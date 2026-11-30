@@ -464,9 +464,9 @@ fn enclosure_root_work_pins() -> TestResult {
             fourth_cold.work,
             fourth_warm.work
         ),
-        (1_696, 10_368, 63_744, 20_283, 90_472, 23_510)
+        (1_696, 10_368, 63_747, 20_284, 90_475, 23_511)
     );
-    for (fourth, cold, warm) in [(false, 63_744, 20_283), (true, 90_472, 23_510)] {
+    for (fourth, cold, warm) in [(false, 63_747, 20_284), (true, 90_475, 23_511)] {
         request_work_boundary(fourth, false, cold)?;
         request_work_boundary(fourth, true, warm)?;
     }
@@ -577,7 +577,7 @@ fn root_byte_boundaries(certificate: &EnclosureCertificate) -> TestResult {
                 }
             } else {
                 Limits {
-                    staged_payload_bytes: bytes,
+                    staged_payload_bytes: bytes + 128,
                     ..Limits::default()
                 }
             };

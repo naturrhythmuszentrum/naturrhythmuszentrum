@@ -1338,6 +1338,7 @@ impl Cas {
                     return Err(error);
                 }
             };
+            let registration = budget.checked_records.snapshot(&self.memo_owner);
             let result = crate::decision_kernel::cache::attempt(self, budget, f);
             self.state.finish(checkpoint, result.is_ok());
             if result.is_err() {
@@ -1346,7 +1347,10 @@ impl Cas {
                     .get_mut()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .clear();
-                budget.checked_records.forget(&self.memo_owner);
+                budget.checked_records.restore(
+                    &self.memo_owner,
+                    registration.map(|_| self.state.judgment_bytes),
+                );
             }
             budget.restore_limits(previous);
             result
@@ -1515,6 +1519,11 @@ impl Cas {
                 .payload
                 .checked_add(reserved)
                 .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, at))?;
+            let registered = budget
+                .checked_records
+                .snapshot(&self.memo_owner)
+                .unwrap_or(0)
+                .min(self.state.judgment_bytes);
             for (kind, needed) in [
                 (BudgetKind::StagedPayloadBytes, peak),
                 (
@@ -1526,13 +1535,18 @@ impl Cas {
                     size(self.state.graph.edge_count(), at)?,
                 ),
             ] {
-                storage_check(&self.limits, budget, kind, needed, at)?;
+                if kind == BudgetKind::StagedPayloadBytes {
+                    storage_check_staged(&self.limits, budget, needed, registered, at)?;
+                } else {
+                    storage_check(&self.limits, budget, kind, needed, at)?;
+                }
             }
             budget.work(payload.work, at)?;
             // The fixed vertex-kind inventory bounds checkpoint counter copying.
             budget.work(256, at)?;
             let checkpoint = self.state.begin()?;
             let mut staged = std::mem::replace(&mut self.state, State::new());
+            let registration = budget.checked_records.snapshot(&self.memo_owner);
             let result = self.admit_staged(&mut staged, drafts, reserved, budget);
             staged.finish(checkpoint, result.is_ok());
             if result.is_err() {
@@ -1541,9 +1555,14 @@ impl Cas {
                     .get_mut()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .clear();
-                budget.checked_records.forget(&self.memo_owner);
             }
             self.state = staged;
+            if result.is_err() {
+                budget.checked_records.restore(
+                    &self.memo_owner,
+                    registration.map(|_| self.state.judgment_bytes),
+                );
+            }
             result
         })
     }
@@ -2158,13 +2177,18 @@ impl Cas {
             .checked_add(added)
             .ok_or_else(|| Fault::capacity(BudgetKind::PayloadBytes, at))?;
         storage_check(&self.limits, budget, BudgetKind::PayloadBytes, payload, at)?;
-        storage_check(
+        let registered = budget
+            .checked_records
+            .snapshot(&self.memo_owner)
+            .unwrap_or(0)
+            .min(state.judgment_bytes);
+        storage_check_staged(
             &self.limits,
             budget,
-            BudgetKind::StagedPayloadBytes,
             payload
                 .checked_add(pending)
                 .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, at))?,
+            registered,
             at,
         )?;
         let mut targets = Vec::new();
@@ -2259,6 +2283,54 @@ fn storage_check(
         return Err(Fault::exhausted(kind, limit, needed, at));
     }
     Ok(())
+}
+
+/// The budget already includes registered judgment bytes, while the store's
+/// permanent ceiling still applies to the complete graph peak.
+const fn storage_check_staged(
+    limits: &Limits,
+    budget: &Budget,
+    needed: u64,
+    registered: u64,
+    at: Location,
+) -> Result<(), Fault> {
+    let kind = BudgetKind::StagedPayloadBytes;
+    let limit = limits.get(kind);
+    if needed > limit {
+        return Err(Fault::exhausted(kind, limit, needed, at));
+    }
+    budget.check(kind, needed.saturating_sub(registered), at)
+}
+
+#[cfg(test)]
+mod staged_storage_tests {
+    use super::{Budget, BudgetKind, Fault, Limits, Location, storage_check_staged};
+
+    /// A registered owner cannot enlarge the store's permanent staged ceiling.
+    /// ´test:crate:registered-owner-store-staged-ceiling´
+    #[test]
+    fn registered_owner_store_staged_ceiling() -> Result<(), Fault> {
+        let at = Location::new("registered owner store ceiling");
+        let store = Limits {
+            staged_payload_bytes: 100,
+            ..Limits::default()
+        };
+        let budget = Budget::new(Limits {
+            staged_payload_bytes: 1000,
+            ..Limits::default()
+        })?;
+        assert!(storage_check_staged(&store, &budget, 100, 32, at).is_ok());
+        assert_eq!(
+            storage_check_staged(&store, &budget, 101, 32, at),
+            Err(Fault::exhausted(
+                BudgetKind::StagedPayloadBytes,
+                100,
+                101,
+                at
+            ))
+        );
+        Ok(())
+    }
 }
 
 /// Append a logical ID to a structural key without exposing graph indices.

@@ -491,7 +491,7 @@ fn prepared_exp_resources() -> TestResult {
             )
             .map_err(|e| e.to_string())?;
             let owned = exp_owned(&plan)?;
-            let peak = graph + owned + cells + u64::from(reused) * 64;
+            let peak = graph + owned + cells + 128;
             let mut fresh = ledger()?;
             let b = if reused { &mut preparation } else { &mut fresh };
             b.work(7, nrz_bindings::readings::algebra::Location::new("caller"))?;
@@ -511,9 +511,9 @@ fn prepared_exp_resources() -> TestResult {
                         plan.evaluate(input, &context)?.reading().endpoints
                     );
                 }
-                assert_eq!(b.usage().work, before + 3 + u64::from(reused));
+                assert_eq!(b.usage().work, before + 4);
             } else {
-                let needed = peak - if reused { graph - judgments } else { graph };
+                let needed = peak - (graph - judgments);
                 assert_eq!(
                     result.expect_err("payload").kind,
                     FaultKind::Exhausted {
@@ -523,7 +523,7 @@ fn prepared_exp_resources() -> TestResult {
                         needed,
                     }
                 );
-                assert_eq!(b.usage().work, before + u64::from(reused));
+                assert_eq!(b.usage().work, before + 1);
             }
             ceilings(&plan, &inputs, &context, output)?;
         }
@@ -541,7 +541,7 @@ fn ceilings(
     output: u64,
 ) -> TestResult {
     for (kind, ceiling) in [
-        (BudgetKind::Work, 10),
+        (BudgetKind::Work, 11),
         (BudgetKind::MatrixEntries, 3),
         (BudgetKind::OutputBytes, output),
     ] {
@@ -558,7 +558,7 @@ fn ceilings(
             let result = plan.evaluate_batch(inputs, context, &mut b);
             if limit == ceiling {
                 assert_eq!(result?.len(), 3);
-                assert_eq!(b.usage().work, 10);
+                assert_eq!(b.usage().work, 11);
             } else {
                 assert_eq!(
                     result.expect_err("ceiling").kind,
@@ -569,7 +569,7 @@ fn ceilings(
                         needed: ceiling
                     }
                 );
-                assert_eq!(b.usage().work, 7);
+                assert_eq!(b.usage().work, if kind == BudgetKind::Work { 8 } else { 7 });
             }
         }
     }

@@ -34,7 +34,7 @@ fn retained_judgment_mixed_payload() -> TestResult {
         fixture.cas.counts().payload_bytes - before.payload_bytes,
         4_600
     );
-    assert_eq!(budget.checked_records.bytes, 4_664);
+    assert_eq!(budget.checked_records.bytes, 4_728);
     let mut cache = AnonymousLemmaCache::new();
     cache.replay(
         &mut fixture.cas,
@@ -94,35 +94,38 @@ fn mixed_reservation(short: u64) -> TestResult {
     assert_eq!(fixture.cas.retained_judgment_bytes(), 4_600);
     assert_eq!(cache.retained_bytes(), 5_672);
     let mut budget = crate::budget::Budget::new(Limits {
-        staged_payload_bytes: 10_367 - short,
-        work: 11,
+        staged_payload_bytes: 10_431 - short,
+        work: 12,
         ..Limits::default()
     })?;
     budget.work(7, super::AT)?;
     retained(&fixture.cas, &mut budget, |_| Ok(()))?;
     let result = budget.with_retained_payload(5_672 + 31, super::AT, |budget| {
         budget.check(BudgetKind::StagedPayloadBytes, 0, super::AT)?;
-        fixture
+        let caller_scope = budget.limits().staged_payload_bytes;
+        let result = fixture
             .cas
             .prepare_constant(&fixture.context, &fixture.one, budget)
-            .map(|_| ())
+            .map(|_| ());
+        assert_eq!(budget.limits().staged_payload_bytes, caller_scope);
+        result
     });
     if short == 0 {
         result?;
-        assert_eq!(budget.usage().work, 11);
+        assert_eq!(budget.usage().work, 12);
     } else {
         assert!(matches!(
             result.err().ok_or("short aggregate accepted")?.kind,
             FaultKind::Exhausted {
                 budget: BudgetKind::StagedPayloadBytes,
-                limit: 10_366,
-                needed: 10_367,
+                limit: 10_430,
+                needed: 10_431,
                 ..
             }
         ));
-        assert_eq!(budget.usage().work, 7);
+        assert_eq!(budget.usage().work, 8);
     }
-    assert_eq!(budget.checked_records.bytes, 4_664);
+    assert_eq!(budget.checked_records.bytes, 4_728);
     assert_eq!(fixture.cas.counts(), before);
     assert_eq!(cache.len(), 1);
     Ok(())
@@ -138,13 +141,13 @@ fn retained_judgment_registration_growth() -> TestResult {
         .cas
         .check_rational_enclosure(&fixture.scalar, &mut budget)?;
     assert_eq!(fixture.cas.retained_judgment_bytes(), 904);
-    assert_eq!(budget.checked_records.bytes, 968);
+    assert_eq!(budget.checked_records.bytes, 1_032);
     fixture
         .cas
         .prepare_constant(&fixture.context, &fixture.one, &mut budget)?;
     assert_eq!(fixture.cas.retained_judgment_count(), 2);
     assert_eq!(fixture.cas.retained_judgment_bytes(), 1_424);
-    assert_eq!(budget.checked_records.bytes, 1_488);
+    assert_eq!(budget.checked_records.bytes, 1_552);
     Ok(())
 }
 
@@ -177,7 +180,7 @@ fn retained_judgment_enclosure_reservation() -> TestResult {
         })
         .ok_or("enclosure key")?;
     let mut budget = crate::budget::Budget::new(Limits {
-        staged_payload_bytes: 10_367,
+        staged_payload_bytes: 10_431,
         ..Limits::default()
     })?;
     retained(&fixture.cas, &mut budget, |_| Ok(()))?;
@@ -185,7 +188,7 @@ fn retained_judgment_enclosure_reservation() -> TestResult {
         assert!(fixture.cas.retained_enclosure(key, budget)?.is_some());
         Ok(())
     })?;
-    assert_eq!(budget.checked_records.bytes, 4_664);
+    assert_eq!(budget.checked_records.bytes, 4_728);
     assert_eq!(cache.retained_bytes(), 5_672);
     Ok(())
 }
@@ -201,18 +204,18 @@ fn retained_judgment_mixed_warm_callers() -> TestResult {
     budget.with_retained_payload(31, super::AT, |budget| fixture.retain_graph(budget))?;
     assert_eq!(fixture.cas.retained_judgment_count(), 4);
     assert_eq!(fixture.cas.retained_judgment_bytes(), 4_600);
-    assert_eq!(budget.checked_records.bytes, 4_664);
+    assert_eq!(budget.checked_records.bytes, 4_728);
     assert_eq!(fixture.cas.canonical_snapshot(&mut ledger()?)?, before);
     Ok(())
 }
 
-/// Refreshing one owner preserves other owners and charges every visited registration.
+/// Refreshing one owner preserves other owners and charges one registration visit.
 /// ´test:unit:retained-judgment-multiple-owners´
 #[test]
 fn retained_judgment_multiple_owners() -> TestResult {
     let mut fixtures = [Fixture::new()?, Fixture::new()?];
     let mut budget = crate::budget::Budget::new(Limits {
-        staged_payload_bytes: 9_359,
+        staged_payload_bytes: 9_487,
         ..Limits::default()
     })?;
     for fixture in &mut fixtures {
@@ -227,8 +230,8 @@ fn retained_judgment_multiple_owners() -> TestResult {
         }
         Ok(())
     })?;
-    assert_eq!(budget.checked_records.bytes, 9_328);
-    assert_eq!(budget.usage().work, 9);
+    assert_eq!(budget.checked_records.bytes, 9_456);
+    assert_eq!(budget.usage().work, 10);
     Ok(())
 }
 
@@ -239,6 +242,8 @@ fn retained_judgment_late_refusal() -> TestResult {
     let mut fixture = Fixture::new()?;
     let mut budget = ledger()?;
     fixture.retain_graph(&mut budget)?;
+    let unrelated = std::sync::Arc::new(());
+    budget.refresh_judgment_reservation(&unrelated, 11, super::AT)?;
     let header = fixture.cas.expression_header(&fixture.one, &mut budget)?;
     let two = crate::testing::native::term(
         &mut fixture.cas,
@@ -251,25 +256,209 @@ fn retained_judgment_late_refusal() -> TestResult {
     let result: Result<(), Fault> = fixture.cas.transaction(&mut budget, |cas, budget| {
         budget.with_retained_payload(31, super::AT, |budget| {
             cas.prepare_constant(&fixture.context, &two, budget)?;
-            assert_eq!(budget.checked_records.bytes, 5_184);
+            assert_eq!(budget.checked_records.bytes, 5_248 + 11 + 128);
             spent = budget.usage().work;
             budget.work(budget.limits().work, super::AT)
         })
     });
-    assert!(matches!(
-        result.err().ok_or("late refusal accepted")?.kind,
-        FaultKind::Exhausted {
-            budget: BudgetKind::Work,
-            ..
-        }
-    ));
+    assert_eq!(
+        result,
+        Err(Fault::exhausted(
+            BudgetKind::Work,
+            budget.limits().work,
+            budget.limits().work + spent,
+            super::AT,
+        ))
+    );
     assert_eq!(budget.usage().work, spent);
     assert_eq!(fixture.cas.retained_judgment_count(), 4);
     assert_eq!(fixture.cas.retained_judgment_bytes(), 4_600);
     assert_eq!(fixture.cas.canonical_snapshot(&mut ledger()?)?, before);
-    // A real graph rollback invalidates this owner's old ledger registration.
-    assert_eq!(budget.checked_records.bytes, 0);
-    retained(&fixture.cas, &mut budget, |_| Ok(()))?;
-    assert_eq!(budget.checked_records.bytes, 4_664);
+    assert_eq!(
+        budget.checked_records.snapshot(&fixture.cas.memo_owner),
+        Some(4_600)
+    );
+    assert_eq!(budget.checked_records.snapshot(&unrelated), Some(11));
+    assert_eq!(budget.checked_records.bytes, 4_728 + 11 + 128);
+    let exact = budget.limits().staged_payload_bytes - budget.checked_records.bytes;
+    budget.check(BudgetKind::StagedPayloadBytes, exact, super::AT)?;
+    assert_eq!(
+        budget.check(BudgetKind::StagedPayloadBytes, exact + 1, super::AT),
+        Err(Fault::exhausted(
+            BudgetKind::StagedPayloadBytes,
+            budget.limits().staged_payload_bytes,
+            budget.limits().staged_payload_bytes + 1,
+            super::AT,
+        ))
+    );
+    Ok(())
+}
+
+/// Nested epoch changes preserve the surviving registration; an empty and absent
+/// registration remain distinct when a transaction refuses.
+/// ´test:unit:retained-judgment-rollback-registration-states´
+#[test]
+fn rollback_registration_states() -> TestResult {
+    for initially_empty in [false, true] {
+        let mut fixture = Fixture::new()?;
+        let mut budget = ledger()?;
+        if initially_empty {
+            budget.refresh_judgment_reservation(&fixture.cas.memo_owner, 0, super::AT)?;
+        }
+        let before = budget.checked_records.snapshot(&fixture.cas.memo_owner);
+        let result: Result<(), Fault> = fixture.cas.transaction(&mut budget, |_, budget| {
+            budget.work(budget.limits().work, super::AT)
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            budget.checked_records.snapshot(&fixture.cas.memo_owner),
+            before
+        );
+    }
+
+    let mut fixture = Fixture::new()?;
+    let mut budget = ledger()?;
+    fixture.retain_graph(&mut budget)?;
+    let header = fixture.cas.expression_header(&fixture.one, &mut budget)?;
+    let two = crate::testing::native::term(
+        &mut fixture.cas,
+        &header,
+        crate::model::Operator::Rational(Rational::from_ratio(2, 1, &mut ledger()?)?),
+        &[],
+    )?;
+    let before = fixture.cas.canonical_snapshot(&mut ledger()?)?;
+    let result: Result<(), Fault> = fixture.cas.transaction(&mut budget, |cas, budget| {
+        cas.prepare_constant(&fixture.context, &two, budget)?;
+        assert!(cas.retained_judgment_bytes() > 4_600);
+        cas.transaction(budget, |_, budget| {
+            budget.work(budget.limits().work, super::AT)
+        })
+    });
+    assert!(result.is_err());
+    assert_eq!(fixture.cas.canonical_snapshot(&mut ledger()?)?, before);
+    assert_eq!(
+        budget.checked_records.snapshot(&fixture.cas.memo_owner),
+        Some(4_600)
+    );
+    assert_eq!(budget.checked_records.bytes, 4_728);
+    Ok(())
+}
+
+/// A public batch that inserts a speculative source before a conflicting source
+/// preserves its earlier retained-judgment reservation immediately on refusal.
+/// ´test:unit:retained-judgment-public-admit-rollback´
+#[test]
+fn public_admit_restores_registration() -> TestResult {
+    let mut fixture = Fixture::new()?;
+    let mut budget = ledger()?;
+    fixture.retain_graph(&mut budget)?;
+    let before = fixture.cas.canonical_snapshot(&mut ledger()?)?;
+    let spent = budget.usage().work;
+    let result = fixture.cas.admit(
+        &[
+            crate::graph::Draft::Source {
+                key: "registration-rollback".into(),
+                text: "first".into(),
+            },
+            crate::graph::Draft::Source {
+                key: "registration-rollback".into(),
+                text: "conflict".into(),
+            },
+        ],
+        &mut budget,
+    );
+    assert!(matches!(
+        result,
+        Err(Fault {
+            kind: FaultKind::Invalid(_),
+            ..
+        })
+    ));
+    assert!(budget.usage().work > spent);
+    assert_eq!(fixture.cas.canonical_snapshot(&mut ledger()?)?, before);
+    assert_eq!(
+        budget.checked_records.snapshot(&fixture.cas.memo_owner),
+        Some(4_600)
+    );
+    assert_eq!(budget.checked_records.bytes, 4_728);
+    Ok(())
+}
+
+/// The store checks the full graph peak at the public admission boundary.
+/// ´test:unit:registered-owner-public-store-staged-ceiling´
+#[test]
+fn registered_owner_public_store_staged_ceiling() -> TestResult {
+    let mut fixture = Fixture::new()?;
+    let mut budget = ledger()?;
+    fixture.retain_graph(&mut budget)?;
+    let draft = crate::graph::Draft::Source {
+        key: "store-ceiling-probe".into(),
+        text: "one".into(),
+    };
+    let pending =
+        crate::validation::draft_payload(std::slice::from_ref(&draft), &mut ledger()?)?.bytes;
+    let reserved = u64::try_from(fixture.cas.state.retained.len())?
+        .checked_mul(64)
+        .and_then(|bytes| bytes.checked_add(pending))
+        .ok_or("staged peak overflow")?;
+    let peak = fixture.cas.state.payload + reserved;
+    assert!(fixture.cas.retained_judgment_bytes() > pending);
+    fixture.cas.limits.staged_payload_bytes = peak - 1;
+    let before = fixture.cas.counts();
+    let spent = budget.usage().work;
+    let fault = fixture
+        .cas
+        .admit(std::slice::from_ref(&draft), &mut budget)
+        .expect_err("store ceiling accepted a registered graph");
+    assert_eq!(
+        fault,
+        Fault::exhausted(
+            BudgetKind::StagedPayloadBytes,
+            peak - 1,
+            peak,
+            crate::Location::new("transaction"),
+        )
+    );
+    assert_eq!(fixture.cas.counts(), before);
+    assert!(budget.usage().work > spent);
+    // The ledger's owner slot is additional to the full graph peak.
+    fixture.cas.limits.staged_payload_bytes = peak + 127;
+    assert_eq!(
+        fixture
+            .cas
+            .admit(std::slice::from_ref(&draft), &mut budget)
+            .expect_err("the owner slot was omitted"),
+        Fault::exhausted(
+            BudgetKind::StagedPayloadBytes,
+            peak + 127,
+            peak + 128,
+            crate::Location::new("transaction"),
+        )
+    );
+    assert_eq!(fixture.cas.counts(), before);
+    assert_eq!(budget.checked_records.bytes, 4_728);
+    // The 31-byte key makes the source node 256 + 3 * 31 = 349 bytes.
+    // The slot stays in the ledger, not in the store peak.
+    assert_eq!(peak, 9_144);
+    fixture.cas.limits.staged_payload_bytes = peak + 348;
+    assert_eq!(
+        fixture
+            .cas
+            .admit(std::slice::from_ref(&draft), &mut budget)
+            .expect_err("the inserted vertex was omitted"),
+        Fault::exhausted(
+            BudgetKind::StagedPayloadBytes,
+            9_492,
+            9_493,
+            crate::Location::new("vertex admission"),
+        )
+    );
+    assert_eq!(fixture.cas.counts(), before);
+    assert_eq!(budget.checked_records.bytes, 4_728);
+    fixture.cas.limits.staged_payload_bytes = 10_000;
+    let admitted = fixture.cas.admit(&[draft], &mut budget)?;
+    assert_eq!(admitted.len(), 1);
+    assert_eq!(fixture.cas.counts().source_bytes, before.source_bytes + 3);
+    assert_eq!(budget.checked_records.bytes, 4_728);
     Ok(())
 }

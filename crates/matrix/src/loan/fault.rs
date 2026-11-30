@@ -102,6 +102,10 @@ impl Injection {
     pub(crate) fn attempts() -> usize {
         ATTEMPTS.get()
     }
+    /// Whether a refusal schedule is installed on this test thread.
+    pub(crate) fn active() -> bool {
+        REMAINING.get().is_some()
+    }
 }
 impl Drop for Injection {
     fn drop(&mut self) {

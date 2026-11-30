@@ -176,7 +176,7 @@ fn constant_export_goldens() -> Result {
             .is_ok(),
         "producing graph must retain the original target"
     );
-    assert_eq!(b.usage().work, 17 + used);
+    assert_eq!(b.usage().work, 17 + used + 1);
     assert_eq!(prepared.authority().judgment().request(), &request);
     assert_eq!(prepared.authority().policy(), policy());
     let context = ArithmeticContext::new()?;
@@ -500,7 +500,7 @@ fn import_work(prepared: &PreparedConstant, context: &ArithmeticContext) -> Resu
         &mut used,
     );
     assert!(result.is_ok(), "baseline charged import: {result:?}");
-    let required = 52_446;
+    let required = 52_447;
     assert_eq!(
         used, required,
         "successful import includes its displacement charge"
@@ -718,9 +718,9 @@ fn constant_export_storage() -> Result {
     let caller = 37;
     let graph = prepared.graph.counts().payload_bytes;
     for (output, staged, expected) in [
-        (bytes, graph + bytes + caller, true),
-        (bytes - 1, graph + bytes + caller, false),
-        (bytes, graph + bytes + caller - 1, false),
+        (bytes, graph + bytes + caller + 128, true),
+        (bytes - 1, graph + bytes + caller + 128, false),
+        (bytes, graph + bytes + caller + 127, false),
     ] {
         let mut b = Budget::new(Limits {
             output_bytes: output,
@@ -761,7 +761,7 @@ fn constant_export_storage() -> Result {
         ),
         "literal child is capped before work: {result:?}"
     );
-    assert_eq!(used, 1);
+    assert_eq!(used, 2);
     let mut b = Budget::new(Limits {
         staged_payload_bytes: graph + bytes - 1,
         ..ledger()?.limits().clone()
@@ -772,7 +772,7 @@ fn constant_export_storage() -> Result {
         "complete import preflight: {result:?}"
     );
     assert_eq!(
-        used, 0,
+        used, 1,
         "all retained import storage precedes numerical work"
     );
     Ok(())
@@ -833,7 +833,7 @@ fn constant_export_import_bounds() -> Result {
                     ..
                 }))
             ));
-            assert_eq!(used, 1, "output admission precedes literal decoding");
+            assert_eq!(used, 2, "output admission precedes literal decoding");
         }
     }
     Ok(())
@@ -1072,7 +1072,10 @@ fn targets(prepared: &PreparedConstant, context: &ArithmeticContext, b: &mut Bud
             prepared.import(bits, LiteralLimits::default(), context, b, &mut used),
             Err(PreparedConstantError::TargetNotCertifiable)
         ));
-        assert_eq!(used, 1, "spacing floor spends its single admission charge");
+        assert_eq!(
+            used, 2,
+            "spacing floor spends the owner visit and admission charge"
+        );
     }
     assert!(matches!(
         prepared.import(0, LiteralLimits::default(), context, b, &mut used),

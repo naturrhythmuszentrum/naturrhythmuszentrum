@@ -5,6 +5,26 @@ use crate::{ExecutionAccount, Heap, LcShapeTile};
 use nrz_bindings::{AdmissionError, Registry};
 use nrz_scalar::Scalar;
 
+/// Test-only caller headroom after all earlier owner registrations on this ledger.
+fn available_staged(account: &ExecutionAccount) -> u64 {
+    use nrz_bindings::readings::algebra::limits::BudgetKind;
+    let mut lower = 0;
+    let mut upper = account.limits().staged_payload_bytes;
+    while lower < upper {
+        let middle = lower + (upper - lower).div_ceil(2);
+        if account
+            .ledger
+            .check(BudgetKind::StagedPayloadBytes, middle, crate::loan::AT)
+            .is_ok()
+        {
+            lower = middle;
+        } else {
+            upper = middle - 1;
+        }
+    }
+    lower
+}
+
 /// Independent declaration owners cannot be substituted even when their originals match.
 pub(in crate::loan::lc_shape) fn defensive<P: Scalar + 'static, const N: usize>(
     output: &LcOmegaOutput<'_, P, N>,
@@ -52,7 +72,7 @@ pub(in crate::loan::lc_shape) fn scopes<P: Scalar, const N: usize>(
         // Authentication takes over C internally, then check_originals takes token424
         // while its sibling correspondence and indexed request remain externally reserved.
         let required = candidate.retained_bytes()? + 88;
-        let caller = original_limit - (required - u64::from(short));
+        let caller = available_staged(account) - (required - u64::from(short));
         let before = account.usage().work;
         let result = account
             .ledger
@@ -86,7 +106,7 @@ fn token_scope<P: Scalar, const N: usize>(
     for short in [false, true] {
         // Captured owner424 + borrowed checked-view80 + actual indexed request88.
         let required = 424 + 80 + 88 + if certificate.is_some() { 10_366 } else { 0 };
-        let caller = original_limit - (required - u64::from(short));
+        let caller = available_staged(account) - (required - u64::from(short));
         let before = account.usage().work;
         let result = account
             .ledger
@@ -237,7 +257,7 @@ fn retained_handoffs(
 ) -> Result<(), Box<dyn std::error::Error>> {
     for value in values {
         let ceiling = account.limits().staged_payload_bytes;
-        let caller = ceiling - value.retained_bytes()?;
+        let caller = available_staged(account) - value.retained_bytes()?;
         let before = account.usage().work;
         account
             .ledger

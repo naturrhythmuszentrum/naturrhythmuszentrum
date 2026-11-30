@@ -369,7 +369,7 @@ fn kernel_origin_baseline() -> TestResult {
     );
     assert_eq!(fault.location, Location::new("scalar kernel coverage"));
     assert_eq!(source.cas.counts(), before);
-    assert_eq!(budget.usage().work, 21);
+    assert_eq!(budget.usage().work, 22);
     Ok(())
 }
 

@@ -71,8 +71,9 @@ pub(super) fn work(replay: bool) -> u64 {
     } else {
         509 + syntax + scope + wire + (wire + 1191) + (wire + 3) + 256 + 5
     };
-    let total = 821 + rational_pool + rational_match + admission() + registered;
-    assert_eq!(total, if replay { 331_177 } else { 310_831 });
+    // Five owner registration visits replace the prior absent-owner scans.
+    let total = 821 + rational_pool + rational_match + admission() + registered + 3;
+    assert_eq!(total, if replay { 331_180 } else { 310_834 });
     total
 }
 

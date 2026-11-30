@@ -2,6 +2,7 @@
 //! Defensive final-record corruption tests the publication boundary, never an intermediate oracle.
 use super::LcApplicationEvaluated;
 use crate::{ExecutionAccount, Heap, LoanError};
+use nrz_bindings::readings::algebra::limits::BudgetKind;
 use nrz_scalar::Scalar;
 /// Corrupt one final record or attachment and retain the same refused owner on both checks.
 pub(in crate::loan) fn partition<P: Scalar + 'static>(
@@ -112,7 +113,36 @@ pub(in crate::loan) fn staged<P: Scalar + 'static>(
     short: u64,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let bytes: u64 = if spare { 64 } else { 64 + 264 + 2 * 94 * 264 };
-    let caller = account.limits().staged_payload_bytes - bytes + short;
+    let available = 16_765_576;
+    let limit = 16_777_216;
+    assert_eq!(account.limits().staged_payload_bytes, limit);
+    // Both routes enter acquire with the same earlier checked owners. The 64-byte
+    // spare Use is new native storage and is included in acquire's planned peak.
+    assert_eq!(account.ledger.registered_judgment_bytes(), 11_640);
+    assert_eq!(limit - available, 11_640);
+    assert_eq!(account.ledger.staged_payload_headroom(), available);
+    assert!(
+        account
+            .ledger
+            .check(BudgetKind::StagedPayloadBytes, available, crate::loan::AT)
+            .is_ok()
+    );
+    assert_eq!(
+        account.ledger.check(
+            BudgetKind::StagedPayloadBytes,
+            available + 1,
+            crate::loan::AT
+        ),
+        Err(nrz_bindings::readings::algebra::Fault::exhausted(
+            BudgetKind::StagedPayloadBytes,
+            limit,
+            limit + 1,
+            crate::loan::AT,
+        ))
+    );
+    // The caller leaves exactly acquire's new native peak, or one byte less.
+    // Its reservation succeeds in both cases; acquire performs the refusal.
+    let caller = available - bytes + short;
     let before = heap.resource_bytes()?;
     let injection = crate::loan::fault::Injection::after(usize::MAX);
     let retained = account
@@ -133,6 +163,15 @@ pub(in crate::loan) fn staged<P: Scalar + 'static>(
         retained.release(account).map_err(|(_, error)| error)?;
     } else {
         assert!(retained.is_err());
+        let Err(LoanError::Heap(crate::HeapError::ResourceBytes {
+            staged: true,
+            used,
+            limit: native_limit,
+        })) = retained
+        else {
+            return Err("one-below refused outside acquire's native staged check".into());
+        };
+        assert_eq!((used, native_limit), (bytes, bytes - 1));
         assert_eq!(crate::loan::fault::Injection::attempts(), 0);
         assert_eq!(heap.resource_bytes()?, before);
     }

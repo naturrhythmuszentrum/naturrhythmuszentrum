@@ -361,8 +361,7 @@ fn exact<P: Scalar>(
     }
     .inspect(account)?;
     assert_eq!(current, expected);
-    // This fresh receiving store has no checked-cache registration. Its LC root
-    // therefore remains wholly caller-reserved through the existing owner scope.
+    // The LC root now registers on first use; its ledger overlap remains reserved.
     let (reserved, overlap) = Scope {
         current: Some(owner),
         prior: &[],
@@ -370,7 +369,14 @@ fn exact<P: Scalar>(
     }
     .reservation(account)?;
     assert_eq!(reserved, expected);
-    assert_eq!(overlap, 0);
+    assert_eq!(
+        overlap,
+        if live {
+            if replay { 11_488 } else { 11_512 }
+        } else {
+            0
+        }
+    );
     let duplicates = [owner.borrowed(), owner.borrowed()];
     assert_eq!(
         Scope {

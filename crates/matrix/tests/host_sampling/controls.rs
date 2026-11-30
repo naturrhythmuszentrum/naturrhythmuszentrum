@@ -177,7 +177,7 @@ fn run_twice(
         for record in report.iterations() {
             assert_eq!(record.entry, Some(0));
             let receipt = record.receipt.expect("ordinary receipt");
-            assert_eq!(receipt.exit, Some(u64::from(charged)));
+            assert_eq!(receipt.exit, Some(u64::from(charged) * 2));
             assert_eq!(receipt.operation, receipt.exit);
             assert_eq!(receipt.status, ReceiptStatus::Complete);
             work.push(receipt.operation.expect("complete"));

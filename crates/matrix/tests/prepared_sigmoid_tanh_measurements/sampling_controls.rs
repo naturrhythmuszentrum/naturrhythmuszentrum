@@ -174,17 +174,13 @@ fn prepared_sigmoid_tanh_sampling_blocks() -> TestResult {
         assert_eq!(
             budget.usage().work - before,
             1,
-            "one retained registration scan on the preparation ledger"
+            "one retained registration visit on the preparation ledger"
         );
         let mut fresh = ledger()?;
         fixture.cas.with_retained_graph(&mut fresh, |_| {
             Ok::<_, nrz_bindings::readings::algebra::Fault>(())
         })?;
-        assert_eq!(
-            fresh.usage().work,
-            0,
-            "fresh registration inventory is empty"
-        );
+        assert_eq!(fresh.usage().work, 1, "fresh owner also registers once");
     }
     Ok(())
 }
@@ -235,11 +231,10 @@ fn exercise(
             .iter()
             .find(|r| r.phase == format!("batch-{family}"))
             .ok_or("ordinary batch")?;
-        assert_eq!(fresh, Some(block.values.len() as u64));
+        assert_eq!(fresh, Some(block.values.len() as u64 + 1));
         assert_eq!(
-            batch.work,
-            fresh.map(|w| w + 1),
-            "only the independently witnessed registration scan differs"
+            batch.work, fresh,
+            "fresh and reused owners each pay one registration visit"
         );
     }
     ordinary_work(phase, row, fresh);

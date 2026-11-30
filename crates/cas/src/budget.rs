@@ -1165,6 +1165,36 @@ impl Budget {
         self.usage
     }
 
+    /// Bytes held by checked judgment owners in this request ledger.
+    #[must_use]
+    pub const fn registered_judgment_bytes(&self) -> u64 {
+        self.checked_records.bytes
+    }
+
+    /// Staged capacity left after the shared retained records have been counted.
+    #[must_use]
+    pub const fn staged_payload_headroom(&self) -> u64 {
+        match self.staged_retained_bytes() {
+            Some(retained) => self.limits.staged_payload_bytes.saturating_sub(retained),
+            None => 0,
+        }
+    }
+
+    /// Sum the retained ledger entries included in every staged capacity check.
+    const fn staged_retained_bytes(&self) -> Option<u64> {
+        let Some(retained) = self
+            .region_partitions
+            .bytes
+            .checked_add(self.witness_records.bytes)
+        else {
+            return None;
+        };
+        let Some(retained) = retained.checked_add(self.reading_proofs.bytes) else {
+            return None;
+        };
+        retained.checked_add(self.checked_records.bytes)
+    }
+
     /// Check a size without consuming a counter.
     ///
     /// # Errors
@@ -1172,17 +1202,7 @@ impl Budget {
     pub const fn check(&self, kind: BudgetKind, needed: u64, at: Location) -> Result<(), Fault> {
         let limit = self.limits.get(kind);
         let needed = if matches!(kind, BudgetKind::StagedPayloadBytes) {
-            let Some(retained) = self
-                .region_partitions
-                .bytes
-                .checked_add(self.witness_records.bytes)
-            else {
-                return Err(Fault::capacity(kind, at));
-            };
-            let Some(retained) = retained.checked_add(self.reading_proofs.bytes) else {
-                return Err(Fault::capacity(kind, at));
-            };
-            let Some(retained) = retained.checked_add(self.checked_records.bytes) else {
+            let Some(retained) = self.staged_retained_bytes() else {
                 return Err(Fault::capacity(kind, at));
             };
             match needed.checked_add(retained) {

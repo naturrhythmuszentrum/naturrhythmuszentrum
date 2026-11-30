@@ -8,9 +8,9 @@ use nrz_cas::{Cas, Fault, FaultKind, Location};
 
 /// Kind, proof Work, fresh inspection Work and portable witness bytes.
 const COSTS: [(u32, u64, u64, usize); 4] = [
-    (1, 404_339, 1_076_314, 4_004),
-    (2, 381_307, 967_853, 4_120),
-    (4, 313_308, 764_799, 3_575),
+    (1, 404_341, 1_076_316, 4_004),
+    (2, 381_310, 967_856, 4_120),
+    (4, 313_310, 764_801, 3_575),
     (5, 335_746, 881_100, 3_745),
 ];
 
@@ -120,10 +120,10 @@ fn lattice_tuple_work() -> TestResult {
 #[test]
 fn lattice_tuple_direct_work() -> TestResult {
     for (kind, proof, replay, length) in [
-        (1, 456_547, 1_161_043, 4_113),
+        (1, 456_550, 1_161_046, 4_113),
         (2, 303_790, 890_887, 4_042),
         (3, 295_263, 864_528, 3_872),
-        (4, 305_223, 765_976, 3_619),
+        (4, 305_225, 765_978, 3_619),
         (5, 334_644, 912_050, 3_862),
     ] {
         proof_boundary(&mut super::direct::direct(kind)?, proof + 36, false)?;

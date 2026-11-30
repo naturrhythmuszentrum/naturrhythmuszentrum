@@ -51,9 +51,12 @@ struct FrozenLaw {
     /// Separate complete logical graph inventory observed before encapsulation.
     graph_bytes: u64,
     /// No public graph mutation or extraction route exists.
-    #[expect(
-        dead_code,
-        reason = "retaining the producing CAS is the authority boundary"
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "retaining the producing CAS is the authority boundary"
+        )
     )]
     graph: Cas,
 }

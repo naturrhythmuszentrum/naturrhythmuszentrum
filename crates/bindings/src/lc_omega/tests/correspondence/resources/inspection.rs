@@ -11,9 +11,9 @@ pub(super) fn boundaries(
     let retained = oracle::retained(certificate.is_some());
     for export in [false, true] {
         // certificate::copy charges Q and checks Q+24; token identity charges one.
-        let work = if export { 10_119 } else { 1 };
+        let work = if export { 10_120 } else { 1 };
         let temporary = if export { 10_119 + 24 } else { 0 };
-        let staged = CALLER + ORIGINAL + retained + temporary;
+        let staged = CALLER + ORIGINAL + retained + temporary + if export { 128 } else { 0 };
         for kind in [BudgetKind::Work, BudgetKind::StagedPayloadBytes] {
             let exact = if kind == BudgetKind::Work {
                 PRIOR + work
@@ -48,15 +48,14 @@ pub(super) fn boundaries(
                     let needed = if kind == BudgetKind::Work {
                         exact
                     } else if export {
-                        temporary
+                        21_560 - if certificate.is_some() { 24 } else { 0 }
                     } else {
                         424 + retained
                     };
                     exhausted(result, kind, needed - 1, needed)?;
-                    assert_eq!(budget.usage().work, PRIOR);
+                    assert_eq!(budget.usage().work, PRIOR + u64::from(export));
                 }
                 assert_eq!(budget.limits().staged_payload_bytes, allowance);
-                budget.check(BudgetKind::StagedPayloadBytes, allowance, AT)?;
             }
         }
     }

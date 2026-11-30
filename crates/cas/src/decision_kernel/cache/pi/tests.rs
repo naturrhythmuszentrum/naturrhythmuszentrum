@@ -124,11 +124,11 @@ fn machin_cache_reuses_certificate() -> TestResult {
     assert_eq!(cas.counts().edges, before.edges + 2);
     assert_eq!(cas.counts().payload_bytes, before.payload_bytes + 936);
     assert_eq!(cas.canonical_snapshot(&mut ledger()?)?, committed);
-    assert_eq!(cold.usage().work, 17_502);
-    assert_eq!(warm.usage().work, 70);
+    assert_eq!(cold.usage().work, 17_504);
+    assert_eq!(warm.usage().work, 71);
     assert_eq!(cas.state.pi_judgments.len(), 1);
     assert_eq!(cas.retained_judgment_bytes(), 936);
-    assert_eq!(warm.checked_records.bytes, 1_000);
+    assert_eq!(warm.checked_records.bytes, 1_064);
     let mut independent = ledger()?;
     certificate.check(&mut independent)?;
     assert_eq!(independent.usage().work, 18_179);
@@ -203,7 +203,7 @@ fn machin_cache_owner_and_rollback() -> TestResult {
     let mut fresh = cas.full_copy_for_test();
     let mut independent = ledger()?;
     check(&mut fresh, &certificate, &mut independent)?;
-    assert_eq!(independent.usage().work, 17_499);
+    assert_eq!(independent.usage().work, 17_500);
     let Err(fault) = cas.transaction(&mut ledger()?, |cas, budget| {
         check(cas, &certificate, budget)?;
         Err::<(), _>(Fault::invalid(InvalidCode::Reference, AT))
@@ -214,12 +214,12 @@ fn machin_cache_owner_and_rollback() -> TestResult {
     assert_eq!(cas.state.pi_judgments.len(), 1);
     let mut after = ledger()?;
     check(&mut cas, &certificate, &mut after)?;
-    assert_eq!(after.usage().work, 17_499);
+    assert_eq!(after.usage().work, 17_500);
     cas.memo_epoch = u64::MAX;
     for _ in 0..2 {
         let mut saturated = ledger()?;
         check(&mut cas, &certificate, &mut saturated)?;
-        assert_eq!(saturated.usage().work, 17_499);
+        assert_eq!(saturated.usage().work, 17_500);
         assert_eq!(cas.state.pi_judgments.len(), 1);
     }
     Ok(())
@@ -231,7 +231,7 @@ fn machin_cache_owner_and_rollback() -> TestResult {
 #[test]
 fn machin_cache_work_boundaries() -> TestResult {
     let certificate = certificate()?;
-    for (warm, needed) in [(false, 17_519), (true, 87)] {
+    for (warm, needed) in [(false, 17_521), (true, 88)] {
         for work in [needed, needed - 1] {
             let mut cas = store()?;
             if warm {
@@ -274,17 +274,17 @@ fn machin_cache_dyadic_citation() -> TestResult {
     certificate.upper = Rational::from_ratio(1609, 512, &mut ledger()?)?;
     let mut cold = ledger()?;
     assert_eq!(check(&mut cas, &certificate, &mut cold)?, 692);
-    assert_eq!(cold.usage().work, 18_022);
-    for work in [90, 89] {
+    assert_eq!(cold.usage().work, 18_024);
+    for work in [91, 90] {
         let mut budget = Budget::new(Limits {
             work,
             ..Limits::default()
         })?;
         budget.work(17, AT)?;
         let result = check(&mut cas, &certificate, &mut budget);
-        if work == 90 {
+        if work == 91 {
             assert_eq!(result?, 692);
-            assert_eq!(budget.usage().work, 90);
+            assert_eq!(budget.usage().work, 91);
         } else {
             let Err(fault) = result else {
                 panic!("dyadic Machin citation must refuse one below its complete key cost");
@@ -293,12 +293,12 @@ fn machin_cache_dyadic_citation() -> TestResult {
                 fault.kind,
                 FaultKind::Exhausted {
                     budget: BudgetKind::Work,
-                    limit: 89,
-                    needed: 90,
+                    limit: 90,
+                    needed: 91,
                     ..
                 }
             ));
-            assert_eq!(budget.usage().work, 17);
+            assert_eq!(budget.usage().work, 18);
         }
     }
     Ok(())
@@ -312,7 +312,7 @@ fn machin_cache_late_refusal() -> TestResult {
     let cas = store()?;
     let certificate = certificate()?;
     let mut budget = Budget::new(Limits {
-        work: 17_499,
+        work: 17_500,
         ..Limits::default()
     })?;
     let Err(fault) = synchronized(&cas, &mut budget, |budget| {
@@ -329,12 +329,12 @@ fn machin_cache_late_refusal() -> TestResult {
         fault.kind,
         FaultKind::Exhausted {
             budget: BudgetKind::Work,
-            limit: 17_499,
-            needed: 17_500,
+            limit: 17_500,
+            needed: 17_501,
             ..
         }
     ));
-    assert_eq!(budget.usage().work, 17_499);
+    assert_eq!(budget.usage().work, 17_500);
     assert_eq!(budget.checked_records.bytes, 0);
     assert_eq!(cas.state.pi_judgments.len(), 0);
     assert_eq!(cas.retained_judgment_bytes(), 0);
@@ -373,7 +373,7 @@ fn machin_cache_refusal_releases_growth() -> TestResult {
     assert!(budget.usage().work > 17_499);
     let mut citation = ledger()?;
     check(&mut cas, &original, &mut citation)?;
-    assert_eq!(citation.usage().work, 70);
+    assert_eq!(citation.usage().work, 71);
     Ok(())
 }
 
@@ -384,7 +384,7 @@ fn machin_cache_refusal_releases_growth() -> TestResult {
 fn machin_cache_storage_boundaries() -> TestResult {
     let mut cas = store()?;
     check(&mut cas, &certificate()?, &mut ledger()?)?;
-    for bytes in [1_001, 1_000] {
+    for bytes in [1_065, 1_064] {
         let limits = Limits {
             staged_payload_bytes: bytes,
             ..Limits::default()
@@ -395,7 +395,7 @@ fn machin_cache_storage_boundaries() -> TestResult {
                 budget.check(BudgetKind::StagedPayloadBytes, 0, AT)
             })
         });
-        if bytes == 1_001 {
+        if bytes == 1_065 {
             result?;
         } else {
             let Err(fault) = result else {
@@ -405,14 +405,14 @@ fn machin_cache_storage_boundaries() -> TestResult {
                 fault.kind,
                 FaultKind::Exhausted {
                     budget: BudgetKind::StagedPayloadBytes,
-                    limit: 1_000,
-                    needed: 1_001,
+                    limit: 1_064,
+                    needed: 1_065,
                     ..
                 }
             ));
         }
         assert_eq!(budget.limits(), &limits);
-        assert_eq!(budget.usage().work, 0);
+        assert_eq!(budget.usage().work, 1);
         assert_eq!(cas.retained_judgment_bytes(), 936);
     }
     Ok(())
@@ -477,7 +477,7 @@ fn machin_graph_enclosing_refusal() -> TestResult {
     };
     assert_eq!(fault.kind, FaultKind::Invalid(InvalidCode::Reference));
     assert_eq!(fault.location, AT);
-    assert_eq!(budget.usage().work, 17_499);
+    assert_eq!(budget.usage().work, 17_501);
     assert_eq!(budget.checked_records.bytes, 0);
     assert_eq!(cas.canonical_snapshot(&mut ledger()?)?, before);
     assert_eq!(cas.retained_judgment_count(), 0);

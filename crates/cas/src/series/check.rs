@@ -331,10 +331,7 @@ pub(crate) fn check(
         .checked_mul(3)
         .and_then(|bytes| bytes.checked_add(workspace))
         .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
-    let retained = cas.judgment_reservation(cas.retained_judgment_bytes(), budget, AT)?;
-    let bytes = bytes
-        .checked_add(retained)
-        .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
+    cas.judgment_reservation(cas.retained_judgment_bytes(), budget, AT)?;
     budget.with_retained_payload(bytes, AT, |budget| {
         arithmetic(cas, value, certificate, premises, budget)
     })?;

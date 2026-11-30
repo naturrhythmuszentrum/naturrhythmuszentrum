@@ -630,10 +630,9 @@ impl Cas {
                             budget,
                         )?);
                     }
-                    let retained =
-                        cas.judgment_reservation(cas.retained_judgment_bytes(), budget, AT)?;
+                    cas.judgment_reservation(cas.retained_judgment_bytes(), budget, AT)?;
                     let (statement, certificate) =
-                        budget.with_retained_payload(retained, AT, |budget| {
+                        budget.with_retained_payload(0, AT, |budget| {
                             candidate(cas, operation, order, scope_work, budget)
                         })?;
                     let draft = ApplicationDraft {
@@ -741,14 +740,14 @@ mod reciprocal_scope_tests {
                 .compute_series(&operation, &[], &mut budget)
                 .expect_err("scope prepayment");
             assert_eq!(SCOPE_COPIES.with(std::cell::Cell::get), 0);
-            assert_eq!(budget.usage().work, if width == 1 { 1595 } else { 5687 });
+            assert_eq!(budget.usage().work, if width == 1 { 1596 } else { 5688 });
             assert_eq!(
                 fault.kind,
                 FaultKind::Exhausted {
                     reason: Exhaustion::Limit,
                     budget: BudgetKind::Work,
                     limit,
-                    needed: limit + 1
+                    needed: limit + 2
                 }
             );
             assert_eq!(fault.location, AT);

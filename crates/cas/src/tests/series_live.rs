@@ -99,23 +99,53 @@ fn compose_multiple_slot_reservation() -> TestResult {
 fn series_source_seed_publication_reservation() -> TestResult {
     // With ComponentBits=32, x^12 at centre two has 13 complete coefficients.
     // Their 171 encoded bytes and 13 rows reserve 4*171 + 256*13 = 4012 bytes.
-    // The measured released-certificate minimum is 28256; keeping the evidence
-    // through sealing needs 28256 + 4012 = 32268. Thus N-1 would otherwise pass.
-    assert_eq!(seed_publication_attempt(32_268)?, (true, 367_165, None));
-    assert_eq!(seed_publication_attempt(32_332)?, (true, 367_165, None));
+    // The released-certificate base 28,256 and 4,012 held evidence give 32,268.
+    // The newly registered 1,294-byte source judgment and 128-byte slot make
+    // the complete sealing peak 33,690; one below cannot discard the evidence.
+    assert_eq!(seed_publication_attempt(33_690)?, (true, 367_168, None));
+    assert_eq!(seed_publication_attempt(33_754)?, (true, 367_168, None));
     assert_eq!(
-        seed_publication_attempt(32_267)?,
+        seed_publication_attempt(33_689)?,
         (
             false,
-            363_374,
+            363_377,
             Some(crate::Fault::exhausted(
                 BudgetKind::StagedPayloadBytes,
-                24_655,
-                24_656,
+                26_077,
+                26_078,
                 crate::Location::new("typed witness DAG"),
             )),
         ),
     );
+    Ok(())
+}
+
+/// Direct production restores the caller's temporary allowance after either result.
+/// ´test:crate:series-source-candidate-scope-restoration´
+#[test]
+fn series_source_candidate_scope_restoration() -> TestResult {
+    for (allowance, succeeds) in [(1_000_000, true), (26_190, false)] {
+        let (mut fixture, request, proof) = seed_publication_fixture()?;
+        let mut budget = Budget::new(Limits {
+            staged_payload_bytes: allowance,
+            component_bits: 32,
+            ..source_retention_budget()?.limits().clone()
+        })?;
+        let at = crate::Location::new("source caller scope");
+        let previous = budget.reserve_temporary(113, at)?;
+        let caller_scope = budget.limits().staged_payload_bytes;
+        let result = crate::series::source::produce(
+            &mut fixture.base.cas,
+            &request,
+            1,
+            &[proof.proof().clone()],
+            &mut budget,
+        );
+        assert_eq!(result.is_ok(), succeeds, "{allowance}: {result:?}");
+        assert_eq!(budget.limits().staged_payload_bytes, caller_scope);
+        budget.restore_limits(previous);
+        assert_eq!(budget.limits().staged_payload_bytes, allowance);
+    }
     Ok(())
 }
 
@@ -186,9 +216,12 @@ fn seed_publication_attempt(allowance: u64) -> TestResult<(bool, u64, Option<cra
         .base
         .cas
         .expand_series_source(&request, &[proof.proof().clone()], &mut b);
-    assert_eq!(b.checked_records.bytes, 0);
     match result {
         Ok(witness) => {
+            assert_eq!(
+                b.checked_records.bytes,
+                f.base.cas.retained_judgment_bytes() + 128
+            );
             let application = crate::proof_view::application(
                 &f.base.cas,
                 witness.proof().logical_id(),
@@ -210,6 +243,7 @@ fn seed_publication_attempt(allowance: u64) -> TestResult<(bool, u64, Option<cra
             Ok((true, b.usage().work, None))
         }
         Err(fault) => {
+            assert_eq!(b.checked_records.bytes, 0);
             assert!(matches!(
                 fault.kind,
                 FaultKind::Exhausted {
@@ -358,9 +392,12 @@ fn source_judgment_reservation(registered: bool, fresh_production: bool) -> Test
     assert!(retained > 1_048_576);
     let mut observations = Vec::new();
     let routes: &[(bool, u64)] = if fresh_production {
-        // R + measured complete scratch + a 64-byte margin stays below 2R.
-        assert!(retained + 1_027_792 < 2 * retained);
-        &[(false, 1_027_727), (false, 1_027_792)]
+        // The new 879-byte source judgment and 128-byte slot replace the old
+        // peak's 64-byte allowance: total ceiling rises 879 + 128 - 64 = 943.
+        // With the 128 slot written separately below, scratch rises by 815.
+        // R plus that slot and complete scratch stays below 2R.
+        assert!(retained + 128 + 1_028_607 < 2 * retained);
+        &[(false, 1_028_606), (false, 1_028_607)]
     } else {
         &[(true, 200_000), (true, 100_000), (false, 4_000_000)]
     };
@@ -369,10 +406,8 @@ fn source_judgment_reservation(registered: bool, fresh_production: bool) -> Test
             continue;
         }
         let mut b = Budget::new(Limits {
-            staged_payload_bytes: if fresh_production {
-                retained + scratch
-            } else if registered {
-                retained + 64 + scratch
+            staged_payload_bytes: if fresh_production || registered {
+                retained + 128 + scratch
             } else {
                 200_000
             },
@@ -381,7 +416,7 @@ fn source_judgment_reservation(registered: bool, fresh_production: bool) -> Test
         })?;
         if registered {
             crate::decision_kernel::cache::retained(&f.base.cas, &mut b, |_| Ok(()))?;
-            assert_eq!(b.checked_records.bytes, retained + 64);
+            assert_eq!(b.checked_records.bytes, retained + 128);
         }
         let before = f
             .base
@@ -394,7 +429,7 @@ fn source_judgment_reservation(registered: bool, fresh_production: bool) -> Test
         } else {
             f.base.cas.expand_series_source(&request, &proofs, &mut b)
         };
-        let succeeds = !supplied && (registered || (fresh_production && scratch == 1_027_792));
+        let succeeds = !supplied && (registered || (fresh_production && scratch == 1_028_607));
         if succeeds {
             let positive = result?;
             let bytes = f
@@ -412,6 +447,23 @@ fn source_judgment_reservation(registered: bool, fresh_production: bool) -> Test
             ));
         } else {
             let fault = result.expect_err("retained payload or incomplete polynomial");
+            if fresh_production && scratch == 1_028_606 {
+                let ledger = retained + 128;
+                let active_scope = 8_964;
+                let scratch_at_check = 1_019_643;
+                assert_eq!(b.limits().staged_payload_bytes, ledger + scratch);
+                assert_eq!(
+                    fault,
+                    crate::Fault::exhausted(
+                        BudgetKind::StagedPayloadBytes,
+                        ledger + scratch - active_scope,
+                        ledger + scratch_at_check,
+                        crate::Location::new("vertex admission"),
+                    )
+                );
+                assert_eq!(b.checked_records.bytes, 0);
+                assert_eq!(scratch + 1 - 1_027_792, 815);
+            }
             if registered && scratch == 200_000 {
                 assert_eq!(fault.kind, FaultKind::Invalid(InvalidCode::Rule));
             } else if registered || fresh_production {
@@ -424,7 +476,7 @@ fn source_judgment_reservation(registered: bool, fresh_production: bool) -> Test
                 ));
             } else {
                 assert!(
-                    matches!(fault.kind, FaultKind::Exhausted { budget: BudgetKind::StagedPayloadBytes, needed, .. } if needed == retained)
+                    matches!(fault.kind, FaultKind::Exhausted { budget: BudgetKind::StagedPayloadBytes, needed, .. } if needed == retained + 128)
                 );
             }
             observations.push((
@@ -474,32 +526,32 @@ fn source_judgment_reservation(registered: bool, fresh_production: bool) -> Test
             (
                 Some(crate::Fault::exhausted(
                     BudgetKind::StagedPayloadBytes,
-                    2_120_181,
-                    2_120_182,
+                    2_121_188,
+                    2_121_189,
                     crate::Location::new("vertex admission"),
                 )),
-                14_956,
+                14_959,
                 0,
                 0,
             ),
-            (None, 115_551, 0, 0),
+            (None, 115_554, 1_102_425, 0),
         ]
     } else if registered {
         assert_eq!(observations[0].3 * (4096 / 4 + 128), 107_136);
         vec![
             (
                 Some(crate::Fault::invalid(InvalidCode::Rule, at)),
-                240_729,
-                0,
+                240_730,
+                1_099_544,
                 93,
             ),
-            (exhausted(1_105_380, 1_114_456), 220_761, 0, 93),
-            (None, 560_209, 1_100_774, 188),
+            (exhausted(1_105_444, 1_114_520), 220_762, 1_099_544, 93),
+            (None, 560_210, 1_100_838, 188),
         ]
     } else {
         vec![
-            (exhausted(198_060, 1_099_416), 3_286, 0, 0),
-            (exhausted(192_272, 1_099_416), 7_356, 0, 0),
+            (exhausted(198_060, 1_099_544), 3_287, 0, 0),
+            (exhausted(192_272, 1_099_544), 7_357, 0, 0),
         ]
     };
     assert_eq!(observations, expected);
@@ -1440,6 +1492,10 @@ fn large_ordinary_constant() -> TestResult<(Fixture, VerifiedWitness)> {
 /// One ordinary slot reserves its full payload beside candidate workspace; this is not two-slot evidence.
 /// ´test:crate:series-integral-ordinary-premise-payload´
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The scoped refusal and success use the same ordinary premise fixture"
+)]
 fn series_integral_ordinary_premise_payload() -> TestResult {
     let (mut f, ordinary) = large_ordinary_constant()?;
     let input = object(&mut f.base, &f.field, &["1"])?;
@@ -1514,9 +1570,45 @@ fn series_integral_ordinary_premise_payload() -> TestResult {
         f.base.cas.canonical_snapshot(&mut default_budget()?)?,
         before
     );
+    let mut scoped_refusal = Budget::new(Limits {
+        staged_payload_bytes: allowance + 113,
+        ..default_budget()?.limits().clone()
+    })?;
+    let caller = scoped_refusal
+        .reserve_temporary(113, crate::Location::new("series production caller scope"))?;
+    let caller_scope = scoped_refusal.limits().staged_payload_bytes;
+    assert_eq!(
+        f.base
+            .cas
+            .compute_series(
+                &operation,
+                std::slice::from_ref(&proof),
+                &mut scoped_refusal,
+            )
+            .expect_err("caller scope precedes the production refusal"),
+        crate::Fault::exhausted(
+            BudgetKind::StagedPayloadBytes,
+            effective,
+            needed,
+            crate::Location::new("formal series arithmetic")
+        )
+    );
+    assert_eq!(scoped_refusal.limits().staged_payload_bytes, caller_scope);
+    assert_eq!(scoped_refusal.checked_records.bytes, 0);
+    scoped_refusal.restore_limits(caller);
+    assert_eq!(
+        f.base.cas.canonical_snapshot(&mut default_budget()?)?,
+        before
+    );
+    let mut success_budget = default_budget()?;
+    let caller = success_budget
+        .reserve_temporary(113, crate::Location::new("series production caller scope"))?;
+    let caller_scope = success_budget.limits().staged_payload_bytes;
     f.base
         .cas
-        .compute_series(&operation, &[proof], &mut default_budget()?)?;
+        .compute_series(&operation, &[proof], &mut success_budget)?;
+    assert_eq!(success_budget.limits().staged_payload_bytes, caller_scope);
+    success_budget.restore_limits(caller);
     f.base
         .cas
         .export_witness(&ordinary, &mut default_budget()?)?;

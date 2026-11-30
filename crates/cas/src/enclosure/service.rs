@@ -135,8 +135,8 @@ fn retained_request(
     request: &EnclosureRequest,
     budget: &mut Budget,
 ) -> Result<u64, Fault> {
-    let bytes = cas.judgment_reservation(cas.retained_judgment_bytes(), budget, AT)?;
-    Ok(bytes.saturating_add(super::request_bytes(request)))
+    cas.judgment_reservation(cas.retained_judgment_bytes(), budget, AT)?;
+    Ok(super::request_bytes(request))
 }
 
 /// Check and retain an externally supplied transcript under the expected request.

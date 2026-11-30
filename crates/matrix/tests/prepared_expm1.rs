@@ -513,6 +513,7 @@ fn prepared_expm1_native_resources() -> TestResult {
     let owned = fixture_owned(&plan)?;
     drop(plan);
     let graph = f.cas.counts().payload_bytes;
+    let judgments = f.cas.retained_judgment_bytes();
     let plan = PreparedExpm1::new(
         &mut f.cas,
         &r,
@@ -525,11 +526,11 @@ fn prepared_expm1_native_resources() -> TestResult {
     assert_eq!(plan.owned_bytes(), owned);
     let inputs = [point(-0.25), point(0.0), point(-1.0)];
     let output = (3 * size_of::<Result<nrz_matrix::Expm1Evaluation<'_>, Expm1Failure>>()) as u64;
-    let peak = graph + owned + output + (3 * size_of::<Expm1Input>()) as u64;
+    let peak = graph + 128 + owned + output + (3 * size_of::<Expm1Input>()) as u64;
     for (kind, ceiling) in [
         (BudgetKind::MatrixEntries, 3),
         (BudgetKind::OutputBytes, output),
-        (BudgetKind::Work, 10),
+        (BudgetKind::Work, 11),
         (BudgetKind::StagedPayloadBytes, peak),
     ] {
         for cap in [ceiling, ceiling - 1] {
@@ -549,7 +550,7 @@ fn prepared_expm1_native_resources() -> TestResult {
             let result = plan.evaluate_batch(&inputs, &context, &mut b);
             if cap == ceiling {
                 assert_eq!(result?.len(), 3);
-                assert_eq!(b.usage().work, 10);
+                assert_eq!(b.usage().work, 11);
             } else {
                 assert_eq!(
                     result.expect_err("one below").kind,
@@ -557,18 +558,25 @@ fn prepared_expm1_native_resources() -> TestResult {
                         reason: nrz_bindings::readings::algebra::Exhaustion::Limit,
                         budget: kind,
                         limit: if kind == BudgetKind::StagedPayloadBytes {
-                            cap - graph
+                            cap - (graph - judgments)
                         } else {
                             cap
                         },
                         needed: if kind == BudgetKind::StagedPayloadBytes {
-                            ceiling - graph
+                            ceiling - (graph - judgments)
                         } else {
                             ceiling
                         },
                     }
                 );
-                assert_eq!(b.usage().work, 7);
+                assert_eq!(
+                    b.usage().work,
+                    if matches!(kind, BudgetKind::MatrixEntries | BudgetKind::OutputBytes) {
+                        7
+                    } else {
+                        8
+                    }
+                );
             }
         }
     }
@@ -892,7 +900,7 @@ fn decimal_bytes(text: &str) -> u64 {
 }
 
 /// Eight distinct targets retain judgments beside one compact original scope.
-/// Warm preparation retains J+64 and one returned authority; the scope is below
+/// Warm preparation retains J+128 and one returned authority; the scope is below
 /// 1,024 bytes, so its typed witness records and other temporary encodings fit
 /// the 65,536-byte margin. The warm policy also admits 4,096*N+8,192
 /// scratch bytes at degree N before lookup. Lowering retains G+A and scratch.
@@ -1010,7 +1018,7 @@ fn prepared_expm1_ledger_ownership() -> TestResult {
                 &mut Counts::default(),
             )?;
             let owned = fixture_owned(&plan)?;
-            let peak = graph + owned + cells + u64::from(reused) * 64;
+            let peak = graph + owned + cells + 128;
             let mut fresh = ledger()?;
             let budget = if reused { &mut preparation } else { &mut fresh };
             budget.work(
@@ -1028,13 +1036,12 @@ fn prepared_expm1_ledger_ownership() -> TestResult {
             );
             if short == 0 {
                 assert_eq!(result?.len(), inputs.len());
-                assert_eq!(budget.usage().work, before + 3 + u64::from(reused));
+                assert_eq!(budget.usage().work, before + 4);
             } else {
                 // The outer graph reservation has already reserved G-J when B
                 // owns J, or G on fresh ledgers. The inner owner/cell admission
-                // still sees B's J+64 as additive registered payload.
-                let graph_additional = if reused { graph - judgments } else { graph };
-                let needed = peak - graph_additional;
+                // still sees B's J+128 as additive registered payload.
+                let needed = peak - (graph - judgments);
                 assert_eq!(
                     result.expect_err("one below once-counted footprint").kind,
                     FaultKind::Exhausted {
@@ -1044,7 +1051,7 @@ fn prepared_expm1_ledger_ownership() -> TestResult {
                         needed,
                     }
                 );
-                assert_eq!(budget.usage().work, before + u64::from(reused));
+                assert_eq!(budget.usage().work, before + 1);
             }
         }
     }

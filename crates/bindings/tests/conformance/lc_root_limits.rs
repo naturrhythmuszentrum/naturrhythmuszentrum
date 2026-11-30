@@ -102,7 +102,11 @@ fn replay_limit(theorem: &Theorem, kind: BudgetKind, limit: u64, prior: u64) -> 
     let mut budget = Budget::new(limits)?;
     let result =
         budget.with_retained_payload(prior, Location::new("prior retained evidence"), |budget| {
-            RootCoverage::replay(&mut fixture.cas, &problem, set, &theorem.bytes, budget)
+            let caller_scope = budget.limits().staged_payload_bytes;
+            let result =
+                RootCoverage::replay(&mut fixture.cas, &problem, set, &theorem.bytes, budget);
+            assert_eq!(budget.limits().staged_payload_bytes, caller_scope);
+            result
         });
     if let Err(nrz_bindings::readings::ReadingError::Algebra(fault)) = &result {
         assert!(

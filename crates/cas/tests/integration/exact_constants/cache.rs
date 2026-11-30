@@ -62,7 +62,7 @@ fn fixture() -> TestResult<Fixture> {
     Ok(Fixture { cas, context, root })
 }
 
-/// A second request borrows the identical preparation for exactly one Work.
+/// A second request borrows the identical preparation after one owner visit.
 /// ´test:integration:constant-cache-reuses-checked-preparation´
 /// ´claim:cas:constant-cache-reuses-checked-preparation´
 #[test]
@@ -80,13 +80,13 @@ fn constant_cache_reuses_checked_preparation() -> TestResult {
         prepared.value()
     );
     let uncached = budget.usage().work;
-    assert_eq!(uncached, 27_995);
+    assert_eq!(uncached, 27_997);
     let again = case
         .cas
         .prepare_constant(&case.context, &case.root, &mut budget)?;
     assert!(std::ptr::eq(first, again));
-    // A warm preparation borrows its retained result for one Work.
-    assert_eq!(budget.usage().work, uncached + 1);
+    // A warm preparation visits its owner and borrows the retained result.
+    assert_eq!(budget.usage().work, uncached + 2);
     for kind in [
         ConstantIdentityKind::MultiplyOne,
         ConstantIdentityKind::AddZero,
@@ -96,7 +96,7 @@ fn constant_cache_reuses_checked_preparation() -> TestResult {
         assert!(std::ptr::eq(witness.preparation(), again));
         assert!(std::ptr::eq(witness.value(), again.value()));
     }
-    assert_eq!(budget.usage().work, uncached + 3);
+    assert_eq!(budget.usage().work, uncached + 4);
     assert_eq!(case.cas.retained_judgment_count(), 1);
     Ok(())
 }
@@ -143,7 +143,7 @@ fn constant_cache_original_identity() -> TestResult {
     // Preparing also inserts the checked cache key and retained graph entries.
     // The miss adds four Work: two retained-kind replacement units, one
     // identity-index insertion and one key-entry insertion; shared charges cancel.
-    assert_eq!(measured.usage().work, direct.usage().work + 4);
+    assert_eq!(measured.usage().work, direct.usage().work + 6);
     assert_eq!(case.cas.retained_judgment_count(), 2);
     Ok(())
 }
@@ -160,7 +160,7 @@ fn constant_cache_context_and_owner() -> TestResult {
     let mut budget = ledger()?;
     case.cas
         .prepare_constant(&changed, &case.root, &mut budget)?;
-    assert_eq!(budget.usage().work, 27_996);
+    assert_eq!(budget.usage().work, 27_998);
     assert_eq!(case.cas.retained_judgment_count(), 2);
     let mut other = fixture()?;
     let fault = refused(
@@ -176,7 +176,7 @@ fn constant_cache_context_and_owner() -> TestResult {
     other
         .cas
         .prepare_constant(&other.context, &other.root, &mut budget)?;
-    assert_eq!(budget.usage().work, 27_995);
+    assert_eq!(budget.usage().work, 27_997);
     assert_eq!(other.cas.retained_judgment_count(), 1);
     assert_eq!(case.cas.retained_judgment_count(), 2);
     Ok(())
@@ -189,13 +189,13 @@ fn constant_cache_context_and_owner() -> TestResult {
 fn constant_cache_work_boundaries() -> TestResult {
     let mut case = fixture()?;
     let mut miss = nrz_cas::limits::Budget::new(Limits {
-        work: 27_995,
+        work: 27_997,
         ..Limits::default()
     })?;
     case.cas
         .prepare_constant(&case.context, &case.root, &mut miss)?;
     let bytes = case.cas.retained_judgment_bytes();
-    for work in [1, 0] {
+    for work in [2, 1] {
         let mut budget = nrz_cas::limits::Budget::new(Limits {
             work,
             ..Limits::default()
@@ -203,9 +203,9 @@ fn constant_cache_work_boundaries() -> TestResult {
         let result = case
             .cas
             .prepare_constant(&case.context, &case.root, &mut budget);
-        if work == 1 {
+        if work == 2 {
             result?;
-            assert_eq!(budget.usage().work, 1);
+            assert_eq!(budget.usage().work, 2);
         } else {
             assert_work(refused(&result, "one Work required"));
         }
@@ -213,23 +213,23 @@ fn constant_cache_work_boundaries() -> TestResult {
         assert_eq!(case.cas.retained_judgment_bytes(), bytes);
     }
     let mut prior = nrz_cas::limits::Budget::new(Limits {
-        work: 8,
+        work: 9,
         ..Limits::default()
     })?;
     prior.work(7, nrz_cas::Location::new("prior caller work"))?;
     case.cas
         .prepare_constant(&case.context, &case.root, &mut prior)?;
-    assert_eq!(prior.usage().work, 8);
+    assert_eq!(prior.usage().work, 9);
     assert_work(refused(
         &case
             .cas
             .prepare_constant(&case.context, &case.root, &mut prior),
         "spent ledger",
     ));
-    assert_eq!(prior.usage().work, 8);
+    assert_eq!(prior.usage().work, 9);
     let mut fresh = fixture()?;
     let mut short = nrz_cas::limits::Budget::new(Limits {
-        work: 27_994,
+        work: 27_996,
         ..Limits::default()
     })?;
     assert_work(refused(
@@ -262,14 +262,14 @@ fn assert_work(fault: Fault) {
 fn constant_cache_closed_fixtures() -> TestResult {
     // Receiving-store map maintenance is charged on a miss; a warm reuse keeps its old floor.
     let inputs = [
-        (Operator::Constant(Constant::Pi), 10_929, true),
+        (Operator::Constant(Constant::Pi), 10_931, true),
         (
             Operator::Rational(Rational::from_ratio(3, 7, &mut ledger()?)?),
-            6_763,
+            6_765,
             true,
         ),
-        (Operator::Rational(Rational::one()), 6_475, true),
-        (Operator::Rational(Rational::zero()), 3_978, false),
+        (Operator::Rational(Rational::one()), 6_477, true),
+        (Operator::Rational(Rational::zero()), 3_980, false),
     ];
     for (operator, work, positive) in inputs {
         let (mut cas, root) = original(&[(operator, Vec::new())], false)?;
@@ -278,7 +278,7 @@ fn constant_cache_closed_fixtures() -> TestResult {
         cas.prepare_constant(&context, &root, &mut budget)?;
         assert_eq!(budget.usage().work, work);
         let prepared = cas.prepare_constant(&context, &root, &mut budget)?;
-        assert_eq!(budget.usage().work, work + 1);
+        assert_eq!(budget.usage().work, work + 2);
         assert_eq!(prepared.positive().is_some(), positive);
         for kind in [
             ConstantIdentityKind::MultiplyOne,
@@ -371,7 +371,12 @@ fn constant_cache_storage_boundaries() -> TestResult {
         .prepare_constant(&case.context, &case.root, &mut ledger()?)?;
     assert_eq!(case.cas.retained_judgment_bytes(), 3_654);
     for kind in [BudgetKind::OutputBytes, BudgetKind::StagedPayloadBytes] {
-        for bytes in [3_654, 3_653] {
+        let boundary = if kind == BudgetKind::OutputBytes {
+            3_654
+        } else {
+            3_782
+        };
+        for bytes in [boundary, boundary - 1] {
             let mut limits = Limits::default();
             if kind == BudgetKind::OutputBytes {
                 limits.output_bytes = bytes;
@@ -382,7 +387,7 @@ fn constant_cache_storage_boundaries() -> TestResult {
             let result = case
                 .cas
                 .prepare_constant(&case.context, &case.root, &mut budget);
-            if bytes == 3_654 {
+            if bytes == boundary {
                 result?;
             } else {
                 let fault = refused(&result, "retained storage ceiling");
@@ -391,8 +396,12 @@ fn constant_cache_storage_boundaries() -> TestResult {
                 );
                 assert_eq!(fault.location.operation, "exact constant cache");
             }
-            // An N−1 storage refusal stops before the one-Work returned result.
-            let expected_work = 1;
+            // The owner visit remains spent on either storage outcome.
+            let expected_work = if kind == BudgetKind::OutputBytes && bytes < boundary {
+                1
+            } else {
+                2
+            };
             assert_eq!(budget.usage().work, expected_work);
             assert_eq!(case.cas.retained_judgment_count(), 1);
             assert_eq!(case.cas.retained_judgment_bytes(), 3_654);
@@ -428,7 +437,7 @@ fn constant_cache_miss_storage() -> TestResult {
             ));
             assert_eq!(case.cas.retained_judgment_count(), 0);
         }
-        let expected_work = if bytes == 3_654 { 27_995 } else { 27_992 };
+        let expected_work = if bytes == 3_654 { 27_997 } else { 27_993 };
         assert_eq!(budget.usage().work, expected_work);
     }
     Ok(())
@@ -443,7 +452,7 @@ fn constant_cache_retained_refusals() -> TestResult {
     case.cas
         .prepare_constant(&case.context, &case.root, &mut ledger()?)?;
     let mut budget = nrz_cas::limits::Budget::new(Limits {
-        staged_payload_bytes: 3_654,
+        staged_payload_bytes: 3_782,
         ..Limits::default()
     })?;
     let result =
@@ -458,8 +467,8 @@ fn constant_cache_retained_refusals() -> TestResult {
             ..
         }
     ));
-    assert_eq!(budget.usage().work, 1);
-    assert_eq!(budget.limits().staged_payload_bytes, 3_654);
+    assert_eq!(budget.usage().work, 2);
+    assert_eq!(budget.limits().staged_payload_bytes, 3_782);
     let changed = frame(&mut case.cas, &case.root, true)?;
     let mut budget = nrz_cas::limits::Budget::new(Limits {
         output_bytes: 3_654,
@@ -476,7 +485,7 @@ fn constant_cache_retained_refusals() -> TestResult {
             ..
         }
     ));
-    assert_eq!(budget.usage().work, 27_992);
+    assert_eq!(budget.usage().work, 27_993);
     assert_eq!(case.cas.retained_judgment_count(), 1);
     assert_eq!(case.cas.retained_judgment_bytes(), 3_654);
     Ok(())
@@ -543,7 +552,7 @@ fn constant_cache_declaration_identity() -> TestResult {
     assert_eq!(prepared.value(), &expected);
     // The distinct declaration adds four Work: two retained-kind replacement
     // units, one identity-index insertion and one key-entry insertion.
-    assert_eq!(measured.usage().work, direct.usage().work + 4);
+    assert_eq!(measured.usage().work, direct.usage().work + 6);
     assert_eq!(case.cas.retained_judgment_count(), 2);
     Ok(())
 }

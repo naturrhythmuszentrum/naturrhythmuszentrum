@@ -42,14 +42,19 @@ fn lc_omega_correspondence_resource_boundaries() -> TestResult {
         ),
         (1_016, 328, 24, 144, 72)
     );
-    let mut preparation = Budget::new(Limits::default())?;
+    let mut preparation = Budget::new(Limits {
+        staged_payload_bytes: 32 * 1024 * 1024,
+        ..Limits::default()
+    })?;
     let f = fixture(&mut preparation)?;
     let token = owning::admit(f.request(), &mut preparation)?;
     crate::lc_omega::correspondence::controls::source_tariffs(
         &token,
         &mut Budget::new(Limits::default())?,
     )?;
-    let certificate = run(&token, None, &mut preparation)?.certificate(&mut preparation)?;
+    let mut correspondence_budget = Budget::new(Limits::default())?;
+    let certificate =
+        run(&token, None, &mut correspondence_budget)?.certificate(&mut correspondence_budget)?;
     for proposed in [None, Some(&certificate)] {
         inspection::boundaries(&token, proposed)?;
         authentication::boundaries(&token, proposed)?;
@@ -104,7 +109,7 @@ fn bytes(
     let exact = if kind == BudgetKind::OutputBytes {
         oracle::retained(replay)
     } else {
-        CALLER + ORIGINAL + oracle::staged(replay)
+        CALLER + ORIGINAL + oracle::staged(replay) + 128
     };
     for ceiling in [exact, exact - 1] {
         let mut limits = Limits::default();
@@ -136,7 +141,6 @@ fn bytes(
             assert_eq!(needed, limit + 1);
         }
         assert_eq!(budget.limits().staged_payload_bytes, staged);
-        budget.check(BudgetKind::StagedPayloadBytes, staged, AT)?;
     }
     Ok(())
 }
@@ -145,7 +149,10 @@ fn bytes(
 /// ´test:unit:lc-omega-correspondence-failure-ownership´
 #[test]
 fn lc_omega_correspondence_failure_ownership() -> TestResult {
-    let mut preparation = Budget::new(Limits::default())?;
+    let mut preparation = Budget::new(Limits {
+        staged_payload_bytes: 32 * 1024 * 1024,
+        ..Limits::default()
+    })?;
     let f = fixture(&mut preparation)?;
     let token = owning::admit(f.request(), &mut preparation)?;
     let shared = token.share(&mut preparation)?;

@@ -252,17 +252,17 @@ struct KernelCost {
 /// Constant, reciprocal and optimized positive-root receipts measured before pinning.
 const KERNEL_COSTS: [KernelCost; 3] = [
     KernelCost {
-        work: 10_218,
+        work: 10_220,
         bytes: 1320,
         records: 1,
     },
     KernelCost {
-        work: 22_995,
+        work: 22_997,
         bytes: 1720,
         records: 2,
     },
     KernelCost {
-        work: 69_128,
+        work: 69_130,
         bytes: 1720,
         records: 2,
     },

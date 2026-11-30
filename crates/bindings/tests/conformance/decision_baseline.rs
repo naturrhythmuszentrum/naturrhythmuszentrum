@@ -14,8 +14,8 @@ use nrz_cas::{
 #[test]
 fn bindings_lc_selection_baseline() -> TestResult {
     for (bounded, selection, replay, length) in [
-        (false, 168_637, 248_197, 1_562),
-        (true, 201_510, 300_701, 1_812),
+        (false, 168_639, 248_199, 1_562),
+        (true, 201_512, 300_703, 1_812),
     ] {
         let mut source = fixture(bounded, "3", "10/Pi")?;
         let mut budget = ledger()?;
@@ -54,7 +54,7 @@ fn bindings_lc_selection_baseline() -> TestResult {
 /// ´test:integration:bindings-lc-selection-work-baseline´
 #[test]
 fn bindings_lc_selection_work_baseline() -> TestResult {
-    for (bounded, required) in [(false, 168_637), (true, 201_510)] {
+    for (bounded, required) in [(false, 168_639), (true, 201_512)] {
         for (allowance, accepted) in [(required + 17, true), (required + 16, false)] {
             let mut source = fixture(bounded, "3", "10/Pi")?;
             let before = source.frame.cas.counts();

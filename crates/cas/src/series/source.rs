@@ -374,17 +374,21 @@ fn publish(
 }
 
 /// Candidate arithmetic does not grant source authority; publication always invokes the checker.
-fn produce(
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "the crate-level scope control invokes this private source route"
+)]
+pub(crate) fn produce(
     cas: &mut Cas,
     request: &SourceRequest,
     n: usize,
     proofs: &[Handle],
     budget: &mut Budget,
 ) -> Result<crate::proof_model::VerifiedWitness, Fault> {
-    let retained = cas.judgment_reservation(cas.retained_judgment_bytes(), budget, AT)?;
-    let draft = budget.with_retained_payload(retained, AT, |budget| {
-        candidate(cas, request, n, proofs, budget)
-    })?;
+    cas.judgment_reservation(cas.retained_judgment_bytes(), budget, AT)?;
+    // Candidate arithmetic keeps its temporary reservations only until the draft is built.
+    let draft =
+        budget.with_retained_payload(0, AT, |budget| candidate(cas, request, n, proofs, budget))?;
     let evidence = super::codec::source_workspace(&draft.certificate, budget)?;
     budget.with_retained_payload(evidence, AT, |budget| {
         let proof = publish(cas, &draft, proofs, budget)?;
@@ -570,11 +574,9 @@ pub(super) fn check(
     premises: &[CheckedApplication],
     budget: &mut Budget,
 ) -> Result<ScopedConditions, Fault> {
-    let retained = cas.judgment_reservation(cas.retained_judgment_bytes(), budget, AT)?;
-    let previous = budget.reserve_temporary(retained, AT)?;
-    let result = check_inner(cas, draft, premises, budget);
-    budget.restore_limits(previous);
-    result
+    cas.judgment_reservation(cas.retained_judgment_bytes(), budget, AT)?;
+    // Restore the check's temporary arithmetic reservations on either return path.
+    budget.with_retained_payload(0, AT, |budget| check_inner(cas, draft, premises, budget))
 }
 
 /// Keep all full polynomial intermediates reserved until their final comparisons finish.

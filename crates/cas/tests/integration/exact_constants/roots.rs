@@ -348,7 +348,7 @@ struct Costs {
 /// Rational admission: unchanged operation Work 57,657 +12 retained-kind counts +6 first-kind
 /// entries +18 identity entries +24 vertex admissions -6 unjournaled inverses = 57,711. Its enclosure
 /// adds a further retained-kind entry and 3 checked-record entries: 82,954 +64
-/// -7 unjournaled inverses = 83,011. LC admission/enclosure: 31,324/33,668 +12 counts +3 kind
+/// -7 unjournaled inverses +2 owner visits = 83,013. LC admission/enclosure: 31,324/33,668 +12 counts +3 kind
 /// entries +12 identity entries +18 admissions -6 unjournaled inverses = 31,363/33,707. In each
 /// operation the prior graph lookup floor equals the new retained-map floor.
 /// ´test:integration:constant-square-root-costs´
@@ -360,7 +360,7 @@ fn constant_square_root_costs() -> TestResult {
             enclosure as fn() -> TestResult<(Cas, RationalEnclosure)>,
             Costs {
                 admission: 57_711,
-                enclosure: 83_011,
+                enclosure: 83_013,
             },
         ),
         (
@@ -397,7 +397,7 @@ fn constant_square_root_breakdown() -> TestResult {
     assert_eq!(checked.retained_bytes(), 680);
     let validation = budget.usage().work - checked.retained_bytes();
     assert_eq!(validation, 17_499);
-    assert_eq!(83_011 - 57_711 - validation, 7_801);
+    assert_eq!(83_013 - 57_711 - validation, 7_803);
     Ok(())
 }
 
@@ -572,7 +572,7 @@ fn pin_enclosure(
 
 /// A repeated rational-radicand `PiBound` enclosure cites the retained full Machin theorem.
 /// Unchanged operation Work warm 65,525 +12 counts +6 kind entries +18 identity entries
-/// +24 admissions -6 unjournaled inverses = 65,579; the existing Machin lookup floor is unchanged.
+/// +24 admissions -6 unjournaled inverses +1 owner visit = 65,580; the existing Machin lookup floor is unchanged.
 /// ´test:integration:constant-square-root-warm-cost´
 /// ´claim:cas:constant-square-root-warm-cost´
 #[test]
@@ -581,9 +581,9 @@ fn constant_square_root_warm_cost() -> TestResult {
     cas.check_rational_enclosure(&contract, &mut ledger()?)?;
     let mut warm = ledger()?;
     cas.check_rational_enclosure(&contract, &mut warm)?;
-    assert_eq!(warm.usage().work, 65_579);
+    assert_eq!(warm.usage().work, 65_580);
     pin(
         |budget| cas.check_rational_enclosure(&contract, budget),
-        65_579,
+        65_580,
     )
 }

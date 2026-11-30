@@ -309,8 +309,8 @@ fn run(
         budget.with_retained_payload(original_graph.saturating_add(external), AT, |budget| {
             cas.transaction(budget, |cas, budget| {
                 capacity(request, budget)?;
-                let old = cas.judgment_reservation(cas.retained_judgment_bytes(), budget, AT)?;
-                let (candidate, wire) = budget.with_retained_payload(old, AT, |budget| {
+                cas.judgment_reservation(cas.retained_judgment_bytes(), budget, AT)?;
+                let (candidate, wire) = budget.with_retained_payload(0, AT, |budget| {
                     prepare(cas, request, certificate, budget)
                 })?;
                 let live = request_bytes(request)

@@ -52,13 +52,11 @@ fn retained_law_ledger_composition_staged_boundary() -> TestResult {
         &mut Budget::new(fixture::limits())?,
         &mut Counts::default(),
     )?;
-    let unrelated = other.retained_judgment_bytes() + 64;
+    let unrelated = other.retained_judgment_bytes() + 128;
     for registered in [false, true] {
         for foreign in [false, true] {
-            let registered_judgments = u64::from(registered) * judgments;
-            let persistent =
-                u64::from(registered) * (judgments + 64) + u64::from(foreign) * unrelated;
-            let boundary = PREFIX + (graph - registered_judgments) + persistent + staged;
+            let persistent = judgments + 128 + u64::from(foreign) * unrelated;
+            let boundary = PREFIX + (graph - judgments) + persistent + staged;
             for short in [0, 1] {
                 let mut budget = Budget::new(nrz_bindings::Limits {
                     staged_payload_bytes: boundary - short,
@@ -207,7 +205,7 @@ fn retained_law_additional_use_combined_boundary() -> TestResult {
         &mut Budget::new(fixture::limits())?,
         &mut Counts::default(),
     )?;
-    let m = other.retained_judgment_bytes() + 64;
+    let m = other.retained_judgment_bytes() + 128;
     for spare in [false, true] {
         let staged = if spare { u } else { u + row + 4 * row };
         let n = PREFIX + 2 * m + u64::try_from(staged)?;
@@ -217,8 +215,8 @@ fn retained_law_additional_use_combined_boundary() -> TestResult {
                 ..fixture::limits()
             })?)?;
             let mut heap = Heap::new(HeapLimits::default())?;
-            // Cold preparation need not install a persistent registration. Seed the graph
-            // separately, then the constructor's real warm preparation registers it here.
+            // Seed the graph separately; its later constructor registers this owner
+            // on the account ledger even when that ledger starts empty.
             let (mut cas, original) = fixture::request()?;
             cas.prepare_expm1(
                 &original,
@@ -226,7 +224,7 @@ fn retained_law_additional_use_combined_boundary() -> TestResult {
                 &mut Budget::new(fixture::limits())?,
                 &mut Counts::default(),
             )?;
-            let own_m = cas.retained_judgment_bytes() + 64;
+            let own_m = cas.retained_judgment_bytes() + 128;
             assert_eq!(own_m, m);
             let law = heap
                 .prepare_retained_expm1(

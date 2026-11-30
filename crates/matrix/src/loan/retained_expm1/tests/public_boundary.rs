@@ -39,10 +39,10 @@ fn retained_law_public_constructor_ledger_composition_boundary() -> TestResult {
     let occupied = 1025;
     let managed = header + evidence + use_header + 2 * row + 2 * occupied * row;
     let graph = producing.counts().payload_bytes;
-    let registration = producing.retained_judgment_bytes() + 64;
+    let registration = producing.retained_judgment_bytes() + 128;
     // Both owner constructions are warm, so the first owner's unrelated registration
     // and the producing graph's registration metadata remain additive.
-    let boundary = graph + 64 + registration + u64::try_from(managed)?;
+    let boundary = graph + 128 + registration + u64::try_from(managed)?;
     drop((parts, producing));
     for short in [0, 1] {
         let mut heap = Heap::new(HeapLimits::default())?;
@@ -69,7 +69,7 @@ fn retained_law_public_constructor_ledger_composition_boundary() -> TestResult {
         assert_eq!(heap.loans.debits.capacity(), occupied);
         let (cas, request) = warm()?;
         assert_eq!(cas.counts().payload_bytes, graph);
-        assert_eq!(cas.retained_judgment_bytes() + 64, registration);
+        assert_eq!(cas.retained_judgment_bytes() + 128, registration);
         let before = heap.resource_bytes()?;
         let injection = crate::loan::fault::Injection::after(usize::MAX);
         let result = heap.prepare_retained_expm1(

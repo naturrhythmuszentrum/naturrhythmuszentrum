@@ -176,7 +176,7 @@ fn lc_root_registered_boundaries() -> TestResult {
     assert_eq!(receiver.cas.retained_judgment_bytes(), 8086);
     assert_eq!(
         (build.usage().work, replay.usage().work),
-        (173_205, 187_380)
+        (173_208, 187_383)
     );
     let events = |rows: Vec<crate::testing::work_trace::Row>| {
         rows.into_iter()
@@ -197,8 +197,8 @@ fn lc_root_registered_boundaries() -> TestResult {
             ("checking", 135),
             ("encoding", 78),
             ("originals", 61),
-            ("proof transaction", 256),
-            ("publication", 8133),
+            ("proof transaction", 257),
+            ("publication", 8135),
             ("rational encoding", 128),
             ("typed witness DAG", 137_965),
             ("typed witness record", 5366),
@@ -213,8 +213,8 @@ fn lc_root_registered_boundaries() -> TestResult {
             ("checking", 135),
             ("encoding", 78),
             ("originals", 61),
-            ("proof transaction", 7292),
-            ("publication", 8109),
+            ("proof transaction", 7293),
+            ("publication", 8111),
             ("rational encoding", 128),
             ("typed witness DAG", 137_965),
             ("typed witness record", 5366),
@@ -225,14 +225,14 @@ fn lc_root_registered_boundaries() -> TestResult {
     // Transfer: candidate888 + 2*7038 key buffers + 16 Arc counts + 24 Vec + 16 Arc.
     // Append: retained8110 + (18*4+24) dependency buffer. Transfer is the larger peak.
     // Replay retains the supplied 7036+24 bytes and reserves one fewer binder handle (24).
-    boundaries(&certificate, 0, 173_205, 41_675)?;
+    boundaries(&certificate, 0, 173_208, 41_803)?;
     // The receiving service reserves this getter, not a separately copied buffer.
     assert_eq!(certificate.retained_bytes(), 7036 + 24);
     boundaries(
         &certificate,
         1,
-        187_380,
-        41_675 + certificate.retained_bytes() - 24,
+        187_383,
+        41_803 + certificate.retained_bytes() - 24,
     )?;
     rollback()?;
     shared_ledger()?;
@@ -323,7 +323,7 @@ fn shared_ledger() -> TestResult {
     f.cas.construct_lc_root(&f.request, &mut budget)?;
     crate::decision_kernel::cache::retained(&f.cas, &mut budget, |_| Ok(()))?;
     let old = f.cas.retained_judgment_bytes();
-    assert_eq!(budget.checked_records.bytes, old + 64);
+    assert_eq!(budget.checked_records.bytes, old + 128);
     let mut another = f.request.clone();
     another.positions[0] = 3;
     f.cas.construct_lc_root(&another, &mut budget)?;
@@ -331,7 +331,7 @@ fn shared_ledger() -> TestResult {
     assert!(f.cas.retained_judgment_bytes() > old);
     assert_eq!(
         budget.checked_records.bytes,
-        f.cas.retained_judgment_bytes() + 64
+        f.cas.retained_judgment_bytes() + 128
     );
     Ok(())
 }

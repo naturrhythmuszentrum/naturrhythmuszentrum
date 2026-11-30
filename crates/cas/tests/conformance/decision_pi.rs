@@ -176,7 +176,7 @@ fn decision_pi_costs() -> TestResult {
     let checked = source.cas.check_rational_enclosure(&request, &mut budget)?;
     assert_eq!(
         (budget.usage().work, checked.retained_bytes()),
-        (57_843, 1_336)
+        (57_845, 1_336)
     );
     Ok(())
 }
@@ -187,10 +187,10 @@ fn decision_pi_costs() -> TestResult {
 #[test]
 fn decision_pi_resources() -> TestResult {
     for (kind, amount, prior, accepted) in [
-        (BudgetKind::Work, 57_843, 0, true),
-        (BudgetKind::Work, 57_842, 0, false),
-        (BudgetKind::Work, 57_843, 1, false),
-        (BudgetKind::Work, 57_844, 1, true),
+        (BudgetKind::Work, 57_845, 0, true),
+        (BudgetKind::Work, 57_844, 0, false),
+        (BudgetKind::Work, 57_845, 1, false),
+        (BudgetKind::Work, 57_846, 1, true),
         (BudgetKind::OutputBytes, 1_336, 0, true),
         (BudgetKind::OutputBytes, 1_335, 0, false),
     ] {

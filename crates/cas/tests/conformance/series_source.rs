@@ -100,7 +100,7 @@ fn source_supplied_polynomial_capabilities() -> TestResult {
                 .replay(&bytes, positive.judgment(), &mut default_budget()?)?;
         }
     }
-    assert_eq!(observed, [37_397, 240_438, 4_652, 4_151]);
+    assert_eq!(observed, [37_398, 240_439, 4_653, 4_152]);
     Ok(())
 }
 
@@ -218,9 +218,9 @@ fn source_full_polynomial_degree() -> TestResult {
             [188, 17, 18]
         })
         .zip(if exponent == 0 {
-            [[61_263, 19_001], [51_023, 3475], [51_023, 3475]]
+            [[61_266, 19_003], [51_026, 3476], [51_026, 3476]]
         } else {
-            [[557_313, 497_961], [363_513, 129_510], [363_513, 130_598]]
+            [[557_316, 497_963], [363_516, 129_511], [363_516, 130_599]]
         }) {
             let before = f.base.cas.canonical_snapshot(&mut default_budget()?)?;
             let mut measurements = Vec::new();

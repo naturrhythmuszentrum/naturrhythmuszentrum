@@ -149,7 +149,7 @@ fn prepared_application_and_shell_persistent_staged_boundaries() -> TestResult {
         &reading,
         &mut Budget::new(super::laws::limits())?,
     )?;
-    let persistent = cas.retained_judgment_bytes() + 64 + memos::memo_bytes()?;
+    let persistent = cas.retained_judgment_bytes() + 128 + memos::memo_bytes()?;
     assert!(persistent > 0);
     for shell in [false, true] {
         let staged = if shell {

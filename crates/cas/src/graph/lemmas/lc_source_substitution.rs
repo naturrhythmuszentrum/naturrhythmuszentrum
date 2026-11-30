@@ -104,10 +104,10 @@ impl Cas {
             .saturating_mul(size_of::<NodeIndex<u32>>() as u64)
             .saturating_add(size_of::<Vec<NodeIndex<u32>>>() as u64);
         let append_peak = bytes.saturating_add(dependency_scratch);
-        let live = self.judgment_reservation(self.state.judgment_bytes, budget, AT)?;
+        self.judgment_reservation(self.state.judgment_bytes, budget, AT)?;
         budget.check(
             BudgetKind::StagedPayloadBytes,
-            live.saturating_add(transfer.max(append_peak)),
+            transfer.max(append_peak),
             AT,
         )?;
         budget.work(bytes, AT)?;
@@ -293,9 +293,7 @@ fn preflight(
             .saturating_add(additional_output),
         AT,
     )?;
-    let unregistered =
-        cas.judgment_reservation(cas.state.judgment_bytes.saturating_add(bytes), budget, AT)?;
-    budget.check(BudgetKind::StagedPayloadBytes, unregistered, AT)?;
+    cas.judgment_reservation(cas.state.judgment_bytes.saturating_add(bytes), budget, AT)?;
     for (kind, amount) in [
         (BudgetKind::Vertices, nodes),
         (BudgetKind::StagedVertices, nodes),

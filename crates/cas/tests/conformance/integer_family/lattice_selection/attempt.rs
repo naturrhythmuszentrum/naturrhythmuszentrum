@@ -129,7 +129,7 @@ fn exhausted(work: u64) -> TestResult {
 #[test]
 fn lattice_tuple_undecided_budget() -> TestResult {
     exhausted(37)?;
-    exhausted(386_941)?;
+    exhausted(386_942)?;
     let mut source = prepared(1)?;
     let attempt = source.source.frame.cas.prepare_lattice_selection(
         &source.cover,
@@ -138,7 +138,7 @@ fn lattice_tuple_undecided_budget() -> TestResult {
         &mut ledger()?,
     )?;
     let mut budget = nrz_cas::limits::Budget::new(Limits {
-        work: 386_942,
+        work: 386_943,
         ..Limits::default()
     })?;
     budget.work(37, Location::new("spent before lattice decision"))?;
@@ -151,7 +151,7 @@ fn lattice_tuple_undecided_budget() -> TestResult {
         panic!("prepared selection must succeed at its measured warm Work boundary");
     };
     assert!(witness.is_discharged());
-    assert_eq!(budget.usage().work, 386_942);
+    assert_eq!(budget.usage().work, 386_943);
     Ok(())
 }
 
@@ -161,11 +161,11 @@ fn lattice_tuple_undecided_budget() -> TestResult {
 #[test]
 fn lattice_tuple_attempt_work() -> TestResult {
     for (kind, work) in [
-        (0, 144_811),
-        (1, 144_521),
-        (2, 132_422),
-        (3, 131_496),
-        (4, 97_027),
+        (0, 144_813),
+        (1, 144_523),
+        (2, 132_425),
+        (3, 131_499),
+        (4, 97_029),
         (5, 95_490),
     ] {
         for succeeds in [false, true] {

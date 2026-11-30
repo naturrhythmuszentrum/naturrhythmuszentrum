@@ -881,9 +881,9 @@ fn residual_complete_owned_payload() -> TestResult {
                 Ok((result, budget.usage().work))
             };
             let (ceiling, needed, success_work, failure_work) = [
-                (122_450, 24_603, 459_638, 319_991),
-                (108_920, 22_887, 647_591, 506_334),
-                (110_306, 23_441, 847_575, 505_527),
+                (122_578, 24_731, 459_639, 319_992),
+                (109_048, 23_015, 647_594, 506_337),
+                (110_434, 23_569, 847_578, 505_530),
             ][mode];
             let (failure, work) = attempt(ceiling - 1)?;
             assert_eq!(
@@ -1097,7 +1097,7 @@ fn supplied_inventory_replay(
                 reason: crate::error::Exhaustion::Limit,
                 budget: BudgetKind::Work,
                 limit: 100_000,
-                needed: if paired { 16_871_016 } else { 16_870_706 },
+                needed: if paired { 16_871_018 } else { 16_870_708 },
             }
         );
         assert_eq!(

@@ -141,9 +141,9 @@ impl Clone for ConstantLemma {
 impl Cas {
     /// Reserve this graph once beside the ledger's other live owners for a callback.
     ///
-    /// An existing registration supplies this graph's judgment payload; otherwise
-    /// that payload stays in the scoped reservation. Other owners and caller
-    /// reservations remain additive. No caller can replace the graph's byte count.
+    /// The ledger registers this graph's judgment payload, including an empty owner.
+    /// Other owners and caller reservations remain additive. No caller can replace
+    /// the graph's byte count.
     /// Limits are restored on successful and error returns, without refunding Work.
     /// # Errors
     /// Preserves typed registration, Work and payload failures before the callback,
@@ -158,12 +158,8 @@ impl Cas {
     {
         let at = Location::new("retained graph");
         let judgments = self.retained_judgment_bytes();
-        let unregistered = self.judgment_reservation(judgments, budget, at)?;
-        let bytes = self
-            .counts()
-            .payload_bytes
-            .saturating_sub(judgments)
-            .saturating_add(unregistered);
+        self.judgment_reservation(judgments, budget, at)?;
+        let bytes = self.counts().payload_bytes.saturating_sub(judgments);
         budget.with_retained_payload(bytes, at, operation)
     }
 
@@ -179,27 +175,19 @@ impl Cas {
         self.state.judgment_bytes
     }
 
-    /// Reuse a present caller registration, otherwise preserve the standalone reservation.
+    /// Register or refresh this owner once in the shared ledger.
     pub(crate) fn judgment_reservation(
         &self,
         bytes: u64,
         budget: &mut Budget,
         at: Location,
-    ) -> Result<u64, Fault> {
+    ) -> Result<(), Fault> {
         let pending = self
             .receipt_records
             .lock()
             .map_err(|_| Fault::invalid(InvalidCode::Reference, at))?
             .pending_bytes();
-        if budget.refresh_judgment_reservation(
-            &self.memo_owner,
-            bytes.saturating_add(pending),
-            at,
-        )? {
-            Ok(0)
-        } else {
-            Ok(bytes)
-        }
+        budget.refresh_judgment_reservation(&self.memo_owner, bytes.saturating_add(pending), at)
     }
 
     /// Authenticate original scope before probing the graph's complete canonical index.
@@ -239,8 +227,8 @@ impl Cas {
                 return self.constant_preparation_index(&self.state, id, budget);
             }
         }
-        let reserved = self.judgment_reservation(self.state.judgment_bytes, budget, AT)?;
-        let value = budget.with_retained_payload(reserved, AT, |budget| {
+        self.judgment_reservation(self.state.judgment_bytes, budget, AT)?;
+        let value = budget.with_retained_payload(0, AT, |budget| {
             ExactConstant::from_expression(self, original, budget)
         })?;
         if let Some(id) = existing {
@@ -347,8 +335,7 @@ fn constant_key(context: LogicalId, original: LogicalId) -> Vec<u8> {
 /// Retained node payload is charged once beside the caller's unrelated live bytes.
 fn retained(cas: &Cas, bytes: u64, budget: &mut Budget) -> Result<(), Fault> {
     budget.check(BudgetKind::OutputBytes, bytes, AT)?;
-    let unregistered = cas.judgment_reservation(bytes, budget, AT)?;
-    budget.check(BudgetKind::StagedPayloadBytes, unregistered, AT)
+    cas.judgment_reservation(bytes, budget, AT)
 }
 
 /// Preflight every fallible bound before the graph takes ownership of a checked judgment.
