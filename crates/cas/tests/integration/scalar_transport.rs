@@ -10,9 +10,8 @@ mod frames;
 
 /// Replay separately budgets live storage, traversal depth and condition visits through nested transport.
 /// Replay depth 1/2/3 adds 12+2+16+16=46, 20+2+24+24=70,
-/// and 28+2+32+32=94 local-entry Work above unchanged operation Work. Refusal prefixes
-/// account only for entries reached before their typed limit; the commit
-/// ledger expands each row. Old/new interning lookup floors match.
+/// and 28+2+32+32=94 local-entry Work. Complete receipts also include the
+/// selected preflight events reached before each typed refusal.
 /// ´test:integration:scalar-transport-replay-nonwork-boundaries´
 #[test]
 fn scalar_transport_replay_nonwork_boundaries() -> TestResult {
@@ -22,29 +21,29 @@ fn scalar_transport_replay_nonwork_boundaries() -> TestResult {
     for (depth, work, rows) in [
         (
             1,
-            104_741,
+            104_665,
             [
-                (StagedPayloadBytes, 24_435, 98_475),
-                (Depth, 3, 58_220),
-                (ConditionSteps, 65, 104_451),
+                (StagedPayloadBytes, 24_435, 98_399),
+                (Depth, 3, 58_144),
+                (ConditionSteps, 65, 104_375),
             ],
         ),
         (
             2,
-            140_549,
+            140_473,
             [
-                (StagedPayloadBytes, 32_227, 130_808),
-                (Depth, 4, 80_579),
-                (ConditionSteps, 102, 140_259),
+                (StagedPayloadBytes, 32_227, 130_732),
+                (Depth, 4, 80_503),
+                (ConditionSteps, 102, 140_183),
             ],
         ),
         (
             3,
-            178_985,
+            178_909,
             [
-                (StagedPayloadBytes, 40_019, 164_990),
-                (Depth, 5, 104_787),
-                (ConditionSteps, 149, 178_695),
+                (StagedPayloadBytes, 40_019, 164_914),
+                (Depth, 5, 104_711),
+                (ConditionSteps, 149, 178_619),
             ],
         ),
     ] {
@@ -217,9 +216,9 @@ fn scalar_transport_portable_resource_boundaries() -> TestResult {
     use crate::testing::scalar_transport_work::{Operation, attempt};
     // Totals include 37 prior Work and retain 19 caller payload bytes throughout.
     for (depth, export, export_prefix, replay, prefix) in [
-        (0, 596, 37, 63_603, 63_526),
-        (1, 932, 37, 104_741, 104_631),
-        (3, 1_388, 37, 178_985, 178_875),
+        (0, 596, 37, 63_527, 63_450),
+        (1, 932, 37, 104_665, 104_555),
+        (3, 1_388, 37, 178_909, 178_799),
     ] {
         assert_eq!(attempt(depth, Operation::Export, export)?, (true, export));
         assert_eq!(

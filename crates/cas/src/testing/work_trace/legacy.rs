@@ -103,6 +103,10 @@ const NAMES: &[&str] = &[
 
 /// The old observer emitted zero buckets only after a successful zero-sized charge.
 /// Boundary receipts preserve those scopes without inventing charge events or consumption.
+// Proof-admission rows omit the former 2 * target-header-byte preflight:
+// the measured 19-byte and 32-byte contexts move by 38 and 64 Work.
+// Solving admission rows that replay the same preflight move by 6 or 10
+// for measured 3-byte or 5-byte target headers.
 const SNAPSHOTS: &str = r"tests::family_solver::lc::costs::lc_replay_work_attribution
 coeff.identity	exclusion.factor-preparation	exact coefficients	794
 coeff.identity	exclusion.factor-search	exact coefficients	1040
@@ -199,7 +203,7 @@ replay	syntax admission	rational encoding	864
 replay	syntax admission	rational multiplication	2560
 replay	syntax admission	scalar family admission	3135
 replay	syntax admission	semantic header	118
-replay	syntax admission	solving object admission	14324
+replay	syntax admission	solving object admission	14318
 replay	syntax admission	structural key	6736
 replay	syntax admission	transaction	75240
 replay	syntax admission	typed object decoding	5
@@ -301,7 +305,7 @@ replay	overhead	later	2
 
 lemma_cache::tests::lemma_cache_checks_once_across_retries
 eq.refl	validation	primitive schema	56
-eq.refl	validation	proof admission	579
+eq.refl	validation	proof admission	541
 eq.refl	validation	proof conditions	2
 eq.refl	validation	scalar statement view	572
 eq.refl	validation	semantic header	5
@@ -355,7 +359,7 @@ replay	overhead	statement object roles	1
 
 lemma_cache::tests::lemma_cache_context_is_stale
 eq.refl	validation	primitive schema	56
-eq.refl	validation	proof admission	579
+eq.refl	validation	proof admission	541
 eq.refl	validation	proof conditions	2
 eq.refl	validation	scalar statement view	572
 eq.refl	validation	semantic header	5
@@ -397,7 +401,7 @@ replay	witness encoding	typed witness record	225
 
 lemma_cache::tests::lemma_cache_declarations_are_stale
 eq.refl	validation	primitive schema	56
-eq.refl	validation	proof admission	605
+eq.refl	validation	proof admission	541
 eq.refl	validation	proof conditions	2
 eq.refl	validation	scalar statement view	572
 eq.refl	validation	semantic header	5
@@ -437,7 +441,7 @@ replay	witness encoding	typed witness record	205
 
 lemma_cache::tests::lemma_cache_premises_are_stale
 eq.refl	validation	primitive schema	56
-eq.refl	validation	proof admission	579
+eq.refl	validation	proof admission	541
 eq.refl	validation	proof conditions	2
 eq.refl	validation	scalar statement view	572
 eq.refl	validation	semantic header	5
@@ -446,7 +450,7 @@ eq.refl	validation	typed statement	0
 eq.sym	validation	checked proof storage	83
 eq.sym	validation	exact coefficients	1
 eq.sym	validation	primitive schema	56
-eq.sym	validation	proof admission	589
+eq.sym	validation	proof admission	551
 eq.sym	validation	proof conditions	2
 eq.sym	validation	scalar statement view	1077
 eq.sym	validation	semantic header	5
@@ -488,7 +492,7 @@ replay	witness encoding	typed witness record	213
 
 lemma_cache::tests::lemma_cache_recycled_proof_refusal
 eq.refl	validation	primitive schema	56
-eq.refl	validation	proof admission	579
+eq.refl	validation	proof admission	541
 eq.refl	validation	proof conditions	2
 eq.refl	validation	scalar statement view	572
 eq.refl	validation	semantic header	5
@@ -563,7 +567,7 @@ replay	witness encoding	typed witness record	154
 
 lemma_cache::tests::lemma_cache_representation_is_stale
 eq.refl	validation	primitive schema	36
-eq.refl	validation	proof admission	579
+eq.refl	validation	proof admission	541
 eq.refl	validation	proof conditions	12
 eq.refl	validation	scalar statement view	572
 eq.refl	validation	semantic header	5
@@ -607,7 +611,7 @@ replay	witness encoding	typed witness record	266
 
 lemma_cache::tests::lemma_cache_stratum_is_stale
 eq.refl	validation	primitive schema	56
-eq.refl	validation	proof admission	579
+eq.refl	validation	proof admission	541
 eq.refl	validation	proof conditions	2
 eq.refl	validation	scalar statement view	572
 eq.refl	validation	semantic header	5
@@ -647,7 +651,7 @@ replay	witness encoding	typed witness record	233
 
 lemma_cache::tests::lifecycle::lemma_cache_committed_generation_lifetime
 eq.refl	validation	primitive schema	56
-eq.refl	validation	proof admission	579
+eq.refl	validation	proof admission	541
 eq.refl	validation	proof conditions	2
 eq.refl	validation	scalar statement view	572
 eq.refl	validation	semantic header	5
@@ -687,7 +691,7 @@ replay	witness encoding	typed witness record	192
 
 lemma_cache::tests::lifecycle::lemma_cache_committed_generation_lifetime
 eq.refl	validation	primitive schema	56
-eq.refl	validation	proof admission	579
+eq.refl	validation	proof admission	541
 eq.refl	validation	proof conditions	2
 eq.refl	validation	scalar statement view	572
 eq.refl	validation	semantic header	5
@@ -727,7 +731,7 @@ replay	witness encoding	typed witness record	192
 
 lemma_cache::tests::lifecycle::lemma_cache_committed_generation_lifetime
 eq.refl	validation	primitive schema	56
-eq.refl	validation	proof admission	579
+eq.refl	validation	proof admission	541
 eq.refl	validation	proof conditions	2
 eq.refl	validation	scalar statement view	572
 eq.refl	validation	semantic header	5
@@ -767,7 +771,7 @@ replay	witness encoding	typed witness record	192
 
 lemma_cache::tests::lifecycle::lemma_cache_copied_owner_refusal
 eq.refl	validation	primitive schema	56
-eq.refl	validation	proof admission	579
+eq.refl	validation	proof admission	541
 eq.refl	validation	proof conditions	2
 eq.refl	validation	scalar statement view	572
 eq.refl	validation	semantic header	5
@@ -807,7 +811,7 @@ replay	witness encoding	typed witness record	192
 
 lemma_cache::tests::lifecycle::lemma_cache_late_refusal
 eq.refl	validation	primitive schema	56
-eq.refl	validation	proof admission	579
+eq.refl	validation	proof admission	541
 eq.refl	validation	proof conditions	2
 eq.refl	validation	scalar statement view	572
 eq.refl	validation	semantic header	5
@@ -847,7 +851,7 @@ replay	witness encoding	typed witness record	192
 
 lemma_cache::tests::lifecycle::lemma_cache_owner_refusal
 eq.refl	validation	primitive schema	56
-eq.refl	validation	proof admission	579
+eq.refl	validation	proof admission	541
 eq.refl	validation	proof conditions	2
 eq.refl	validation	scalar statement view	572
 eq.refl	validation	semantic header	5
@@ -887,7 +891,7 @@ replay	witness encoding	typed witness record	192
 
 lemma_cache::tests::lifecycle::lemma_cache_scope_refusal
 eq.refl	validation	primitive schema	56
-eq.refl	validation	proof admission	579
+eq.refl	validation	proof admission	541
 eq.refl	validation	proof conditions	2
 eq.refl	validation	scalar statement view	572
 eq.refl	validation	semantic header	5
@@ -997,7 +1001,7 @@ replay	syntax admission	rational constructor	256
 replay	syntax admission	rational encoding	256
 replay	syntax admission	scalar family admission	1557
 replay	syntax admission	semantic header	62
-replay	syntax admission	solving object admission	3245
+replay	syntax admission	solving object admission	3235
 replay	syntax admission	structural key	2545
 replay	syntax admission	transaction	23522
 replay	syntax admission	typed syntax descriptor	8049
@@ -1393,7 +1397,7 @@ replay	syntax admission	rational encoding	864
 replay	syntax admission	rational multiplication	2560
 replay	syntax admission	scalar family admission	3135
 replay	syntax admission	semantic header	118
-replay	syntax admission	solving object admission	14324
+replay	syntax admission	solving object admission	14318
 replay	syntax admission	structural key	6736
 replay	syntax admission	transaction	75246
 replay	syntax admission	typed object decoding	5
@@ -1581,7 +1585,7 @@ replay	syntax admission	rational encoding	864
 replay	syntax admission	rational multiplication	2560
 replay	syntax admission	scalar family admission	3135
 replay	syntax admission	semantic header	118
-replay	syntax admission	solving object admission	14324
+replay	syntax admission	solving object admission	14318
 replay	syntax admission	structural key	6736
 replay	syntax admission	transaction	75246
 replay	syntax admission	typed object decoding	5
@@ -1769,7 +1773,7 @@ replay	syntax admission	rational encoding	864
 replay	syntax admission	rational multiplication	2560
 replay	syntax admission	scalar family admission	3135
 replay	syntax admission	semantic header	118
-replay	syntax admission	solving object admission	14324
+replay	syntax admission	solving object admission	14318
 replay	syntax admission	structural key	6736
 replay	syntax admission	transaction	75246
 replay	syntax admission	typed object decoding	5
@@ -1957,7 +1961,7 @@ replay	syntax admission	rational encoding	864
 replay	syntax admission	rational multiplication	2560
 replay	syntax admission	scalar family admission	3135
 replay	syntax admission	semantic header	118
-replay	syntax admission	solving object admission	14324
+replay	syntax admission	solving object admission	14318
 replay	syntax admission	structural key	6736
 replay	syntax admission	transaction	75246
 replay	syntax admission	typed object decoding	5
@@ -2145,7 +2149,7 @@ replay	syntax admission	rational encoding	864
 replay	syntax admission	rational multiplication	2560
 replay	syntax admission	scalar family admission	3135
 replay	syntax admission	semantic header	118
-replay	syntax admission	solving object admission	14324
+replay	syntax admission	solving object admission	14318
 replay	syntax admission	structural key	6736
 replay	syntax admission	transaction	75240
 replay	syntax admission	typed object decoding	5

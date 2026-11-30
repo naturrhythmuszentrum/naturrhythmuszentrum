@@ -53,25 +53,27 @@ impl Cas {
                 storage::retaining(retained, budget, |budget| {
                     let (replacements, mapping, map_representation) =
                         cas.jacobian_reading_values(context, coordinates, readings, budget)?;
+                    let copied_name_bytes = readings
+                        .variables
+                        .iter()
+                        .chain(&coordinates.sources)
+                        .try_fold(0_u64, |total, key| {
+                        total
+                            .checked_add(size(key.len(), AT)?)
+                            .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))
+                    })?;
                     let map_bytes = size(map_representation.bytes.len(), AT)?
                         .saturating_mul(8)
                         .saturating_add(
-                            size(
-                                readings
-                                    .variables
-                                    .len()
-                                    .saturating_add(coordinates.sources.len()),
-                                AT,
-                            )?
-                            .saturating_mul(
+                            copied_name_bytes.saturating_add(
                                 size(
-                                    cas.state
-                                        .context(cas.checked(context, budget)?, budget)?
-                                        .header
-                                        .len(),
+                                    readings
+                                        .variables
+                                        .len()
+                                        .saturating_add(coordinates.sources.len()),
                                     AT,
                                 )?
-                                .saturating_add(256),
+                                .saturating_mul(256),
                             ),
                         );
                     storage::retaining(map_bytes, budget, |budget| {
@@ -158,18 +160,24 @@ impl Cas {
             .sources
             .len()
             .saturating_add(readings.variables.len());
-        let header = &self
-            .state
-            .context(self.checked(context, budget)?, budget)?
-            .header;
+        self.state.context(self.checked(context, budget)?, budget)?;
         let copied = size(count.saturating_add(coordinates.fixed.len()), AT)?;
-        let width = size(header.len(), AT)?;
+        let copied_name_bytes = readings
+            .variables
+            .iter()
+            .chain(&coordinates.sources)
+            .chain(&coordinates.fixed)
+            .try_fold(0_u64, |total, key| {
+                total
+                    .checked_add(size(key.len(), AT)?)
+                    .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))
+            })?;
         budget.check(
             BudgetKind::StagedPayloadBytes,
-            copied.saturating_mul(width.saturating_add(128)),
+            copied_name_bytes.saturating_add(copied.saturating_mul(128)),
             AT,
         )?;
-        budget.work(width.saturating_mul(copied), AT)?;
+        budget.work(copied_name_bytes, AT)?;
         let mut variables = storage::reserve(count, budget)?;
         variables.extend_from_slice(&readings.variables);
         variables.extend_from_slice(&coordinates.sources);

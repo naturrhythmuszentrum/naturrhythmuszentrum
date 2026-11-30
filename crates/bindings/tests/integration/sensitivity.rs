@@ -153,12 +153,12 @@ fn quantity_product_sensitivity_refusal_twins() -> TestResult {
 /// ´claim:bindings:quantity-product-sensitivity-work-boundary´ Product sensitivity accepts its literal cumulative allowance, charges only actual preparation and four service receipts, and preserves named exhaustion and spent Work one unit below.
 #[test]
 fn quantity_product_sensitivity_work_boundary() -> TestResult {
-    // The complete allowance is 860,323. The completed path charges
-    // 794,526 Work; the one-below refusal
-    // retains 704,264 Work. Both are measured on this exact fixture.
+    // The complete allowance is 856,347. The completed path charges
+    // 791,374 Work; the one-below refusal
+    // retains 701,368 Work. Both are measured on this exact fixture.
     for accepted in [true, false] {
         let mut budget = Budget::new(Limits {
-            work: if accepted { 860_323 } else { 860_322 },
+            work: if accepted { 856_347 } else { 856_346 },
             ..Limits::default()
         })?;
         let ratio = Descriptor::ratio();
@@ -169,13 +169,13 @@ fn quantity_product_sensitivity_work_boundary() -> TestResult {
         );
         if accepted {
             let proof = result?;
-            assert_eq!(budget.usage().work, 794_526);
+            assert_eq!(budget.usage().work, 791_374);
             assert_eq!(
                 proof.jacobian().work(),
                 nrz_bindings::SensitivityWork {
                     construction: 24_989,
-                    generation: 63_555,
-                    replay: 217_328,
+                    generation: 63_435,
+                    replay: 216_128,
                     requests: 4,
                 }
             );
@@ -195,7 +195,7 @@ fn quantity_product_sensitivity_work_boundary() -> TestResult {
                 *outcome,
                 nrz_cas::request::Outcome::Exhausted { .. }
             ));
-            assert_eq!(budget.usage().work, 704_264);
+            assert_eq!(budget.usage().work, 701_368);
         }
     }
     Ok(())

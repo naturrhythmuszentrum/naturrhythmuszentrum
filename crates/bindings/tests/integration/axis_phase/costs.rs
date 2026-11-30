@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Literal cumulative attempt and retained-payload boundaries measured on the seed.
+//! Literal cumulative attempt and retained-payload boundaries.
 
 use super::fixture::{TestResult, enclosure, fixture, fixture_with_budget};
 use nrz_bindings::{Budget, Limits, readings::algebra::Location};
 
 /// Independent original cases and measured declaration/attempt/staging/output costs.
 const CASES: [(i64, &str, &str, [u64; 4]); 4] = [
-    (1000, "-301/4", "-299/4", [129_534, 306_499, 56_880, 31_104]),
+    (1000, "-301/4", "-299/4", [129_534, 306_405, 56_880, 31_104]),
     (2000, "0", "0", [126_559, 196_665, 54_900, 14_372]),
     (2000, "-1/4", "1/4", [126_559, 50_634, 29_175, 1300]),
-    (4000, "299/4", "301/4", [129_054, 304_489, 56_880, 31_104]),
+    (4000, "299/4", "301/4", [129_054, 304_395, 56_880, 31_104]),
 ];
 /// Caller work and live payload exist before this consumer begins.
 const PRIOR: u64 = 17;

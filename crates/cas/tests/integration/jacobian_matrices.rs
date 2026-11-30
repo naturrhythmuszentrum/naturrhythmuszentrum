@@ -140,9 +140,9 @@ fn source_jacobian_lc_operator_replays() -> TestResult {
 }
 
 /// A matrix with no entries does not traverse its unused literal axis.
-/// Zero columns: unchanged operation Work 131,773 +16 retained counts +14 first-kind entries
-/// +44 identity entries +44 admissions = 131,891. Two or maximal unused
-/// columns: unchanged operation Work 131,906 +18 +14 +46 +46 = 132,030. Lookup floors match.
+/// Zero columns: current operation Work 131,233 +16 retained counts +14 first-kind entries
+/// +44 identity entries +44 admissions = 131,351. Two or maximal unused
+/// columns: current operation Work 131,366 +18 +14 +46 +46 = 131,490. Lookup floors match.
 /// ´test:integration:source-jacobian-empty-matrix-axis-is-bounded´
 #[test]
 fn source_jacobian_empty_matrix_axis_is_bounded() -> TestResult {
@@ -187,7 +187,7 @@ fn source_jacobian_empty_matrix_axis_is_bounded() -> TestResult {
     // Definedness, empty expansion, representation checking/replay and empty
     // Jacobian checking/replay dominate these fixed costs. Coincident zero
     // rectangles skip 133 Work through canonical sharing; unused extent does not.
-    assert_eq!(costs, [131_891, 132_030, 132_030]);
+    assert_eq!(costs, [131_351, 131_490, 131_490]);
     Ok(())
 }
 

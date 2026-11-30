@@ -13,7 +13,7 @@ fn lc_acceptance_construction_costs_and_boundaries() -> TestResult {
     let spectral = crate::spectral_testing::Fixture::new(["5", "1/10", "1/2000"])?;
     let entries = spectral.law.state().entries();
     let plan = state_fixture::plan(entries)?;
-    assert_eq!(plan.construction, [25_817, 52_260, 325_993, 478_649]);
+    assert_eq!(plan.construction, [24_593, 49_812, 321_097, 471_305]);
     assert_eq!(
         [
             plan.contract.frame().retained_payload_bytes(),
@@ -22,7 +22,7 @@ fn lc_acceptance_construction_costs_and_boundaries() -> TestResult {
         ],
         [20_464, 29_721, 29_721]
     );
-    for (kind, needed) in [478_649, 185_411, 59_442].into_iter().enumerate() {
+    for (kind, needed) in [471_305, 185_411, 59_442].into_iter().enumerate() {
         for (limit, success) in [(needed, true), (needed - 1, false)] {
             let result = state_fixture::plan_with_budget(entries, &mut policy(kind, limit, 0)?);
             assert_eq!(
@@ -33,7 +33,7 @@ fn lc_acceptance_construction_costs_and_boundaries() -> TestResult {
             );
         }
     }
-    assert!(state_fixture::plan_with_budget(entries, &mut policy(0, 478_649, 1)?).is_err());
+    assert!(state_fixture::plan_with_budget(entries, &mut policy(0, 471_305, 1)?).is_err());
     Ok(())
 }
 
@@ -49,7 +49,7 @@ fn lc_acceptance_overlap_replay_costs_and_boundaries() -> TestResult {
         assert_eq!((bytes.len(), budget.usage().work), (710, 710));
         let mut budget = ledger()?;
         replay(&bytes, &mut budget)?;
-        assert_eq!(budget.usage().work, 56_473);
+        assert_eq!(budget.usage().work, 55_861);
         for (limit, prior, success) in [(710, 0, true), (709, 0, false), (710, 1, false)] {
             assert_eq!(
                 relation
@@ -58,7 +58,7 @@ fn lc_acceptance_overlap_replay_costs_and_boundaries() -> TestResult {
                 success
             );
         }
-        for (limit, prior, success) in [(56_473, 0, true), (56_472, 0, false), (56_473, 1, false)] {
+        for (limit, prior, success) in [(55_861, 0, true), (55_860, 0, false), (55_861, 1, false)] {
             assert_eq!(
                 replay(&bytes, &mut policy(0, limit, prior)?).is_ok(),
                 success

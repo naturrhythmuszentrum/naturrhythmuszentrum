@@ -1466,7 +1466,7 @@ fn coordinate_role(
 }
 
 /// Validate coordinate declarations without reordering the product.
-fn check_coordinates(
+pub(crate) fn check_coordinates(
     state: &State,
     value: &CoordinateSpaceData<Handle>,
     budget: &mut Budget,
@@ -1476,20 +1476,17 @@ fn check_coordinates(
         budget.check(BudgetKind::Edges, size(value.coordinates.len(), AT)?, AT)?;
         let mut seen = std::collections::BTreeSet::new();
         for coordinate in &value.coordinates {
-            budget.work(
-                size(environment.declarations.len(), AT)?
-                    .checked_add(1)
-                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?,
+            let declaration = crate::header::declaration_index(
+                &environment.declarations,
+                &coordinate.key,
+                budget,
                 AT,
-            )?;
+            )?
+            .and_then(|index| environment.declarations.get(index))
+            .ok_or_else(invalid)?;
             if !seen.insert(&coordinate.key) {
                 return Err(invalid());
             }
-            let declaration = environment
-                .declarations
-                .iter()
-                .find(|declaration| declaration.key == coordinate.key)
-                .ok_or_else(invalid)?;
             if declaration.sort != Sort::Value(AtomicSort::Scalar(coordinate.field.clone())) {
                 return Err(Fault::invalid(
                     InvalidCode::SymbolSortMismatch,

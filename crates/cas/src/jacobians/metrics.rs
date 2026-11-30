@@ -50,6 +50,247 @@ fn declaration_header(cas: &mut Cas) -> TestResult<Handle> {
     )
 }
 
+/// Selected validation and embedding ignore unrelated target declarations.
+/// ´test:unit:selected-declaration-preflight-request-local-work´
+#[test]
+fn selected_declaration_preflight_request_local_work() -> TestResult {
+    for extra in [1, 24] {
+        let mut cas = Cas::new(limits())?;
+        let base = admit(
+            &mut cas,
+            Draft::Header(HeaderDraft::Core(Environment {
+                declarations: [
+                    Declaration {
+                        key: "x".into(),
+                        display_name: "x".into(),
+                        sort: Sort::Value(AtomicSort::Scalar(Field::Real)),
+                    },
+                    Declaration {
+                        key: "wrong".into(),
+                        display_name: "wrong".into(),
+                        sort: Sort::Value(AtomicSort::Boolean),
+                    },
+                ]
+                .into(),
+                ..Environment::default()
+            })),
+        )?;
+        let declarations = (0..extra)
+            .map(|index| Declaration {
+                key: format!("z{index}"),
+                display_name: format!("z{index}"),
+                sort: Sort::Value(AtomicSort::Scalar(Field::Real)),
+            })
+            .collect();
+        let target = admit(
+            &mut cas,
+            Draft::Header(HeaderDraft::Extend {
+                parent: Reference::Existing(base.clone()),
+                declarations,
+                spaces: Vec::new(),
+            }),
+        )?;
+        let context = fixture_context(&mut cas, &target, false)?;
+        check_selected_request_validation(&cas, &base, &target, &context)?;
+        check_selected_coordinate_and_replacement(&mut cas, &target)?;
+    }
+    Ok(())
+}
+
+fn check_selected_request_validation(
+    cas: &Cas,
+    base: &Handle,
+    target: &Handle,
+    context: &Handle,
+) -> TestResult {
+    let mut exact = Budget::new(Limits {
+        work: 2,
+        ..limits()
+    })?;
+    crate::derivative_check::variable(&cas.state, context.logical_id(), "x", &mut exact)?;
+    assert_eq!(exact.usage().work, 2);
+    let mut one_below = Budget::new(Limits {
+        work: 1,
+        ..limits()
+    })?;
+    assert!(matches!(
+        crate::derivative_check::variable(&cas.state, context.logical_id(), "x", &mut one_below),
+        Err(crate::Fault {
+            kind: crate::FaultKind::Exhausted {
+                budget: crate::budget::BudgetKind::Work,
+                ..
+            },
+            ..
+        })
+    ));
+    for key in ["wrong", "missing"] {
+        let fault = crate::derivative_check::variable(
+            &cas.state,
+            context.logical_id(),
+            key,
+            &mut ledger()?,
+        )
+        .expect_err("unselected or wrong-sort variable");
+        assert!(matches!(
+            fault.kind,
+            crate::FaultKind::Invalid(crate::InvalidCode::UnsupportedFragment)
+        ));
+    }
+    let mut ancestry = Budget::new(Limits {
+        work: 2,
+        ..limits()
+    })?;
+    assert!(crate::header::embeds(
+        &cas.state,
+        base.logical_id(),
+        target.logical_id(),
+        &mut ancestry,
+    )?);
+    assert_eq!(ancestry.usage().work, 2);
+
+    let selected = cas.state.context(context.logical_id(), &mut ledger()?)?;
+    let mut request = Budget::new(Limits {
+        work: 2,
+        ..limits()
+    })?;
+    crate::request_model::validate_variables(
+        selected,
+        &crate::model::Operation::Jacobian(vec!["x".into()]),
+        1,
+        &mut request,
+    )?;
+    assert_eq!(request.usage().work, 2);
+    let mut one_below = Budget::new(Limits {
+        work: 1,
+        ..limits()
+    })?;
+    assert!(matches!(
+        crate::request_model::validate_variables(
+            selected,
+            &crate::model::Operation::Jacobian(vec!["x".into()]),
+            1,
+            &mut one_below,
+        ),
+        Err(crate::Fault {
+            kind: crate::FaultKind::Exhausted {
+                budget: crate::budget::BudgetKind::Work,
+                ..
+            },
+            ..
+        })
+    ));
+    let mut duplicate = ledger()?;
+    let duplicate_fault = crate::request_model::validate_variables(
+        selected,
+        &crate::model::Operation::Jacobian(vec!["x".into(), "x".into()]),
+        1,
+        &mut duplicate,
+    )
+    .expect_err("duplicate request variable");
+    assert!(matches!(
+        duplicate_fault.kind,
+        crate::FaultKind::Invalid(crate::InvalidCode::Scope)
+    ));
+    assert_eq!(duplicate.usage().work, 4);
+
+    Ok(())
+}
+
+fn check_selected_coordinate_and_replacement(cas: &mut Cas, target: &Handle) -> TestResult {
+    let product = crate::solving::CoordinateSpaceData {
+        scalar_spaces: vec![None],
+        header: target.clone(),
+        coordinates: vec![crate::solving::Coordinate {
+            key: "x".into(),
+            field: Field::Real,
+            role: crate::solving::CoordinateRole::Unknown,
+        }],
+    };
+    let mut coordinates = Budget::new(Limits {
+        work: 2,
+        ..limits()
+    })?;
+    crate::solving::graph::check_coordinates(&cas.state, &product, &mut coordinates)?;
+    assert_eq!(coordinates.usage().work, 2);
+    let mut one_below = Budget::new(Limits {
+        work: 1,
+        ..limits()
+    })?;
+    assert!(matches!(
+        crate::solving::graph::check_coordinates(&cas.state, &product, &mut one_below),
+        Err(crate::Fault {
+            kind: crate::FaultKind::Exhausted {
+                budget: crate::budget::BudgetKind::Work,
+                ..
+            },
+            ..
+        })
+    ));
+    let mut repeated_product = product.clone();
+    repeated_product
+        .coordinates
+        .push(product.coordinates[0].clone());
+    repeated_product.scalar_spaces.push(None);
+    let mut duplicate = ledger()?;
+    let duplicate_fault =
+        crate::solving::graph::check_coordinates(&cas.state, &repeated_product, &mut duplicate)
+            .expect_err("duplicate coordinate");
+    assert!(matches!(
+        duplicate_fault.kind,
+        crate::FaultKind::Invalid(crate::InvalidCode::Sort)
+    ));
+    assert_eq!(duplicate.usage().work, 4);
+
+    let root_id = scalar(cas, target, Operator::Free("x".into()), &[])?;
+    let root = cas.handle(root_id);
+    let substitution = crate::substitution::Substitution {
+        key: "x".into(),
+        replacement: root.clone(),
+    };
+    let mut measured = ledger()?;
+    let mut workspace = 0;
+    cas.free_replacements(
+        root.logical_id(),
+        std::slice::from_ref(&substitution),
+        &mut workspace,
+        &mut measured,
+    )?;
+    let free_work = measured.usage().work;
+    assert_eq!(free_work, 1_624);
+    let mut exact = Budget::new(Limits {
+        work: free_work,
+        ..limits()
+    })?;
+    let mut workspace = 0;
+    cas.free_replacements(
+        root.logical_id(),
+        std::slice::from_ref(&substitution),
+        &mut workspace,
+        &mut exact,
+    )?;
+    let mut one_below = Budget::new(Limits {
+        work: free_work - 1,
+        ..limits()
+    })?;
+    let mut workspace = 0;
+    assert!(matches!(
+        cas.free_replacements(
+            root.logical_id(),
+            std::slice::from_ref(&substitution),
+            &mut workspace,
+            &mut one_below,
+        ),
+        Err(crate::Fault {
+            kind: crate::FaultKind::Exhausted {
+                budget: crate::budget::BudgetKind::Work,
+                ..
+            },
+            ..
+        })
+    ));
+    Ok(())
+}
+
 fn scalar(
     cas: &mut Cas,
     header: &Handle,
@@ -314,12 +555,12 @@ fn expected_rules(index: usize) -> Vec<(String, u64)> {
 
 fn expected_measurements() -> Vec<Measurement> {
     let costs = [
-        [150_049, 298_288, 1_733],
-        [478_594, 909_777, 3_494],
-        [242_789, 455_912, 1_801],
-        [1_326_350, 2_603_788, 8_042],
-        [47_661, 134_111, 828],
-        [262_657, 529_963, 2_137],
+        [146_937, 296_452, 1_733],
+        [472_138, 905_989, 3_494],
+        [242_557, 455_796, 1_801],
+        [1_307_086, 2_592_644, 8_042],
+        [47_429, 133_995, 828],
+        [262_425, 529_847, 2_137],
     ];
     costs
         .into_iter()

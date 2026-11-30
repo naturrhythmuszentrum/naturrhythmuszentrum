@@ -40,9 +40,9 @@ fn attempt(consume: bool, amount: u64) -> TestResult<(bool, u64)> {
 fn endpoint_closure_work_boundaries() -> TestResult {
     // Checking charges its actual prefix; it does not prepay the complete operation.
     // Totals include 37 prior Work and retain 19 caller payload bytes throughout.
-    // Unchanged operation Work totals: 47364/95356. Local entries add 8+2+12+12 = 34,
-    // respectively 14+2+18+18 = 52. The final charge is 4 Work.
-    for (consume, total, prefix) in [(false, 47_398, 47_394), (true, 95_408, 95_404)] {
+    // Local entries add 8+2+12+12 = 34 or 14+2+18+18 = 52 Work.
+    // Selected preflight removes 38 Work in each case; the final charge is 4.
+    for (consume, total, prefix) in [(false, 47_360, 47_356), (true, 95_370, 95_366)] {
         assert_eq!(attempt(consume, total)?, (true, total));
         assert_eq!(attempt(consume, total - 1)?, (false, prefix));
     }

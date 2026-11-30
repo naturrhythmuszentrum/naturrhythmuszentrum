@@ -149,26 +149,10 @@ fn preflight_step(
             budget.check(BudgetKind::Depth, size(term.scope.len(), AT)?, AT)?;
             budget.check(BudgetKind::PeakExpressionSize, term.unfolded, AT)?;
         }
-        let header = &cas.state.context(context, budget)?.header;
-        budget.work(
-            size(header.len(), AT)?
-                .checked_mul(2)
-                .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?,
-            AT,
-        )?;
+        let context_header = cas.state.context(context, budget)?.header_id;
         if left.scope != right.scope
-            || !crate::header::embeds(
-                &cas.state,
-                left.header,
-                cas.state.context(context, budget)?.header_id,
-                budget,
-            )?
-            || !crate::header::embeds(
-                &cas.state,
-                right.header,
-                cas.state.context(context, budget)?.header_id,
-                budget,
-            )?
+            || !crate::header::embeds(&cas.state, left.header, context_header, budget)?
+            || !crate::header::embeds(&cas.state, right.header, context_header, budget)?
             || (step.primitive != Primitive::Jacobian && left.sort != right.sort)
         {
             return Err(Fault::invalid(InvalidCode::Sort, AT));

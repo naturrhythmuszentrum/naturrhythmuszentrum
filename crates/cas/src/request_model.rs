@@ -426,7 +426,6 @@ pub(crate) fn validate(
         .sort;
     for input in inputs {
         let expression = state.expression(state.occurrence(*input, budget)?.expression, budget)?;
-        budget.work(size(context.header.len(), at)?, at)?;
         if !expression.scope.is_empty()
             || !crate::header::embeds(state, expression.header, context.header_id, budget)?
         {
@@ -444,16 +443,15 @@ pub(crate) fn validate(
             return Err(Fault::invalid(InvalidCode::Sort, at));
         }
     }
-    validate_variables(context, operation, inputs.len(), length, budget)?;
+    validate_variables(context, operation, inputs.len(), budget)?;
     Ok(())
 }
 
 /// Validate scalar variable identities independently of occurrence-root shape.
-fn validate_variables(
+pub(crate) fn validate_variables(
     context: &crate::graph::Context,
     operation: &Operation,
     inputs: usize,
-    length: u64,
     budget: &mut Budget,
 ) -> Result<(), Fault> {
     let at = Location::new("request variable validation");
@@ -474,16 +472,16 @@ fn validate_variables(
     )?;
     let mut seen = BTreeSet::new();
     for variable in variables {
-        budget.work(
-            size(context.header.len(), at)?
-                .checked_add(length)
-                .ok_or_else(|| Fault::capacity(BudgetKind::Work, at))?,
+        let selected = crate::header::declaration_index(
+            &context.environment.declarations,
+            variable,
+            budget,
             at,
-        )?;
+        )?
+        .and_then(|index| context.environment.declarations.get(index));
         if !seen.insert(variable)
-            || !context.environment.declarations.iter().any(|declaration| {
-                declaration.key == *variable
-                    && matches!(declaration.sort, Sort::Value(AtomicSort::Scalar(_)),)
+            || selected.is_none_or(|declaration| {
+                !matches!(declaration.sort, Sort::Value(AtomicSort::Scalar(_)))
             })
         {
             return Err(Fault::invalid(InvalidCode::Scope, at));

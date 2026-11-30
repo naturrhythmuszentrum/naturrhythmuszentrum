@@ -111,24 +111,31 @@ impl Cas {
         budget: &mut Budget,
     ) -> Result<(), Fault> {
         let home = self.checked(context, budget)?;
-        let width = size(self.state.context(home, budget)?.header.len(), AT)?.saturating_add(1);
+        self.state.context(home, budget)?;
         let count = coordinates
             .sources
             .len()
             .saturating_add(coordinates.fixed.len());
         let count64 = size(count, AT)?;
+        let name_bytes = coordinates
+            .sources
+            .iter()
+            .chain(&coordinates.fixed)
+            .try_fold(0_u64, |total, key| {
+                total
+                    .checked_add(size(key.len(), AT)?)
+                    .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))
+            })?;
         budget.check(BudgetKind::FamilyParameters, count64, AT)?;
         budget.check(
             BudgetKind::StagedPayloadBytes,
-            count64.saturating_mul(width).saturating_mul(2),
+            name_bytes
+                .saturating_add(count64.saturating_mul(size(std::mem::size_of::<String>(), AT)?))
+                .saturating_mul(2),
             AT,
         )?;
-        budget.work(
-            count64
-                .saturating_mul(count64.saturating_add(1))
-                .saturating_mul(width),
-            AT,
-        )?;
+        // Every duplicate comparison is bounded by a pair of requested names.
+        budget.work(count64.saturating_mul(count64.saturating_add(1)), AT)?;
         for values in [&coordinates.sources, &coordinates.fixed] {
             for (position, key) in values.iter().enumerate() {
                 crate::derivative_check::variable(&self.state, home, key, budget)?;

@@ -15,7 +15,7 @@ fn lc_angular_frequency_cold_warm_work_boundaries() -> TestResult {
 }
 
 fn pipeline_boundaries<P: Scalar + 'static>(prepared: &Prepared) -> TestResult {
-    for (cold, required) in [(true, 5_896_377), (false, 129_556)] {
+    for (cold, required) in [(true, 5_717_177), (false, 129_556)] {
         for (available, prior, success, consumed) in [
             (required, 0, true, required),
             (required - 1, 0, false, required - 1),

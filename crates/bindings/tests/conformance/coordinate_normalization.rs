@@ -147,11 +147,11 @@ fn coordinate_normalization_output_boundaries() -> TestResult {
 /// Measured default-profile Work, staged bytes and output bytes for the independent mixed reference fixture.
 const fn profiles() -> [[u64; 3]; 7] {
     [
-        [273_165, 72_030, 15_664],
-        [86_773, 65_062, 22_221],
-        [84_725, 65_062, 22_221],
-        [213_351, 81_838, 41_224],
-        [61_225, 65_190, 3_327],
+        [273_117, 72_030, 15_664],
+        [86_749, 65_062, 22_221],
+        [84_701, 65_062, 22_221],
+        [213_327, 81_838, 41_224],
+        [61_201, 65_190, 3_327],
         [1_024, 22_949, 560],
         [19, 16, 0],
     ]

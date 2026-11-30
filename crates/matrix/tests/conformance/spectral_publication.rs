@@ -111,9 +111,9 @@ fn attempt(
 fn lc_spectral_construction_phase_boundaries() -> TestResult {
     use crate::spectral_testing::construction;
     let expected = [
-        [103_054, 434_881, 464_345, 1_000_675, 0, 4_945, 2_002_955],
-        [33_461, 336_231, 365_695, 864_538, 54_245, 2_972, 1_654_170],
-        [33_461, 336_231, 365_695, 864_538, 54_245, 2_972, 1_654_170],
+        [102_986, 413_065, 442_529, 989_767, 0, 4_945, 1_948_347],
+        [33_439, 330_199, 359_663, 861_522, 54_245, 2_972, 1_639_068],
+        [33_439, 330_199, 359_663, 861_522, 54_245, 2_972, 1_639_068],
     ];
     for (mode, row) in expected.into_iter().enumerate() {
         assert_eq!(construction(mode, [Limits::default().work; 5])?, row);
@@ -183,7 +183,7 @@ fn lc_spectral_result_definition_boundaries() -> TestResult {
 /// ´test:integration:lc-spectral-complete-construction-work-boundaries´
 #[test]
 fn lc_spectral_complete_construction_work_boundaries() {
-    for (phase, required) in [1_599_925, 892_518].into_iter().enumerate() {
+    for (phase, required) in [1_584_823, 805_442].into_iter().enumerate() {
         for work in [required, required - 1] {
             let mut limits = [Limits::default().work; 2];
             limits[phase] = work;
@@ -247,21 +247,21 @@ fn lc_spectral_output_construction_costs() -> TestResult {
             &crate::spectral_testing::Costs {
                 setup: 62_292,
                 views: [
-                    [102_308, 92_103],
-                    [103_109, 93_053],
-                    [57_289, 50_931],
-                    [57_383, 51_025],
-                    [56_746, 48_913],
-                    [56_109, 48_244]
+                    [94_392, 84_187],
+                    [95_193, 85_137],
+                    [49_373, 43_015],
+                    [49_467, 43_109],
+                    [48_830, 40_997],
+                    [48_193, 40_328]
                 ],
                 components: [
-                    [51_413, 50_411],
-                    [48_790, 47_788],
-                    [48_959, 47_957],
-                    [49_046, 48_044]
+                    [43_497, 42_495],
+                    [40_874, 39_872],
+                    [41_043, 40_041],
+                    [41_130, 40_128]
                 ],
                 overlaps: [
-                    [31_700, 29_448],
+                    [23_784, 21_532],
                     [17_633, 15_381],
                     [17_633, 15_381],
                     [17_633, 15_381],

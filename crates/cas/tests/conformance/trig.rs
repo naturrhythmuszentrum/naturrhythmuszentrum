@@ -494,7 +494,7 @@ fn trig_reduction_work_neighbours() -> TestResult {
     // The retained prefix is part of both exact literal caps.
     assert_eq!(
         (produced_work, replay_work, bytes.len()),
-        (96_455, 135_761, 1_105)
+        (96_303, 135_609, 1_105)
     );
     for (allowance, succeeds) in [(1_104, false), (1_105, true)] {
         let mut limits = default_budget()?.limits().clone();
@@ -521,7 +521,7 @@ fn trig_reduction_work_neighbours() -> TestResult {
     }
     for short in [0, 1] {
         let mut limits = default_budget()?.limits().clone();
-        limits.work = 96_455 - short;
+        limits.work = 96_303 - short;
         let mut capped = nrz_cas::limits::Budget::new(limits)?;
         capped.work(37, nrz_cas::Location::new("reduction prior Work"))?;
         let mut candidate = fixture()?;
@@ -531,7 +531,7 @@ fn trig_reduction_work_neighbours() -> TestResult {
             .check_proof(&candidate.context, &candidate.steps, &mut capped);
         if short == 0 {
             assert!(result.is_ok());
-            assert_eq!(capped.usage().work, 96_455);
+            assert_eq!(capped.usage().work, 96_303);
         } else {
             let fault = result.err().ok_or("short producer cap accepted")?;
             assert!(matches!(
@@ -541,14 +541,14 @@ fn trig_reduction_work_neighbours() -> TestResult {
                     ..
                 }
             ));
-            assert_eq!(capped.usage().work, 96_451);
+            assert_eq!(capped.usage().work, 96_299);
             assert_eq!(
                 candidate.cas.canonical_snapshot(&mut default_budget()?)?,
                 before
             );
         }
         let mut limits = default_budget()?.limits().clone();
-        limits.work = 135_761 - short;
+        limits.work = 135_609 - short;
         let mut capped = nrz_cas::limits::Budget::new(limits)?;
         capped.work(37, nrz_cas::Location::new("reduction prior Work"))?;
         let mut candidate = fixture()?;
@@ -558,7 +558,7 @@ fn trig_reduction_work_neighbours() -> TestResult {
             .replay(&bytes, &candidate.expected, &mut capped);
         if short == 0 {
             assert!(result.is_ok());
-            assert_eq!(capped.usage().work, 135_761);
+            assert_eq!(capped.usage().work, 135_609);
         } else {
             let fault = result.err().ok_or("short replay cap accepted")?;
             assert!(matches!(
@@ -568,7 +568,7 @@ fn trig_reduction_work_neighbours() -> TestResult {
                     ..
                 }
             ));
-            assert_eq!(capped.usage().work, 135_717);
+            assert_eq!(capped.usage().work, 135_565);
             assert_eq!(
                 candidate.cas.canonical_snapshot(&mut default_budget()?)?,
                 before

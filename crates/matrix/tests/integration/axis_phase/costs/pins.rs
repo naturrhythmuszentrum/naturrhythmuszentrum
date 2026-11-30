@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Literal server measurements on seed 579d171; no production limit or older pin changes.
+//! Literal selected-preflight Work and retained-payload boundaries.
 
 use super::fixture::Pin;
 use nrz_scalar::{Precision, Scalar};
@@ -12,7 +12,7 @@ use nrz_scalar::{Precision, Scalar};
 const PINS: [[Pin; 4]; 4] = [
     [
         Pin {
-            work: [310_063, 65, 34, 42],
+            work: [309_969, 65, 34, 42],
             bytes: [57_976, 33_792, 33_792, 1_168],
         },
         Pin {
@@ -24,13 +24,13 @@ const PINS: [[Pin; 4]; 4] = [
             bytes: [30_343, 4_060, 4_060, 1_168],
         },
         Pin {
-            work: [308_053, 65, 34, 42],
+            work: [307_959, 65, 34, 42],
             bytes: [57_976, 33_792, 33_792, 1_168],
         },
     ],
     [
         Pin {
-            work: [310_071, 65, 34, 42],
+            work: [309_977, 65, 34, 42],
             bytes: [57_984, 33_808, 33_808, 1_176],
         },
         Pin {
@@ -42,13 +42,13 @@ const PINS: [[Pin; 4]; 4] = [
             bytes: [30_351, 4_076, 4_076, 1_176],
         },
         Pin {
-            work: [308_061, 65, 34, 42],
+            work: [307_967, 65, 34, 42],
             bytes: [57_984, 33_808, 33_808, 1_176],
         },
     ],
     [
         Pin {
-            work: [387_444, 39_172, 39_141, 39_149],
+            work: [387_350, 39_172, 39_141, 39_149],
             bytes: [57_008, 32_824, 32_824, 200],
         },
         Pin {
@@ -60,13 +60,13 @@ const PINS: [[Pin; 4]; 4] = [
             bytes: [29_375, 3_092, 3_092, 200],
         },
         Pin {
-            work: [385_434, 39_172, 39_141, 39_149],
+            work: [385_340, 39_172, 39_141, 39_149],
             bytes: [57_008, 32_824, 32_824, 200],
         },
     ],
     [
         Pin {
-            work: [387_492, 39_172, 39_141, 39_149],
+            work: [387_398, 39_172, 39_141, 39_149],
             bytes: [57_056, 32_880, 32_880, 248],
         },
         Pin {
@@ -78,7 +78,7 @@ const PINS: [[Pin; 4]; 4] = [
             bytes: [29_423, 3_148, 3_148, 248],
         },
         Pin {
-            work: [385_482, 39_172, 39_141, 39_149],
+            work: [385_388, 39_172, 39_141, 39_149],
             bytes: [57_056, 32_880, 32_880, 248],
         },
     ],

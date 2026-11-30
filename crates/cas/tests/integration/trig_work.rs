@@ -39,12 +39,12 @@ const COSTS: [(Operation, bool, [u64; 9]); 10] = [
     (
         Operation::Substitute,
         false,
-        [9_978, 2, 8_545, 3_831, 0, 0, 0, 0, 0],
+        [9_844, 2, 8_545, 3_831, 0, 0, 0, 0, 0],
     ),
     (
         Operation::Substitute,
         true,
-        [9_871, 2, 8_545, 50, 0, 0, 0, 0, 0],
+        [9_737, 2, 8_545, 50, 0, 0, 0, 0, 0],
     ),
     (
         Operation::Construct,

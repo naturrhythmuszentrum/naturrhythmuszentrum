@@ -123,24 +123,24 @@ pub(crate) fn attempt(
 /// The cold Guarded narrowed successes add 22+2+26+26 = 76 local-entry
 /// Work; cold `Replay` `NameBytes` adds 8+2+12+12 = 34. Warm receipts stay at unchanged operation Work.
 const RECEIPTS: [(Operation, bool, BudgetKind, u64); 8] = [
-    (Operation::Guarded, false, BudgetKind::NameBytes, 104_116),
-    (Operation::Guarded, true, BudgetKind::NameBytes, 104_040),
-    (Operation::Guarded, false, BudgetKind::ComponentBits, 90_100),
-    (Operation::Guarded, true, BudgetKind::ComponentBits, 90_024),
+    (Operation::Guarded, false, BudgetKind::NameBytes, 103_964),
+    (Operation::Guarded, true, BudgetKind::NameBytes, 103_888),
+    (Operation::Guarded, false, BudgetKind::ComponentBits, 89_948),
+    (Operation::Guarded, true, BudgetKind::ComponentBits, 89_872),
     (
         Operation::Guarded,
         false,
         BudgetKind::IntermediateBits,
-        90_100,
+        89_948,
     ),
     (
         Operation::Guarded,
         true,
         BudgetKind::IntermediateBits,
-        90_024,
+        89_872,
     ),
-    (Operation::Replay, false, BudgetKind::NameBytes, 66_677),
-    (Operation::Replay, true, BudgetKind::NameBytes, 66_643),
+    (Operation::Replay, false, BudgetKind::NameBytes, 66_639),
+    (Operation::Replay, true, BudgetKind::NameBytes, 66_605),
 ];
 
 pub(crate) fn success(operation: Operation, warm: bool, kind: BudgetKind, ordinary: u64) -> u64 {

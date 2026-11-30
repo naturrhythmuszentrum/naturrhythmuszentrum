@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The unreduced ladder exhausts witness replay under the integrated default symbolic policy.
+//! The unreduced ladder exhausts the integrated default symbolic policy.
 
 #[path = "symbolic_budget/limits.rs"]
 mod limits;
@@ -12,7 +12,7 @@ use nrz_matrix::{
     Value,
 };
 
-/// The full five-by-five system passes draft validation but exhausts default witness replay.
+/// The full five-by-five system passes draft validation, then exhausts default symbolic Work.
 /// ´test:integration:integrated-full-ladder-retains-symbolic-work-refusal´
 #[test]
 fn integrated_full_ladder_retains_symbolic_work_refusal() -> ResultOf {
@@ -40,19 +40,18 @@ fn integrated_full_ladder_retains_symbolic_work_refusal() -> ResultOf {
         return Err("expected public sensitivity refusal".into());
     };
     let SensitivityError::Evidence(outcome) = cause.as_ref() else {
-        return Err("expected symbolic witness replay refusal".into());
+        return Err("expected symbolic Work refusal".into());
     };
     let nrz_bindings::readings::algebra::request::Outcome::Exhausted { fault, .. } =
         outcome.as_ref()
     else {
-        return Err("expected exhausted symbolic replay".into());
+        return Err("expected exhausted symbolic Work".into());
     };
-    assert_eq!(fault.location.operation, "typed witness DAG");
-    // Local-entry work reaches the cap before the next typed DAG encoding charge.
-    // That one-Work charge requires 2,000,001 against the 2,000,000 limit.
+    assert_eq!(fault.location.operation, "proof generation");
+    // Replay fits the default allowance; the later proof-generation charge exceeds Work.
     assert_eq!(
         format!("{:?}", fault.kind),
-        "Exhausted { reason: Limit, budget: ReplayWork, limit: 2000000, needed: 2000001 }"
+        "Exhausted { reason: Limit, budget: Work, limit: 2000000, needed: 2001975 }"
     );
     assert_eq!(heap.provenance_usage().records(), 0);
     Ok(())

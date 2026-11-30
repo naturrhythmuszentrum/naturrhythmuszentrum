@@ -33,16 +33,14 @@ pub(crate) fn coefficients(
     budget: &mut Budget,
 ) -> Result<Polynomial, Fault> {
     let environment = &cas.state.context(context, budget)?.environment;
-    let header_len = cas.state.context(context, budget)?.header.len();
-    budget.work(size(header_len, AT)?, AT)?;
+    let selected =
+        crate::header::declaration_index(&environment.declarations, variable, budget, AT)?
+            .and_then(|index| environment.declarations.get(index));
     let source = cas.state.expression(input, budget)?;
     if !matches!(environment.field, Field::Rational | Field::Real)
         || source.sort != Sort::Value(AtomicSort::Scalar(environment.field.clone()))
         || !source.scope.is_empty()
-        || !environment
-            .declarations
-            .iter()
-            .any(|declaration| declaration.key == variable && declaration.sort == source.sort)
+        || selected.is_none_or(|declaration| declaration.sort != source.sort)
     {
         return Err(Fault::invalid(InvalidCode::PolynomialFragment, AT));
     }

@@ -373,7 +373,7 @@ impl Cas {
     }
 
     /// Check the simultaneous map against the exact header and original root scope.
-    fn free_replacements(
+    pub(crate) fn free_replacements(
         &self,
         root: LogicalId,
         substitutions: &[Substitution],
@@ -384,16 +384,17 @@ impl Cas {
         let header = self.state.header(header_id, budget)?;
         let mut result = BTreeMap::new();
         for substitution in substitutions {
-            budget.work(size(header.environment.canonical_bytes().len(), AT)?, AT)?;
             let id = self.checked(&substitution.replacement, budget)?;
             *workspace = self.prepay_transform(id, None, *workspace, budget)?;
             let value = self.state.expression(id, budget)?;
-            let declared = header
-                .environment
-                .declarations
-                .iter()
-                .find(|declaration| declaration.key == substitution.key)
-                .ok_or_else(invalid)?;
+            let declared = crate::header::declaration_index(
+                &header.environment.declarations,
+                &substitution.key,
+                budget,
+                AT,
+            )?
+            .and_then(|index| header.environment.declarations.get(index))
+            .ok_or_else(invalid)?;
             if value.scope != *scope
                 || value.sort != declared.sort
                 || value.header != header_id
@@ -430,17 +431,13 @@ impl Cas {
         }
         let length = scope.len().checked_sub(1).ok_or_else(invalid)?;
         let outer = scope.get(..length).ok_or_else(invalid)?.to_vec();
-        let header_bytes = self
-            .state
-            .header(header, budget)?
-            .environment
-            .canonical_bytes();
+        self.state.header(header, budget)?;
         let mut result = Vec::new();
         result
             .try_reserve_exact(replacements.len())
             .map_err(|_| Fault::allocation(AT))?;
         for (handle, sort) in replacements.iter().zip(frame) {
-            budget.work(size(header_bytes.len(), AT)?, AT)?;
+            budget.work(1, AT)?;
             let id = self.checked(handle, budget)?;
             *workspace = self.prepay_transform(id, None, *workspace, budget)?;
             let value = self.state.expression(id, budget)?;

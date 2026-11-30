@@ -18,7 +18,7 @@ use nrz_bindings::{
 #[test]
 fn full_ladder_symbolic_work_has_explicit_boundary() -> ResultOf {
     let baseline = lower(16_000_000, 16_000_000)?.jacobian().work();
-    let needed = 4_916_420;
+    let needed = 4_914_786;
     assert_eq!(
         lower(needed, 16_000_000)?.jacobian().work().requests,
         baseline.requests
@@ -33,12 +33,29 @@ fn full_ladder_symbolic_work_has_explicit_boundary() -> ResultOf {
         lower(16_000_000, baseline.replay)?.jacobian().work(),
         baseline
     );
-    refusal(
-        lower(16_000_000, baseline.replay - 1)
-            .err()
-            .ok_or("one-below replay admitted")?,
-        baseline.replay - 1,
-    )?;
+    let replay_error = lower(16_000_000, baseline.replay - 1)
+        .err()
+        .ok_or("one-below replay admitted")?;
+    let Some(SensitivityError::Evidence(outcome)) = replay_error.downcast_ref::<SensitivityError>()
+    else {
+        return Err("expected typed replay exhaustion".into());
+    };
+    let Outcome::Exhausted { replay_usage, .. } = outcome.as_ref() else {
+        return Err("expected replay exhaustion".into());
+    };
+    // The final proof-admission charge is eight Work after 1,909,465 consumed.
+    assert_eq!(replay_usage.work, 1_909_465);
+    let replay_fault = refusal(replay_error, baseline.replay - 1)?;
+    assert_eq!(replay_fault.location.operation, "proof admission");
+    assert!(matches!(
+        replay_fault.kind,
+        FaultKind::Exhausted {
+            budget: BudgetKind::Work,
+            limit: 1_909_472,
+            needed: 1_909_473,
+            ..
+        }
+    ));
     assert_eq!(
         (
             needed,
@@ -49,10 +66,10 @@ fn full_ladder_symbolic_work_has_explicit_boundary() -> ResultOf {
         // Construction receipt: 1,703,795 + 524 retained-kind counts + 524 identity
         // insertions + 322 occurrence admissions + 66 vertex admissions - 0 displaced
         // graph charges = 1,705,231. The interning-lookup floor is 20,726 on both sides.
-        // Replay maximum: 2,154,784 remaining operation Work + 380 retained-kind
+        // Replay maximum: 1,908,298 remaining operation Work + 380 retained-kind
         // counts + 7 local counts + 394 identity insertions + 394 vertex
-        // admissions = 2,155,959.
-        (4_916_420, 1_705_231, 4_919_088, 2_155_959)
+        // admissions = 1,909,473.
+        (4_914_786, 1_705_231, 4_917_454, 1_909_473)
     );
     Ok(())
 }

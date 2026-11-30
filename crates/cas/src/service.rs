@@ -56,7 +56,7 @@ impl Cas {
             };
         }
         if matches!(request.task, crate::task::Task::Solve(_)) {
-            return crate::solving::execute(
+            let result = crate::solving::execute(
                 self,
                 request,
                 &record,
@@ -64,6 +64,7 @@ impl Cas {
                 &mut generation,
                 &mut checker,
             );
+            return result;
         }
         let mut execution = self.execute(request, policy, &mut generation, &mut checker);
         if let Some(result) = &mut execution.result {

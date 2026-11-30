@@ -24,7 +24,7 @@ fn generation(work: u64, arithmetic_steps: u64, denominator_factors: u64) -> Bud
 
 fn replay() -> BudgetUsage {
     BudgetUsage {
-        work: 1_415_207,
+        work: 1_415_201,
         arithmetic_steps: 15_576,
         condition_steps: 43,
         case_arms: 1,

@@ -181,6 +181,14 @@ fn mixed_coordinate_late_frame_retry_ledger() -> TestResult {
 /// ´test:unit:mixed-coordinate-resource-boundaries´
 #[test]
 fn mixed_coordinate_resource_boundaries() -> TestResult {
+    let measured = (0..costs::profiles().len())
+        .map(|index| {
+            let operation = u32::try_from(index)?;
+            let mut case = costs::Case::new(operation)?;
+            case.attempt(operation, Limits::default(), 0)
+        })
+        .collect::<TestResult<Vec<_>>>()?;
+    assert_eq!(measured, costs::profiles().map(|profile| profile[0]));
     for (index, [work, staged, _]) in costs::profiles().into_iter().enumerate() {
         let operation = u32::try_from(index)?;
         let mut case = costs::Case::new(operation)?;

@@ -21,13 +21,12 @@ pub(crate) fn variable(
     key: &str,
     budget: &mut Budget,
 ) -> Result<(), Fault> {
-    let header_len = state.context(context, budget)?.header.len();
-    budget.work(size(header_len, AT)?, AT)?;
     let environment = &state.context(context, budget)?.environment;
+    let selected = crate::header::declaration_index(&environment.declarations, key, budget, AT)?
+        .and_then(|index| environment.declarations.get(index));
     if environment.field != Field::Real
-        || !environment.declarations.iter().any(|declaration| {
-            declaration.key == key
-                && declaration.sort == Sort::Value(AtomicSort::Scalar(Field::Real))
+        || selected.is_none_or(|declaration| {
+            declaration.sort != Sort::Value(AtomicSort::Scalar(Field::Real))
         })
     {
         return Err(Fault::invalid(InvalidCode::UnsupportedFragment, AT));

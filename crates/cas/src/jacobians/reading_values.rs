@@ -135,15 +135,15 @@ impl Cas {
             sources.push(self.jacobian_scalar(header, Operator::Free(key.clone()), &[], budget)?);
         }
         let count = readings.variables.len().saturating_add(sources.len());
-        let width = size(
-            self.state
-                .context(self.checked(context, budget)?, budget)?
-                .header
-                .len(),
-            AT,
-        )?
-        .saturating_add(256);
-        storage::retaining(size(count, AT)?.saturating_mul(width), budget, |budget| {
+        let copied_names = readings.variables.iter().try_fold(0_u64, |total, key| {
+            total
+                .checked_add(size(key.len(), AT)?)
+                .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))
+        })?;
+        let retained = size(count, AT)?
+            .saturating_mul(256)
+            .saturating_add(copied_names);
+        storage::retaining(retained, budget, |budget| {
             let mut replacements = storage::reserve(readings.variables.len(), budget)?;
             let mut mapped = storage::reserve(count, budget)?;
             for (row, key) in readings.variables.iter().enumerate() {

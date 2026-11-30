@@ -222,7 +222,7 @@ fn family_emptiness_resource_measurements() -> TestResult {
             replay.usage().work,
             u64::try_from(bytes.len())?
         ],
-        [4_170, 63_866, 184_118, 1_775]
+        [4_170, 63_866, 184_108, 1_775]
     );
     let production_remainder: u64 = production_report
         .ledgers

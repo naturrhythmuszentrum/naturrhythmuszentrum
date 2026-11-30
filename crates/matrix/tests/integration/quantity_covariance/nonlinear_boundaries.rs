@@ -16,8 +16,8 @@ enum Recipe {
 
 /// Minimum cold allowance, actual charge and warm charge for each recipe.
 const COSTS: [(Recipe, u64, u64, u64); 2] = [
-    (Recipe::Quotient, 1_907_116, 1_665_950, 8_804),
-    (Recipe::Root, 1_354_743, 1_247_923, 7_445),
+    (Recipe::Quotient, 1_902_684, 1_662_222, 8_804),
+    (Recipe::Root, 1_343_904, 1_239_829, 7_445),
 ];
 
 /// Literal cold and warm retained provenance totals.
