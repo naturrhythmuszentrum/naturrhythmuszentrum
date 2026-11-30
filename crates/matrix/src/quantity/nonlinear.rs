@@ -124,7 +124,6 @@ impl QuantityContext {
         operation: BinaryOp,
         budget: &mut Budget,
     ) -> Result<Quantity<P>, QuantityError<P>> {
-        charge(budget, 1)?;
         for descriptor in [left.descriptor(), right.descriptor()] {
             Self::nonlinear_kind::<P>(descriptor)?;
         }

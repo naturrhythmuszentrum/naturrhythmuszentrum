@@ -10,7 +10,7 @@ use super::{
     SensitivityKernel, SensitivityRecipe, graph::Graph, native, replay,
 };
 use crate::{BinaryOp, CheckedDeclarations, CheckedExpression, Context, PairingWitness};
-use nrz_cas::{limits::LimitsOverride, source::OriginalForm, syntax::Operator};
+use nrz_cas::{Location, limits::LimitsOverride, source::OriginalForm, syntax::Operator};
 
 impl Context {
     /// Check the ordered product and its coordinate partials `(y, x)`.
@@ -152,6 +152,7 @@ impl CheckedSensitivity {
         inputs: [&crate::Descriptor; 2],
         ledger: &mut crate::Budget,
     ) -> Result<Self, SensitivityError> {
+        ledger.work(1, Location::new("quantity product entry"))?;
         let mut builder = Context::quantity_context(registry.clone(), &["x", "y"], ledger)?;
         for (key, descriptor) in ["x", "y"].into_iter().zip(inputs) {
             builder.declare(
@@ -171,7 +172,7 @@ impl CheckedSensitivity {
         let mut graph = Graph::cumulative(&builder, ledger)?;
         let result = (|| {
             select(&mut graph, &original, &coordinates)?;
-            let output = builder.registry.coordinate_binary(
+            let output = builder.registry.coordinate_binary_prepaid(
                 BinaryOp::Multiply,
                 inputs[0].descriptor(),
                 inputs[1].descriptor(),

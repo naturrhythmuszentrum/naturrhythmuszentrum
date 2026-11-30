@@ -7,7 +7,7 @@ use super::{
     SensitivityRecipe, native, replay,
 };
 use crate::{BinaryOp, Budget, Declaration, Descriptor, Evidence, Registry, SensitivityObligation};
-use nrz_cas::{Rational, syntax::Operator};
+use nrz_cas::{Location, Rational, syntax::Operator};
 
 impl CheckedSensitivity {
     /// Prepare the exact quotient law and both partials on the original caller ledger.
@@ -21,6 +21,7 @@ impl CheckedSensitivity {
         descriptors: [&Descriptor; 2],
         ledger: &mut Budget,
     ) -> Result<Self, SensitivityError> {
+        ledger.work(1, Location::new("quantity quotient entry"))?;
         let mut builder = Context::quantity_context(registry.clone(), &["x", "y"], ledger)?;
         for (key, descriptor) in ["x", "y"].into_iter().zip(descriptors) {
             builder.declare(
@@ -39,7 +40,7 @@ impl CheckedSensitivity {
         let original = builder.check_cumulative(&source, ledger)?;
         let mut graph = Graph::cumulative(&builder, ledger)?;
         let result = (|| {
-            let output = builder.registry.coordinate_binary(
+            let output = builder.registry.coordinate_binary_prepaid(
                 BinaryOp::Divide,
                 descriptors[0],
                 descriptors[1],

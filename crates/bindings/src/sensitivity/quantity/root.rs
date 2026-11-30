@@ -7,7 +7,7 @@ use super::{
     SensitivityRecipe, native, replay,
 };
 use crate::{Budget, Declaration, Descriptor, Evidence, Registry, SensitivityObligation};
-use nrz_cas::{Rational, syntax::Operator};
+use nrz_cas::{Location, Rational, syntax::Operator};
 
 impl CheckedSensitivity {
     /// Prepare the fixed positive-root implication after replaying both polynomial partials.
@@ -21,6 +21,7 @@ impl CheckedSensitivity {
         input: &Descriptor,
         ledger: &mut Budget,
     ) -> Result<Self, SensitivityError> {
+        ledger.work(1, Location::new("quantity positive root entry"))?;
         let registry = registry.clone();
         let output = registry.coordinate_square_root(input, ledger)?;
         let mut builder = Context::quantity_root_context(registry, ledger)?;

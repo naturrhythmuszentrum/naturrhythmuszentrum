@@ -10,6 +10,48 @@ use nrz_cas::{
 use crate::testing::declarations::{TestResult, context, input};
 use crate::testing::sensitivity::{coefficient, equal_fraction};
 
+/// A cumulative quantity entry charges before cloning the declaration registry.
+/// ´test:integration:quantity-registry-copy-entry-boundaries´
+#[test]
+fn quantity_registry_copy_entry_boundaries() -> TestResult {
+    use nrz_bindings::{CheckedSensitivity, ExponentPolicy, Registry, SensitivityError};
+
+    type Entry =
+        fn(&Registry, &Descriptor, &mut Budget) -> Result<CheckedSensitivity, SensitivityError>;
+    let entries: [(&str, Entry); 3] = [
+        ("quantity product entry", |registry, ratio, budget| {
+            CheckedSensitivity::quantity_product(registry, [ratio, ratio], budget)
+        }),
+        ("quantity quotient entry", |registry, ratio, budget| {
+            CheckedSensitivity::quantity_quotient(registry, [ratio, ratio], budget)
+        }),
+        ("quantity positive root entry", |registry, ratio, budget| {
+            CheckedSensitivity::quantity_positive_root(registry, ratio, budget)
+        }),
+    ];
+    let registry = Registry::new(ExponentPolicy::Rational);
+    let ratio = Descriptor::ratio();
+    for (location, entry) in entries {
+        let mut empty = Budget::new(Limits {
+            work: 0,
+            ..Limits::default()
+        })?;
+        let Err(SensitivityError::Algebra(fault)) = entry(&registry, &ratio, &mut empty) else {
+            panic!("empty Work must refuse at the quantity entry");
+        };
+        assert_eq!(fault.location.operation, location);
+        assert_eq!(empty.usage().work, 0);
+
+        let mut one = Budget::new(Limits {
+            work: 1,
+            ..Limits::default()
+        })?;
+        assert!(entry(&registry, &ratio, &mut one).is_err());
+        assert_eq!(one.usage().work, 1);
+    }
+    Ok(())
+}
+
 /// Existing checks, native lowering and read-only proof inspection share one immutable owner.
 /// ´test:integration:native-sensitivity-frozen-owner-lifecycle´
 #[test]
@@ -153,12 +195,14 @@ fn quantity_product_sensitivity_refusal_twins() -> TestResult {
 /// ´claim:bindings:quantity-product-sensitivity-work-boundary´ Product sensitivity accepts its literal cumulative allowance, charges only actual preparation and four service receipts, and preserves named exhaustion and spent Work one unit below.
 #[test]
 fn quantity_product_sensitivity_work_boundary() -> TestResult {
-    // The complete allowance is 856,347. The completed path charges
-    // 791,374 Work; the one-below refusal
-    // retains 701,368 Work. Both are measured on this exact fixture.
+    // The minimum allowance covers context and graph admission plus the last
+    // service's half-split generation/replay reservation: 856,347 -> 856,348.
+    // Actual context, graph and four service debits consume 791,374 -> 791,375.
+    // The one-below prefix and partial service consume 701,368 -> 701,369.
+    // Each new ledger includes the same former components and one entry unit.
     for accepted in [true, false] {
         let mut budget = Budget::new(Limits {
-            work: if accepted { 856_347 } else { 856_346 },
+            work: if accepted { 856_348 } else { 856_347 },
             ..Limits::default()
         })?;
         let ratio = Descriptor::ratio();
@@ -169,7 +213,7 @@ fn quantity_product_sensitivity_work_boundary() -> TestResult {
         );
         if accepted {
             let proof = result?;
-            assert_eq!(budget.usage().work, 791_374);
+            assert_eq!(budget.usage().work, 791_375);
             assert_eq!(
                 proof.jacobian().work(),
                 nrz_bindings::SensitivityWork {
@@ -195,7 +239,7 @@ fn quantity_product_sensitivity_work_boundary() -> TestResult {
                 *outcome,
                 nrz_cas::request::Outcome::Exhausted { .. }
             ));
-            assert_eq!(budget.usage().work, 701_368);
+            assert_eq!(budget.usage().work, 701_369);
         }
     }
     Ok(())

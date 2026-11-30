@@ -18,6 +18,21 @@ impl Registry {
         right: &Descriptor,
         budget: &mut Budget,
     ) -> Result<Descriptor, UnitError> {
+        if matches!(operation, BinaryOp::Add | BinaryOp::Subtract) {
+            return Err(UnitError::UnsupportedKindRule);
+        }
+        budget.work(1, Location::new("coordinate binary entry"))?;
+        self.coordinate_binary_prepaid(operation, left, right, budget)
+    }
+
+    /// Use the enclosing quantity entry debit for its one binary admission.
+    pub(crate) fn coordinate_binary_prepaid(
+        &self,
+        operation: BinaryOp,
+        left: &Descriptor,
+        right: &Descriptor,
+        budget: &mut Budget,
+    ) -> Result<Descriptor, UnitError> {
         let separator = match operation {
             BinaryOp::Multiply => '*',
             BinaryOp::Divide => '/',
@@ -146,4 +161,46 @@ fn coordinate_name(length: usize, budget: &mut Budget) -> Result<(), UnitError> 
     budget.check(BudgetKind::StagedPayloadBytes, bytes, at)?;
     budget.work(bytes, at)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ExponentPolicy, Kind};
+    use nrz_cas::limits::Limits;
+
+    /// The public binary entry spends before descriptor admission and retains late refusal Work.
+    /// ´test:unit:registry-binary-entry-prepayment´
+    #[test]
+    fn binary_entry_precedes_registry_admission() -> Result<(), UnitError> {
+        let registry = Registry::new(ExponentPolicy::Rational);
+        let angle = Descriptor::new(Kind::Angle, Measure::coherent(), Role::Difference)?;
+        let mut empty = Budget::new(Limits {
+            work: 0,
+            ..Limits::default()
+        })?;
+        let Err(UnitError::Arithmetic(fault)) =
+            registry.coordinate_binary(BinaryOp::Multiply, &angle, &angle, &mut empty)
+        else {
+            panic!("empty caller Work must refuse at the binary entry");
+        };
+        assert_eq!(fault.location.operation, "coordinate binary entry");
+        assert_eq!(empty.usage().work, 0);
+
+        let mut one = Budget::new(Limits {
+            work: 1,
+            ..Limits::default()
+        })?;
+        assert_eq!(
+            registry.coordinate_binary(BinaryOp::Multiply, &angle, &angle, &mut one),
+            Err(UnitError::UnsupportedKindRule)
+        );
+        assert_eq!(one.usage().work, 1);
+        assert_eq!(
+            registry.coordinate_binary(BinaryOp::Add, &angle, &angle, &mut empty),
+            Err(UnitError::UnsupportedKindRule)
+        );
+        assert_eq!(empty.usage().work, 0);
+        Ok(())
+    }
 }
