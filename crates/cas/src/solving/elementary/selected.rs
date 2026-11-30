@@ -8,6 +8,7 @@ use crate::budget::{Budget, BudgetKind};
 use crate::error::Fault;
 use crate::graph::{ExpressionAttachment, Handle, LogicalId};
 use crate::model::Operator;
+use crate::ordered_scratch::Visited;
 use crate::solving::coefficients::forms::{Form, Variable};
 use crate::solving::coefficients::proof::fault;
 use crate::solving::coefficients::storage::{polynomial, reserve, vector};
@@ -643,22 +644,38 @@ pub(crate) fn occurrence(
     selected: &Handle,
     budget: &mut Budget,
 ) -> Result<LogicalId, Fault> {
+    occurrence_with_expansion(cas, roots, selected, budget, |_| {})
+}
+
+/// Walk the selected closure and expose each distinct expansion to focused controls.
+fn occurrence_with_expansion(
+    cas: &crate::graph::Cas,
+    roots: &[Handle],
+    selected: &Handle,
+    budget: &mut Budget,
+    mut expanded: impl FnMut(LogicalId),
+) -> Result<LogicalId, Fault> {
     let mut pending = vector(roots.len(), budget)?;
     pending.extend(roots.iter().map(Handle::logical_id));
+    let mut seen = Visited::<LogicalId>::new(roots.len());
     while let Some(id) = pending.pop() {
+        if !seen.mark(id, &pending, budget, AT)? {
+            continue;
+        }
+        expanded(id);
         budget.work(1, AT)?;
         let expression = cas.state.expression(id, budget)?;
         if matches!((&expression.operator, &expression.attachment), (Operator::RootValue { slot: 0 }, Some(ExpressionAttachment::SelectedRoot(handle))) if *handle == selected.logical_id())
         {
             return Ok(id);
         }
-        reserve(&mut pending, expression.operands.len(), budget)?;
+        seen.reserve_pending(&mut pending, expression.operands.len(), budget, AT)?;
         pending.extend(&expression.operands);
         if let Some(ExpressionAttachment::ExactCoefficient { map, .. }) = &expression.attachment
             && let SolveDraft::CoefficientMap(mapping) =
                 crate::solving::graph::object(&cas.state, *map, budget)?
         {
-            reserve(&mut pending, mapping.images.len(), budget)?;
+            seen.reserve_pending(&mut pending, mapping.images.len(), budget, AT)?;
             pending.extend(mapping.images.iter().map(Handle::logical_id));
         }
     }
@@ -667,7 +684,7 @@ pub(crate) fn occurrence(
 
 #[cfg(test)]
 mod tests {
-    use super::{Evaluation, Value};
+    use super::{Evaluation, Value, occurrence, occurrence_with_expansion};
     use crate::solving::{
         CoefficientMapData, PolynomialData, PolynomialTerm, SolveDraft,
         coefficients::arithmetic::Engine,
@@ -675,7 +692,71 @@ mod tests {
         towers::{dense::Dense, materialize},
     };
     use crate::testing::common::TestResult;
-    use crate::{Cas, Handle, Rational, budget::Budget, limits::Limits};
+    use crate::{
+        Cas, Handle, Rational,
+        budget::Budget,
+        error::{Fault, FaultKind, InvalidCode},
+        graph::LogicalId,
+        limits::Limits,
+    };
+
+    /// A shared diamond expands each expression once even as paths multiply.
+    /// ´test:unit:occurrence-shared-diamond-expansions´
+    #[test]
+    fn occurrence_shared_diamond_expansions() -> TestResult {
+        let (mut source, _) = crate::testing::solve_blind::symbolic(&["p"])?;
+        let leaf = source.integer(0, false)?;
+        let mut top = leaf.clone();
+        for _ in 0..8 {
+            top = source.expression(
+                crate::model::Operator::Add,
+                &[top.clone(), top.clone()],
+                false,
+            )?;
+        }
+        let mut budget = Budget::new(Limits::blind_cubic())?;
+        let mut expanded = Vec::new();
+        let result =
+            occurrence_with_expansion(&source.cas, &[top.clone()], &leaf, &mut budget, |id| {
+                expanded.push(id);
+            });
+        assert!(matches!(
+            result.expect_err("no selected root").kind,
+            FaultKind::Invalid(InvalidCode::Rule)
+        ));
+        assert_eq!(expanded.len(), 9);
+        assert_eq!(budget.usage().work, 77);
+        let peak =
+            16 * std::mem::size_of::<(LogicalId, ())>() + 9 * std::mem::size_of::<LogicalId>();
+        let retained = 8_u64;
+        for (limit, succeeds) in [
+            (peak as u64 + retained, true),
+            (peak as u64 + retained - 1, false),
+        ] {
+            let mut limits = Limits::blind_cubic();
+            limits.staged_payload_bytes = limit;
+            let mut budget = Budget::new(limits)?;
+            let result: Result<_, Fault> =
+                budget.with_retained_payload(retained, super::AT, |budget| {
+                    occurrence(&source.cas, &[top.clone()], &leaf, budget)
+                });
+            if succeeds {
+                assert!(matches!(
+                    result.expect_err("no selected root").kind,
+                    FaultKind::Invalid(InvalidCode::Rule)
+                ));
+            } else {
+                assert!(matches!(
+                    result.expect_err("staged capacity must refuse").kind,
+                    FaultKind::Exhausted {
+                        budget: crate::budget::BudgetKind::StagedPayloadBytes,
+                        ..
+                    }
+                ));
+            }
+        }
+        Ok(())
+    }
 
     /// Independently checked selected root, literal units, and noncanonical images of both map levels.
     struct Fixture {
@@ -687,6 +768,7 @@ mod tests {
         tower: Handle,
         tower_unit: Handle,
         root: Handle,
+        selection: Handle,
         marked: [Handle; 2],
         compound: [Handle; 2],
         existence: crate::proof_model::CheckedApplication,
@@ -766,10 +848,34 @@ mod tests {
             tower: extension.map,
             tower_unit,
             root: extension.root,
+            selection: extension.selection,
             marked: [marked_parent, marked_tower],
             compound: [compound_parent, compound_tower],
             existence,
         })
+    }
+
+    /// Ordered repeated selected uses and an image edge reach the same exact root.
+    /// ´test:unit:occurrence-selected-order-and-image´
+    #[test]
+    fn occurrence_selected_order_and_image() -> TestResult {
+        let fixture = fixture()?;
+        let mut budget = Budget::new(Limits::blind_cubic())?;
+        let found = occurrence(
+            &fixture.cas,
+            &[fixture.root.clone(), fixture.root.clone()],
+            &fixture.selection,
+            &mut budget,
+        )?;
+        assert_eq!(found, fixture.root.logical_id());
+        let found = occurrence(
+            &fixture.cas,
+            std::slice::from_ref(&fixture.marked[1]),
+            &fixture.selection,
+            &mut budget,
+        )?;
+        assert_eq!(found, fixture.root.logical_id());
+        Ok(())
     }
 
     impl Fixture {

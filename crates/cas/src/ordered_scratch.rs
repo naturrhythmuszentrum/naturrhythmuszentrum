@@ -3,7 +3,7 @@
 
 use crate::budget::{Budget, BudgetKind};
 use crate::error::{Fault, Location};
-use crate::graph::size;
+use crate::graph::{LogicalId, size};
 use std::borrow::Borrow;
 use std::cmp::Ordering;
 
@@ -16,6 +16,13 @@ pub(crate) trait Key: Ord {
 impl Key for u64 {
     fn comparison_work(&self) -> u64 {
         1
+    }
+}
+
+impl Key for LogicalId {
+    fn comparison_work(&self) -> u64 {
+        // The kind and serial are two fixed-width fields.
+        2
     }
 }
 
@@ -73,6 +80,40 @@ impl<K: Key, V> Map<K, V> {
         self.entries.len()
     }
 
+    /// Full logical backing reserved for this scratch map.
+    pub(crate) fn reserved_bytes(&self, at: Location) -> Result<u64, Fault> {
+        size(self.reserved, at)?
+            .checked_mul(size(std::mem::size_of::<(K, V)>(), at)?)
+            .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, at))
+    }
+
+    /// Logical entry capacity after a possible insertion, before allocating it.
+    fn projected_capacity(&self, additional: usize, at: Location) -> Result<usize, Fault> {
+        let count = self
+            .entries
+            .len()
+            .checked_add(additional)
+            .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, at))?;
+        Ok(if count > self.reserved {
+            count
+                .max(
+                    self.reserved
+                        .checked_mul(2)
+                        .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, at))?,
+                )
+                .max(4)
+        } else {
+            self.reserved
+        })
+    }
+
+    /// Logical backing after a possible insertion, before allocating it.
+    pub(crate) fn projected_bytes(&self, additional: usize, at: Location) -> Result<u64, Fault> {
+        size(self.projected_capacity(additional, at)?, at)?
+            .checked_mul(size(std::mem::size_of::<(K, V)>(), at)?)
+            .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, at))
+    }
+
     /// Visit retained entries in key order.
     pub(crate) fn iter(&self) -> impl Iterator<Item = &(K, V)> {
         self.entries.iter()
@@ -95,25 +136,10 @@ impl<K: Key, V> Map<K, V> {
         budget: &Budget,
         at: Location,
     ) -> Result<(), Fault> {
-        let count = self
-            .entries
-            .len()
-            .checked_add(additional)
-            .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, at))?;
-        let target = if count > self.reserved {
-            let doubled = self
-                .reserved
-                .checked_mul(2)
-                .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, at))?;
-            count.max(doubled).max(4)
-        } else {
-            self.reserved
-        };
-        let bytes = size(target, at)?
-            .checked_mul(size(std::mem::size_of::<(K, V)>(), at)?)
-            .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, at))?;
+        let target = self.projected_capacity(additional, at)?;
+        let bytes = self.projected_bytes(additional, at)?;
         budget.check(BudgetKind::StagedPayloadBytes, bytes, at)?;
-        if count > self.reserved {
+        if target > self.reserved {
             self.entries
                 .try_reserve_exact(target - self.entries.len())
                 .map_err(|_| Fault::allocation(at))?;
@@ -239,6 +265,85 @@ impl<K: Key, V> Map<K, V> {
             return None;
         };
         Some(self.entries.remove(index).1)
+    }
+}
+
+/// Request-local visited identities with one event per visit and combined scratch bounds.
+/// Other live result or fact buffers must hold their own temporary Budget reservation
+/// throughout the walk, including while this set and its pending stack grow.
+pub(crate) struct Visited<K> {
+    /// Retained first visits, including nodes whose children have not been expanded yet.
+    keys: Map<K, ()>,
+    /// Largest logical pending count successfully reserved, including the initial stack.
+    pending_high_water: usize,
+}
+
+impl<K: Key> Visited<K> {
+    /// Begin a walk with an already reserved initial pending stack.
+    pub(crate) const fn new(initial_pending: usize) -> Self {
+        Self {
+            keys: Map::new(),
+            pending_high_water: initial_pending,
+        }
+    }
+
+    /// Bound both retained structures by their logical lengths before either grows.
+    fn check_combined<T>(
+        pending_len: usize,
+        key_bytes: u64,
+        budget: &Budget,
+        at: Location,
+    ) -> Result<(), Fault> {
+        let pending_bytes = size(pending_len, at)?
+            .checked_mul(size(std::mem::size_of::<T>(), at)?)
+            .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, at))?;
+        let total = pending_bytes
+            .checked_add(key_bytes)
+            .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, at))?;
+        budget.check(BudgetKind::StagedPayloadBytes, total, at)
+    }
+
+    /// Mark a first visit before expansion; a repeat returns false after one key event.
+    pub(crate) fn mark<T>(
+        &mut self,
+        key: K,
+        pending: &[T],
+        budget: &mut Budget,
+        at: Location,
+    ) -> Result<bool, Fault> {
+        budget.work(key.comparison_work().saturating_add(1), at)?;
+        if self.keys.get_prepaid(&key).is_some() {
+            return Ok(false);
+        }
+        Self::check_combined::<T>(
+            pending.len().max(self.pending_high_water),
+            self.keys.projected_bytes(1, at)?,
+            budget,
+            at,
+        )?;
+        self.keys.insert_prepaid(key, (), budget, at)?;
+        Ok(true)
+    }
+
+    /// Reserve pending entries while retaining the complete visited backing allowance.
+    pub(crate) fn reserve_pending<T>(
+        &mut self,
+        pending: &mut Vec<T>,
+        additional: usize,
+        budget: &mut Budget,
+        at: Location,
+    ) -> Result<(), Fault> {
+        let count = pending
+            .len()
+            .checked_add(additional)
+            .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, at))?;
+        Self::check_combined::<T>(count, self.keys.reserved_bytes(at)?, budget, at)?;
+        budget.work(size(additional, at)?, at)?;
+        pending
+            .try_reserve_exact(additional)
+            .map_err(|_| Fault::allocation(at))?;
+        self.pending_high_water = self.pending_high_water.max(count);
+        Ok(())
     }
 }
 
