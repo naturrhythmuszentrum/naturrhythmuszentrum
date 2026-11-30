@@ -23,6 +23,15 @@ impl LcInterval {
         budget: &mut Budget,
     ) -> Result<Self, LcRelationError> {
         budget.work(1, AT)?;
+        Self::new_prepaid(lower, upper, budget)
+    }
+
+    /// Finish a constructor whose entry unit was paid before cloning an exact value.
+    fn new_prepaid(
+        lower: Option<ExactConstant>,
+        upper: Option<ExactConstant>,
+        budget: &mut Budget,
+    ) -> Result<Self, LcRelationError> {
         let result = Self { lower, upper };
         storage::retained(result.bytes(), budget)?;
         if let Some((lower, upper)) = result.lower.as_ref().zip(result.upper.as_ref())
@@ -37,7 +46,8 @@ impl LcInterval {
     /// # Errors
     /// Refuses exhausted caller resources.
     pub fn exact(value: ExactConstant, budget: &mut Budget) -> Result<Self, LcRelationError> {
-        Self::new(Some(value.clone()), Some(value), budget)
+        budget.work(1, AT)?;
+        Self::new_prepaid(Some(value.clone()), Some(value), budget)
     }
 
     /// No declared deterministic bounds; the relation's physical domain still applies.
@@ -89,5 +99,56 @@ impl LcInterval {
             .fold(128_u64, |bytes, value| {
                 bytes.saturating_add(storage::constant(value))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nrz_cas::{FaultKind, Rational, limits::Limits};
+
+    /// Zero-Work refusal and late spend for the exact interval constructor.
+    /// ´test:unit:lc-interval-exact-entry-work´
+    #[test]
+    fn lc_interval_exact_entry_work() -> Result<(), Box<dyn std::error::Error>> {
+        let value = ExactConstant::from(Rational::from_ratio(
+            1,
+            3,
+            &mut Budget::new(Limits::default())?,
+        )?);
+        let mut zero = Budget::new(Limits {
+            work: 0,
+            ..Limits::default()
+        })?;
+        let fault = LcInterval::exact(value.clone(), &mut zero).expect_err("entry Work");
+        assert!(matches!(
+            fault,
+            LcRelationError::Algebra(nrz_cas::Fault {
+                kind: FaultKind::Exhausted {
+                    budget: nrz_cas::limits::BudgetKind::Work,
+                    ..
+                },
+                ..
+            })
+        ));
+        assert_eq!(zero.usage().work, 0);
+        let mut late = Budget::new(Limits {
+            work: 1,
+            output_bytes: 0,
+            ..Limits::default()
+        })?;
+        let fault = LcInterval::exact(value, &mut late).expect_err("output refusal");
+        assert!(matches!(
+            fault,
+            LcRelationError::Algebra(nrz_cas::Fault {
+                kind: FaultKind::Exhausted {
+                    budget: nrz_cas::limits::BudgetKind::OutputBytes,
+                    ..
+                },
+                ..
+            })
+        ));
+        assert_eq!(late.usage().work, 1);
+        Ok(())
     }
 }

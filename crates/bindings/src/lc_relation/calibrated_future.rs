@@ -339,13 +339,13 @@ impl crate::LcSharedClockPhase {
         use nrz_cas::enclosure::lc_future_ray::{
             FutureRayBranch, FutureRayRequest, FutureRaySource,
         };
-        if lifts.is_empty()
-            || lifts.len() != shifts.len()
-            || lifts.iter().any(|v| v.len() != domains.len())
-        {
+        if lifts.is_empty() || lifts.len() != shifts.len() {
             return Err(LcRelationError::Observation);
         }
         budget.work(lifts.len() as u64, AT)?;
+        if lifts.iter().any(|v| v.len() != domains.len()) {
+            return Err(LcRelationError::Observation);
+        }
         let mut branches = Vec::new();
         branches
             .try_reserve_exact(lifts.len())
@@ -460,13 +460,13 @@ impl crate::LcSampleTimes {
         use nrz_cas::enclosure::lc_future_ray::{
             FutureRayBranch, FutureRayForm, FutureRayRequest, FutureRaySource,
         };
-        if lifts.is_empty()
-            || lifts.len() != shifts.len()
-            || lifts.iter().any(|v| v.len() != domains.len())
-        {
+        if lifts.is_empty() || lifts.len() != shifts.len() {
             return Err(LcRelationError::Observation);
         }
         budget.work(lifts.len() as u64, AT)?;
+        if lifts.iter().any(|v| v.len() != domains.len()) {
+            return Err(LcRelationError::Observation);
+        }
         let mut branches = Vec::new();
         branches
             .try_reserve_exact(lifts.len())
@@ -526,13 +526,13 @@ impl crate::LcSharedTiming {
         use nrz_cas::enclosure::lc_future_ray::{
             FutureRayBranch, FutureRayRequest, FutureRaySource,
         };
-        if lifts.is_empty()
-            || lifts.len() != shifts.len()
-            || lifts.iter().any(|v| v.len() != domains.len())
-        {
+        if lifts.is_empty() || lifts.len() != shifts.len() {
             return Err(LcRelationError::Observation);
         }
         budget.work(lifts.len() as u64, AT)?;
+        if lifts.iter().any(|v| v.len() != domains.len()) {
+            return Err(LcRelationError::Observation);
+        }
         let mut branches = Vec::new();
         branches
             .try_reserve_exact(lifts.len())

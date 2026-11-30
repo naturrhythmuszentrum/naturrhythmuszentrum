@@ -63,6 +63,7 @@ pub(super) fn parameters(
     parameters: &LcClockParameters,
     budget: &mut Budget,
 ) -> Result<LcSharedTimingWitness, LcRelationError> {
+    budget.work(1, AT)?;
     let parameters = LcClockPhaseParameters {
         rate: parameters.rate.clone(),
         initial_phase: Rational::zero(),
@@ -71,7 +72,7 @@ pub(super) fn parameters(
         ratio: parameters.ratio.clone(),
         voltage: parameters.voltage.clone(),
     };
-    with_phase(timing, effective, &parameters, budget)
+    with_phase_prepaid(timing, effective, &parameters, budget)
 }
 
 /// Both original physical alpha and one shared offset are selected from their joint fibre.
@@ -82,6 +83,16 @@ pub(super) fn with_phase(
     budget: &mut Budget,
 ) -> Result<LcSharedTimingWitness, LcRelationError> {
     budget.work(1, AT)?;
+    with_phase_prepaid(timing, effective, parameters, budget)
+}
+
+/// Restore after the witness entry has paid for its requested operation.
+fn with_phase_prepaid(
+    timing: &LcSharedTiming,
+    effective: &LcTimingCover,
+    parameters: &LcClockPhaseParameters,
+    budget: &mut Budget,
+) -> Result<LcSharedTimingWitness, LcRelationError> {
     let beta = parameters
         .initial_phase
         .add(&parameters.rate.mul(&parameters.offset, budget)?, budget)?;

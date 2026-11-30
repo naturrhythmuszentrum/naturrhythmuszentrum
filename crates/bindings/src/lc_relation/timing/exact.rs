@@ -252,6 +252,15 @@ impl LcTimingCover {
         self.0.effective.bounds(quantity, budget)
     }
 
+    /// Forward bounds after the enclosing public projection has paid its entry unit.
+    pub(in crate::lc_relation) fn bounds_prepaid(
+        &self,
+        quantity: LcQuantity,
+        budget: &mut Budget,
+    ) -> Result<LcInterval, LcRelationError> {
+        self.0.effective.bounds_prepaid(quantity, budget)
+    }
+
     /// Full-input consistency is backed by a reconstructed original physical witness.
     #[must_use]
     pub fn consistency(&self) -> LcConsistency {

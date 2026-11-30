@@ -48,6 +48,7 @@ impl LcSampleTimes {
         mode: LcArithmeticMode,
         b: &mut Budget,
     ) -> Result<nrz_cas::enclosure::lc_affine_fibre::Topology, LcRelationError> {
+        b.work(1, AT)?;
         let lifts: Vec<_> = current.observations.iter().map(|item| item.lift).collect();
         let domains: Vec<_> = current
             .observations
@@ -131,6 +132,7 @@ impl LcSampleTimes {
         {
             return Err(LcRelationError::Observation);
         }
+        b.work(1, AT)?;
         let mut rate = None;
         let mut initial = None;
         let mut rate_declarations = Vec::new();
@@ -185,9 +187,8 @@ impl LcSampleTimes {
             };
             source_order.push(slot);
         }
-        let rate = rate.ok_or(LcRelationError::Projection)?;
         let initial = initial.ok_or(LcRelationError::Projection)?;
-        if rate != *self.rate_support() {
+        if rate.as_ref() != Some(self.rate_support()) {
             return Err(LcRelationError::Projection);
         }
         let mut observations = Vec::new();
@@ -212,7 +213,7 @@ impl LcSampleTimes {
             });
         }
         Ok(TimingRequest {
-            rate,
+            rate: rate.ok_or(LcRelationError::Projection)?,
             initial,
             rate_declarations,
             initial_declarations,
@@ -237,6 +238,7 @@ impl LcSampleTimes {
         point: &[PiAffine; 2],
         b: &mut Budget,
     ) -> Result<TimingWitness, LcRelationError> {
+        b.work(1, AT)?;
         let lifts: Vec<_> = current.observations.iter().map(|item| item.lift).collect();
         let domains: Vec<_> = current
             .observations

@@ -10,6 +10,98 @@ use super::support::{cycles, input, number, pi};
 use nrz_bindings::{ExactConstant, LcPairParameters, LcPhaseGauge, LcQuantity as Q, LcSampleTimes};
 use support::{clock, parameters, work_boundary};
 
+/// Pairs admission and direct bounds retain their entry Work on late refusals.
+/// ´test:integration:lc-pairs-entry-work-before-slots´
+#[test]
+fn lc_pairs_entry_work_before_slots() -> TestResult {
+    use nrz_cas::{
+        FaultKind,
+        limits::{Budget, BudgetKind, Limits},
+    };
+    let clock = clock(None, ["0", "0"], Vec::new())?;
+    let pi = pi()?;
+    let mut zero = Budget::new(Limits {
+        work: 0,
+        ..Limits::default()
+    })?;
+    let fault = clock
+        .relation()
+        .pairs_cover(cycles(), &pi, &mut zero)
+        .expect_err("entry Work");
+    assert!(matches!(
+        fault,
+        nrz_bindings::LcRelationError::Algebra(nrz_cas::Fault {
+            kind: FaultKind::Exhausted {
+                budget: BudgetKind::Work,
+                ..
+            },
+            ..
+        })
+    ));
+    assert_eq!(zero.usage().work, 0);
+    let mut late = Budget::new(Limits {
+        work: 1,
+        staged_payload_bytes: 0,
+        ..Limits::default()
+    })?;
+    let fault = clock
+        .relation()
+        .pairs_cover(cycles(), &pi, &mut late)
+        .expect_err("staged refusal");
+    assert!(matches!(
+        fault,
+        nrz_bindings::LcRelationError::Algebra(nrz_cas::Fault {
+            kind: FaultKind::Exhausted {
+                budget: BudgetKind::StagedPayloadBytes,
+                ..
+            },
+            ..
+        })
+    ));
+    assert_eq!(late.usage().work, 1);
+    let cover = clock
+        .relation()
+        .pairs_cover(cycles(), &pi, &mut ledger()?)?;
+    let mut zero = Budget::new(Limits {
+        work: 0,
+        ..Limits::default()
+    })?;
+    let fault = cover
+        .bounds(Q::Rate, &mut zero)
+        .expect_err("bounds entry Work");
+    assert!(matches!(
+        fault,
+        nrz_bindings::LcRelationError::Algebra(nrz_cas::Fault {
+            kind: FaultKind::Exhausted {
+                budget: BudgetKind::Work,
+                ..
+            },
+            ..
+        })
+    ));
+    assert_eq!(zero.usage().work, 0);
+    let mut late = Budget::new(Limits {
+        work: 2,
+        output_bytes: 0,
+        ..Limits::default()
+    })?;
+    let fault = cover
+        .bounds(Q::Rate, &mut late)
+        .expect_err("later output refusal");
+    assert!(matches!(
+        fault,
+        nrz_bindings::LcRelationError::Algebra(nrz_cas::Fault {
+            kind: FaultKind::Exhausted {
+                budget: BudgetKind::OutputBytes,
+                ..
+            },
+            ..
+        })
+    ));
+    assert_eq!(late.usage().work, 2);
+    Ok(())
+}
+
 /// Unknown physical initial phase and clock offset retain their exact conditional correlation.
 /// ´test:integration:lc-relation-clock-unknown-initial-phase´
 #[test]

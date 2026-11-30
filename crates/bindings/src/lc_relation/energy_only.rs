@@ -196,7 +196,7 @@ impl LcEnergyOnlyCover {
         if self.determinacy(quantity)? == LcDeterminacy::Underdetermined {
             return LcInterval::new(Some(Rational::zero().into()), None, budget);
         }
-        self.0.effective.bounds(quantity, budget)
+        self.0.effective.bounds_prepaid(quantity, budget)
     }
 
     /// Full initial-phase fibre remains conditional on the selected physical rate.

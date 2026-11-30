@@ -58,6 +58,7 @@ impl LcSharedClockPhase {
         {
             return Err(LcRelationError::Observation);
         }
+        b.work(1, AT)?;
         let mut rate = None;
         let mut initial = None;
         let mut rate_declarations = Vec::new();
@@ -184,6 +185,7 @@ impl LcSharedClockPhase {
         point: &[PiAffine; 4],
         b: &mut Budget,
     ) -> Result<ClockPhaseWitness, LcRelationError> {
+        b.work(1, AT)?;
         let lifts: Vec<_> = current.observations.iter().map(|item| item.lift).collect();
         let domains: Vec<_> = current
             .observations
@@ -282,6 +284,122 @@ mod tests {
         )?)
     }
 
+    /// Request allocation and witness list copying each require an entry unit.
+    /// ´test:unit:lc-clock-phase-adapter-entry-work´
+    #[test]
+    fn lc_clock_phase_adapter_entry_work() -> TestResult {
+        let question = phase(false)?;
+        let mut setup = Budget::new(limits())?;
+        let pi = PiBoundCertificate {
+            version: 1,
+            terms: [2, 1],
+            sums: [q(74, 375, &mut setup)?, q(1, 239, &mut setup)?],
+            lower: q(128, 41, &mut setup)?,
+            upper: q(640, 203, &mut setup)?,
+        };
+        let mut zero = Budget::new(Limits {
+            work: 0,
+            ..limits()
+        })?;
+        assert!(matches!(
+            question.affine_clock_phase_request(
+                &[0, 0],
+                &[[0, 0]; 2],
+                &[1; 9],
+                pi.clone(),
+                &mut zero
+            ),
+            Err(LcRelationError::Algebra(_))
+        ));
+        assert_eq!(zero.usage().work, 0);
+        let current =
+            question.affine_clock_phase_request(&[0, 0], &[[0, 0]; 2], &[1; 9], pi, &mut setup)?;
+        let cas = Cas::new(limits())?;
+        let receipt = cas.construct_lc_affine_clock_phase(&current, &mut setup)?;
+        let point = [2, 1, 1, 1].map(|v| PiAffine::rational(q(v, 1, &mut setup).expect("integer")));
+        let mut zero = Budget::new(Limits {
+            work: 0,
+            ..limits()
+        })?;
+        assert!(matches!(
+            question.affine_clock_phase_witness(&cas, &receipt, &current, &point, &mut zero),
+            Err(LcRelationError::Algebra(_))
+        ));
+        assert_eq!(zero.usage().work, 0);
+        let mut late = Budget::new(Limits {
+            work: 1,
+            ..limits()
+        })?;
+        assert!(matches!(
+            question.affine_clock_phase_witness(&cas, &receipt, &current, &point, &mut late),
+            Err(LcRelationError::Algebra(_))
+        ));
+        assert_eq!(late.usage().work, 1);
+        Ok(())
+    }
+
+    /// Lift validation retains its full existing branch-count charge on a late mismatch.
+    /// ´test:unit:lc-future-ray-lift-work-before-scan´
+    #[test]
+    fn lc_future_ray_lift_work_before_scan() -> TestResult {
+        use nrz_cas::enclosure::lc_future_ray::FutureRayForm;
+        let question = phase(false)?;
+        let mut setup = Budget::new(limits())?;
+        let pi = PiBoundCertificate {
+            version: 1,
+            terms: [2, 1],
+            sums: [q(74, 375, &mut setup)?, q(1, 239, &mut setup)?],
+            lower: q(128, 41, &mut setup)?,
+            upper: q(640, 203, &mut setup)?,
+        };
+        let reference = q(1, 1, &mut setup)?;
+        let safe = PiAffine::rational(reference.clone());
+        let mut cas = Cas::new(limits())?;
+        let mut zero = Budget::new(Limits {
+            work: 0,
+            ..limits()
+        })?;
+        assert!(matches!(
+            question.affine_future_ray(
+                &mut cas,
+                FutureRayForm::Plain,
+                &[vec![0]],
+                &[[0, 0]; 2],
+                &[0],
+                &[1; 9],
+                &pi,
+                reference.clone(),
+                safe.clone(),
+                false,
+                &mut zero,
+            ),
+            Err(LcRelationError::Algebra(_))
+        ));
+        assert_eq!(zero.usage().work, 0);
+        let mut late = Budget::new(Limits {
+            work: 1,
+            ..limits()
+        })?;
+        assert!(matches!(
+            question.affine_future_ray(
+                &mut cas,
+                FutureRayForm::Plain,
+                &[vec![0]],
+                &[[0, 0]; 2],
+                &[0],
+                &[1; 9],
+                &pi,
+                reference,
+                safe,
+                false,
+                &mut late,
+            ),
+            Err(LcRelationError::Observation)
+        ));
+        assert_eq!(late.usage().work, 1);
+        Ok(())
+    }
+
     /// Bind the complete original request, restore a nonzero offset, and refuse energy.
     #[test]
     fn lc_affine_clock_phase_binding_entry_points() -> TestResult {
@@ -343,7 +461,7 @@ mod tests {
         let work = b.usage().work - before;
         // Complete two-observation original and ray, with its 6,430-Work scope
         // encoding charged once, with the cloned request inventoried separately.
-        assert_eq!(work, 2_858_612_206);
+        assert_eq!(work, 2_858_612_207);
         assert!(work > Limits::default().work);
         assert!(ray.original().shares_allocation(question.relation()));
         assert_ne!(ray.proposal(&cas, b)?.vertices.len(), 0);

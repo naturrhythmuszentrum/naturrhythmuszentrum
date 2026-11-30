@@ -318,7 +318,7 @@ impl LcSharedTimingCover {
         if quantity == LcQuantity::InitialPhase {
             LcInterval::exact(self.fixed_initial()?.clone().into(), budget)
         } else {
-            self.0.effective.bounds(quantity, budget)
+            self.0.effective.bounds_prepaid(quantity, budget)
         }
     }
 
@@ -459,6 +459,7 @@ impl LcSharedTimingCover {
         budget: &mut Budget,
     ) -> Result<LcSharedTimingWitness, LcRelationError> {
         if self.0.measured.is_some() {
+            budget.work(1, AT)?;
             let parameters = LcClockPhaseParameters {
                 rate: parameters.rate.clone(),
                 initial_phase: Rational::zero(),

@@ -40,10 +40,14 @@ impl LcSharedClockPhase {
         let n = self.clock().nominal_times().len();
         let base = self.relation().inputs().len() + 2;
         if !self.relation().shares_allocation(timing.relation())
-            || self.clock().nominal_times() != timing.nominal_times()
-            || self.clock().offset() != timing.offset()
             || timing.errors().len() != n
             || versions.len() != base + 2 * n
+        {
+            return Err(LcRelationError::Projection);
+        }
+        b.work(1, AT)?;
+        if self.clock().nominal_times() != timing.nominal_times()
+            || self.clock().offset() != timing.offset()
         {
             return Err(LcRelationError::Projection);
         }
@@ -139,6 +143,7 @@ impl LcSharedClockPhase {
         point: &[PiAffine],
         b: &mut Budget,
     ) -> Result<TimingClockPhaseWitness, LcRelationError> {
+        b.work(1, AT)?;
         let lifts: Vec<_> = current.observations.iter().map(|item| item.lift).collect();
         let domains: Vec<_> = current
             .observations

@@ -120,6 +120,7 @@ impl LcRelation {
         budget: &mut Budget,
     ) -> Result<LcPairsCover, LcRelationError> {
         let before = budget.usage();
+        budget.work(1, AT)?;
         let inputs = admit::Inputs::check(self, &cycles, budget)?;
         let pi = pi.check(budget)?;
         self.finish_pairs(inputs, cycles, pi, &before, budget)
@@ -285,6 +286,32 @@ impl LcPairsCover {
     /// # Errors
     /// Refuses unsupported quantities and exhausted caller arithmetic.
     pub fn bounds(
+        &self,
+        quantity: LcQuantity,
+        budget: &mut Budget,
+    ) -> Result<LcInterval, LcRelationError> {
+        let supported = matches!(
+            quantity,
+            LcQuantity::Rate
+                | LcQuantity::AngularFrequency
+                | LcQuantity::Product
+                | LcQuantity::NaturalTime
+                | LcQuantity::Inductance
+                | LcQuantity::Capacitance
+                | LcQuantity::AmplitudeRatio
+                | LcQuantity::VoltageAmplitude
+                | LcQuantity::CurrentAmplitude
+                | LcQuantity::Energy
+        );
+        if !supported {
+            return Err(LcRelationError::Projection);
+        }
+        budget.work(1, AT)?;
+        self.bounds_prepaid(quantity, budget)
+    }
+
+    /// Bounds for an enclosing public projection that has already paid its entry unit.
+    pub(in crate::lc_relation) fn bounds_prepaid(
         &self,
         quantity: LcQuantity,
         budget: &mut Budget,

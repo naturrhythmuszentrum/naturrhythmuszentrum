@@ -350,7 +350,7 @@ impl LcClockCover {
                 budget,
             );
         }
-        self.0.effective.bounds(quantity, budget)
+        self.0.effective.bounds_prepaid(quantity, budget)
     }
 
     /// Complete correlated offset fibre at an admissible rate.
