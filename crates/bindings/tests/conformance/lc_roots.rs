@@ -78,9 +78,9 @@ fn lc_root_replay_exact_work_boundaries() -> TestResult {
     let bytes = &theorem.bytes;
     // Expected-judgment construction pays one Work before CAS replay begins.
     for (work, replay, accepted) in [
-        (1_414_828, 1_414_827, true),
-        (1_414_827, 1_414_827, false),
-        (1_414_828, 1_414_826, false),
+        (1_414_903, 1_414_902, true),
+        (1_414_902, 1_414_902, false),
+        (1_414_903, 1_414_901, false),
     ] {
         let (mut fixture, request) = original([1, 1], &mut ledger()?)?;
         let set = proposal(&mut fixture, &theorem)?;
@@ -107,13 +107,13 @@ fn lc_root_replay_exact_work_boundaries() -> TestResult {
 fn lc_root_replay_carries_requests_and_retries() -> TestResult {
     let theorem = proof()?;
     let bytes = &theorem.bytes;
-    for ceiling in [2_827_252, 2_827_251] {
+    for ceiling in [2_827_402, 2_827_401] {
         let (mut fixture, request) = original([1, 1], &mut ledger()?)?;
         let set = proposal(&mut fixture, &theorem)?;
         let problem = RootProblem::check(&mut fixture.cas, request, &mut ledger()?)?;
         let mut budget = Budget::new(Limits {
             work: ceiling,
-            replay_work: 1_414_827,
+            replay_work: 1_414_902,
             ..Limits::default()
         })?;
         budget.work(17, Location::new("earlier symbolic work"))?;
@@ -125,7 +125,7 @@ fn lc_root_replay_carries_requests_and_retries() -> TestResult {
             Location::new("retained earlier coverage"),
             |budget| RootCoverage::replay(&mut fixture.cas, &problem, set.clone(), bytes, budget),
         );
-        assert_eq!(second.is_ok(), ceiling == 2_827_252);
+        assert_eq!(second.is_ok(), ceiling == 2_827_402);
         if second.is_err() {
             exhausted(&second, &[BudgetKind::Work])?;
             let spent = budget.usage();

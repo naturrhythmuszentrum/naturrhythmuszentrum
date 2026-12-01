@@ -26,6 +26,13 @@ impl Key for LogicalId {
     }
 }
 
+impl Key for (LogicalId, bool) {
+    fn comparison_work(&self) -> u64 {
+        // The logical identity and polarity are three fixed-width fields.
+        3
+    }
+}
+
 impl Key for petgraph::graph::NodeIndex<u32> {
     fn comparison_work(&self) -> u64 {
         1

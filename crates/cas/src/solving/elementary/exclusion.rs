@@ -148,6 +148,16 @@ fn guards(
     result: &mut Lemmas,
     budget: &mut Budget,
 ) -> Result<(), Fault> {
+    guards_with_expansion(evaluation, result, budget, |_| {})
+}
+
+/// Observe first regional expansions in a shared-path control.
+fn guards_with_expansion(
+    evaluation: &Evaluation<'_>,
+    result: &mut Lemmas,
+    budget: &mut Budget,
+    mut expanded: impl FnMut(LogicalId),
+) -> Result<(), Fault> {
     crate::work_observation::observe!(budget, AT, {
         let mut pending = vector(1, budget)?;
         pending.push(evaluation.region.logical_id());
@@ -158,6 +168,7 @@ fn guards(
             })? {
                 continue;
             }
+            expanded(id);
             budget.work(1, AT)?;
             match &evaluation.cas.state.region(id, budget)?.expression {
                 RegionExpr::GuardTrue { base, predicate } => {
@@ -307,4 +318,48 @@ pub(crate) fn monomial<'a>(
         }
         Ok(true)
     })
+}
+
+#[cfg(test)]
+mod shared_walk_tests {
+    use super::{Lemmas, guards_with_expansion};
+    use crate::budget::Budget;
+    use crate::limits::Limits;
+    use crate::solving::coefficients::arithmetic::Engine;
+    use crate::solving::elementary::evaluate::Evaluation;
+    use crate::testing::common::TestResult;
+    use crate::testing::sorts::{Fixture, shared_guard_diamond};
+
+    /// ´test:unit:exclusion-shared-guard-expansions´
+    #[test]
+    fn exclusion_shared_guard_expansions() -> TestResult {
+        let mut fixture = Fixture::new()?;
+        let (_, top) = shared_guard_diamond(&mut fixture, 6)?;
+        let evaluation = Evaluation {
+            exclusions: &[],
+            cas: &fixture.cas,
+            engine: Engine {
+                state: &fixture.cas.state,
+                domain: &fixture.real_space,
+            },
+            region: &top,
+            premises: &[],
+            free: &[],
+            bound: &[],
+        };
+        let mut lemmas = Lemmas {
+            values: Vec::new(),
+            bytes: 0,
+        };
+        let mut expanded = Vec::new();
+        guards_with_expansion(
+            &evaluation,
+            &mut lemmas,
+            &mut Budget::new(Limits::blind_cubic())?,
+            |id| expanded.push(id),
+        )?;
+        assert_eq!(expanded.len(), 19);
+        assert!(lemmas.values.is_empty());
+        Ok(())
+    }
 }

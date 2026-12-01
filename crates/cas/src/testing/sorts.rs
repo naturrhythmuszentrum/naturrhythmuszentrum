@@ -43,6 +43,69 @@ pub(crate) struct Fixture {
     pub(crate) complex_space: Handle,
 }
 
+/// A finite shared regional path with two distinct guards at each level.
+#[allow(dead_code)]
+pub(crate) fn shared_guard_diamond(
+    fixture: &mut Fixture,
+    levels: usize,
+) -> TestResult<(Handle, Handle)> {
+    let ambient = admit(
+        &mut fixture.cas,
+        Draft::Region(RegionDraft {
+            header: reference(&fixture.header),
+            scope: Vec::new(),
+            ambient: AmbientDomain::Assignments,
+            expression: RegionExpr::Ambient,
+        }),
+    )?;
+    let predicate = admit(
+        &mut fixture.cas,
+        Draft::Condition {
+            header: reference(&fixture.header),
+            scope: Vec::new(),
+            kind: PredicateKind::Named("shared".into()),
+            arguments: Vec::new(),
+        },
+    )?;
+    let mut top = ambient.clone();
+    for _ in 0..levels {
+        let left = admit(
+            &mut fixture.cas,
+            Draft::Region(RegionDraft {
+                header: reference(&fixture.header),
+                scope: Vec::new(),
+                ambient: AmbientDomain::Assignments,
+                expression: RegionExpr::GuardTrue {
+                    base: reference(&top),
+                    predicate: reference(&predicate),
+                },
+            }),
+        )?;
+        let right = admit(
+            &mut fixture.cas,
+            Draft::Region(RegionDraft {
+                header: reference(&fixture.header),
+                scope: Vec::new(),
+                ambient: AmbientDomain::Assignments,
+                expression: RegionExpr::GuardFalse {
+                    base: reference(&top),
+                    predicate: reference(&predicate),
+                },
+            }),
+        )?;
+        top = admit(
+            &mut fixture.cas,
+            Draft::Region(RegionDraft {
+                header: reference(&fixture.header),
+                scope: Vec::new(),
+                ambient: AmbientDomain::Assignments,
+                expression: RegionExpr::Meet(vec![reference(&left), reference(&right)]),
+            }),
+        )?;
+    }
+    Ok((ambient, top))
+}
+
 impl Fixture {
     /// Keep all declarations in one immutable header, with distinct scalar sorts.
     pub(crate) fn new() -> TestResult<Self> {

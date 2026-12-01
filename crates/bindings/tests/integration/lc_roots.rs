@@ -51,7 +51,7 @@ fn lc_original_root_coverage_replays() -> TestResult {
             admission.usage().work,
             coverage.retained_payload_bytes()
         ),
-        (1_414_827, 1_420_968, 1_412_406, 824_775, 4_474, 52_448)
+        (1_414_902, 1_421_043, 1_412_481, 824_775, 4_474, 52_448)
     );
     Ok(())
 }

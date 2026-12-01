@@ -242,8 +242,8 @@ solve.product	exclusion.factor-search	exact coefficients	520
 solve.product	exclusion.factor-search	rational constructor	1536
 solve.product	exclusion.factor-search	rational division	384
 solve.product	exclusion.factor-search	rational multiplication	3840
-solve.product	exclusion.factors	elementary solving	104
-solve.product	exclusion.factors	exact coefficients	4392
+solve.product	exclusion.factors	elementary solving	127
+solve.product	exclusion.factors	exact coefficients	4390
 solve.product	exclusion.factors	local family evaluation	300
 solve.product	exclusion.factors	rational addition	1120
 solve.product	exclusion.factors	rational comparison	14720
@@ -267,8 +267,8 @@ solve.product	exclusion.sign-leaves	empty region DAG	7
 solve.product	exclusion.sign-leaves	exact coefficients	253
 solve.product	exclusion.sign-leaves	local family evaluation	7
 solve.product	exclusion.sign-leaves	rational negation	32
-solve.product	existence.membership	elementary solving	176
-solve.product	existence.membership	exact coefficients	6440
+solve.product	existence.membership	elementary solving	234
+solve.product	existence.membership	exact coefficients	6436
 solve.product	existence.membership	local family evaluation	262
 solve.product	existence.membership	rational addition	1152
 solve.product	existence.membership	rational comparison	18848
@@ -1115,8 +1115,8 @@ solve.product	exclusion.factor-search	exact coefficients	260
 solve.product	exclusion.factor-search	rational constructor	768
 solve.product	exclusion.factor-search	rational division	192
 solve.product	exclusion.factor-search	rational multiplication	1920
-solve.product	exclusion.factors	elementary solving	163
-solve.product	exclusion.factors	exact coefficients	4019
+solve.product	exclusion.factors	elementary solving	278
+solve.product	exclusion.factors	exact coefficients	4009
 solve.product	exclusion.factors	local family evaluation	253
 solve.product	exclusion.factors	rational addition	544
 solve.product	exclusion.factors	rational comparison	9984
@@ -1132,8 +1132,8 @@ solve.product	exclusion.sign-leaves	empty region DAG	7
 solve.product	exclusion.sign-leaves	exact coefficients	253
 solve.product	exclusion.sign-leaves	local family evaluation	7
 solve.product	exclusion.sign-leaves	rational negation	32
-solve.product	existence.membership	elementary solving	88
-solve.product	existence.membership	exact coefficients	3193
+solve.product	existence.membership	elementary solving	117
+solve.product	existence.membership	exact coefficients	3191
 solve.product	existence.membership	local family evaluation	131
 solve.product	existence.membership	rational addition	576
 solve.product	existence.membership	rational comparison	9184
@@ -1260,8 +1260,8 @@ solve.product	exclusion.factors	rational addition	288
 solve.product	exclusion.factors	rational comparison	4704
 solve.product	exclusion.factors	rational constructor	128
 solve.product	exclusion.factors	rational negation	64
-solve.product	exclusion.identity	elementary solving	252
-solve.product	exclusion.identity	exact coefficients	7034
+solve.product	exclusion.identity	elementary solving	321
+solve.product	exclusion.identity	exact coefficients	7028
 solve.product	exclusion.identity	local family evaluation	311
 solve.product	exclusion.identity	rational addition	1728
 solve.product	exclusion.identity	rational comparison	21056
@@ -1276,8 +1276,8 @@ solve.product	exclusion.sign-leaves	empty region DAG	7
 solve.product	exclusion.sign-leaves	exact coefficients	253
 solve.product	exclusion.sign-leaves	local family evaluation	7
 solve.product	exclusion.sign-leaves	rational negation	32
-solve.product	existence.membership	elementary solving	176
-solve.product	existence.membership	exact coefficients	6440
+solve.product	existence.membership	elementary solving	234
+solve.product	existence.membership	exact coefficients	6436
 solve.product	existence.membership	local family evaluation	262
 solve.product	existence.membership	rational addition	1152
 solve.product	existence.membership	rational comparison	18848
@@ -1436,8 +1436,8 @@ solve.product	exclusion.factor-search	exact coefficients	520
 solve.product	exclusion.factor-search	rational constructor	1536
 solve.product	exclusion.factor-search	rational division	384
 solve.product	exclusion.factor-search	rational multiplication	3840
-solve.product	exclusion.factors	elementary solving	104
-solve.product	exclusion.factors	exact coefficients	4392
+solve.product	exclusion.factors	elementary solving	127
+solve.product	exclusion.factors	exact coefficients	4390
 solve.product	exclusion.factors	local family evaluation	300
 solve.product	exclusion.factors	rational addition	1120
 solve.product	exclusion.factors	rational comparison	14720
@@ -1461,8 +1461,8 @@ solve.product	exclusion.sign-leaves	empty region DAG	7
 solve.product	exclusion.sign-leaves	exact coefficients	253
 solve.product	exclusion.sign-leaves	local family evaluation	7
 solve.product	exclusion.sign-leaves	rational negation	32
-solve.product	existence.membership	elementary solving	176
-solve.product	existence.membership	exact coefficients	6440
+solve.product	existence.membership	elementary solving	234
+solve.product	existence.membership	exact coefficients	6436
 solve.product	existence.membership	local family evaluation	262
 solve.product	existence.membership	rational addition	1152
 solve.product	existence.membership	rational comparison	18848
@@ -1624,8 +1624,8 @@ solve.product	exclusion.factor-search	exact coefficients	520
 solve.product	exclusion.factor-search	rational constructor	1536
 solve.product	exclusion.factor-search	rational division	384
 solve.product	exclusion.factor-search	rational multiplication	3840
-solve.product	exclusion.factors	elementary solving	104
-solve.product	exclusion.factors	exact coefficients	4392
+solve.product	exclusion.factors	elementary solving	127
+solve.product	exclusion.factors	exact coefficients	4390
 solve.product	exclusion.factors	local family evaluation	300
 solve.product	exclusion.factors	rational addition	1120
 solve.product	exclusion.factors	rational comparison	14720
@@ -1649,8 +1649,8 @@ solve.product	exclusion.sign-leaves	empty region DAG	7
 solve.product	exclusion.sign-leaves	exact coefficients	253
 solve.product	exclusion.sign-leaves	local family evaluation	7
 solve.product	exclusion.sign-leaves	rational negation	32
-solve.product	existence.membership	elementary solving	176
-solve.product	existence.membership	exact coefficients	6440
+solve.product	existence.membership	elementary solving	234
+solve.product	existence.membership	exact coefficients	6436
 solve.product	existence.membership	local family evaluation	262
 solve.product	existence.membership	rational addition	1152
 solve.product	existence.membership	rational comparison	18848
@@ -1812,8 +1812,8 @@ solve.product	exclusion.factor-search	exact coefficients	520
 solve.product	exclusion.factor-search	rational constructor	1536
 solve.product	exclusion.factor-search	rational division	384
 solve.product	exclusion.factor-search	rational multiplication	3840
-solve.product	exclusion.factors	elementary solving	104
-solve.product	exclusion.factors	exact coefficients	4392
+solve.product	exclusion.factors	elementary solving	127
+solve.product	exclusion.factors	exact coefficients	4390
 solve.product	exclusion.factors	local family evaluation	300
 solve.product	exclusion.factors	rational addition	1120
 solve.product	exclusion.factors	rational comparison	14720
@@ -1837,8 +1837,8 @@ solve.product	exclusion.sign-leaves	empty region DAG	7
 solve.product	exclusion.sign-leaves	exact coefficients	253
 solve.product	exclusion.sign-leaves	local family evaluation	7
 solve.product	exclusion.sign-leaves	rational negation	32
-solve.product	existence.membership	elementary solving	176
-solve.product	existence.membership	exact coefficients	6440
+solve.product	existence.membership	elementary solving	234
+solve.product	existence.membership	exact coefficients	6436
 solve.product	existence.membership	local family evaluation	262
 solve.product	existence.membership	rational addition	1152
 solve.product	existence.membership	rational comparison	18848
@@ -2000,8 +2000,8 @@ solve.product	exclusion.factor-search	exact coefficients	520
 solve.product	exclusion.factor-search	rational constructor	1536
 solve.product	exclusion.factor-search	rational division	384
 solve.product	exclusion.factor-search	rational multiplication	3840
-solve.product	exclusion.factors	elementary solving	104
-solve.product	exclusion.factors	exact coefficients	4392
+solve.product	exclusion.factors	elementary solving	127
+solve.product	exclusion.factors	exact coefficients	4390
 solve.product	exclusion.factors	local family evaluation	300
 solve.product	exclusion.factors	rational addition	1120
 solve.product	exclusion.factors	rational comparison	14720
@@ -2025,8 +2025,8 @@ solve.product	exclusion.sign-leaves	empty region DAG	7
 solve.product	exclusion.sign-leaves	exact coefficients	253
 solve.product	exclusion.sign-leaves	local family evaluation	7
 solve.product	exclusion.sign-leaves	rational negation	32
-solve.product	existence.membership	elementary solving	176
-solve.product	existence.membership	exact coefficients	6440
+solve.product	existence.membership	elementary solving	234
+solve.product	existence.membership	exact coefficients	6436
 solve.product	existence.membership	local family evaluation	262
 solve.product	existence.membership	rational addition	1152
 solve.product	existence.membership	rational comparison	18848
@@ -2188,8 +2188,8 @@ solve.product	exclusion.factor-search	exact coefficients	520
 solve.product	exclusion.factor-search	rational constructor	1536
 solve.product	exclusion.factor-search	rational division	384
 solve.product	exclusion.factor-search	rational multiplication	3840
-solve.product	exclusion.factors	elementary solving	104
-solve.product	exclusion.factors	exact coefficients	4392
+solve.product	exclusion.factors	elementary solving	127
+solve.product	exclusion.factors	exact coefficients	4390
 solve.product	exclusion.factors	local family evaluation	300
 solve.product	exclusion.factors	rational addition	1120
 solve.product	exclusion.factors	rational comparison	14720
@@ -2213,8 +2213,8 @@ solve.product	exclusion.sign-leaves	empty region DAG	7
 solve.product	exclusion.sign-leaves	exact coefficients	253
 solve.product	exclusion.sign-leaves	local family evaluation	7
 solve.product	exclusion.sign-leaves	rational negation	32
-solve.product	existence.membership	elementary solving	176
-solve.product	existence.membership	exact coefficients	6440
+solve.product	existence.membership	elementary solving	234
+solve.product	existence.membership	exact coefficients	6436
 solve.product	existence.membership	local family evaluation	262
 solve.product	existence.membership	rational addition	1152
 solve.product	existence.membership	rational comparison	18848

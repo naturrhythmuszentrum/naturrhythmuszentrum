@@ -105,12 +105,12 @@ fn cold_cache_work_boundary() -> TestResult {
             crate::testing::replay_answer::proposal(&source.cas, &answer.set, &mut target.cas)?;
         let expected = super::replay::expected(&target, &request, &set)?;
         let mut cache = crate::proof::AnonymousLemmaCache::new();
-        let mut budget = capped(1_596_720 - short)?;
+        let mut budget = capped(1_596_795 - short)?;
         let result = cache.replay(&mut target.cas, &bytes, &expected, &mut budget);
         checked(
             result.map(|_| ()).map_err(Into::into),
             budget.usage().work,
-            1_596_720,
+            1_596_795,
             short,
         )?;
     }
@@ -122,7 +122,7 @@ fn cold_cache_work_boundary() -> TestResult {
 fn checker_work_boundary() -> TestResult {
     for short in [0, 1] {
         let (mut source, request) = super::fixture::request([1, 1], true)?;
-        let mut checking = capped(1_079_573 - short)?;
+        let mut checking = capped(1_079_648 - short)?;
         let result = crate::solving::solve_search::produce(
             &mut source.cas,
             &request,
@@ -137,7 +137,7 @@ fn checker_work_boundary() -> TestResult {
             }
             Err(other) => Err(other.into()),
         };
-        checked(result, checking.usage().work, 1_079_573, short)?;
+        checked(result, checking.usage().work, 1_079_648, short)?;
     }
     Ok(())
 }

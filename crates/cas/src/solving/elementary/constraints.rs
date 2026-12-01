@@ -7,12 +7,13 @@ use super::value::Value;
 use crate::budget::Budget;
 use crate::domain_model::RegionExpr;
 use crate::error::Fault;
-use crate::graph::{Handle, LogicalId};
+use crate::graph::{Handle, LogicalId, size};
 use crate::model::PredicateKind;
+use crate::ordered_scratch::Visited;
 use crate::solving::SolveProblemData;
 use crate::solving::coefficients::forms::Form;
 use crate::solving::coefficients::proof::fault;
-use crate::solving::coefficients::storage::{reserve, vector};
+use crate::solving::coefficients::storage::{add, product, reserve, vector};
 
 /// A conjunction of equations and strict nonvanishing conditions; it carries no theorem authority.
 pub(crate) struct Constraints {
@@ -23,6 +24,26 @@ pub(crate) struct Constraints {
 }
 
 impl Constraints {
+    /// Logical output slots retained while an input walk descends.
+    fn retained_bytes(&self) -> Result<u64, Fault> {
+        add(self.zero_bytes()?, self.nonzero_bytes()?)
+    }
+    /// Logical equation slots retained by this conjunction.
+    fn zero_bytes(&self) -> Result<u64, Fault> {
+        product(
+            size(self.zeros.len(), AT)?,
+            size(std::mem::size_of::<Form>(), AT)?,
+        )
+    }
+
+    /// Logical strict-exclusion slots retained by this conjunction.
+    fn nonzero_bytes(&self) -> Result<u64, Fault> {
+        product(
+            size(self.nonzeros.len(), AT)?,
+            size(std::mem::size_of::<Value>(), AT)?,
+        )
+    }
+
     /// Empty conjunction describes the whole product.
     pub(crate) const fn new() -> Self {
         Self {
@@ -38,13 +59,23 @@ impl Constraints {
         evaluation: &Evaluation<'_>,
         budget: &mut Budget,
     ) -> Result<(), Fault> {
-        let denominator = value
-            .denominator
-            .copy(&evaluation.engine, budget)
-            .map_err(|e| fault(&e))?;
-        reserve(&mut self.nonzeros, 1, budget)?;
-        self.nonzeros
-            .push(Value::polynomial(denominator, &evaluation.engine, budget)?);
+        let denominator = budget.with_retained_payload(self.retained_bytes()?, AT, |budget| {
+            value
+                .denominator
+                .copy(&evaluation.engine, budget)
+                .map_err(|e| fault(&e))
+        })?;
+        budget.with_retained_payload(self.zero_bytes()?, AT, |budget| {
+            reserve(&mut self.nonzeros, 1, budget)
+        })?;
+        let output = add(
+            self.retained_bytes()?,
+            size(std::mem::size_of::<Value>(), AT)?,
+        )?;
+        let polynomial = budget.with_retained_payload(output, AT, |budget| {
+            Value::polynomial(denominator, &evaluation.engine, budget)
+        })?;
+        self.nonzeros.push(polynomial);
         Ok(())
     }
 
@@ -57,36 +88,77 @@ impl Constraints {
     ) -> Result<(), Fault> {
         let mut pending = vector(1, budget)?;
         pending.push(root);
+        let mut seen = Visited::<LogicalId>::new(1);
         while let Some(id) = pending.pop() {
+            if !budget.with_retained_payload(self.retained_bytes()?, AT, |budget| {
+                seen.mark(id, &pending, budget, AT)
+            })? {
+                continue;
+            }
             budget.work(1, AT)?;
             let (kind, arguments) = super::evidence::predicate(evaluation.cas, id, budget)?;
             match (kind, arguments) {
                 (PredicateKind::And, _) => {
-                    reserve(&mut pending, arguments.len(), budget)?;
+                    budget.with_retained_payload(self.retained_bytes()?, AT, |budget| {
+                        seen.reserve_pending(&mut pending, arguments.len(), budget, AT)
+                    })?;
                     pending.extend(arguments);
                 }
                 (PredicateKind::Equal, [left, right]) => {
-                    let value = evaluation.expression(*left, false, budget)?.sub(
-                        &evaluation.expression(*right, false, budget)?,
-                        &evaluation.engine,
-                        budget,
+                    let retained = add(
+                        self.retained_bytes()?,
+                        seen.retained_bytes::<LogicalId>(AT)?,
                     )?;
-                    self.defined(&value, evaluation, budget)?;
-                    reserve(&mut self.zeros, 1, budget)?;
+                    let value = budget.with_retained_payload(retained, AT, |budget| {
+                        evaluation.expression(*left, false, budget)?.sub(
+                            &evaluation.expression(*right, false, budget)?,
+                            &evaluation.engine,
+                            budget,
+                        )
+                    })?;
+                    let seen_bytes = seen.retained_bytes::<LogicalId>(AT)?;
+                    budget.with_retained_payload(seen_bytes, AT, |budget| {
+                        self.defined(&value, evaluation, budget)
+                    })?;
+                    budget.with_retained_payload(
+                        add(self.nonzero_bytes()?, seen_bytes)?,
+                        AT,
+                        |budget| reserve(&mut self.zeros, 1, budget),
+                    )?;
                     self.zeros.push(value.numerator);
                 }
                 (PredicateKind::NonZero, [argument]) => {
-                    let value = evaluation.expression(*argument, false, budget)?;
-                    self.defined(&value, evaluation, budget)?;
-                    reserve(&mut self.nonzeros, 1, budget)?;
+                    let retained = add(
+                        self.retained_bytes()?,
+                        seen.retained_bytes::<LogicalId>(AT)?,
+                    )?;
+                    let value = budget.with_retained_payload(retained, AT, |budget| {
+                        evaluation.expression(*argument, false, budget)
+                    })?;
+                    let seen_bytes = seen.retained_bytes::<LogicalId>(AT)?;
+                    budget.with_retained_payload(seen_bytes, AT, |budget| {
+                        self.defined(&value, evaluation, budget)
+                    })?;
+                    budget.with_retained_payload(
+                        add(self.zero_bytes()?, seen_bytes)?,
+                        AT,
+                        |budget| reserve(&mut self.nonzeros, 1, budget),
+                    )?;
                     self.nonzeros.push(value);
                 }
                 (PredicateKind::Defined, _) => {
                     for argument in arguments {
-                        self.defined(
-                            &evaluation.expression(*argument, false, budget)?,
-                            evaluation,
-                            budget,
+                        let retained = add(
+                            self.retained_bytes()?,
+                            seen.retained_bytes::<LogicalId>(AT)?,
+                        )?;
+                        let value = budget.with_retained_payload(retained, AT, |budget| {
+                            evaluation.expression(*argument, false, budget)
+                        })?;
+                        budget.with_retained_payload(
+                            seen.retained_bytes::<LogicalId>(AT)?,
+                            AT,
+                            |budget| self.defined(&value, evaluation, budget),
                         )?;
                     }
                 }
@@ -105,17 +177,31 @@ impl Constraints {
     ) -> Result<(), Fault> {
         let mut pending = vector(1, budget)?;
         pending.push(root);
+        let mut seen = Visited::<LogicalId>::new(1);
         while let Some(id) = pending.pop() {
+            if !budget.with_retained_payload(self.retained_bytes()?, AT, |budget| {
+                seen.mark(id, &pending, budget, AT)
+            })? {
+                continue;
+            }
             budget.work(1, AT)?;
             match &evaluation.cas.state.region(id, budget)?.expression {
                 RegionExpr::Ambient => {}
                 RegionExpr::GuardTrue { base, predicate } => {
-                    self.predicate(evaluation, *predicate, budget)?;
-                    reserve(&mut pending, 1, budget)?;
+                    budget.with_retained_payload(
+                        seen.retained_bytes::<LogicalId>(AT)?,
+                        AT,
+                        |budget| self.predicate(evaluation, *predicate, budget),
+                    )?;
+                    budget.with_retained_payload(self.retained_bytes()?, AT, |budget| {
+                        seen.reserve_pending(&mut pending, 1, budget, AT)
+                    })?;
                     pending.push(*base);
                 }
                 RegionExpr::Meet(members) => {
-                    reserve(&mut pending, members.len(), budget)?;
+                    budget.with_retained_payload(self.retained_bytes()?, AT, |budget| {
+                        seen.reserve_pending(&mut pending, members.len(), budget, AT)
+                    })?;
                     pending.extend(members);
                 }
                 _ => return Err(invalid()),
@@ -214,6 +300,224 @@ impl Constraints {
         for exclusion in &target.nonzeros {
             self.nonzero(evaluation, exclusion, budget)?;
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Constraints, Evaluation};
+    use crate::budget::Budget;
+    use crate::limits::Limits;
+    use crate::model::{Field, PredicateKind};
+    use crate::solving::coefficients::arithmetic::Engine;
+    use crate::test_api::Reference;
+    use crate::test_api::syntax::Draft;
+    use crate::testing::common::TestResult;
+    use crate::testing::solve_blind::Fixture;
+
+    /// Admit one fixed test draft under the existing finite graph profile.
+    fn admit(cas: &mut crate::test_api::Cas, draft: &Draft) -> TestResult<crate::test_api::Handle> {
+        cas.admit(
+            std::slice::from_ref(draft),
+            &mut Budget::new(Limits::blind_cubic())?,
+        )?
+        .pop()
+        .ok_or_else(|| "missing admission".into())
+    }
+
+    /// Find a staged boundary using the same fixed graph for every attempt.
+    fn staged_boundary(mut attempt: impl FnMut(u64) -> TestResult<bool>) -> TestResult<u64> {
+        let (mut lower, mut upper) = (0, 1_048_576);
+        assert!(attempt(upper)?);
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2;
+            if attempt(middle)? {
+                upper = middle;
+            } else {
+                lower = middle + 1;
+            }
+        }
+        assert!(attempt(upper)?);
+        assert!(!attempt(upper - 1)?);
+        Ok(upper)
+    }
+
+    /// Repeated defined arguments retain prior output once while growing the next slot.
+    /// ´test:unit:constraint-defined-retained-capacity-boundary´
+    #[test]
+    fn constraint_defined_retained_capacity_boundary() -> TestResult {
+        let mut fixture = Fixture::with_parameters(&Field::Real, &["a"], Limits::blind_cubic())?;
+        let one = fixture.integer(1, false)?;
+        let predicate = fixture
+            .cas
+            .admit(
+                &[Draft::Condition {
+                    header: Reference::Existing(fixture.header.clone()),
+                    scope: Vec::new(),
+                    kind: PredicateKind::Defined,
+                    arguments: vec![Reference::Existing(one); 20],
+                }],
+                &mut Budget::new(Limits::blind_cubic())?,
+            )?
+            .pop()
+            .ok_or("missing predicate")?;
+        let evaluation = Evaluation {
+            exclusions: &[],
+            cas: &fixture.cas,
+            engine: Engine {
+                state: &fixture.cas.state,
+                domain: &fixture.algebra,
+            },
+            region: &fixture.region,
+            premises: &[],
+            free: &[],
+            bound: &[],
+        };
+        let attempt = |limit| -> TestResult<bool> {
+            let mut limits = Limits::blind_cubic();
+            limits.staged_payload_bytes = limit;
+            let mut budget = Budget::new(limits)?;
+            let mut constraints = Constraints::new();
+            Ok(constraints
+                .predicate(&evaluation, predicate.logical_id(), &mut budget)
+                .is_ok())
+        };
+        // The 72-byte Value slot is reserved across its nested polynomial build.
+        assert_eq!(staged_boundary(attempt)?, 1_736);
+        Ok(())
+    }
+
+    /// Equation and explicit nonzero arms each retain their growing output once.
+    /// ´test:unit:constraint-predicate-output-staged-boundaries´
+    #[test]
+    fn constraint_predicate_output_staged_boundaries() -> TestResult {
+        use crate::test_api::syntax::{AtomicSort, ExpressionDraft, Operator, Sort};
+        for kind in [PredicateKind::Equal, PredicateKind::NonZero] {
+            let mut fixture =
+                Fixture::with_parameters(&Field::Real, &["a"], Limits::blind_cubic())?;
+            let one = fixture.integer(1, false)?;
+            let mut leaves = Vec::new();
+            for value in 2..14 {
+                let argument = fixture.integer(value, false)?;
+                let arguments = if kind == PredicateKind::Equal {
+                    vec![
+                        Reference::Existing(argument),
+                        Reference::Existing(one.clone()),
+                    ]
+                } else {
+                    vec![Reference::Existing(argument)]
+                };
+                leaves.push(admit(
+                    &mut fixture.cas,
+                    &Draft::Expression(ExpressionDraft {
+                        header: Reference::Existing(fixture.header.clone()),
+                        scope: Vec::new(),
+                        space: None,
+                        binding: None,
+                        operator: Operator::Predicate(kind.clone()),
+                        sort: Sort::Value(AtomicSort::Boolean),
+                        operands: arguments,
+                    }),
+                )?);
+            }
+            let conjunction = admit(
+                &mut fixture.cas,
+                &Draft::Condition {
+                    header: Reference::Existing(fixture.header.clone()),
+                    scope: Vec::new(),
+                    kind: PredicateKind::And,
+                    arguments: leaves.into_iter().map(Reference::Existing).collect(),
+                },
+            )?;
+            let evaluation = Evaluation {
+                exclusions: &[],
+                cas: &fixture.cas,
+                engine: Engine {
+                    state: &fixture.cas.state,
+                    domain: &fixture.algebra,
+                },
+                region: &fixture.region,
+                premises: &[],
+                free: &[],
+                bound: &[],
+            };
+            let exact = staged_boundary(|limit| {
+                let mut limits = Limits::blind_cubic();
+                limits.staged_payload_bytes = limit;
+                let mut budget = Budget::new(limits)?;
+                let mut constraints = Constraints::new();
+                Ok(constraints
+                    .predicate(&evaluation, conjunction.logical_id(), &mut budget)
+                    .is_ok())
+            })?;
+            assert_eq!(
+                exact,
+                if kind == PredicateKind::Equal {
+                    1_936
+                } else {
+                    2_320
+                }
+            );
+        }
+        Ok(())
+    }
+
+    /// Domain `GuardTrue` recurses into predicate collection with retained outputs.
+    /// ´test:unit:constraint-domain-guard-staged-boundary´
+    #[test]
+    fn constraint_domain_guard_staged_boundary() -> TestResult {
+        use crate::test_api::domain::{AmbientDomain, RegionDraft, RegionExpr};
+        let mut fixture = Fixture::with_parameters(&Field::Real, &["a"], Limits::blind_cubic())?;
+        let mut top = fixture.region.clone();
+        for value in 1..13 {
+            let argument = fixture.integer(value, false)?;
+            let predicate = admit(
+                &mut fixture.cas,
+                &Draft::Condition {
+                    header: Reference::Existing(fixture.header.clone()),
+                    scope: Vec::new(),
+                    kind: PredicateKind::NonZero,
+                    arguments: vec![Reference::Existing(argument)],
+                },
+            )?;
+            top = admit(
+                &mut fixture.cas,
+                &Draft::Region(RegionDraft {
+                    header: Reference::Existing(fixture.header.clone()),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Product {
+                        coordinates: fixture.coefficients.clone(),
+                    },
+                    expression: RegionExpr::GuardTrue {
+                        base: Reference::Existing(top),
+                        predicate: Reference::Existing(predicate),
+                    },
+                }),
+            )?;
+        }
+        let evaluation = Evaluation {
+            exclusions: &[],
+            cas: &fixture.cas,
+            engine: Engine {
+                state: &fixture.cas.state,
+                domain: &fixture.algebra,
+            },
+            region: &fixture.region,
+            premises: &[],
+            free: &[],
+            bound: &[],
+        };
+        let exact = staged_boundary(|limit| {
+            let mut limits = Limits::blind_cubic();
+            limits.staged_payload_bytes = limit;
+            let mut budget = Budget::new(limits)?;
+            let mut constraints = Constraints::new();
+            Ok(constraints
+                .domain(&evaluation, top.logical_id(), &mut budget)
+                .is_ok())
+        })?;
+        assert_eq!(exact, 2_224);
         Ok(())
     }
 }

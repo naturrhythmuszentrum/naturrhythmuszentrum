@@ -83,6 +83,18 @@ fn expression(
     family: bool,
     budget: &mut Budget,
 ) -> Result<(), Fault> {
+    expression_with_expansion(evaluation, handle, form, family, budget, |_| {})
+}
+
+/// Observe first visits in a shared expression control.
+fn expression_with_expansion(
+    evaluation: &Evaluation<'_>,
+    handle: &Handle,
+    form: SolveForm,
+    family: bool,
+    budget: &mut Budget,
+    mut expanded: impl FnMut(LogicalId),
+) -> Result<(), Fault> {
     let region = evaluation
         .cas
         .state
@@ -98,6 +110,7 @@ fn expression(
         if !seen.mark(id, &pending, budget, AT)? {
             continue;
         }
+        expanded(id);
         budget.work(1, AT)?;
         let value = evaluation.cas.state.expression(id, budget)?;
         match (&value.operator, &value.attachment) {
@@ -273,5 +286,48 @@ pub(crate) fn check(
         branches(&evaluation, set, claim.form, budget)
     } else {
         compose::check(&evaluation, draft, certificate, set, budget)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Evaluation, SolveForm, expression_with_expansion};
+    use crate::budget::Budget;
+    use crate::limits::Limits;
+    use crate::model::Operator;
+    use crate::solving::coefficients::arithmetic::Engine;
+    use crate::testing::common::TestResult;
+
+    /// ´test:unit:presentation-shared-expression-expansions´
+    #[test]
+    fn presentation_shared_expression_expansions() -> TestResult {
+        let (mut source, _) = crate::testing::solve_blind::symbolic(&["p"])?;
+        let mut top = source.integer(0, false)?;
+        for _ in 0..8 {
+            top = source.expression(Operator::Add, &[top.clone(), top.clone()], false)?;
+        }
+        let evaluation = Evaluation {
+            exclusions: &[],
+            cas: &source.cas,
+            engine: Engine {
+                state: &source.cas.state,
+                domain: &source.algebra,
+            },
+            region: &source.region,
+            premises: &[],
+            free: &[],
+            bound: &[],
+        };
+        let mut expanded = Vec::new();
+        expression_with_expansion(
+            &evaluation,
+            &top,
+            SolveForm::Radicals,
+            false,
+            &mut Budget::new(Limits::blind_cubic())?,
+            |id| expanded.push(id),
+        )?;
+        assert_eq!(expanded.len(), 9);
+        Ok(())
     }
 }

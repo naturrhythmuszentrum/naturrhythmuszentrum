@@ -19,6 +19,17 @@ pub(crate) fn contained(
     parent: &Handle,
     budget: &mut Budget,
 ) -> Result<(), Fault> {
+    contained_with_expansion(cas, child, parent, budget, |_| {})
+}
+
+/// Observe first regional expansions in a shared-path control.
+fn contained_with_expansion(
+    cas: &Cas,
+    child: &Handle,
+    parent: &Handle,
+    budget: &mut Budget,
+    mut expanded: impl FnMut(LogicalId),
+) -> Result<(), Fault> {
     crate::work_observation::observe!(budget, AT, {
         let target = cas.state.region(cas.checked(parent, budget)?, budget)?;
         let mut pending = vector(1, budget)?;
@@ -28,6 +39,7 @@ pub(crate) fn contained(
             if !seen.mark(id, &pending, budget, AT)? {
                 continue;
             }
+            expanded(id);
             budget.work(1, AT)?;
             let current = cas.state.region(id, budget)?;
             if (&current.ambient, &current.scope, current.header)
@@ -145,4 +157,57 @@ pub(crate) fn check(
         ..evaluation
     };
     self::original(&substituted, original, budget)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::contained_with_expansion;
+    use crate::budget::Budget;
+    use crate::limits::Limits;
+    use crate::model::PredicateKind;
+    use crate::test_api::domain::{AmbientDomain, RegionDraft, RegionExpr};
+    use crate::test_api::syntax::Draft;
+    use crate::testing::common::TestResult;
+    use crate::testing::sorts::{Fixture, admit, reference, shared_guard_diamond};
+
+    /// ´test:unit:member-shared-region-expansions´
+    #[test]
+    fn member_shared_region_expansions() -> TestResult {
+        let mut fixture = Fixture::new()?;
+        let (ambient, top) = shared_guard_diamond(&mut fixture, 6)?;
+        let target_predicate = admit(
+            &mut fixture.cas,
+            Draft::Condition {
+                header: reference(&fixture.header),
+                scope: Vec::new(),
+                kind: PredicateKind::Named("target".into()),
+                arguments: Vec::new(),
+            },
+        )?;
+        let target = admit(
+            &mut fixture.cas,
+            Draft::Region(RegionDraft {
+                header: reference(&fixture.header),
+                scope: Vec::new(),
+                ambient: AmbientDomain::Assignments,
+                expression: RegionExpr::GuardTrue {
+                    base: reference(&ambient),
+                    predicate: reference(&target_predicate),
+                },
+            }),
+        )?;
+        let mut expanded = Vec::new();
+        assert!(
+            contained_with_expansion(
+                &fixture.cas,
+                &top,
+                &target,
+                &mut Budget::new(Limits::blind_cubic())?,
+                |id| expanded.push(id),
+            )
+            .is_err()
+        );
+        assert_eq!(expanded.len(), 19);
+        Ok(())
+    }
 }
