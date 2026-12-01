@@ -881,9 +881,9 @@ fn residual_complete_owned_payload() -> TestResult {
                 Ok((result, budget.usage().work))
             };
             let (ceiling, needed, success_work, failure_work) = [
-                (122_578, 24_731, 459_659, 320_012),
-                (109_048, 23_015, 647_614, 506_357),
-                (110_434, 23_569, 847_598, 505_550),
+                (122_578, 24_731, 459_662, 320_015),
+                (109_048, 23_015, 647_620, 506_363),
+                (110_434, 23_569, 847_604, 505_556),
             ][mode];
             let (failure, work) = attempt(ceiling - 1)?;
             let fault = failure.expect_err("production owns every premise through publication");

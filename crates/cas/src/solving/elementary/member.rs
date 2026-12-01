@@ -5,7 +5,8 @@ use super::evaluate::Evaluation;
 use super::proof::{AT, coordinates, invalid, problem, tuple};
 use crate::budget::Budget;
 use crate::error::Fault;
-use crate::graph::{Cas, Handle};
+use crate::graph::{Cas, Handle, LogicalId};
+use crate::ordered_scratch::Visited;
 use crate::proof_model::{ApplicationDraft, CheckedApplication, Statement};
 use crate::solving::coefficients::arithmetic::Engine;
 use crate::solving::coefficients::storage::vector;
@@ -22,7 +23,11 @@ pub(crate) fn contained(
         let target = cas.state.region(cas.checked(parent, budget)?, budget)?;
         let mut pending = vector(1, budget)?;
         pending.push(cas.checked(child, budget)?);
+        let mut seen = Visited::<LogicalId>::new(1);
         while let Some(id) = pending.pop() {
+            if !seen.mark(id, &pending, budget, AT)? {
+                continue;
+            }
             budget.work(1, AT)?;
             let current = cas.state.region(id, budget)?;
             if (&current.ambient, &current.scope, current.header)
@@ -39,11 +44,7 @@ pub(crate) fn contained(
                 crate::domain_model::RegionExpr::GuardTrue { base, .. }
                 | crate::domain_model::RegionExpr::GuardFalse { base, .. } => pending.push(*base),
                 crate::domain_model::RegionExpr::Meet(members) => {
-                    crate::solving::coefficients::storage::reserve(
-                        &mut pending,
-                        members.len(),
-                        budget,
-                    )?;
+                    seen.reserve_pending(&mut pending, members.len(), budget, AT)?;
                     pending.extend(members);
                 }
                 _ => {}

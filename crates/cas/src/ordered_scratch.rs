@@ -287,6 +287,16 @@ impl<K: Key> Visited<K> {
         }
     }
 
+    /// Logical backing still live while a nested consumer creates its own scratch.
+    pub(crate) fn retained_bytes<T>(&self, at: Location) -> Result<u64, Fault> {
+        let pending_bytes = size(self.pending_high_water, at)?
+            .checked_mul(size(std::mem::size_of::<T>(), at)?)
+            .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, at))?;
+        pending_bytes
+            .checked_add(self.keys.reserved_bytes(at)?)
+            .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, at))
+    }
+
     /// Bound both retained structures by their logical lengths before either grows.
     fn check_combined<T>(
         pending_len: usize,
@@ -337,7 +347,12 @@ impl<K: Key> Visited<K> {
             .len()
             .checked_add(additional)
             .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, at))?;
-        Self::check_combined::<T>(count, self.keys.reserved_bytes(at)?, budget, at)?;
+        Self::check_combined::<T>(
+            count.max(self.pending_high_water),
+            self.keys.reserved_bytes(at)?,
+            budget,
+            at,
+        )?;
         budget.work(size(additional, at)?, at)?;
         pending
             .try_reserve_exact(additional)

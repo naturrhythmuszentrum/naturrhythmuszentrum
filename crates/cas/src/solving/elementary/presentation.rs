@@ -9,9 +9,10 @@ use crate::budget::Budget;
 use crate::error::Fault;
 use crate::graph::{Cas, ExpressionAttachment, Handle, LogicalId};
 use crate::model::Operator;
+use crate::ordered_scratch::Visited;
 use crate::proof_model::{ApplicationDraft, CheckedApplication, Statement};
 use crate::solving::coefficients::arithmetic::Engine;
-use crate::solving::coefficients::storage::{polynomial, reserve, vector};
+use crate::solving::coefficients::storage::{polynomial, vector};
 use crate::solving::{
     CertificateRootSelectionRefinement, RefinementTargetKind, SolutionBranchKind, SolveDraft,
     SolveForm, SolveStatement,
@@ -20,13 +21,13 @@ use crate::solving::{
 /// A root of unity needs its exact order theorem; other radicals need a binomial defining relation.
 fn root(
     evaluation: &Evaluation<'_>,
-    id: LogicalId,
-    selected: LogicalId,
-    slot: u32,
+    root: (LogicalId, LogicalId, u32),
     form: SolveForm,
     pending: &mut Vec<LogicalId>,
+    seen: &mut Visited<LogicalId>,
     budget: &mut Budget,
 ) -> Result<(), Fault> {
+    let (id, selected, slot) = root;
     evaluation.existence(selected, budget)?;
     let selected =
         super::selected::selection(evaluation.cas, &evaluation.cas.handle(selected), budget)?;
@@ -63,7 +64,7 @@ fn root(
         let leading = &polynomial.terms.first().ok_or_else(invalid)?.coefficient;
         evaluation.nonzero(&evaluation.mapped(leading, map, budget)?, budget)?;
     }
-    reserve(pending, map.images.len(), budget)?;
+    seen.reserve_pending(pending, map.images.len(), budget, AT)?;
     pending.extend(map.images.iter().map(Handle::logical_id));
     crate::solving::coefficients::proof::defined(
         evaluation.cas,
@@ -92,7 +93,11 @@ fn expression(
     let allowed = super::proof::coordinates(evaluation.cas, coordinates, budget)?;
     let mut pending = vector(1, budget)?;
     pending.push(handle.logical_id());
+    let mut seen = Visited::<LogicalId>::new(1);
     while let Some(id) = pending.pop() {
+        if !seen.mark(id, &pending, budget, AT)? {
+            continue;
+        }
         budget.work(1, AT)?;
         let value = evaluation.cas.state.expression(id, budget)?;
         match (&value.operator, &value.attachment) {
@@ -110,7 +115,14 @@ fn expression(
             ) => {}
             (Operator::IntegerPower(power), None) if *power > 0 => {}
             (Operator::RootValue { slot }, Some(ExpressionAttachment::SelectedRoot(selected))) => {
-                root(evaluation, id, *selected, *slot, form, &mut pending, budget)?;
+                root(
+                    evaluation,
+                    (id, *selected, *slot),
+                    form,
+                    &mut pending,
+                    &mut seen,
+                    budget,
+                )?;
             }
             (
                 Operator::ExactCoefficient,
@@ -134,12 +146,12 @@ fn expression(
                     evaluation.premises,
                     budget,
                 )?;
-                reserve(&mut pending, map.images.len(), budget)?;
+                seen.reserve_pending(&mut pending, map.images.len(), budget, AT)?;
                 pending.extend(map.images.iter().map(Handle::logical_id));
             }
             _ => return Err(invalid()),
         }
-        reserve(&mut pending, value.operands.len(), budget)?;
+        seen.reserve_pending(&mut pending, value.operands.len(), budget, AT)?;
         pending.extend(&value.operands);
     }
     Ok(())

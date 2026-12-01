@@ -222,7 +222,7 @@ fn family_emptiness_resource_measurements() -> TestResult {
             replay.usage().work,
             u64::try_from(bytes.len())?
         ],
-        [4_170, 63_866, 184_108, 1_775]
+        [4_170, 63_869, 184_111, 1_775]
     );
     let production_remainder: u64 = production_report
         .ledgers
@@ -250,7 +250,7 @@ fn family_emptiness_resource_measurements() -> TestResult {
         .sum();
     assert_eq!(
         (production_rules, replay_rules),
-        (703, 2_550),
+        (706, 2_553),
         "production={production_rows:?}; replay={replay_rows:?}"
     );
     Ok(())

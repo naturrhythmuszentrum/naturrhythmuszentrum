@@ -6,8 +6,9 @@ use crate::budget::Budget;
 use crate::error::Fault;
 use crate::graph::{Cas, ExpressionAttachment, Handle, LogicalId};
 use crate::model::Operator;
+use crate::ordered_scratch::Visited;
 use crate::proof_model::{CheckedApplication, Statement};
-use crate::solving::coefficients::storage::{reserve, vector};
+use crate::solving::coefficients::storage::vector;
 use crate::solving::{SolveDraft, SolveStatement};
 
 /// Every strict operation has a totality check; an arbitrary root predicate is insufficient.
@@ -18,10 +19,27 @@ pub(crate) fn check(
     premises: &[CheckedApplication],
     budget: &mut Budget,
 ) -> Result<(), Fault> {
+    check_with_expansion(cas, expression, region, premises, budget, |_| {})
+}
+
+/// Expose distinct expansions to the focused shared-expression control.
+fn check_with_expansion(
+    cas: &Cas,
+    expression: LogicalId,
+    region: &Handle,
+    premises: &[CheckedApplication],
+    budget: &mut Budget,
+    mut expanded: impl FnMut(LogicalId),
+) -> Result<(), Fault> {
     crate::work_observation::observe!(budget, AT, {
         let mut pending = vector(1, budget)?;
         pending.push(expression);
+        let mut seen = Visited::<LogicalId>::new(1);
         while let Some(id) = pending.pop() {
+            if !seen.mark(id, &pending, budget, AT)? {
+                continue;
+            }
+            expanded(id);
             budget.work(1, AT)?;
             let value = cas.state.expression(id, budget)?;
             match (&value.operator, &value.attachment) {
@@ -69,7 +87,7 @@ pub(crate) fn check(
                     explicit(cas, id, region, premises, budget)?;
                 }
             }
-            reserve(&mut pending, value.operands.len(), budget)?;
+            seen.reserve_pending(&mut pending, value.operands.len(), budget, AT)?;
             pending.extend(&value.operands);
         }
         Ok(())
@@ -126,4 +144,37 @@ fn existence(
         }
     }
     Err(invalid())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_with_expansion;
+    use crate::budget::Budget;
+    use crate::limits::Limits;
+    use crate::testing::common::TestResult;
+
+    /// ´test:unit:total-shared-diamond-expansions´
+    #[test]
+    fn total_shared_diamond_expansions() -> TestResult {
+        let (mut source, _) = crate::testing::solve_blind::symbolic(&["p"])?;
+        let mut top = source.integer(0, false)?;
+        for _ in 0..8 {
+            top = source.expression(
+                crate::model::Operator::Add,
+                &[top.clone(), top.clone()],
+                false,
+            )?;
+        }
+        let mut expanded = Vec::new();
+        check_with_expansion(
+            &source.cas,
+            top.logical_id(),
+            &source.region,
+            &[],
+            &mut Budget::new(Limits::blind_cubic())?,
+            |id| expanded.push(id),
+        )?;
+        assert_eq!(expanded.len(), 9);
+        Ok(())
+    }
 }

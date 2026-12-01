@@ -155,7 +155,7 @@ extension.unit	validation	statement object roles	2
 real.sign	exclusion.factor-preparation	exact coefficients	10
 real.sign	exclusion.scalar-nonzero	elementary solving	1
 real.sign	exclusion.scalar-nonzero	exact coefficients	18
-real.sign	validation	elementary solving	33
+real.sign	validation	elementary solving	39
 real.sign	validation	exact coefficients	987
 real.sign	validation	rational addition	288
 real.sign	validation	rational comparison	2784
@@ -262,7 +262,7 @@ solve.product	exclusion.identity	rational negation	192
 solve.product	exclusion.scalar-nonzero	elementary solving	78
 solve.product	exclusion.scalar-nonzero	exact coefficients	417
 solve.product	exclusion.scalar-nonzero	rational comparison	6272
-solve.product	exclusion.sign-leaves	elementary solving	53
+solve.product	exclusion.sign-leaves	elementary solving	62
 solve.product	exclusion.sign-leaves	empty region DAG	7
 solve.product	exclusion.sign-leaves	exact coefficients	253
 solve.product	exclusion.sign-leaves	local family evaluation	7
@@ -277,7 +277,7 @@ solve.product	existence.membership	rational multiplication	2240
 solve.product	existence.membership	rational negation	256
 solve.product	inventory	elementary solving	1
 solve.product	inventory	exact coefficients	2
-solve.product	validation	elementary solving	2
+solve.product	validation	elementary solving	5
 solve.product	validation	exact coefficients	13
 solve.product	validation	scalar statement view	722
 solve.product	validation	semantic header	3
@@ -964,7 +964,7 @@ replay	witness encoding	rational encoding	64
 replay	witness encoding	scalar statement view	3124
 replay	witness encoding	typed witness DAG	57581
 replay	witness encoding	typed witness record	1218
-solve.split	validation	elementary solving	2
+solve.split	validation	elementary solving	5
 solve.split	validation	exact coefficients	3
 solve.split	validation	scalar statement view	638
 solve.split	validation	semantic header	3
@@ -977,13 +977,11 @@ region.construct	validation	region theorem	1
 region.construct	validation	scalar statement view	534
 region.construct	validation	semantic header	1
 region.construct	validation	statement object roles	1
-region.construct	validation	typed statement	0
 region.decide	validation	empty region DAG	728
 region.decide	validation	exact coefficients	2
 region.decide	validation	scalar statement view	578
 region.decide	validation	semantic header	1
 region.decide	validation	statement object roles	1
-region.decide	validation	typed statement	0
 replay	application reconstruction	interning lookup	336
 replay	application reconstruction	scalar statement view	2704
 replay	application reconstruction	structural key	330
@@ -1015,12 +1013,14 @@ replay	witness encoding	rational encoding	64
 replay	witness encoding	scalar statement view	3124
 replay	witness encoding	typed witness DAG	57581
 replay	witness encoding	typed witness record	1218
-solve.split	validation	elementary solving	2
+solve.split	validation	elementary solving	5
 solve.split	validation	exact coefficients	3
 solve.split	validation	scalar statement view	638
 solve.split	validation	semantic header	3
 solve.split	validation	solving object admission	56
 solve.split	validation	statement object roles	1
+region.construct	validation	typed statement	0
+region.decide	validation	typed statement	0
 solve.split	validation	typed statement	0
 
 tests::family_solver::lc::refusals::lc_root_factor_coverage_rejects_omissions
@@ -1071,7 +1071,7 @@ extension.unit	validation	statement object roles	2
 real.sign	exclusion.factor-preparation	exact coefficients	10
 real.sign	exclusion.scalar-nonzero	elementary solving	1
 real.sign	exclusion.scalar-nonzero	exact coefficients	18
-real.sign	validation	elementary solving	33
+real.sign	validation	elementary solving	39
 real.sign	validation	exact coefficients	987
 real.sign	validation	rational addition	288
 real.sign	validation	rational comparison	2784
@@ -1127,7 +1127,7 @@ solve.product	exclusion.factors	rational negation	96
 solve.product	exclusion.scalar-nonzero	elementary solving	34
 solve.product	exclusion.scalar-nonzero	exact coefficients	189
 solve.product	exclusion.scalar-nonzero	rational comparison	2688
-solve.product	exclusion.sign-leaves	elementary solving	53
+solve.product	exclusion.sign-leaves	elementary solving	62
 solve.product	exclusion.sign-leaves	empty region DAG	7
 solve.product	exclusion.sign-leaves	exact coefficients	253
 solve.product	exclusion.sign-leaves	local family evaluation	7
@@ -1142,7 +1142,7 @@ solve.product	existence.membership	rational multiplication	960
 solve.product	existence.membership	rational negation	128
 solve.product	inventory	elementary solving	1
 solve.product	inventory	exact coefficients	1
-solve.product	validation	elementary solving	2
+solve.product	validation	elementary solving	5
 solve.product	validation	exact coefficients	13
 solve.product	validation	scalar statement view	722
 coeff.identity	validation	typed statement	0
@@ -1202,7 +1202,7 @@ extension.unit	validation	statement object roles	2
 real.sign	exclusion.factor-preparation	exact coefficients	10
 real.sign	exclusion.scalar-nonzero	elementary solving	1
 real.sign	exclusion.scalar-nonzero	exact coefficients	18
-real.sign	validation	elementary solving	33
+real.sign	validation	elementary solving	39
 real.sign	validation	exact coefficients	987
 real.sign	validation	rational addition	288
 real.sign	validation	rational comparison	2784
@@ -1271,7 +1271,7 @@ solve.product	exclusion.identity	rational negation	384
 solve.product	exclusion.scalar-nonzero	elementary solving	78
 solve.product	exclusion.scalar-nonzero	exact coefficients	417
 solve.product	exclusion.scalar-nonzero	rational comparison	6272
-solve.product	exclusion.sign-leaves	elementary solving	53
+solve.product	exclusion.sign-leaves	elementary solving	62
 solve.product	exclusion.sign-leaves	empty region DAG	7
 solve.product	exclusion.sign-leaves	exact coefficients	253
 solve.product	exclusion.sign-leaves	local family evaluation	7
@@ -1286,7 +1286,7 @@ solve.product	existence.membership	rational multiplication	2240
 solve.product	existence.membership	rational negation	256
 solve.product	inventory	elementary solving	1
 solve.product	inventory	exact coefficients	2
-solve.product	validation	elementary solving	2
+solve.product	validation	elementary solving	5
 solve.product	validation	exact coefficients	13
 solve.product	validation	scalar statement view	696
 coeff.identity	validation	typed statement	0
@@ -1346,7 +1346,7 @@ extension.unit	validation	statement object roles	2
 real.sign	exclusion.factor-preparation	exact coefficients	10
 real.sign	exclusion.scalar-nonzero	elementary solving	1
 real.sign	exclusion.scalar-nonzero	exact coefficients	18
-real.sign	validation	elementary solving	33
+real.sign	validation	elementary solving	39
 real.sign	validation	exact coefficients	987
 real.sign	validation	rational addition	288
 real.sign	validation	rational comparison	2784
@@ -1456,7 +1456,7 @@ solve.product	exclusion.identity	rational negation	192
 solve.product	exclusion.scalar-nonzero	elementary solving	78
 solve.product	exclusion.scalar-nonzero	exact coefficients	417
 solve.product	exclusion.scalar-nonzero	rational comparison	6272
-solve.product	exclusion.sign-leaves	elementary solving	53
+solve.product	exclusion.sign-leaves	elementary solving	62
 solve.product	exclusion.sign-leaves	empty region DAG	7
 solve.product	exclusion.sign-leaves	exact coefficients	253
 solve.product	exclusion.sign-leaves	local family evaluation	7
@@ -1471,7 +1471,7 @@ solve.product	existence.membership	rational multiplication	2240
 solve.product	existence.membership	rational negation	256
 solve.product	inventory	elementary solving	1
 solve.product	inventory	exact coefficients	2
-solve.product	validation	elementary solving	2
+solve.product	validation	elementary solving	5
 solve.product	validation	exact coefficients	13
 solve.product	validation	scalar statement view	722
 solve.product	validation	semantic header	3
@@ -1534,7 +1534,7 @@ extension.unit	validation	statement object roles	2
 real.sign	exclusion.factor-preparation	exact coefficients	10
 real.sign	exclusion.scalar-nonzero	elementary solving	1
 real.sign	exclusion.scalar-nonzero	exact coefficients	18
-real.sign	validation	elementary solving	33
+real.sign	validation	elementary solving	39
 real.sign	validation	exact coefficients	987
 real.sign	validation	rational addition	288
 real.sign	validation	rational comparison	2784
@@ -1644,7 +1644,7 @@ solve.product	exclusion.identity	rational negation	192
 solve.product	exclusion.scalar-nonzero	elementary solving	78
 solve.product	exclusion.scalar-nonzero	exact coefficients	417
 solve.product	exclusion.scalar-nonzero	rational comparison	6272
-solve.product	exclusion.sign-leaves	elementary solving	53
+solve.product	exclusion.sign-leaves	elementary solving	62
 solve.product	exclusion.sign-leaves	empty region DAG	7
 solve.product	exclusion.sign-leaves	exact coefficients	253
 solve.product	exclusion.sign-leaves	local family evaluation	7
@@ -1659,7 +1659,7 @@ solve.product	existence.membership	rational multiplication	2240
 solve.product	existence.membership	rational negation	256
 solve.product	inventory	elementary solving	1
 solve.product	inventory	exact coefficients	2
-solve.product	validation	elementary solving	2
+solve.product	validation	elementary solving	5
 solve.product	validation	exact coefficients	13
 solve.product	validation	scalar statement view	722
 solve.product	validation	semantic header	3
@@ -1722,7 +1722,7 @@ extension.unit	validation	statement object roles	2
 real.sign	exclusion.factor-preparation	exact coefficients	10
 real.sign	exclusion.scalar-nonzero	elementary solving	1
 real.sign	exclusion.scalar-nonzero	exact coefficients	18
-real.sign	validation	elementary solving	33
+real.sign	validation	elementary solving	39
 real.sign	validation	exact coefficients	987
 real.sign	validation	rational addition	288
 real.sign	validation	rational comparison	2784
@@ -1832,7 +1832,7 @@ solve.product	exclusion.identity	rational negation	192
 solve.product	exclusion.scalar-nonzero	elementary solving	78
 solve.product	exclusion.scalar-nonzero	exact coefficients	417
 solve.product	exclusion.scalar-nonzero	rational comparison	6272
-solve.product	exclusion.sign-leaves	elementary solving	53
+solve.product	exclusion.sign-leaves	elementary solving	62
 solve.product	exclusion.sign-leaves	empty region DAG	7
 solve.product	exclusion.sign-leaves	exact coefficients	253
 solve.product	exclusion.sign-leaves	local family evaluation	7
@@ -1847,7 +1847,7 @@ solve.product	existence.membership	rational multiplication	2240
 solve.product	existence.membership	rational negation	256
 solve.product	inventory	elementary solving	1
 solve.product	inventory	exact coefficients	2
-solve.product	validation	elementary solving	2
+solve.product	validation	elementary solving	5
 solve.product	validation	exact coefficients	13
 solve.product	validation	scalar statement view	722
 solve.product	validation	semantic header	3
@@ -1910,7 +1910,7 @@ extension.unit	validation	statement object roles	2
 real.sign	exclusion.factor-preparation	exact coefficients	10
 real.sign	exclusion.scalar-nonzero	elementary solving	1
 real.sign	exclusion.scalar-nonzero	exact coefficients	18
-real.sign	validation	elementary solving	33
+real.sign	validation	elementary solving	39
 real.sign	validation	exact coefficients	987
 real.sign	validation	rational addition	288
 real.sign	validation	rational comparison	2784
@@ -2020,7 +2020,7 @@ solve.product	exclusion.identity	rational negation	192
 solve.product	exclusion.scalar-nonzero	elementary solving	78
 solve.product	exclusion.scalar-nonzero	exact coefficients	417
 solve.product	exclusion.scalar-nonzero	rational comparison	6272
-solve.product	exclusion.sign-leaves	elementary solving	53
+solve.product	exclusion.sign-leaves	elementary solving	62
 solve.product	exclusion.sign-leaves	empty region DAG	7
 solve.product	exclusion.sign-leaves	exact coefficients	253
 solve.product	exclusion.sign-leaves	local family evaluation	7
@@ -2035,7 +2035,7 @@ solve.product	existence.membership	rational multiplication	2240
 solve.product	existence.membership	rational negation	256
 solve.product	inventory	elementary solving	1
 solve.product	inventory	exact coefficients	2
-solve.product	validation	elementary solving	2
+solve.product	validation	elementary solving	5
 solve.product	validation	exact coefficients	13
 solve.product	validation	scalar statement view	722
 solve.product	validation	semantic header	3
@@ -2098,7 +2098,7 @@ extension.unit	validation	statement object roles	2
 real.sign	exclusion.factor-preparation	exact coefficients	10
 real.sign	exclusion.scalar-nonzero	elementary solving	1
 real.sign	exclusion.scalar-nonzero	exact coefficients	18
-real.sign	validation	elementary solving	33
+real.sign	validation	elementary solving	39
 real.sign	validation	exact coefficients	987
 real.sign	validation	rational addition	288
 real.sign	validation	rational comparison	2784
@@ -2208,7 +2208,7 @@ solve.product	exclusion.identity	rational negation	192
 solve.product	exclusion.scalar-nonzero	elementary solving	78
 solve.product	exclusion.scalar-nonzero	exact coefficients	417
 solve.product	exclusion.scalar-nonzero	rational comparison	6272
-solve.product	exclusion.sign-leaves	elementary solving	53
+solve.product	exclusion.sign-leaves	elementary solving	62
 solve.product	exclusion.sign-leaves	empty region DAG	7
 solve.product	exclusion.sign-leaves	exact coefficients	253
 solve.product	exclusion.sign-leaves	local family evaluation	7
@@ -2223,7 +2223,7 @@ solve.product	existence.membership	rational multiplication	2240
 solve.product	existence.membership	rational negation	256
 solve.product	inventory	elementary solving	1
 solve.product	inventory	exact coefficients	2
-solve.product	validation	elementary solving	2
+solve.product	validation	elementary solving	5
 solve.product	validation	exact coefficients	13
 solve.product	validation	scalar statement view	722
 solve.product	validation	semantic header	3

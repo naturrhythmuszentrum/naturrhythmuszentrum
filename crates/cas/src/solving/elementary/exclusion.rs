@@ -11,6 +11,7 @@ use crate::domain_model::RegionExpr;
 use crate::error::Fault;
 use crate::graph::{Cas, Handle, LogicalId};
 use crate::model::{Operator, PredicateKind};
+use crate::ordered_scratch::Visited;
 use crate::proof_model::Statement;
 use crate::solving::coefficients::storage::{reserve, vector};
 
@@ -150,26 +151,37 @@ fn guards(
     crate::work_observation::observe!(budget, AT, {
         let mut pending = vector(1, budget)?;
         pending.push(evaluation.region.logical_id());
+        let mut seen = Visited::<LogicalId>::new(1);
         while let Some(id) = pending.pop() {
+            if !budget.with_retained_payload(result.bytes, AT, |budget| {
+                seen.mark(id, &pending, budget, AT)
+            })? {
+                continue;
+            }
             budget.work(1, AT)?;
             match &evaluation.cas.state.region(id, budget)?.expression {
                 RegionExpr::GuardTrue { base, predicate } => {
                     if let (PredicateKind::Positive | PredicateKind::NonZero, [subject]) =
                         super::evidence::predicate(evaluation.cas, *predicate, budget)?
                     {
-                        sign(
-                            evaluation,
-                            *subject,
-                            &crate::proof::EmptyFact::Guard(evaluation.cas.handle(id)),
-                            result,
-                            budget,
-                        )?;
+                        let retained = seen.retained_bytes::<LogicalId>(AT)?;
+                        budget.with_retained_payload(retained, AT, |budget| {
+                            sign(
+                                evaluation,
+                                *subject,
+                                &crate::proof::EmptyFact::Guard(evaluation.cas.handle(id)),
+                                result,
+                                budget,
+                            )
+                        })?;
                     }
                     pending.push(*base);
                 }
                 RegionExpr::GuardFalse { base, .. } => pending.push(*base),
                 RegionExpr::Meet(members) => {
-                    reserve(&mut pending, members.len(), budget)?;
+                    budget.with_retained_payload(result.bytes, AT, |budget| {
+                        seen.reserve_pending(&mut pending, members.len(), budget, AT)
+                    })?;
                     pending.extend(members);
                 }
                 _ => {}
