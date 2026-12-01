@@ -8,8 +8,9 @@ use crate::domain_model::RegionExpr;
 use crate::error::{Fault, FaultKind};
 use crate::graph::{Cas, ExpressionAttachment, Handle, LogicalId};
 use crate::model::{Operator, PredicateKind};
+use crate::ordered_scratch::Visited;
 use crate::proof_model::{CheckedApplication, DomainContract, Statement};
-use crate::solving::coefficients::storage::{reserve, vector};
+use crate::solving::coefficients::storage::vector;
 use crate::solving::elementary::{evidence, proof::premise, selected};
 use crate::solving::{RealSignConclusion, RealSignStep, SolveStatement};
 
@@ -108,15 +109,36 @@ fn local(
     claimed: RealSignConclusion,
     budget: &mut Budget,
 ) -> Result<(), Fault> {
+    local_with_expansion(cas, region, subject, claimed, budget, |_| {})
+}
+
+/// Observe first regional expansions in one local sign search.
+fn local_with_expansion(
+    cas: &Cas,
+    region: &Handle,
+    subject: &Handle,
+    claimed: RealSignConclusion,
+    budget: &mut Budget,
+    mut expanded: impl FnMut(LogicalId),
+) -> Result<(), Fault> {
     crate::work_observation::observe!(budget, AT, {
         let mut pending = vector(1, budget)?;
         pending.push(region.logical_id());
+        let mut seen = Visited::<LogicalId>::new(1);
         while let Some(id) = pending.pop() {
+            if !seen.mark(id, &pending, budget, AT)? {
+                continue;
+            }
+            expanded(id);
             budget.work(1, AT)?;
             match &cas.state.region(id, budget)?.expression {
                 RegionExpr::GuardTrue { base, predicate }
                 | RegionExpr::GuardFalse { base, predicate } => {
-                    match predicate_mask(cas, *predicate, subject, budget) {
+                    match budget.with_retained_payload(
+                        seen.retained_bytes::<LogicalId>(AT)?,
+                        AT,
+                        |budget| predicate_mask(cas, *predicate, subject, budget),
+                    ) {
                         Ok(mut possible) => {
                             if matches!(
                                 cas.state.region(id, budget)?.expression,
@@ -134,11 +156,11 @@ fn local(
                         }) => {}
                         Err(fault) => return Err(fault),
                     }
-                    reserve(&mut pending, 1, budget)?;
+                    seen.reserve_pending(&mut pending, 1, budget, AT)?;
                     pending.push(*base);
                 }
                 RegionExpr::Meet(members) => {
-                    reserve(&mut pending, members.len(), budget)?;
+                    seen.reserve_pending(&mut pending, members.len(), budget, AT)?;
                     pending.extend(members);
                 }
                 _ => {}
@@ -308,4 +330,34 @@ fn normalized(
     let value = evaluation.expression(step.subject.logical_id(), true, budget)?;
     evaluation.zero(&value, budget)?;
     entails(2, step.conclusion)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RealSignConclusion, local_with_expansion};
+    use crate::budget::{Budget, Limits};
+    use crate::testing::common::TestResult;
+    use crate::testing::sorts::{Fixture, shared_guard_diamond};
+
+    /// Unknown shared guards each receive one local sign visit.
+    /// ´test:unit:real-sign-local-shared-diamond-expansions´
+    #[test]
+    fn real_sign_local_shared_diamond_expansions() -> TestResult {
+        let mut fixture = Fixture::new()?;
+        let (_, region) = shared_guard_diamond(&mut fixture, 6)?;
+        let mut expanded = Vec::new();
+        assert!(
+            local_with_expansion(
+                &fixture.cas,
+                &region,
+                &fixture.real,
+                RealSignConclusion::Positive,
+                &mut Budget::new(Limits::blind_cubic())?,
+                |id| expanded.push(id),
+            )
+            .is_err()
+        );
+        assert_eq!(expanded.len(), 19);
+        Ok(())
+    }
 }

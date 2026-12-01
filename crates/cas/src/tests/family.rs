@@ -379,6 +379,67 @@ fn positive(fixture: &mut Fixture, value: &Handle) -> TestResult<Handle> {
     )
 }
 
+/// A shared ancestry diamond reaches its family once per distinct region.
+/// ´test:crate:family-state-shared-diamond-expansions´
+#[test]
+fn family_state_shared_diamond_expansions() -> TestResult {
+    use crate::domain_model::{AmbientDomain, RegionDraft, RegionExpr};
+    let mut fixture = Fixture::new()?;
+    let family = fixture.family()?;
+    let real = fixture.real.clone();
+    let predicate = positive(&mut fixture, &real)?;
+    let mut top = family.region.clone();
+    for _ in 0..6 {
+        let mut guard = |truth| -> TestResult<Handle> {
+            let expression = if truth {
+                RegionExpr::GuardTrue {
+                    base: reference(&top),
+                    predicate: reference(&predicate),
+                }
+            } else {
+                RegionExpr::GuardFalse {
+                    base: reference(&top),
+                    predicate: reference(&predicate),
+                }
+            };
+            admit(
+                &mut fixture.cas,
+                Draft::Region(RegionDraft {
+                    header: reference(&fixture.header),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Product {
+                        coordinates: family.total.clone(),
+                    },
+                    expression,
+                }),
+            )
+        };
+        let left = guard(true)?;
+        let right = guard(false)?;
+        top = admit(
+            &mut fixture.cas,
+            Draft::Region(RegionDraft {
+                header: reference(&fixture.header),
+                scope: Vec::new(),
+                ambient: AmbientDomain::Product {
+                    coordinates: family.total.clone(),
+                },
+                expression: RegionExpr::Meet(vec![reference(&left), reference(&right)]),
+            }),
+        )?;
+    }
+    let mut expanded = Vec::new();
+    let found = crate::solving::family::region::family_state_with_expansion(
+        &fixture.cas.state,
+        top.logical_id(),
+        &mut Budget::new(Limits::blind_cubic())?,
+        |id| expanded.push(id),
+    )?;
+    assert_eq!(found, family.handle.logical_id());
+    assert_eq!(expanded.len(), 19);
+    Ok(())
+}
+
 /// Conjugation fixes a placed Real operand locally, with no theorem outside the current stratum.
 /// ´test:crate:family-conjugation-retains-stratum´
 #[test]

@@ -6,6 +6,7 @@ use crate::budget::{Budget, BudgetKind};
 use crate::domain_model::RegionExpr;
 use crate::error::Fault;
 use crate::graph::{Cas, Handle, LogicalId};
+use crate::ordered_scratch::Visited;
 use crate::proof_model::{CheckedApplication, Statement};
 
 /// Recognize only structural containment under the same coordinate interpretation.
@@ -175,10 +176,25 @@ pub(crate) fn family_state(
     root: LogicalId,
     budget: &mut Budget,
 ) -> Result<LogicalId, Fault> {
+    family_state_with_expansion(state, root, budget, |_| {})
+}
+
+/// Observe first regional expansions in one family ancestry walk.
+pub(crate) fn family_state_with_expansion(
+    state: &crate::graph::State,
+    root: LogicalId,
+    budget: &mut Budget,
+    mut expanded: impl FnMut(LogicalId),
+) -> Result<LogicalId, Fault> {
     crate::work_observation::observe!(budget, AT, {
-        let mut pending = vec![root];
+        let mut pending = crate::ordered_scratch::seed_pending(root, budget, AT)?;
+        let mut seen = Visited::<LogicalId>::new(1);
         let mut found = None;
         while let Some(id) = pending.pop() {
+            if !seen.mark(id, &pending, budget, AT)? {
+                continue;
+            }
+            expanded(id);
             budget.work(1, AT)?;
             let value = state.region(id, budget)?;
             if let Some(over) = &value.lies_over {
@@ -190,13 +206,12 @@ pub(crate) fn family_state(
             match &value.expression {
                 RegionExpr::GuardTrue { base, .. }
                 | RegionExpr::GuardFalse { base, .. }
-                | RegionExpr::Difference { base, .. } => pending.push(*base),
+                | RegionExpr::Difference { base, .. } => {
+                    seen.reserve_pending(&mut pending, 1, budget, AT)?;
+                    pending.push(*base);
+                }
                 RegionExpr::Meet(parts) => {
-                    crate::solving::coefficients::storage::reserve(
-                        &mut pending,
-                        parts.len(),
-                        budget,
-                    )?;
+                    seen.reserve_pending(&mut pending, parts.len(), budget, AT)?;
                     pending.extend(parts);
                 }
                 _ => {}

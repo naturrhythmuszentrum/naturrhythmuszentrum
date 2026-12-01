@@ -30,6 +30,7 @@ use crate::encoding::Encoder;
 use crate::error::{Fault, InvalidCode, Location};
 use crate::graph::{Cas, Edge, Handle, LogicalId, State, Vertex, VertexKind, size};
 use crate::model::{AtomicSort, Field, Scope, Sort};
+use crate::ordered_scratch::Visited;
 
 /// Location for bounded solving object admission.
 const AT: Location = Location::new("solving object admission");
@@ -1710,9 +1711,24 @@ fn is_zero(state: &State, value: &Handle, budget: &mut Budget) -> Result<bool, F
 
 /// Recognize canonical one through parent constants without assuming any other element is a unit.
 fn is_one(state: &State, value: &Handle, budget: &mut Budget) -> Result<bool, Fault> {
+    is_one_with_expansion(state, value, budget, |_| {})
+}
+
+/// Observe first coefficient-value expansions in one canonical-one search.
+fn is_one_with_expansion(
+    state: &State,
+    value: &Handle,
+    budget: &mut Budget,
+    mut expanded: impl FnMut(LogicalId),
+) -> Result<bool, Fault> {
     crate::work_observation::observe!(budget, AT, {
-        let mut pending = vec![value];
+        let mut pending = crate::ordered_scratch::seed_pending(value, budget, AT)?;
+        let mut seen = Visited::<LogicalId>::new(1);
         while let Some(current) = pending.pop() {
+            if !seen.mark(current.logical_id(), &pending, budget, AT)? {
+                continue;
+            }
+            expanded(current.logical_id());
             budget.work(1, AT)?;
             match &coefficient(state, current, budget)?.value {
                 CoefficientValueData::Rational { value } => {
@@ -1736,14 +1752,14 @@ fn is_one(state: &State, value: &Handle, budget: &mut Budget) -> Result<bool, Fa
                     else {
                         return Ok(false);
                     };
-                    pending.try_reserve(2).map_err(|_| Fault::allocation(AT))?;
+                    seen.reserve_pending(&mut pending, 2, budget, AT)?;
                     pending.extend([numerator, denominator]);
                 }
                 CoefficientValueData::Tower { coefficients } => {
                     let [constant] = coefficients.as_slice() else {
                         return Ok(false);
                     };
-                    pending.try_reserve(1).map_err(|_| Fault::allocation(AT))?;
+                    seen.reserve_pending(&mut pending, 1, budget, AT)?;
                     pending.push(constant);
                 }
             }
@@ -3593,4 +3609,32 @@ fn original_denominators(
         return Err(invalid());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod shared_one_tests {
+    use super::is_one_with_expansion;
+    use crate::budget::{Budget, Limits};
+    use crate::testing::common::TestResult;
+    use crate::testing::solve_coefficients::Fixture;
+    use crate::testing::solve_graph::admit;
+
+    /// A fraction's equal numerator and denominator share one coefficient leaf.
+    /// ´test:unit:coefficient-is-one-shared-fraction-expansions´
+    #[test]
+    fn coefficient_is_one_shared_fraction_expansions() -> TestResult {
+        let mut fixture = Fixture::new()?;
+        let polynomial = fixture.polynomial(2, &[(vec![0, 0], 1)])?;
+        let draft = fixture.fraction(&polynomial, &polynomial);
+        let fraction = admit(&mut fixture.cas, &draft)?;
+        let mut expanded = Vec::new();
+        assert!(is_one_with_expansion(
+            &fixture.cas.state,
+            &fraction,
+            &mut Budget::new(Limits::blind_cubic())?,
+            |id| expanded.push(id),
+        )?);
+        assert_eq!(expanded.len(), 2);
+        Ok(())
+    }
 }

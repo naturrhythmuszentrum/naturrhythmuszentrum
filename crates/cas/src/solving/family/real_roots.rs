@@ -6,8 +6,9 @@ mod transport;
 use super::invalid;
 use crate::budget::Budget;
 use crate::error::Fault;
-use crate::graph::{Cas, Draft, Handle, Reference};
+use crate::graph::{Cas, Draft, Handle, LogicalId, Reference};
 use crate::model::{Operator, PredicateKind};
+use crate::ordered_scratch::Visited;
 use crate::proof_model::{ApplicationDraft, Certificate, Statement};
 use crate::solving::coefficients::{
     arithmetic::Engine, model::Element, proof::fault, storage::vector,
@@ -93,6 +94,17 @@ fn declared(
     radicand: &Element,
     budget: &mut Budget,
 ) -> Result<Option<(Handle, bool)>, Fault> {
+    declared_with_expansion(cas, stratum, radicand, budget, |_| {})
+}
+
+/// Observe first regional expansions in a declared-guard lookup.
+fn declared_with_expansion(
+    cas: &Cas,
+    stratum: &Handle,
+    radicand: &Element,
+    budget: &mut Budget,
+    mut expanded: impl FnMut(LogicalId),
+) -> Result<Option<(Handle, bool)>, Fault> {
     let engine = Engine {
         state: &cas.state,
         domain: &radicand.domain,
@@ -100,36 +112,51 @@ fn declared(
     let opposite = engine
         .neg(radicand, budget)
         .map_err(|error| fault(&error))?;
-    let mut pending = vec![stratum.logical_id()];
+    let mut pending =
+        crate::ordered_scratch::seed_pending(stratum.logical_id(), budget, super::AT)?;
+    let mut seen = Visited::<LogicalId>::new(1);
     while let Some(id) = pending.pop() {
+        if !seen.mark(id, &pending, budget, super::AT)? {
+            continue;
+        }
+        expanded(id);
         budget.work(1, super::AT)?;
         match &cas.state.region(id, budget)?.expression {
             crate::domain_model::RegionExpr::GuardTrue { base, predicate } => {
                 let (kind, arguments) =
                     crate::solving::elementary::evidence::predicate(cas, *predicate, budget)?;
                 if let (PredicateKind::Positive, [subject]) = (kind, arguments) {
-                    let value = crate::solving::solve_search::read::expression(
-                        cas, &engine, *subject, "", stratum, budget,
-                    )
-                    .map_err(|error| fault(&error))?;
+                    let retained = seen.retained_bytes::<LogicalId>(super::AT)?;
+                    let value = budget.with_retained_payload(retained, super::AT, |budget| {
+                        crate::solving::solve_search::read::expression(
+                            cas, &engine, *subject, "", stratum, budget,
+                        )
+                        .map_err(|error| fault(&error))
+                    })?;
                     if let [value] = value.coefficients.as_slice() {
-                        if engine
-                            .formal_equal(value, radicand, budget)
-                            .map_err(|error| fault(&error))?
-                        {
+                        if budget.with_retained_payload(retained, super::AT, |budget| {
+                            engine
+                                .formal_equal(value, radicand, budget)
+                                .map_err(|error| fault(&error))
+                        })? {
                             return Ok(Some((cas.handle(*subject), false)));
                         }
-                        if engine
-                            .formal_equal(value, &opposite, budget)
-                            .map_err(|error| fault(&error))?
-                        {
+                        if budget.with_retained_payload(retained, super::AT, |budget| {
+                            engine
+                                .formal_equal(value, &opposite, budget)
+                                .map_err(|error| fault(&error))
+                        })? {
                             return Ok(Some((cas.handle(*subject), true)));
                         }
                     }
                 }
+                seen.reserve_pending(&mut pending, 1, budget, super::AT)?;
                 pending.push(*base);
             }
-            crate::domain_model::RegionExpr::Meet(members) => pending.extend(members),
+            crate::domain_model::RegionExpr::Meet(members) => {
+                seen.reserve_pending(&mut pending, members.len(), budget, super::AT)?;
+                pending.extend(members);
+            }
             _ => {}
         }
     }

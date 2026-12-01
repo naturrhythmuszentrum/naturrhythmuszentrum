@@ -101,7 +101,7 @@ fn boundaries(
     assert!(lower >= lemmas.bytes);
     assert!(staged(&mut check, lower)?);
     assert!(!staged(&mut check, lower - 1)?);
-    assert_eq!((required, lemmas.bytes, lower), (382, 5_944, 5_944));
+    assert_eq!((required, lemmas.bytes, lower), (393, 5_944, 5_944));
     Ok(())
 }
 

@@ -1,13 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Independent small tariffs exercise ordering, replacement and exhaustion before mutation.
 
-use super::Map;
+use super::{Map, seed_pending};
 use crate::budget::{Budget, BudgetKind, Limits};
 use crate::error::{Exhaustion, Fault, FaultKind, Location};
 use crate::testing::common::TestResult;
 
 /// Stable location for ordered scratch controls.
 const AT: Location = Location::new("ordered scratch control");
+
+/// Initial pending storage is checked before allocation without adding Work.
+/// ´test:crate:ordered-scratch-seed-pending-staged-boundary´
+#[test]
+fn seed_pending_staged_boundary() -> TestResult {
+    for (bytes, admitted) in [(7, false), (8, true)] {
+        let budget = Budget::new(Limits {
+            staged_payload_bytes: bytes,
+            ..Limits::default()
+        })?;
+        let result = seed_pending(42_u64, &budget, AT);
+        assert_eq!(result.is_ok(), admitted);
+        if admitted {
+            assert_eq!(result?, vec![42]);
+        }
+        assert_eq!(budget.usage().work, 0);
+    }
+    Ok(())
+}
 
 /// Three out-of-order keys exercise both search directions and movement.
 fn numeric(budget: &mut Budget) -> Result<(), Fault> {

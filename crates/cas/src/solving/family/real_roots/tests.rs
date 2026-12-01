@@ -3,7 +3,7 @@
 
 mod transport;
 
-use super::{Engine, guard};
+use super::{Engine, declared_with_expansion, guard};
 use crate::budget::{Budget, Limits};
 use crate::domain_model::{AmbientDomain, HeaderDraft, RegionDraft, RegionExpr};
 use crate::graph::{Cas, Draft, ExpressionDraft, Handle, Reference};
@@ -182,6 +182,77 @@ fn radicand(
         domain,
     }
     .element(Value::Fraction(fraction)))
+}
+
+/// A shared region diamond reaches each exact guard only on its first visit.
+/// ´test:unit:real-roots-declared-shared-diamond-expansions´
+#[test]
+fn real_roots_declared_shared_diamond_expansions() -> TestResult {
+    let mut cas = Cas::new(Limits::default())?;
+    let mut budget = Budget::new(Limits::default())?;
+    let (header, mut top, domain) = base(&mut cas, &mut budget)?;
+    let named = admit(
+        &mut cas,
+        Draft::Condition {
+            header: Reference::Existing(header.clone()),
+            scope: Vec::new(),
+            kind: PredicateKind::Named("shared".into()),
+            arguments: Vec::new(),
+        },
+        &mut budget,
+    )?;
+    for _ in 0..6 {
+        let ambient = cas
+            .state
+            .region(top.logical_id(), &mut budget)?
+            .ambient
+            .clone();
+        let mut branch = |truth| -> TestResult<Handle> {
+            let expression = if truth {
+                RegionExpr::GuardTrue {
+                    base: Reference::Existing(top.clone()),
+                    predicate: Reference::Existing(named.clone()),
+                }
+            } else {
+                RegionExpr::GuardFalse {
+                    base: Reference::Existing(top.clone()),
+                    predicate: Reference::Existing(named.clone()),
+                }
+            };
+            admit(
+                &mut cas,
+                Draft::Region(RegionDraft {
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    ambient: ambient.clone(),
+                    expression,
+                }),
+                &mut budget,
+            )
+        };
+        let left = branch(true)?;
+        let right = branch(false)?;
+        top = admit(
+            &mut cas,
+            Draft::Region(RegionDraft {
+                header: Reference::Existing(header.clone()),
+                scope: Vec::new(),
+                ambient,
+                expression: RegionExpr::Meet(vec![
+                    Reference::Existing(left),
+                    Reference::Existing(right),
+                ]),
+            }),
+            &mut budget,
+        )?;
+    }
+    let value = radicand(&cas, &domain, &mut budget)?;
+    let mut expanded = Vec::new();
+    assert!(
+        declared_with_expansion(&cas, &top, &value, &mut budget, |id| expanded.push(id))?.is_none()
+    );
+    assert_eq!(expanded.len(), 19);
+    Ok(())
 }
 
 /// Separate positive L and C guards and an explicit reciprocal guard both yield supported proposals.

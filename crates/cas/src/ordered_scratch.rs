@@ -285,6 +285,21 @@ pub(crate) struct Visited<K> {
     pending_high_water: usize,
 }
 
+/// Seed a one-entry pending walk after its logical scratch check, without a Work debit.
+pub(crate) fn seed_pending<T>(value: T, budget: &Budget, at: Location) -> Result<Vec<T>, Fault> {
+    budget.check(
+        BudgetKind::StagedPayloadBytes,
+        size(std::mem::size_of::<T>(), at)?,
+        at,
+    )?;
+    let mut pending = Vec::new();
+    pending
+        .try_reserve_exact(1)
+        .map_err(|_| Fault::allocation(at))?;
+    pending.push(value);
+    Ok(pending)
+}
+
 impl<K: Key> Visited<K> {
     /// Begin a walk with an already reserved initial pending stack.
     pub(crate) const fn new(initial_pending: usize) -> Self {
