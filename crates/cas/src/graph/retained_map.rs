@@ -138,6 +138,22 @@ impl<K, V> RetainedMap<K, V> {
         self.prepare_virtual_insert(self.len(), position, journaled, budget, at)
     }
 
+    #[cfg(test)]
+    pub(crate) fn counter_insert_needs_allocation(&self, at: Location) -> Result<bool, Fault> {
+        Ok(self.entries.capacity() < target(self.len() + 1, at)?)
+    }
+
+    /// Reserve a counter entry whose fixed maintenance charge was prepaid by its owner.
+    pub(crate) fn prepare_counter_insert(
+        &mut self,
+        position: usize,
+        budget: &mut Budget,
+        at: Location,
+    ) -> Result<(), Fault> {
+        self.prepare_virtual_insert_charged(self.len(), position, 0, budget, at)?;
+        Ok(())
+    }
+
     /// Prepay one insertion in a batch while earlier prepared insertions remain unpublished.
     pub(crate) fn prepare_virtual_insert(
         &mut self,
@@ -147,6 +163,20 @@ impl<K, V> RetainedMap<K, V> {
         budget: &mut Budget,
         at: Location,
     ) -> Result<u64, Fault> {
+        let inverse = u64::from(journaled);
+        self.prepare_virtual_insert_charged(n, position, 1 + inverse, budget, at)?;
+        Ok(inverse)
+    }
+
+    /// Check a virtual insertion and reserve its backing storage after the owner's charge.
+    fn prepare_virtual_insert_charged(
+        &mut self,
+        n: usize,
+        position: usize,
+        charge: u64,
+        budget: &mut Budget,
+        at: Location,
+    ) -> Result<(), Fault> {
         if n < self.len() {
             return Err(Fault::invalid(crate::error::InvalidCode::Reference, at));
         }
@@ -164,15 +194,13 @@ impl<K, V> RetainedMap<K, V> {
         if position > n {
             return Err(Fault::invalid(crate::error::InvalidCode::Reference, at));
         }
-        let inverse = u64::from(journaled);
-        let charge = 1 + inverse;
         budget.work(charge, at)?;
         if self.entries.capacity() < new_target {
             self.entries
                 .try_reserve_exact(new_target - self.len())
                 .map_err(|_| Fault::allocation(at))?;
         }
-        Ok(inverse)
+        Ok(())
     }
 
     /// A successful preflight has already reserved work and storage.
@@ -463,7 +491,6 @@ mod tests {
         assert_eq!(exact.usage().work, 2);
         assert_eq!(map.remove_prepaid("0xxx"), Some(("0xxx".into(), 0)));
         assert_eq!(exact.usage().work, 2);
-        // Checkpoint-restored counters pay only their forward entry cost.
         let mut counter = words();
         let mut forward = fresh_budget(1)?;
         assert_eq!(counter.prepare_insert(0, false, &mut forward, AT)?, 0);

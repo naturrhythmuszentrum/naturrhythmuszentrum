@@ -9,13 +9,13 @@ use nrz_bindings::{Budget, Descriptor, Limits};
 /// ´claim:matrix:quantity-product-covariance-work-boundaries´ Cold and warm quantity products accept their literal Work allowances, retain exact consumed charges and refuse one unit below with named exhaustion and no publication prefix.
 #[test]
 fn quantity_product_covariance_work_boundaries() -> TestResult {
-    // Cold allowance is matrix admission plus the proof's final half-split
-    // service reservation: 856,807 -> 856,808 with one proof entry. Actual
-    // matrix, graph and service Work is 802,430 -> 802,431. The partial
-    // exhausted service prefix is 701,828 -> 701,829. Warm reuse skips it.
+    // Cold exact/one-below allowances are 856,847/856,846 with 802,473 spent
+    // on success and 701,861 at the partial-service refusal. The proof's final
+    // half-split reservation exceeds spent Work. Warm reuse exercises
+    // 8,259/8,258, spending 8,259 on success and 6,578 on refusal.
     for (warm, required, charged, refused) in [
-        (false, 856_808, 802_431, 701_829),
-        (true, 8_256, 8_256, 6_575),
+        (false, 856_847, 802_473, 701_861),
+        (true, 8_259, 8_259, 6_578),
     ] {
         for accepted in [true, false] {
             let ratio = Descriptor::ratio();
@@ -77,8 +77,8 @@ fn exhaustion(fault: nrz_matrix::QuantityError<f64>, warm: bool) {
             fault.kind,
             FaultKind::Exhausted {
                 budget: BudgetKind::Work,
-                limit: 8_255,
-                needed: 8_256,
+                limit: 8_258,
+                needed: 8_259,
                 ..
             }
         ));

@@ -191,7 +191,7 @@ fn reuse_resource_measurements() -> TestResult {
         rows,
         [
             // Only the selected policy reference and requested proof records are charged.
-            [0, 57_268, 3, 30, 12_304, 4_833, 3_179],
+            [0, 57_271, 3, 30, 12_304, 4_833, 3_179],
             [1, 35_150, 2, 8, 11_984, 110, 3_179],
             [2, 19_436, 1, 4, 12_498, 110, 3_179],
         ]

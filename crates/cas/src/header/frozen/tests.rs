@@ -128,7 +128,7 @@ fn free_name_lookup_request_local_work() -> TestResult {
 #[test]
 fn frozen_environment_work_boundaries() -> TestResult {
     for (count, freeze_work, admission_work, complete_work) in
-        [(3, 3_046, 5_683, 8_729), (33, 67_240, 7_933, 75_173)]
+        [(3, 3_046, 5_686, 8_732), (33, 67_240, 7_936, 75_176)]
     {
         let original = environment(count);
         for limit in [freeze_work, freeze_work - 1] {

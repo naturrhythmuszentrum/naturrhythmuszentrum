@@ -11,10 +11,10 @@ use nrz_matrix::{Heap, HeapLimits, KernelError, OperationError, Quantity, Quanti
 #[test]
 fn quantity_products_work_boundaries() -> TestResult {
     for (divide, warm, required, refused) in [
-        (false, false, 10_880, 10_752),
-        (false, true, 7_900, 7_772),
-        (true, false, 11_426, 11_298),
-        (true, true, 8_448, 8_320),
+        (false, false, 10_883, 10_755),
+        (false, true, 7_903, 7_775),
+        (true, false, 11_429, 11_301),
+        (true, true, 8_451, 8_323),
     ] {
         for admitted in [false, true] {
             work_case(divide, warm, required, refused, admitted)?;
@@ -111,7 +111,7 @@ fn execute(
 /// ´claim:matrix:quantity-products-provenance-boundaries´ Product and quotient retain their measured certificate bytes at N and refuse N-minus-one after scalar execution without publishing heap records.
 #[test]
 fn quantity_products_provenance_boundaries() -> TestResult {
-    for (divide, required, work) in [(false, 2_873, 10_880), (true, 3_185, 11_426)] {
+    for (divide, required, work) in [(false, 2_873, 10_883), (true, 3_185, 11_429)] {
         for admitted in [false, true] {
             let (context, [voltage, current, power]) = fixture()?;
             let mut heap = Heap::new(HeapLimits::default())?;
@@ -165,7 +165,7 @@ fn quantity_quotient_domain_work_boundary() -> TestResult {
         let right = bounded(&context, &mut heap, &ratio, 1.0_f64, 2.0, 0.125)?;
         let before = heap.provenance_usage();
         let mut budget = Budget::new(Limits {
-            work: if admitted { 10_329 } else { 10_328 },
+            work: if admitted { 10_332 } else { 10_331 },
             ..Limits::default()
         })?;
         let Err(QuantityError::Execution(failure)) =
@@ -181,10 +181,10 @@ fn quantity_quotient_domain_work_boundary() -> TestResult {
                 *cause,
                 nrz_scalar::KernelError::Arithmetic(nrz_scalar::ArithmeticFailure::ZeroInDivisor)
             );
-            assert_eq!((*work, budget.usage().work), (1_108, 10_329));
+            assert_eq!((*work, budget.usage().work), (1_108, 10_332));
         } else {
             assert_eq!(*cause, nrz_scalar::KernelError::WorkLimit);
-            assert_eq!((*work, budget.usage().work), (1_104, 10_325));
+            assert_eq!((*work, budget.usage().work), (1_104, 10_328));
         }
         assert_eq!(heap.provenance_usage(), before);
         assert_eq!(left.view(&heap)?.region().get(0, 0)?, 3.0);

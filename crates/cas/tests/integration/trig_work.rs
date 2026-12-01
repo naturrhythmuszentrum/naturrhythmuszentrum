@@ -33,7 +33,7 @@ const COSTS: [(Operation, bool, [u64; 9]); 10] = [
     (
         Operation::Source,
         false,
-        [648, 0, 3_215, 2_688, 0, 0, 8, 0, 0],
+        [649, 0, 3_215, 2_688, 0, 0, 8, 0, 0],
     ),
     (Operation::Source, true, [606, 0, 3_279, 20, 0, 0, 8, 0, 0]),
     (
@@ -49,7 +49,7 @@ const COSTS: [(Operation, bool, [u64; 9]); 10] = [
     (
         Operation::Construct,
         false,
-        [8_207, 4, 10_336, 7_477, 0, 0, 0, 7, 0],
+        [8_208, 4, 10_336, 7_477, 0, 0, 0, 7, 0],
     ),
     (
         Operation::Walk,
@@ -64,7 +64,7 @@ const COSTS: [(Operation, bool, [u64; 9]); 10] = [
     (
         Operation::Replay,
         false,
-        [52_223, 4, 14_931, 7_666, 661, 0, 0, 0, 52_223],
+        [52_225, 4, 14_931, 7_666, 661, 0, 0, 0, 52_225],
     ),
     (
         Operation::Replay,

@@ -54,7 +54,7 @@ fn lc_original_coefficient_equality_replays() -> TestResult {
             replay.usage().work,
             bytes.len()
         ),
-        (101_794, 748_041, 373_368, 2_479)
+        (101_794, 748_062, 373_370, 2_479)
     );
     Ok(())
 }
@@ -96,7 +96,7 @@ fn lc_original_missing_domain_refuses() -> TestResult {
     }
     assert_eq!(
         (domain_work, sign_work),
-        (3_637, vec![([0, 1], 444_062), ([1, 0], 441_654)])
+        (3_638, vec![([0, 1], 444_064), ([1, 0], 441_656)])
     );
     Ok(())
 }

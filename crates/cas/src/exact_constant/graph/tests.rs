@@ -64,35 +64,35 @@ fn fixture(name: &str) -> Result<(Cas, Handle), Fault> {
 const BASELINES: [Measurement; 5] = [
     Measurement {
         name: "two-pi",
-        admission: 27_992,
+        admission: 27_998,
         normalization: 6_509,
-        multiplication: 37_173,
-        addition: 38_332,
+        multiplication: 37_179,
+        addition: 38_338,
     },
     Measurement {
         name: "pi",
-        admission: 10_926,
+        admission: 10_932,
         normalization: 3_343,
-        multiplication: 18_679,
-        addition: 19_838,
+        multiplication: 18_685,
+        addition: 19_844,
     },
     Measurement {
         name: "rational",
-        admission: 6_760,
+        admission: 6_763,
         normalization: 2_570,
         multiplication: 544,
         addition: 448,
     },
     Measurement {
         name: "unit-scale",
-        admission: 6_472,
+        admission: 6_475,
         normalization: 2_474,
         multiplication: 448,
         addition: 384,
     },
     Measurement {
         name: "zero-origin",
-        admission: 3_975,
+        admission: 3_978,
         normalization: 1_532,
         multiplication: 448,
         addition: 384,
@@ -186,7 +186,7 @@ fn constant_square_root_admission_costs() -> Result<(), Fault> {
         result,
         ExactConstant::from(Rational::from_ratio(1, 2_000, &mut ledger()?)?)
     );
-    assert_eq!(measured.usage().work, 20_521);
-    pin(|budget| admit(&cas, &cas.handle(root), budget), 20_521)?;
+    assert_eq!(measured.usage().work, 20_524);
+    pin(|budget| admit(&cas, &cas.handle(root), budget), 20_524)?;
     Ok(())
 }

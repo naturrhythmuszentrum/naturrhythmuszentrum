@@ -121,8 +121,8 @@ fn scalar_record_cache_reuses_meanings() -> TestResult {
     assert!(Arc::ptr_eq(&checked, &inventory.values));
     assert_eq!(cas.counts().vertices, snapshot.vertices + 1);
     assert_eq!(cas.counts().edges, snapshot.edges + 4);
-    assert_eq!(first.usage().work, 22_596);
-    assert_eq!(second.usage().work, 22_048);
+    assert_eq!(first.usage().work, 22_600);
+    assert_eq!(second.usage().work, 22_051);
     assert_eq!(cas.retained_judgment_bytes(), 1_424);
     assert_eq!(inventory.key.len(), 104);
     assert_eq!(first.checked_records.bytes, 1_552);
@@ -174,7 +174,7 @@ fn scalar_record_cache_owner_and_rollback() -> TestResult {
     let mut fresh = cas.full_copy_for_test();
     let mut independent = ledger()?;
     fresh.check_rational_enclosure(&contract, &mut independent)?;
-    assert_eq!(independent.usage().work, 22_592);
+    assert_eq!(independent.usage().work, 22_595);
     let snapshot = cas.canonical_snapshot(&mut ledger()?)?;
     let Err(fault) = cas.transaction(&mut ledger()?, |cas, budget| {
         cas.check_rational_enclosure(&contract, budget)?;
@@ -187,12 +187,12 @@ fn scalar_record_cache_owner_and_rollback() -> TestResult {
     assert_eq!(cas.state.scalar_judgments.len(), 1);
     let mut after = ledger()?;
     cas.check_rational_enclosure(&contract, &mut after)?;
-    assert_eq!(after.usage().work, 22_592);
+    assert_eq!(after.usage().work, 22_595);
     cas.memo_epoch = u64::MAX;
     for _ in 0..2 {
         let mut saturated = ledger()?;
         cas.check_rational_enclosure(&contract, &mut saturated)?;
-        assert_eq!(saturated.usage().work, 22_592);
+        assert_eq!(saturated.usage().work, 22_595);
         assert_eq!(cas.state.scalar_judgments.len(), 1);
     }
     Ok(())
@@ -203,7 +203,7 @@ fn scalar_record_cache_owner_and_rollback() -> TestResult {
 /// ´claim:cas:scalar-record-cache-work-boundaries´
 #[test]
 fn scalar_record_cache_work_boundaries() -> TestResult {
-    for (warm, needed) in [(false, 22_613), (true, 22_065)] {
+    for (warm, needed) in [(false, 22_617), (true, 22_068)] {
         for work in [needed, needed - 1] {
             let (mut cas, contract) = fixture()?;
             if warm {
@@ -234,7 +234,7 @@ fn scalar_record_cache_work_boundaries() -> TestResult {
                     assert_eq!(budget.usage().work, needed - 1_720);
                 } else {
                     assert_eq!(fault.location, Location::new("retained kind count"));
-                    assert_eq!(budget.usage().work, needed - 1);
+                    assert_eq!(budget.usage().work, needed - 2);
                 }
                 assert_eq!(cas.state.scalar_judgments.len(), usize::from(warm));
                 assert_eq!(budget.checked_records.bytes, 0);
@@ -356,7 +356,7 @@ fn scalar_record_cache_concurrent_store() -> TestResult {
             .collect()
     })?;
     costs.sort_unstable();
-    assert_eq!(costs, [22_048, 22_596]);
+    assert_eq!(costs, [22_051, 22_600]);
     assert_eq!(
         cas.lock()
             .map_err(|_| "graph owner poisoned")?
@@ -373,7 +373,7 @@ fn scalar_record_cache_concurrent_store() -> TestResult {
 /// ´claim:cas:scalar-graph-cold-receipt-boundary´
 #[test]
 fn scalar_graph_cold_receipt_boundary() -> TestResult {
-    for work in [22_596, 22_595] {
+    for work in [22_600, 22_599] {
         let (mut cas, contract) = fixture()?;
         let before = cas.canonical_snapshot(&mut ledger()?)?;
         let mut budget = Budget::new(Limits {
@@ -381,7 +381,7 @@ fn scalar_graph_cold_receipt_boundary() -> TestResult {
             ..Limits::default()
         })?;
         let result = cas.check_rational_enclosure(&contract, &mut budget);
-        if work == 22_596 {
+        if work == 22_600 {
             result?;
             assert_eq!(budget.usage().work, work);
             assert_eq!(cas.state.scalar_judgments.len(), 1);
@@ -394,12 +394,12 @@ fn scalar_graph_cold_receipt_boundary() -> TestResult {
                 fault.kind,
                 FaultKind::Exhausted {
                     budget: BudgetKind::Work,
-                    limit: 22_595,
-                    needed: 22_596,
+                    limit: 22_599,
+                    needed: 22_600,
                     ..
                 }
             ));
-            assert_eq!(budget.usage().work, 22_595);
+            assert_eq!(budget.usage().work, 22_598);
             assert_eq!(cas.canonical_snapshot(&mut ledger()?)?, before);
             assert_eq!(cas.retained_judgment_count(), 0);
             assert_eq!(budget.checked_records.bytes, 0);
@@ -434,7 +434,7 @@ fn scalar_graph_enclosing_receipt_refusal() -> TestResult {
         fault.kind,
         FaultKind::Invalid(InvalidCode::EndpointMismatch)
     );
-    assert_eq!(budget.usage().work, 22_593);
+    assert_eq!(budget.usage().work, 22_596);
     assert_eq!(budget.checked_records.bytes, 0);
     assert_eq!(cas.canonical_snapshot(&mut ledger()?)?, before);
     let cache = records(&cas)?;
@@ -603,7 +603,7 @@ fn scalar_graph_nested_refusal() -> TestResult {
     };
     assert_eq!(fault.kind, FaultKind::Invalid(InvalidCode::Reference));
     assert_eq!(fault.location, AT);
-    assert_eq!(budget.usage().work, 23_105);
+    assert_eq!(budget.usage().work, 23_108);
     assert_eq!(budget.checked_records.bytes, 0);
     assert_eq!(cas.canonical_snapshot(&mut ledger()?)?, before);
     assert_eq!(cas.retained_judgment_count(), 0);

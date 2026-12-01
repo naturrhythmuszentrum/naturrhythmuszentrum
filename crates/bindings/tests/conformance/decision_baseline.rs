@@ -14,8 +14,8 @@ use nrz_cas::{
 #[test]
 fn bindings_lc_selection_baseline() -> TestResult {
     for (bounded, selection, replay, length) in [
-        (false, 168_639, 248_199, 1_562),
-        (true, 201_512, 300_703, 1_812),
+        (false, 168_648, 248_215, 1_562),
+        (true, 201_521, 300_719, 1_812),
     ] {
         let mut source = fixture(bounded, "3", "10/Pi")?;
         let mut budget = ledger()?;
@@ -54,7 +54,7 @@ fn bindings_lc_selection_baseline() -> TestResult {
 /// ´test:integration:bindings-lc-selection-work-baseline´
 #[test]
 fn bindings_lc_selection_work_baseline() -> TestResult {
-    for (bounded, required) in [(false, 168_639), (true, 201_512)] {
+    for (bounded, required) in [(false, 168_648), (true, 201_521)] {
         for (allowance, accepted) in [(required + 17, true), (required + 16, false)] {
             let mut source = fixture(bounded, "3", "10/Pi")?;
             let before = source.frame.cas.counts();
@@ -140,7 +140,7 @@ fn bindings_lc_materialization_baseline() -> TestResult {
 /// ´claim:bindings:bindings-symbol-copy-decision-baseline´ A source declaration and its unchanged copy graph succeed at 19,176 Work and refuse at 19,175.
 #[test]
 fn bindings_symbol_copy_decision_baseline() -> TestResult {
-    for (allowance, accepted) in [(19_176, true), (19_175, false)] {
+    for (allowance, accepted) in [(19_179, true), (19_178, false)] {
         let mut budget = Budget::new(Limits {
             work: allowance,
             ..Limits::default()
@@ -150,7 +150,7 @@ fn bindings_symbol_copy_decision_baseline() -> TestResult {
         let result = symbols.copy_result([1, 1], &mut budget);
         if accepted {
             result?;
-            assert_eq!(budget.usage().work, 19_176);
+            assert_eq!(budget.usage().work, 19_179);
         } else {
             let Err(nrz_bindings::AdmissionError::Algebra(fault)) = result else {
                 panic!("one-below symbol copy must refuse");

@@ -80,7 +80,7 @@ fn constant_cache_reuses_checked_preparation() -> TestResult {
         prepared.value()
     );
     let uncached = budget.usage().work;
-    assert_eq!(uncached, 27_997);
+    assert_eq!(uncached, 28_004);
     let again = case
         .cas
         .prepare_constant(&case.context, &case.root, &mut budget)?;
@@ -160,7 +160,7 @@ fn constant_cache_context_and_owner() -> TestResult {
     let mut budget = ledger()?;
     case.cas
         .prepare_constant(&changed, &case.root, &mut budget)?;
-    assert_eq!(budget.usage().work, 27_998);
+    assert_eq!(budget.usage().work, 28_004);
     assert_eq!(case.cas.retained_judgment_count(), 2);
     let mut other = fixture()?;
     let fault = refused(
@@ -176,7 +176,7 @@ fn constant_cache_context_and_owner() -> TestResult {
     other
         .cas
         .prepare_constant(&other.context, &other.root, &mut budget)?;
-    assert_eq!(budget.usage().work, 27_997);
+    assert_eq!(budget.usage().work, 28_004);
     assert_eq!(other.cas.retained_judgment_count(), 1);
     assert_eq!(case.cas.retained_judgment_count(), 2);
     Ok(())
@@ -189,7 +189,7 @@ fn constant_cache_context_and_owner() -> TestResult {
 fn constant_cache_work_boundaries() -> TestResult {
     let mut case = fixture()?;
     let mut miss = nrz_cas::limits::Budget::new(Limits {
-        work: 27_997,
+        work: 28_004,
         ..Limits::default()
     })?;
     case.cas
@@ -262,14 +262,14 @@ fn assert_work(fault: Fault) {
 fn constant_cache_closed_fixtures() -> TestResult {
     // Receiving-store map maintenance is charged on a miss; a warm reuse keeps its old floor.
     let inputs = [
-        (Operator::Constant(Constant::Pi), 10_931, true),
+        (Operator::Constant(Constant::Pi), 10_938, true),
         (
             Operator::Rational(Rational::from_ratio(3, 7, &mut ledger()?)?),
-            6_765,
+            6_769,
             true,
         ),
-        (Operator::Rational(Rational::one()), 6_477, true),
-        (Operator::Rational(Rational::zero()), 3_980, false),
+        (Operator::Rational(Rational::one()), 6_481, true),
+        (Operator::Rational(Rational::zero()), 3_984, false),
     ];
     for (operator, work, positive) in inputs {
         let (mut cas, root) = original(&[(operator, Vec::new())], false)?;
@@ -437,7 +437,7 @@ fn constant_cache_miss_storage() -> TestResult {
             ));
             assert_eq!(case.cas.retained_judgment_count(), 0);
         }
-        let expected_work = if bytes == 3_654 { 27_997 } else { 27_993 };
+        let expected_work = if bytes == 3_654 { 28_004 } else { 27_999 };
         assert_eq!(budget.usage().work, expected_work);
     }
     Ok(())
@@ -485,7 +485,7 @@ fn constant_cache_retained_refusals() -> TestResult {
             ..
         }
     ));
-    assert_eq!(budget.usage().work, 27_993);
+    assert_eq!(budget.usage().work, 27_999);
     assert_eq!(case.cas.retained_judgment_count(), 1);
     assert_eq!(case.cas.retained_judgment_bytes(), 3_654);
     Ok(())

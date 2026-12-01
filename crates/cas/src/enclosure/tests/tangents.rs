@@ -318,9 +318,9 @@ fn enclosure_tanh_work_pins() -> TestResult {
     )?;
     assert_eq!(
         (cold.work, warm.work, replay.work),
-        (874_574, 18_834, 466_843)
+        (874_575, 18_834, 466_844)
     );
-    for (is_warm, pin) in [(false, 874_574), (true, 18_834)] {
+    for (is_warm, pin) in [(false, 874_575), (true, 18_834)] {
         for (available, passes) in [(pin, true), (pin - 1, false)] {
             let (mut store, request) = tanh_case(1, 2)?;
             if is_warm {
@@ -348,7 +348,7 @@ fn enclosure_tanh_work_pins() -> TestResult {
             }
         }
     }
-    for (available, passes) in [(466_843, true), (466_842, false)] {
+    for (available, passes) in [(466_844, true), (466_843, false)] {
         let (mut store, request) = tanh_case(1, 2)?;
         let before = store.cas.canonical_snapshot(&mut ledger()?)?;
         let report = store.cas.check_enclosure(
@@ -487,7 +487,7 @@ fn enclosure_tanh_size_pins() -> TestResult {
                     ..Limits::default()
                 },
                 _ => Limits {
-                    work: available + 11,
+                    work: available + 12,
                     ..Limits::default()
                 },
             };

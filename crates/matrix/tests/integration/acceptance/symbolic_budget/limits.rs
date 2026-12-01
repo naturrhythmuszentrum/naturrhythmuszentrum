@@ -44,15 +44,15 @@ fn full_ladder_symbolic_work_has_explicit_boundary() -> ResultOf {
         return Err("expected replay exhaustion".into());
     };
     // The final proof-admission charge is eight Work after 1,909,465 consumed.
-    assert_eq!(replay_usage.work, 1_909_465);
+    assert_eq!(replay_usage.work, 1_909_472);
     let replay_fault = refusal(replay_error, baseline.replay - 1)?;
     assert_eq!(replay_fault.location.operation, "proof admission");
     assert!(matches!(
         replay_fault.kind,
         FaultKind::Exhausted {
             budget: BudgetKind::Work,
-            limit: 1_909_472,
-            needed: 1_909_473,
+            limit: 1_909_479,
+            needed: 1_909_480,
             ..
         }
     ));
@@ -67,9 +67,9 @@ fn full_ladder_symbolic_work_has_explicit_boundary() -> ResultOf {
         // insertions + 322 occurrence admissions + 66 vertex admissions - 0 displaced
         // graph charges = 1,705,231. The interning-lookup floor is 20,726 on both sides.
         // Replay maximum: 1,908,298 remaining operation Work + 380 retained-kind
-        // counts + 7 local counts + 394 identity insertions + 394 vertex
-        // admissions = 1,909,473.
-        (4_914_786, 1_705_231, 4_917_454, 1_909_473)
+        // counts + 14 local counter Work + 394 identity insertions + 394 vertex
+        // admissions = 1,909,480.
+        (4_914_786, 1_705_231, 4_917_454, 1_909_480)
     );
     Ok(())
 }

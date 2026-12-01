@@ -14,7 +14,7 @@ pub(crate) fn boundary(
         let (admitted, spent) = attempt(cost + 36)?;
         assert!(!admitted, "Work cost {cost}, spent {spent}");
         let (accepted, spent) = attempt(cost + 37)?;
-        assert!(accepted);
+        assert!(accepted, "Work cost {cost}, spent {spent}");
         assert_eq!(spent, cost + 37);
     } else {
         if cost > 0 {

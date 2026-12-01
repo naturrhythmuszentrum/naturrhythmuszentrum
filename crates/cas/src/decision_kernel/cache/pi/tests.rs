@@ -124,7 +124,7 @@ fn machin_cache_reuses_certificate() -> TestResult {
     assert_eq!(cas.counts().edges, before.edges + 2);
     assert_eq!(cas.counts().payload_bytes, before.payload_bytes + 936);
     assert_eq!(cas.canonical_snapshot(&mut ledger()?)?, committed);
-    assert_eq!(cold.usage().work, 17_504);
+    assert_eq!(cold.usage().work, 17_505);
     assert_eq!(warm.usage().work, 71);
     assert_eq!(cas.state.pi_judgments.len(), 1);
     assert_eq!(cas.retained_judgment_bytes(), 936);
@@ -231,7 +231,7 @@ fn machin_cache_owner_and_rollback() -> TestResult {
 #[test]
 fn machin_cache_work_boundaries() -> TestResult {
     let certificate = certificate()?;
-    for (warm, needed) in [(false, 17_521), (true, 88)] {
+    for (warm, needed) in [(false, 17_522), (true, 88)] {
         for work in [needed, needed - 1] {
             let mut cas = store()?;
             if warm {
@@ -274,7 +274,7 @@ fn machin_cache_dyadic_citation() -> TestResult {
     certificate.upper = Rational::from_ratio(1609, 512, &mut ledger()?)?;
     let mut cold = ledger()?;
     assert_eq!(check(&mut cas, &certificate, &mut cold)?, 692);
-    assert_eq!(cold.usage().work, 18_024);
+    assert_eq!(cold.usage().work, 18_025);
     for work in [91, 90] {
         let mut budget = Budget::new(Limits {
             work,

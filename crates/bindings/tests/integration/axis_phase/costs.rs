@@ -6,10 +6,10 @@ use nrz_bindings::{Budget, Limits, readings::algebra::Location};
 
 /// Independent original cases and measured declaration/attempt/staging/output costs.
 const CASES: [(i64, &str, &str, [u64; 4]); 4] = [
-    (1000, "-301/4", "-299/4", [129_534, 306_405, 56_880, 31_104]),
-    (2000, "0", "0", [126_559, 196_665, 54_900, 14_372]),
-    (2000, "-1/4", "1/4", [126_559, 50_634, 29_175, 1300]),
-    (4000, "299/4", "301/4", [129_054, 304_395, 56_880, 31_104]),
+    (1000, "-301/4", "-299/4", [129_543, 306_411, 56_880, 31_104]),
+    (2000, "0", "0", [126_568, 196_671, 54_900, 14_372]),
+    (2000, "-1/4", "1/4", [126_568, 50_637, 29_175, 1300]),
+    (4000, "299/4", "301/4", [129_063, 304_401, 56_880, 31_104]),
 ];
 /// Caller work and live payload exist before this consumer begins.
 const PRIOR: u64 = 17;
@@ -21,6 +21,9 @@ const AT: Location = Location::new("axis-phase prior caller prefix");
 #[test]
 fn bindings_lc_axis_phase_cumulative_work() -> TestResult {
     for (frequency, lower, upper, [declaration, attempt, _, bytes]) in CASES {
+        let mut measured = Budget::new(Limits::default())?;
+        fixture_with_budget(frequency, &mut measured)?;
+        assert_eq!(measured.usage().work, declaration);
         for short in [0, 1] {
             let mut budget = Budget::new(Limits {
                 work: PRIOR + declaration - short,

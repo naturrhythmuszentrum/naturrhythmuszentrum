@@ -138,8 +138,8 @@ fn constant_cache_rollback_generation() -> TestResult {
         .cas
         .prepare_constant(&case.context, &changed, &mut measured)?;
     assert_eq!(prepared.value(), &expected);
-    assert_eq!(direct.usage().work, 27_992);
-    assert_eq!(measured.usage().work, direct.usage().work + 5);
+    assert_eq!(direct.usage().work, 27_998);
+    assert_eq!(measured.usage().work, direct.usage().work + 6);
     assert!(measured.usage().work > 1);
     assert_eq!(case.cas.retained_judgment_count(), 1);
     Ok(())
@@ -152,7 +152,7 @@ fn constant_cache_rollback_generation() -> TestResult {
 fn constant_cache_saturated_generation() -> TestResult {
     let mut case = fixture()?;
     case.cas.memo_epoch = u64::MAX;
-    for expected in [10_931, 10_928] {
+    for expected in [10_938, 10_934] {
         let mut budget = ledger()?;
         case.cas
             .prepare_constant(&case.context, &case.pi, &mut budget)?;
@@ -240,7 +240,7 @@ fn constant_graph_enclosing_refusal() -> TestResult {
     let mut refreshed = ledger()?;
     case.cas
         .prepare_constant(&case.context, &case.pi, &mut refreshed)?;
-    assert_eq!(refreshed.usage().work, 10_928);
+    assert_eq!(refreshed.usage().work, 10_934);
     assert_eq!(case.cas.retained_judgment_count(), 1);
     Ok(())
 }
@@ -256,7 +256,7 @@ fn constant_graph_owner_separation() -> TestResult {
     let mut other = case.cas.full_copy_for_test();
     let mut budget = ledger()?;
     other.prepare_constant(&case.context, &case.pi, &mut budget)?;
-    assert_eq!(budget.usage().work, 10_928);
+    assert_eq!(budget.usage().work, 10_934);
     assert_eq!(other.retained_judgment_count(), 1);
     Ok(())
 }

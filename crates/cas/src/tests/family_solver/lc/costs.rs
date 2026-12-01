@@ -57,7 +57,7 @@ fn lc_replay_work_attribution() -> TestResult {
             sum.checked_add(receipt.exclusive)
         })
         .ok_or("unnamed child Work overflow")?;
-    assert_eq!(unnamed_children, 179);
+    assert_eq!(unnamed_children, 181);
     assert_eq!(unclassified, 0);
     assert_eq!(
         rows.iter()
@@ -83,7 +83,7 @@ fn lc_replay_work_attribution() -> TestResult {
             totals(rows.iter().filter(|row| row.rule == "solve.product"))?
         ],
         [
-            [221_463, 75_670, 75_287, 1_042_405],
+            [221_463, 75_670, 75_287, 1_042_407],
             [190_681, 129, 672, 0],
             [30_782, 61_998, 803, 0]
         ]

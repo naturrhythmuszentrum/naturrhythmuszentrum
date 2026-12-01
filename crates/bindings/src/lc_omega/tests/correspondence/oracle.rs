@@ -73,7 +73,7 @@ pub(super) fn work(replay: bool) -> u64 {
     };
     // Five owner registration visits replace the prior absent-owner scans.
     let total = 821 + rational_pool + rational_match + admission() + registered + 3;
-    assert_eq!(total, if replay { 331_181 } else { 310_835 });
+    assert_eq!(total, if replay { 331_187 } else { 310_841 });
     total
 }
 
@@ -109,8 +109,10 @@ fn admission() -> u64 {
         .sum::<u64>();
     assert_eq!((header, insert, expressions), (13629, 1152, 12978));
     let local_map = 70 + 80 + 5 + 80;
-    let total = encoded + 5 * 32 + pending + 256 + 40 + header + insert + expressions + local_map;
-    assert_eq!(total, 45062);
+    // Six first-of-kind retentions add one counter Work each.
+    let total =
+        encoded + 5 * 32 + pending + 256 + 40 + header + insert + expressions + local_map + 6;
+    assert_eq!(total, 45068);
     total
 }
 

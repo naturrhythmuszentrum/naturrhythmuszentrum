@@ -525,7 +525,7 @@ fn positive_cofactor_work_boundary() -> TestResult {
     // Remaining operation Work 299,481 after the listed event increments;
     // +20 retained-kind replacements +2 first-kind entries
     // +24 identity-index insertions +24 admissions = 299,551.
-    assert_eq!(required, 299_551);
+    assert_eq!(required, 299_553);
     for cap in [
         required,
         required.checked_sub(1).ok_or("empty positive ledger")?,
@@ -602,7 +602,7 @@ fn real_witness_work_boundary() -> TestResult {
     // Remaining operation Work 127,216 after the listed event increments;
     // +8 retained-kind replacements +2 first-kind entries
     // +12 identity-index insertions +12 admissions = 127,250.
-    assert_eq!(required, 127_250);
+    assert_eq!(required, 127_252);
     for cap in [
         required,
         required.checked_sub(1).ok_or("empty inclusion ledger")?,

@@ -234,11 +234,11 @@ fn lattice_original_box_costs() -> TestResult {
     assert_eq!(
         rows,
         [
-            (0, 16_274, 1_840),
-            (1, 16_338, 1_840),
-            (2, 56_961, 1_592),
-            (3, 55_937, 1_592),
-            (4, 58_108, 1_592),
+            (0, 16_280, 1_840),
+            (1, 16_344, 1_840),
+            (2, 56_968, 1_592),
+            (3, 55_944, 1_592),
+            (4, 58_115, 1_592),
         ]
     );
     Ok(())
@@ -250,11 +250,11 @@ fn lattice_original_box_costs() -> TestResult {
 #[test]
 fn lattice_original_box_work() -> TestResult {
     for (kind, work) in [
-        (0, 16_274),
-        (1, 16_338),
-        (2, 56_961),
-        (3, 55_937),
-        (4, 58_108),
+        (0, 16_280),
+        (1, 16_344),
+        (2, 56_968),
+        (3, 55_944),
+        (4, 58_115),
     ] {
         for short in [0, 1] {
             let (mut case, request) = fixture(kind)?;

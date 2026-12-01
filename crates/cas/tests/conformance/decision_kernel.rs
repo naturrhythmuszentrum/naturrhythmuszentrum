@@ -252,17 +252,17 @@ struct KernelCost {
 /// Constant, reciprocal and optimized positive-root receipts measured before pinning.
 const KERNEL_COSTS: [KernelCost; 3] = [
     KernelCost {
-        work: 10_220,
+        work: 10_224,
         bytes: 1320,
         records: 1,
     },
     KernelCost {
-        work: 22_997,
+        work: 23_001,
         bytes: 1720,
         records: 2,
     },
     KernelCost {
-        work: 69_130,
+        work: 69_137,
         bytes: 1720,
         records: 2,
     },
@@ -298,7 +298,7 @@ fn decision_kernel_work_boundaries() -> TestResult {
                     budget: BudgetKind::Work, limit, needed, ..
                 } if limit == cost.work - 1 && needed == cost.work));
                 assert_eq!(fault.location, Location::new("retained kind count"));
-                assert_eq!(budget.usage().work, cost.work - 1);
+                assert_eq!(budget.usage().work, cost.work - 2);
             }
             if work == cost.work {
                 assert_eq!(source.cas.counts().vertices, before.vertices + 1);
@@ -386,7 +386,7 @@ fn decision_kernel_root_cost_components() -> TestResult {
             reconstructed.usage().work,
             relations.usage().work
         ],
-        [57_711, 56_581, 2176]
+        [57_717, 56_587, 2176]
     );
     Ok(())
 }

@@ -175,7 +175,7 @@ fn boundaries<P: Scalar + 'static>(staged: u64, output: u64) -> TestResult {
     let exact = maps(&descriptor(Scale::pi()?)?)?;
     let context = ArithmeticContext::new()?;
     let circle = pi::<P>(&context, &mut Budget::new(Limits::default())?)?;
-    for (direction, work) in [84_656, 28_257].into_iter().enumerate() {
+    for (direction, work) in [84_671, 28_266].into_iter().enumerate() {
         let ceiling = Limits {
             work: work + 17,
             staged_payload_bytes: staged,
@@ -246,7 +246,7 @@ fn pi_coordinate_schema_unsupported_constants() -> TestResult {
     for (value, receipts) in
         values
             .into_iter()
-            .zip([[109_212, 77_482], [165_682, 132_193], [128_733, 89_135]])
+            .zip([[109_230, 77_500], [165_700, 132_211], [128_751, 89_153]])
     {
         let exact = maps(&descriptor(Scale::Expression(value))?)?;
         for (conversion, spent) in contracts(&exact, 1)?.into_iter().zip(receipts) {

@@ -896,6 +896,9 @@ pub(crate) struct State {
     /// Deterministic checkpoint allocation refusal for store-loss regression tests.
     #[cfg(test)]
     fail_checkpoint: bool,
+    /// Deterministic first-kind counter allocation refusal for regression tests.
+    #[cfg(test)]
+    fail_counter_insert: bool,
 }
 
 impl State {
@@ -924,6 +927,8 @@ impl State {
             journal: None,
             #[cfg(test)]
             fail_checkpoint: false,
+            #[cfg(test)]
+            fail_counter_insert: false,
         }
     }
 
@@ -1047,6 +1052,8 @@ impl State {
         budget: &mut Budget,
     ) -> Result<(usize, u64), Fault> {
         let at = Location::new("retained kind count");
+        // One request pays the same fixed counter tariff on either store history.
+        budget.work(2, at)?;
         match self.retained.find(&kind, 0, budget, at)? {
             Ok(position) => {
                 let (_, count) = self
@@ -1056,11 +1063,14 @@ impl State {
                 let next = count
                     .checked_add(1)
                     .ok_or_else(|| Fault::capacity(BudgetKind::Vertices, at))?;
-                budget.work(2, at)?;
                 Ok((position, next))
             }
             Err(position) => {
-                self.retained.prepare_insert(position, false, budget, at)?;
+                #[cfg(test)]
+                if self.fail_counter_insert && self.retained.counter_insert_needs_allocation(at)? {
+                    return Err(Fault::allocation(at));
+                }
+                self.retained.prepare_counter_insert(position, budget, at)?;
                 Ok((position, 1))
             }
         }
@@ -2637,6 +2647,104 @@ mod checkpoint_refusal_tests {
             cas.source(&handle, &mut budget)?,
             ("checkpoint", "retained source")
         );
+        Ok(())
+    }
+
+    /// The actual one-kind checkpoint can fit a limit below the closed-domain maximum.
+    #[test]
+    fn backend_transaction_one_kind_reservation() -> TestResult {
+        let (mut cas, _) = populated()?;
+        let mut budget = Budget::new(Limits {
+            staged_payload_bytes: 64,
+            ..Limits::default()
+        })?;
+        cas.transaction(&mut budget, |_, _| Ok(()))?;
+        assert_eq!(budget.usage().work, 256);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod retained_kind_tariff_tests {
+    use super::{State, VertexKind};
+    use crate::budget::{Budget, BudgetKind, Limits};
+    use crate::error::{Fault, Location};
+    use crate::testing::common::TestResult;
+
+    /// ´test:unit:retained-kind-fixed-tariff´
+    #[test]
+    fn retained_kind_fixed_tariff() -> TestResult {
+        let at = Location::new("retained kind count");
+        for used in [false, true] {
+            for remaining in 0..=2 {
+                let mut state = State::new();
+                if used {
+                    state.retained.insert_prepared(0, VertexKind::Source, 1);
+                }
+                let mut budget = Budget::new(Limits {
+                    work: 7 + remaining,
+                    ..Limits::default()
+                })?;
+                budget.work(7, Location::new("prior work"))?;
+                let result = state.prepare_retain(VertexKind::Source, &mut budget);
+                if remaining < 2 {
+                    assert_eq!(
+                        result,
+                        Err(Fault::exhausted(BudgetKind::Work, 7 + remaining, 9, at))
+                    );
+                    assert_eq!(budget.usage().work, 7);
+                } else {
+                    assert_eq!(result?, (0, if used { 2 } else { 1 }));
+                    assert_eq!(budget.usage().work, 9);
+                }
+                assert_eq!(state.retained.len(), usize::from(used));
+            }
+        }
+        Ok(())
+    }
+
+    /// ´test:unit:retained-kind-counter-allocation-refusal´
+    #[test]
+    fn retained_kind_counter_allocation_refusal() -> TestResult {
+        let mut state = State::new();
+        let mut budget = Budget::new(Limits::default())?;
+        let outer = state.begin()?;
+        state.fail_counter_insert = true;
+        assert_eq!(
+            state.prepare_retain(VertexKind::Source, &mut budget),
+            Err(Fault::allocation(Location::new("retained kind count")))
+        );
+        assert_eq!(budget.usage().work, 2);
+        assert_eq!(state.retained.len(), 0);
+        state.finish(outer, false);
+        assert_eq!(state.retained.len(), 0);
+        state.fail_counter_insert = false;
+        let (position, next) = state.prepare_retain(VertexKind::Source, &mut budget)?;
+        state.retain_prepared(VertexKind::Source, position, next);
+        assert_eq!(state.retained.peek(&VertexKind::Source), Some(&1));
+        assert_eq!(budget.usage().work, 4);
+        Ok(())
+    }
+
+    /// ´test:unit:retained-kind-outer-rollback´
+    #[test]
+    fn retained_kind_outer_rollback() -> TestResult {
+        let mut state = State::new();
+        let mut budget = Budget::new(Limits::default())?;
+        let outer = state.begin()?;
+        let (position, next) = state.prepare_retain(VertexKind::Source, &mut budget)?;
+        state.retain_prepared(VertexKind::Source, position, next);
+        assert_eq!(state.retained.peek(&VertexKind::Source), Some(&1));
+        state.finish(outer, false);
+        assert_eq!(state.retained.peek(&VertexKind::Source), None);
+        assert_eq!(budget.usage().work, 2);
+
+        state.fail_checkpoint = true;
+        assert!(matches!(
+            state.begin(),
+            Err(Fault { location, .. }) if location == Location::new("counter checkpoint")
+        ));
+        assert_eq!(budget.usage().work, 2);
         Ok(())
     }
 }

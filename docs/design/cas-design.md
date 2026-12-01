@@ -258,7 +258,7 @@ After search, insert an absent key for 1 Work for the new entry, remove at p for
 
 **Observation (Work conformance beside the adopted rule)** · `obs:nrz:cas-backend-caller-scope`
 
-The primitive insert and replacement prices above do not establish conformance of a caller selecting between them from unrelated occupation. Retained-kind accounting is the caller-level case in (`tab:nrz:work-mechanisms-minimum`); its existing checkpoint still supplies rollback. The primitive rule is unchanged.
+The fixed retained-kind counter tariff above makes that caller independent of unrelated occupation (`tab:nrz:work-mechanisms-minimum`); its existing checkpoint still supplies rollback. Other retained-map callers retain the primitive insert and replacement prices.
 
 **Proposal (Exact citation replaces inherited lookup floors)** · `proposal:nrz:cas-native-reuse-work`
 

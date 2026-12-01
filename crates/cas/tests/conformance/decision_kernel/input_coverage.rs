@@ -85,7 +85,7 @@ fn family(mapped: bool) -> TestResult<(Fixture, RationalEnclosure)> {
 /// ´claim:cas:decision-kernel-family-coverage-baseline´
 #[test]
 fn decision_kernel_family_coverage_baseline() -> TestResult {
-    baseline(false, [1281, 1280])
+    baseline(false, [1283, 1282])
 }
 
 /// An affine expression still lacks the source premise and authenticated reading definition.
@@ -93,7 +93,7 @@ fn decision_kernel_family_coverage_baseline() -> TestResult {
 /// ´claim:cas:decision-kernel-mapped-coverage-baseline´
 #[test]
 fn decision_kernel_mapped_coverage_baseline() -> TestResult {
-    baseline(true, [3491, 3490])
+    baseline(true, [3493, 3492])
 }
 
 /// Measure a fresh store's refusal, preserving prior Work and every graph record.

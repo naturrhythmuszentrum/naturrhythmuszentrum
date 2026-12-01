@@ -379,7 +379,7 @@ fn enclosure_log_work_pins() -> TestResult {
     let key = service::retention_key(&prefix, certificate, &mut ledger()?)?;
     assert_eq!(
         (cold.work, warm.work, replay.work),
-        (630_596, 19_986, 330_442)
+        (630_597, 19_986, 330_443)
     );
     let (mut cold_store, cold_request) = log_case(2, 1)?;
     let short = cold_store.cas.enclose(
@@ -398,7 +398,7 @@ fn enclosure_log_work_pins() -> TestResult {
         ),
         (918, 5666, 17, 4)
     );
-    for (warm, pin) in [(false, 630_596), (true, 19_986)] {
+    for (warm, pin) in [(false, 630_597), (true, 19_986)] {
         for (available, passes) in [(pin, true), (pin - 1, false)] {
             let (mut f, request) = log_case(2, 1)?;
             if warm {
@@ -425,7 +425,7 @@ fn enclosure_log_work_pins() -> TestResult {
             }
         }
     }
-    for (available, passes) in [(330_442, true), (330_441, false)] {
+    for (available, passes) in [(330_443, true), (330_442, false)] {
         let (mut f, expected) = log_case(2, 1)?;
         let before = f.cas.canonical_snapshot(&mut ledger()?)?;
         let report = f.cas.check_enclosure(

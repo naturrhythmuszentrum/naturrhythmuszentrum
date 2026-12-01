@@ -148,7 +148,7 @@ fn loan_lc_output_declaration_work_boundaries() -> TestResult {
     declaration_work::<f64>()
 }
 fn declaration_work<P: Scalar>() -> TestResult {
-    for remaining in [8_735, 8_736] {
+    for remaining in [8_739, 8_738] {
         let mut s = setup::<P>(Limits::default(), [2, 3, 2])?;
         let spend = s.account.limits().work - s.account.usage().work - remaining;
         s.account.ledger.work(spend, crate::loan::AT)?;
@@ -159,10 +159,10 @@ fn declaration_work<P: Scalar>() -> TestResult {
             request(&s.registry, &s.radian),
             &mut s.account,
         );
-        if remaining == 8_736 {
+        if remaining == 8_739 {
             let schema = result?;
             assert_eq!(schema.symbols().value().shape(), [12, 1]);
-            assert_eq!(s.account.usage().work - before, 8_736);
+            assert_eq!(s.account.usage().work - before, 8_739);
         } else {
             let Err(crate::LcShapeError::Declaration(nrz_bindings::AdmissionError::Algebra(fault))) =
                 result
@@ -180,11 +180,11 @@ fn declaration_work<P: Scalar>() -> TestResult {
             };
             assert_eq!(budget, BudgetKind::Work);
             assert_eq!(limit, s.account.limits().work);
-            assert_eq!(needed, before + 8_736);
+            assert_eq!(needed, before + 8_739);
             assert_eq!(fault.location.operation, "retained kind count");
             // Graph rollback preserves Work; the final two-Work count
             // refuses with one Work remaining.
-            assert_eq!(s.account.usage().work - before, 8_734);
+            assert_eq!(s.account.usage().work - before, 8_737);
         }
         assert_eq!(crate::loan::fault::Injection::attempts(), 0);
         assert_eq!(s.heap.loans.elements()?, [0, 0]);

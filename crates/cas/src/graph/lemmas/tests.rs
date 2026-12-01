@@ -73,21 +73,20 @@ fn constant_citation_selected_work() -> TestResult {
             .cas
             .prepare_constant(&fixture.context, &fixture.pi, &mut budget)?;
         let measured = budget.usage().work;
-        assert_eq!(measured, 10_932);
+        assert_eq!(measured, 10_938);
         if let Some(first) = cold_work {
             assert_eq!(measured, first);
         } else {
             cold_work = Some(measured);
         }
     }
-    // First-kind insertion pays one Work; an existing-kind update pays two.
-    // This nonconforming cold difference is recorded for a separate tariff repair.
+    // The first retained kind pays the same fixed counter tariff as an update.
     let mut empty = Fixture::new()?;
     let mut budget = ledger()?;
     empty
         .cas
         .prepare_constant(&empty.context, &empty.pi, &mut budget)?;
-    assert_eq!(budget.usage().work, 10_931);
+    assert_eq!(budget.usage().work, 10_938);
     Ok(())
 }
 
@@ -137,7 +136,7 @@ fn constant_citation_authenticates_evidence() -> TestResult {
 #[test]
 fn exact_cache_anonymous_lemma_168_bytes() {
     assert_eq!(size_of::<super::AnonymousLemma>(), 168);
-    // Public Cas is pinned at 1,016 bytes; the test-only checkpoint adds 8 bytes.
+    // Public Cas is pinned at 1,016 bytes; test-only checkpoint and counter refusal hooks share one State word.
     assert_eq!(size_of::<crate::graph::Cas>(), 1_016 + 8);
 }
 

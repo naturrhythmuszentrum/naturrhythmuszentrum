@@ -324,10 +324,10 @@ fn frozen_symbol_schema_is_send_and_sync() {
 
 /// A retained schema owns its freeze while each result pays only fresh graph admission.
 /// ´test:integration:frozen-symbol-declaration-work-boundaries´
-/// ´claim:bindings:frozen-symbol-work´ A schema freezes at 3046 Work and warm declarations require 5683, with atomic refusal at 5682 and unchanged earlier evidence.
+/// ´claim:bindings:frozen-symbol-work´ A schema freezes at 3046 Work and warm declarations require 5686, with atomic refusal at 5685 and unchanged earlier evidence.
 #[test]
 fn frozen_symbol_declaration_work_boundaries() -> TestResult {
-    for limit in [5_683, 5_682] {
+    for limit in [5_686, 5_685] {
         let mut freeze = Budget::new(Limits::default())?;
         let schema = nrz_bindings::SymbolSchema::freeze(
             &Descriptor::ratio(),
@@ -346,9 +346,9 @@ fn frozen_symbol_declaration_work_boundaries() -> TestResult {
             ..Limits::default()
         })?;
         let result = schema.declare(&mut budget);
-        if limit == 5_683 {
+        if limit == 5_686 {
             let second = result?;
-            assert_eq!(budget.usage().work, 5_683);
+            assert_eq!(budget.usage().work, 5_686);
             assert_ne!(first.value(), second.value());
             assert_ne!(first.bound(), second.bound());
             assert_ne!(first.error(), second.error());

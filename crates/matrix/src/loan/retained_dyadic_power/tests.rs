@@ -428,9 +428,9 @@ fn retained_dyadic_power_resources() -> TestResult {
         assert_eq!(
             [constructor_work, inspected_work, account.usage().work],
             if warm {
-                [169_044, 169_050, 169_066]
+                [169_045, 169_051, 169_067]
             } else {
-                [127_553, 127_559, 127_575]
+                [127_554, 127_560, 127_576]
             }
         );
         assert!(account.usage().work > inspected_work);
@@ -445,7 +445,7 @@ fn retained_dyadic_power_resources() -> TestResult {
             h + expected_e + keys + 2 * u + heap.loans.debits.capacity() * row
         );
     }
-    for (warm, exact) in [(false, 127_553), (true, 169_044)] {
+    for (warm, exact) in [(false, 127_554), (true, 169_045)] {
         for short in [0, 1] {
             let mut heap = crate::Heap::new(HeapLimits::default())?;
             let mut account = crate::ExecutionAccount::new(Budget::new(nrz_bindings::Limits {
@@ -1426,7 +1426,7 @@ fn retained_dyadic_power_observation() -> TestResult {
         tracing::callsite::rebuild_interest_cache();
         let (mut heap, mut account, law) = fixture::prepare()?;
         let cold_total = account.usage().work;
-        assert_eq!(cold_total, 127_553);
+        assert_eq!(cold_total, 127_554);
         let cold_span = observer.spans("nrz.prepare")[0];
         assert_eq!(
             observer.field(cold_span, "result").as_deref(),
@@ -1510,7 +1510,7 @@ fn retained_dyadic_power_observation() -> TestResult {
         assert_eq!(seed_budget.usage().work - seed_total, repeated_work);
         let warm = fixture::prepare_on(&mut warm_heap, &mut warm_account, true)?;
         assert_eq!(warm.authority()?.retained_bytes(), 2549);
-        assert_eq!(warm_account.usage().work, 169_044);
+        assert_eq!(warm_account.usage().work, 169_045);
         let warm_delta = warm_account.usage().work - seed_total;
         let warm_span = *observer.spans("nrz.prepare").last().ok_or("warm span")?;
         assert_eq!(

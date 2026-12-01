@@ -59,6 +59,30 @@ fn staged(cas: &Cas) -> Vec<PendingJudgment> {
         .collect()
 }
 
+/// A fresh staged batch pays the first-kind tariff before later prepared entries.
+/// ´test:unit:staged-scalar-first-kind-batch-work´
+#[test]
+fn staged_scalar_first_kind_batch_work() -> TestResult {
+    let mut fixture = Fixture::new()?;
+    let prepared = checked_copy(&fixture)?;
+    let mut pending = staged(&prepared);
+    assert_eq!(pending.len(), 3);
+    assert!(matches!(
+        pending.first(),
+        Some(PendingJudgment::NewScalar(_))
+    ));
+    assert_eq!(fixture.cas.retained_judgment_count(), 0);
+    let mut budget = ledger()?;
+    fixture
+        .cas
+        .publish_staged_judgments(&mut pending, &mut budget)?;
+    assert_eq!(fixture.cas.retained_judgment_count(), 3);
+    // The first retention adds one Work to the previous 12; later entries pay two each.
+    assert_eq!(budget.usage().work, 13);
+    assert!(pending.is_empty());
+    Ok(())
+}
+
 /// Constant, scalar, Machin and enclosure append paths discard identities but restore occupancy.
 /// ´test:unit:logical-identity-direct-judgments´
 #[test]

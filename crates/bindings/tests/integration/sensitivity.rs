@@ -195,14 +195,12 @@ fn quantity_product_sensitivity_refusal_twins() -> TestResult {
 /// ´claim:bindings:quantity-product-sensitivity-work-boundary´ Product sensitivity accepts its literal cumulative allowance, charges only actual preparation and four service receipts, and preserves named exhaustion and spent Work one unit below.
 #[test]
 fn quantity_product_sensitivity_work_boundary() -> TestResult {
-    // The minimum allowance covers context and graph admission plus the last
-    // service's half-split generation/replay reservation: 856,347 -> 856,348.
-    // Actual context, graph and four service debits consume 791,374 -> 791,375.
-    // The one-below prefix and partial service consume 701,368 -> 701,369.
-    // Each new ledger includes the same former components and one entry unit.
+    // The exact/one-below allowances are 856,387/856,386: the last proof service
+    // reserves a half-split generation/replay budget beyond consumed Work. The
+    // accepted ledger spends 791,414; the partial-service refusal spends 701,401.
     for accepted in [true, false] {
         let mut budget = Budget::new(Limits {
-            work: if accepted { 856_348 } else { 856_347 },
+            work: if accepted { 856_387 } else { 856_386 },
             ..Limits::default()
         })?;
         let ratio = Descriptor::ratio();
@@ -213,13 +211,13 @@ fn quantity_product_sensitivity_work_boundary() -> TestResult {
         );
         if accepted {
             let proof = result?;
-            assert_eq!(budget.usage().work, 791_375);
+            assert_eq!(budget.usage().work, 791_414);
             assert_eq!(
                 proof.jacobian().work(),
                 nrz_bindings::SensitivityWork {
                     construction: 24_989,
-                    generation: 63_435,
-                    replay: 216_128,
+                    generation: 63_437,
+                    replay: 216_135,
                     requests: 4,
                 }
             );
@@ -239,7 +237,7 @@ fn quantity_product_sensitivity_work_boundary() -> TestResult {
                 *outcome,
                 nrz_cas::request::Outcome::Exhausted { .. }
             ));
-            assert_eq!(budget.usage().work, 701_369);
+            assert_eq!(budget.usage().work, 701_401);
         }
     }
     Ok(())

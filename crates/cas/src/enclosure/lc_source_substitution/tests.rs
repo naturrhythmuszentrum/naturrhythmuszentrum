@@ -990,11 +990,11 @@ fn exact_cache_warm_byte_work_neighbors() -> TestResult {
     )?;
     let root_work = root_hit.usage().work;
     let sub_work = sub_hit.usage().work;
-    assert_eq!(root_cold.usage().work, 351_112);
+    assert_eq!(root_cold.usage().work, 351_113);
     assert_eq!(root_work, 163_995);
     assert_eq!(sub_cold.usage().work, 294_140);
     assert_eq!(sub_work, 237_564);
-    assert_eq!(root_ordinary.usage().work, 173_209);
+    assert_eq!(root_ordinary.usage().work, 173_210);
     assert_eq!(sub_ordinary.usage().work, 196_587);
     assert_eq!(warm.retained_bytes(), 13_794);
     let scope = wire::scope(&cas, &request, &mut ledger()?)?;

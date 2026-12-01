@@ -22,67 +22,67 @@ pub(super) const COSTS: [Cost; 13] = [
     Cost {
         fixture: 0,
         name: "axis_a",
-        work: 39_893,
+        work: 39_899,
     },
     Cost {
         fixture: 0,
         name: "period0",
-        work: 39_246,
+        work: 39_252,
     },
     Cost {
         fixture: 0,
         name: "zero",
-        work: 3_983,
+        work: 3_986,
     },
     Cost {
         fixture: 1,
         name: "axis_a",
-        work: 6_482,
+        work: 6_485,
     },
     Cost {
         fixture: 1,
         name: "period0",
-        work: 39_246,
+        work: 39_252,
     },
     Cost {
         fixture: 1,
         name: "zero",
-        work: 3_983,
+        work: 3_986,
     },
     Cost {
         fixture: 1,
         name: "axis_b",
-        work: 6_482,
+        work: 6_485,
     },
     Cost {
         fixture: 1,
         name: "period1",
-        work: 39_246,
+        work: 39_252,
     },
     Cost {
         fixture: 2,
         name: "axis_a",
-        work: 6_770,
+        work: 6_773,
     },
     Cost {
         fixture: 2,
         name: "period0",
-        work: 6_675,
+        work: 6_678,
     },
     Cost {
         fixture: 2,
         name: "zero",
-        work: 3_983,
+        work: 3_986,
     },
     Cost {
         fixture: 2,
         name: "axis_b",
-        work: 6_674,
+        work: 6_677,
     },
     Cost {
         fixture: 2,
         name: "period1",
-        work: 6_675,
+        work: 6_678,
     },
 ];
 

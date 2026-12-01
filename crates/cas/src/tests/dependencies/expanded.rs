@@ -185,8 +185,8 @@ fn expanded_representation_costs() -> TestResult {
         ),
         (
             121_700,
-            168_155,
-            251_197,
+            168_157,
+            251_199,
             509_124,
             1_732,
             vec![("poly.jets-equal", 123_809)]

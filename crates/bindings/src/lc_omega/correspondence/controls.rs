@@ -133,14 +133,15 @@ pub(in crate::lc_omega) fn source_tariffs(
     let expected = translated.admit(&mut cas, original.positions, budget)?;
     assert_eq!(
         budget.usage().work - before,
-        44_827 + 128 + 70 + 80 + 5 + 80,
+        // Five vertex kinds enter this fresh receiving store.
+        44_827 + 128 + 70 + 80 + 5 + 80 + 5,
         "batch admission and expected request"
     );
     let before = budget.usage().work;
     let receipt = cas.construct_lc_root(&expected, budget)?;
     assert_eq!(
         budget.usage().work - before,
-        259_400 + 2 + 1 + 2 + 3 + 1,
+        259_400 + 2 + 1 + 2 + 3 + 1 + 1,
         "registered construction"
     );
     let before = budget.usage().work;

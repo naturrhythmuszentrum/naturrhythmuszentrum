@@ -108,10 +108,10 @@ fn defined_total_independent_charge_inventory() -> TestResult {
     let check = 1 + inventory::MEASURE + 256 + checker + inventory::PUBLICATION + seal;
     let bytes = inventory::ENVELOPE + inventory::PAYLOADS.iter().sum::<u64>() + 10 * 11;
     for (operation, cost) in [
-        (Operation::Produce, produce + 15),
-        (Operation::Check, check + 10),
+        (Operation::Produce, produce + 18),
+        (Operation::Check, check + 12),
         (Operation::Export, bytes),
-        (Operation::Replay, inventory::replay_work() + 10),
+        (Operation::Replay, inventory::replay_work() + 12),
     ] {
         assert_eq!(
             attempt(operation, BudgetKind::Work, cost + 37)?,
@@ -168,7 +168,7 @@ fn defined_total_other_existing_ceilings() -> TestResult {
     assert!(!attempt(Operation::Export, BudgetKind::OutputBytes, bytes - 1)?.0);
     assert!(attempt(Operation::Export, BudgetKind::Depth, 0)?.0);
     assert!(attempt(Operation::Export, BudgetKind::ConditionSteps, 0)?.0);
-    let replay = inventory::replay_work() + 10;
+    let replay = inventory::replay_work() + 12;
     assert_eq!(
         attempt(Operation::Replay, BudgetKind::ReplayWork, replay)?,
         (true, replay + 37)

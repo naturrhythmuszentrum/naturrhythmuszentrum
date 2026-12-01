@@ -34,8 +34,8 @@ struct Costs {
 const COSTS: [Costs; 3] = [
     Costs {
         kind: 0,
-        question: 67_952,
-        association: 26_739,
+        question: 67_967,
+        association: 26_748,
         authentication: 11,
         question_bytes: 7_025,
         input_bytes: 13_426,
@@ -43,8 +43,8 @@ const COSTS: [Costs; 3] = [
     },
     Costs {
         kind: 1,
-        question: 53_891,
-        association: 44_501,
+        question: 53_906,
+        association: 44_516,
         authentication: 17,
         question_bytes: 5_711,
         input_bytes: 22_293,
@@ -52,8 +52,8 @@ const COSTS: [Costs; 3] = [
     },
     Costs {
         kind: 2,
-        question: 34_490,
-        association: 44_501,
+        question: 34_505,
+        association: 44_516,
         authentication: 17,
         question_bytes: 3_297,
         input_bytes: 22_293,

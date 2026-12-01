@@ -10,15 +10,15 @@ const ROWS: [Row; 12] = [
         Operation::Check,
         false,
         [
-            24_946, 0, 6, 2, 14_531, 8_993, 598, 0, 0, 19, 41, 19, 41, 2, 1, 16, 0, 0, 1, 1,
+            24_948, 0, 6, 2, 14_531, 8_993, 598, 0, 0, 19, 41, 19, 41, 2, 1, 16, 0, 0, 1, 1,
         ],
         [
-            24_983, 24_983, 24_983, 24_983, 24_983, 24_983, 24_983, 24_983, 24_983, 24_983, 24_983,
-            24_983, 24_983, 24_983, 24_983, 24_983, 24_983, 24_983, 24_983, 24_983,
+            24_985, 24_985, 24_985, 24_985, 24_985, 24_985, 24_985, 24_985, 24_985, 24_985, 24_985,
+            24_985, 24_985, 24_985, 24_985, 24_985, 24_985, 24_985, 24_985, 24_985,
         ],
         [
-            24_979, 0, 4_499, 4_500, 22_518, 4_737, 24_979, 0, 0, 4_737, 4_737, 4_737, 4_737, 37,
-            2_022, 7_662, 0, 0, 0, 0,
+            24_981, 0, 4_501, 4_502, 22_520, 4_739, 24_981, 0, 0, 4_739, 4_739, 4_739, 4_739, 37,
+            2_022, 7_664, 0, 0, 0, 0,
         ],
     ),
     (
@@ -74,15 +74,15 @@ const ROWS: [Row; 12] = [
         Operation::Check,
         false,
         [
-            24_946, 0, 6, 2, 14_531, 8_993, 598, 0, 0, 19, 41, 19, 41, 2, 1, 16, 0, 0, 1, 1,
+            24_948, 0, 6, 2, 14_531, 8_993, 598, 0, 0, 19, 41, 19, 41, 2, 1, 16, 0, 0, 1, 1,
         ],
         [
-            24_983, 24_983, 24_983, 24_983, 24_983, 24_983, 24_983, 24_983, 24_983, 24_983, 24_983,
-            24_983, 24_983, 24_983, 24_983, 24_983, 24_983, 24_983, 24_983, 24_983,
+            24_985, 24_985, 24_985, 24_985, 24_985, 24_985, 24_985, 24_985, 24_985, 24_985, 24_985,
+            24_985, 24_985, 24_985, 24_985, 24_985, 24_985, 24_985, 24_985, 24_985,
         ],
         [
-            24_979, 0, 4_499, 4_500, 22_518, 4_737, 24_979, 0, 0, 4_737, 4_737, 4_737, 4_737, 37,
-            2_022, 7_662, 0, 0, 0, 0,
+            24_981, 0, 4_501, 4_502, 22_520, 4_739, 24_981, 0, 0, 4_739, 4_739, 4_739, 4_739, 37,
+            2_022, 7_664, 0, 0, 0, 0,
         ],
     ),
     (
@@ -138,15 +138,15 @@ const ROWS: [Row; 12] = [
         Operation::Check,
         false,
         [
-            24_946, 0, 6, 2, 14_531, 8_993, 598, 0, 0, 19, 41, 19, 41, 2, 1, 16, 0, 0, 1, 1,
+            24_948, 0, 6, 2, 14_531, 8_993, 598, 0, 0, 19, 41, 19, 41, 2, 1, 16, 0, 0, 1, 1,
         ],
         [
-            24_983, 24_983, 24_983, 24_983, 24_983, 24_983, 24_983, 24_983, 24_983, 24_983, 24_983,
-            24_983, 24_983, 24_983, 24_983, 24_983, 24_983, 24_983, 24_983, 24_983,
+            24_985, 24_985, 24_985, 24_985, 24_985, 24_985, 24_985, 24_985, 24_985, 24_985, 24_985,
+            24_985, 24_985, 24_985, 24_985, 24_985, 24_985, 24_985, 24_985, 24_985,
         ],
         [
-            24_979, 0, 4_499, 4_500, 22_518, 4_737, 24_979, 0, 0, 4_737, 4_737, 4_737, 4_737, 37,
-            2_022, 7_662, 0, 0, 0, 0,
+            24_981, 0, 4_501, 4_502, 22_520, 4_739, 24_981, 0, 0, 4_739, 4_739, 4_739, 4_739, 37,
+            2_022, 7_664, 0, 0, 0, 0,
         ],
     ),
     (
@@ -293,19 +293,19 @@ fn coverage_attempt(work: u64) -> TestResult<(bool, u64, bool)> {
 
 /// The complete request owns a fresh ledger and incrementally charges the three-node chain.
 /// ´test:integration:trig-defined-coverage-request-boundary´
-/// The request ledger gains 53 Work: 12 retained-kind counts, 2 cost-policy
-/// map insertion Work, 18 identity insertions, 3 retained-kind insertions,
+/// The request ledger gains 56 Work: 12 retained-kind counts, 2 cost-policy
+/// map insertion Work, 18 identity insertions, 6 first-kind counter Work,
 /// and 18 vertex admissions. Lookup floors displace the former graph lookup
 /// floors equally. Other `Cas::run` ledgers are excluded from this receipt.
 /// The policy reference is bounded; adding unrelated compiled rules does not
 /// change this request's Work. Only the reached three-node chain is charged.
-/// A proved result needs 196,966 Work; the next lower ceiling stops after
-/// 196,374. The optional 2,466-byte response begins fitting at 199,432.
+/// A proved result needs 196,969 Work; the next lower ceiling stops after
+/// 196,377. The optional 2,466-byte response begins fitting at 199,435.
 #[test]
 fn trig_defined_coverage_request_boundary() -> TestResult {
-    assert_eq!(coverage_attempt(196_966)?, (true, 196_966, false));
-    assert_eq!(coverage_attempt(196_965)?, (false, 196_374, false));
-    assert_eq!(coverage_attempt(199_432)?, (true, 199_432, true));
-    assert_eq!(coverage_attempt(199_431)?, (true, 199_431, false));
+    assert_eq!(coverage_attempt(196_969)?, (true, 196_969, false));
+    assert_eq!(coverage_attempt(196_968)?, (false, 196_377, false));
+    assert_eq!(coverage_attempt(199_435)?, (true, 199_435, true));
+    assert_eq!(coverage_attempt(199_434)?, (true, 199_434, false));
     Ok(())
 }

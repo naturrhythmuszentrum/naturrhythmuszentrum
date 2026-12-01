@@ -93,7 +93,7 @@ pub(super) fn work(replay: bool) -> u64 {
     // visits and eight returned-handle edge visits add 26 to the source inventory821.
     // Three ledger owner registration visits replace absent-owner scans.
     let total = 847 + rational_pool + rational_match + admission() + registered + 3;
-    assert_eq!(total, if replay { 344_610 } else { 323_818 });
+    assert_eq!(total, if replay { 344_616 } else { 323_824 });
     total
 }
 
@@ -132,8 +132,10 @@ fn admission() -> u64 {
         .sum::<u64>();
     assert_eq!((header, insert, expressions), (13_629, 1152, 14_448));
     let local_map = 78 + 88 + 5 + 88;
-    let total = encoded + 5 * 32 + pending + 256 + 44 + header + insert + expressions + local_map;
-    assert_eq!(total, 48_168);
+    // Six first-of-kind retentions add one counter Work each.
+    let total =
+        encoded + 5 * 32 + pending + 256 + 44 + header + insert + expressions + local_map + 6;
+    assert_eq!(total, 48_174);
     total
 }
 

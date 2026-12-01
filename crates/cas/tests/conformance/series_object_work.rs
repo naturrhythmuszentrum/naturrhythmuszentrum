@@ -11,7 +11,7 @@ fn series_object_resource_boundaries() -> TestResult {
     for (warm, ceilings, prefixes) in [
         (
             false,
-            [1503, 6684, 5170, 12, 20, 12, 20, 2, 2, 3, 0],
+            [1504, 6684, 5170, 12, 20, 12, 20, 2, 2, 3, 0],
             [1502, 1498, 1498, 1498, 1498, 1498, 1498, 1335, 37, 37, 0],
         ),
         (
@@ -23,7 +23,7 @@ fn series_object_resource_boundaries() -> TestResult {
         for ((kind, ceiling), prefix) in KINDS.into_iter().zip(ceilings).zip(prefixes) {
             assert_eq!(
                 attempt(warm, kind, ceiling)?,
-                (true, if warm { 1498 } else { 1503 }),
+                (true, if warm { 1498 } else { 1504 }),
                 "{warm} {kind:?}"
             );
             if ceiling > 0 {
@@ -46,7 +46,7 @@ fn series_calculus_object_resource_boundaries() -> TestResult {
     for (warm, ceilings, prefixes) in [
         (
             false,
-            [1627, 7313, 5705, 13, 23, 13, 23, 2, 3, 4, 0],
+            [1628, 7313, 5705, 13, 23, 13, 23, 2, 3, 4, 0],
             [1626, 1622, 1622, 1622, 1622, 1622, 1622, 1438, 37, 37, 0],
         ),
         (

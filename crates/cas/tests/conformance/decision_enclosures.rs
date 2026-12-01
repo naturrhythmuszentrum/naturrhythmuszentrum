@@ -288,9 +288,9 @@ fn boundary(
 
 /// Measured complete replay Work, staging, private graph payload and returned ownership.
 const ENCLOSURE_COSTS: [(u64, u64, u64, u64); 3] = [
-    (53_679, 29_187, 5_696, 800),
-    (8_804, 22_856, 1_539, 792),
-    (9_380, 22_856, 1_539, 792),
+    (53_682, 29_187, 5_696, 800),
+    (8_807, 22_856, 1_539, 792),
+    (9_383, 22_856, 1_539, 792),
 ];
 
 /// Replay has literal Work, staging, private graph and output N/N−1 boundaries.

@@ -102,13 +102,13 @@ fn series_source_seed_publication_reservation() -> TestResult {
     // The released-certificate base 28,256 and 4,012 held evidence give 32,268.
     // The newly registered 1,294-byte source judgment and 128-byte slot make
     // the complete sealing peak 33,690; one below cannot discard the evidence.
-    assert_eq!(seed_publication_attempt(33_690)?, (true, 367_168, None));
-    assert_eq!(seed_publication_attempt(33_754)?, (true, 367_168, None));
+    assert_eq!(seed_publication_attempt(33_690)?, (true, 367_169, None));
+    assert_eq!(seed_publication_attempt(33_754)?, (true, 367_169, None));
     assert_eq!(
         seed_publication_attempt(33_689)?,
         (
             false,
-            363_377,
+            363_378,
             Some(crate::Fault::exhausted(
                 BudgetKind::StagedPayloadBytes,
                 26_077,

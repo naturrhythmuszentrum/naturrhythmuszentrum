@@ -167,8 +167,8 @@ fn constant_square_root_fragment() -> TestResult {
         "finite coefficient jets",
     )?;
     for (branch, denominator, expected_work) in [
-        (Branch::PrincipalComplex, 2, 1_063),
-        (Branch::StrictReal, 3, 1_063),
+        (Branch::PrincipalComplex, 2, 1_065),
+        (Branch::StrictReal, 3, 1_065),
     ] {
         let (cas, expression) = original(
             &[
@@ -359,15 +359,15 @@ fn constant_square_root_costs() -> TestResult {
         (
             enclosure as fn() -> TestResult<(Cas, RationalEnclosure)>,
             Costs {
-                admission: 57_711,
-                enclosure: 83_013,
+                admission: 57_717,
+                enclosure: 83_020,
             },
         ),
         (
             lc_enclosure,
             Costs {
-                admission: 31_363,
-                enclosure: 33_707,
+                admission: 31_366,
+                enclosure: 33_710,
             },
         ),
     ];
@@ -397,7 +397,7 @@ fn constant_square_root_breakdown() -> TestResult {
     assert_eq!(checked.retained_bytes(), 680);
     let validation = budget.usage().work - checked.retained_bytes();
     assert_eq!(validation, 17_499);
-    assert_eq!(83_013 - 57_711 - validation, 7_803);
+    assert_eq!(83_020 - 57_717 - validation, 7_804);
     Ok(())
 }
 
@@ -581,9 +581,9 @@ fn constant_square_root_warm_cost() -> TestResult {
     cas.check_rational_enclosure(&contract, &mut ledger()?)?;
     let mut warm = ledger()?;
     cas.check_rational_enclosure(&contract, &mut warm)?;
-    assert_eq!(warm.usage().work, 65_580);
+    assert_eq!(warm.usage().work, 65_586);
     pin(
         |budget| cas.check_rational_enclosure(&contract, budget),
-        65_580,
+        65_586,
     )
 }
