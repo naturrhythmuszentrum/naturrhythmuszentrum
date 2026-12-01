@@ -215,11 +215,9 @@ impl Cas {
                                 budget,
                             )
                         })?;
-                    if let (Some(index), Some(proposal), Some(proof)) = (warm, warm_proposal, proof)
-                    {
-                        index.admit(
+                    if let (Some(proposal), Some(proof)) = (warm_proposal, proof) {
+                        proposal.admit(
                             crate::exact_cache::Kind::Substitution,
-                            proposal,
                             proof,
                             Some(root.judgment.clone()),
                             judgment,
@@ -230,7 +228,6 @@ impl Cas {
             }
             let proposal = session.reserve(&scope, budget)?;
             let warm_proposal = warm
-                .as_deref_mut()
                 .map(|index| index.reserve(&scope, budget))
                 .transpose()?;
             let warm_retained = warm_proposal
@@ -268,10 +265,9 @@ impl Cas {
                 Some(root.judgment.clone()),
                 judgment.clone(),
             );
-            if let (Some(index), Some(proposal)) = (warm, warm_proposal) {
-                index.admit(
+            if let Some(proposal) = warm_proposal {
+                proposal.admit(
                     crate::exact_cache::Kind::Substitution,
-                    proposal,
                     proof,
                     Some(root.judgment.clone()),
                     judgment,

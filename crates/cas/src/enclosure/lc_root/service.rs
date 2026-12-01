@@ -228,11 +228,9 @@ impl Cas {
                             owner: Arc::clone(&self.memo_owner),
                         })
                     })?;
-                    if let (Some(index), Some(proposal), Some(proof)) = (warm, warm_proposal, proof)
-                    {
-                        index.admit(
+                    if let (Some(proposal), Some(proof)) = (warm_proposal, proof) {
+                        proposal.admit(
                             crate::exact_cache::Kind::Root,
-                            proposal,
                             proof,
                             None,
                             receipt.judgment.clone(),
@@ -243,7 +241,6 @@ impl Cas {
             }
             let proposal = session.reserve(&statement, budget)?;
             let warm_proposal = warm
-                .as_deref_mut()
                 .map(|index| index.reserve(&statement, budget))
                 .transpose()?;
             let warm_retained = warm_proposal
@@ -276,10 +273,9 @@ impl Cas {
                 None,
                 receipt.judgment.clone(),
             );
-            if let (Some(index), Some(proposal)) = (warm, warm_proposal) {
-                index.admit(
+            if let Some(proposal) = warm_proposal {
+                proposal.admit(
                     crate::exact_cache::Kind::Root,
-                    proposal,
                     proof,
                     None,
                     receipt.judgment.clone(),

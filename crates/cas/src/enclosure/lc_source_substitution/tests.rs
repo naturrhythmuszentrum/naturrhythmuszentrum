@@ -5,10 +5,11 @@ use super::*;
 use crate::budget::{Budget, Limits};
 use crate::domain_model::{AmbientDomain, ContextDraft, HeaderDraft, RegionDraft, RegionExpr};
 use crate::enclosure::lc_root;
-use crate::exact_cache::{ExactCacheSession, ExactWarmIndex};
+use crate::exact_cache::{ExactCacheSession, ExactWarmIndex, Kind};
 use crate::graph::{Draft, ExpressionDraft};
 use crate::model::{AtomicSort, Branch, Declaration, Environment, Field, Operator, Sort};
 use crate::{Cas, Fault, Handle, Rational, Reference};
+use std::sync::Arc;
 
 /// Tests preserve structured production faults without panic conversion.
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -780,21 +781,21 @@ fn exact_cache_warm_before_store_and_eviction() -> TestResult {
     let scope = wire::scope(&cas, &request, &mut ledger()?)?;
     let mut exact = Budget::new(Limits {
         payload_bytes: 6_321,
-        staged_payload_bytes: 6_337,
+        staged_payload_bytes: 6_305,
         output_bytes: 6_305,
         ..Limits::default()
     })?;
-    assert_eq!(warm.reserve(&scope, &mut exact)?.staged_bytes(), 6_337);
+    assert_eq!(warm.reserve(&scope, &mut exact)?.staged_bytes(), 6_305);
     let mut short = Budget::new(Limits {
         payload_bytes: 6_321,
-        staged_payload_bytes: 6_336,
+        staged_payload_bytes: 6_304,
         output_bytes: 6_305,
         ..Limits::default()
     })?;
     assert!(warm.reserve(&scope, &mut short).is_err());
     let mut short_residence = Budget::new(Limits {
         payload_bytes: 6_320,
-        staged_payload_bytes: 6_337,
+        staged_payload_bytes: 6_305,
         output_bytes: 6_305,
         ..Limits::default()
     })?;
@@ -859,6 +860,104 @@ fn check_session_warm_admission() -> TestResult {
     )?;
     assert_eq!(warm.last_serial(), serial);
     assert_eq!(cas.counts(), before);
+    Ok(())
+}
+
+/// A graph refusal after reservation discards the victim plan and preserves pin state.
+/// ´test:unit:exact-cache-warm-late-publication-refusal´
+#[test]
+fn exact_cache_warm_late_publication_refusal() -> TestResult {
+    let (mut cas, request) = source_request_fixture(Tag::Box)?;
+    let mut session = ExactCacheSession::new();
+    let mut warm = ExactWarmIndex::with_limits(7_000, 2);
+    let root = cas.construct_lc_root_indexed_with_warm(
+        &mut session,
+        &mut warm,
+        &request.root,
+        &mut ledger()?,
+    )?;
+    warm.seed_unrelated(&cas, &root.judgment, 1)?;
+    assert!(warm.pin(1));
+    let counts = cas.counts();
+    let retained = warm.retained_bytes();
+    let mut refused = Budget::new(Limits {
+        edges: counts.edges as u64,
+        ..Limits::default()
+    })?;
+    assert!(matches!(
+        cas.construct_lc_source_substitution_indexed_with_warm(
+            &mut ExactCacheSession::new(),
+            &mut warm,
+            &request,
+            &root,
+            &mut refused,
+        ),
+        Err(Fault {
+            kind: crate::FaultKind::Exhausted {
+                budget: crate::budget::BudgetKind::Edges,
+                ..
+            },
+            ..
+        })
+    ));
+    assert!(refused.usage().work > 0);
+    assert_eq!(cas.counts(), counts);
+    assert_eq!(warm.len(), 2);
+    assert_eq!(warm.history_len(), 0);
+    assert_eq!(warm.retained_bytes(), retained);
+    assert_eq!(warm.last_serial(), Some(1));
+    assert_eq!(warm.last_evicted_serial(), None);
+    assert!(warm.pinned_for_test(1));
+    let scope = wire::scope(&cas, &request, &mut ledger()?)?;
+    let proposal = warm.reserve(&scope, &mut ledger()?)?;
+    proposal.admit(
+        Kind::Substitution,
+        Arc::from([0_u8, 0_u8]),
+        Some(root.judgment.clone()),
+        root.judgment.clone(),
+    );
+    assert_eq!(warm.last_serial(), Some(2));
+    assert_eq!(warm.last_evicted_serial(), Some(0));
+    assert!(warm.pinned_for_test(1));
+    Ok(())
+}
+
+/// A discarded victim plan cannot survive a graph rollback or authenticate old entries.
+/// ´test:unit:exact-cache-warm-proposal-rollback´
+#[test]
+fn exact_cache_warm_proposal_rollback() -> TestResult {
+    let (mut cas, request) = source_request_fixture(Tag::Box)?;
+    let mut warm = ExactWarmIndex::with_limits(7_000, 2);
+    let root = cas.construct_lc_root_indexed_with_warm(
+        &mut ExactCacheSession::new(),
+        &mut warm,
+        &request.root,
+        &mut ledger()?,
+    )?;
+    warm.seed_unrelated(&cas, &root.judgment, 1)?;
+    let former = warm.last_serial().ok_or("warm serial")?;
+    let scope = wire::scope(&cas, &request, &mut ledger()?)?;
+    let proposal = warm.reserve(&scope, &mut ledger()?)?;
+    assert_eq!(proposal.staged_bytes(), 6_305);
+    drop(proposal);
+    assert!(
+        cas.transaction(&mut ledger()?, |_, _| {
+            Err::<(), _>(Fault::invalid(crate::InvalidCode::Reference, AT))
+        })
+        .is_err()
+    );
+    warm.prepare(&cas)?;
+    assert!(warm.is_empty());
+    assert_eq!(warm.history_len(), 0);
+    assert_eq!(warm.retained_bytes(), 0);
+    cas.construct_lc_root_indexed_with_warm(
+        &mut ExactCacheSession::new(),
+        &mut warm,
+        &request.root,
+        &mut ledger()?,
+    )?;
+    assert_eq!(warm.len(), 1);
+    assert!(warm.last_serial().ok_or("new warm serial")? > former);
     Ok(())
 }
 
@@ -1155,7 +1254,7 @@ fn exact_cache_warm_byte_work_neighbors() -> TestResult {
     Ok(())
 }
 
-/// A planned eviction has one local charge even after a prior eviction record.
+/// A planned eviction leaves only the incoming reference's local charge.
 fn check_crowded_warm_history() -> TestResult {
     let (mut cas, request) = source_request_fixture(Tag::Box)?;
     let mut session = ExactCacheSession::new();
@@ -1175,10 +1274,40 @@ fn check_crowded_warm_history() -> TestResult {
     )?;
     assert_eq!(warm.history_len(), 1);
     let scope = wire::scope(&cas, &request, &mut ledger()?)?;
+    let mut empty_budget = ledger()?;
+    let mut empty = ExactWarmIndex::new();
+    let empty_proposal = empty.reserve(&scope, &mut empty_budget)?;
+    assert_eq!(empty_proposal.retained_bytes(), 6_305);
     let mut budget = ledger()?;
     let proposal = warm.reserve(&scope, &mut budget)?;
     assert_eq!(proposal.retained_bytes(), 6_305);
-    assert_eq!(budget.usage().work, 6_307);
+    assert_eq!(budget.usage().work, 6_306);
+    assert_eq!(empty_budget.usage().work, budget.usage().work);
+    let mut many = ExactWarmIndex::with_limits(6_500, 3);
+    many.seed_unrelated(&cas, &root.judgment, 3)?;
+    assert!(many.pin(1));
+    let mut many_budget = ledger()?;
+    let many_proposal = many.reserve(&scope, &mut many_budget)?;
+    assert_eq!(many_budget.usage().work, budget.usage().work);
+    assert_eq!(many_proposal.staged_bytes(), 6_305);
+    many_proposal.admit(
+        Kind::Substitution,
+        Arc::from([0_u8, 0_u8]),
+        None,
+        root.judgment.clone(),
+    );
+    assert_eq!(many.history_len(), 2);
+    assert_eq!(many.last_evicted_serial(), Some(2));
+    assert_eq!(many.len(), 2);
+    assert!(many.unpin(1));
+    let mut short_work = Budget::new(Limits {
+        work: 6_305,
+        ..Limits::default()
+    })?;
+    assert!(
+        matches!(warm.reserve(&scope, &mut short_work), Err(error) if matches!(error.kind, crate::FaultKind::Exhausted { budget: crate::budget::BudgetKind::Work, .. }))
+    );
+    assert_eq!(warm.history_len(), 1);
     Ok(())
 }
 

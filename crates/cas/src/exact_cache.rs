@@ -72,26 +72,71 @@ struct WarmEntry {
 
 /// Preflighted warm admission. Mutation is deferred until graph publication succeeds.
 #[derive(Debug)]
-pub(crate) struct WarmProposal {
+pub(crate) struct WarmProposal<'a> {
+    /// Exclusive index borrow keeps the planned victim set unchanged until admission.
+    index: &'a mut ExactWarmIndex,
     /// Prepaid complete canonical key.
     statement: Vec<u8>,
     /// Prepaid warm entry and key bytes.
     bytes: u64,
-    /// Ordered eviction serials, applied only after publication.
-    evict_serials: Vec<u64>,
-    /// Temporary serial plan capacity held through publication.
-    scratch_bytes: u64,
+    /// Number of oldest eligible references to evict after publication.
+    evict_count: usize,
 }
 
-impl WarmProposal {
+impl WarmProposal<'_> {
     /// New retained bytes before any planned eviction.
     pub(crate) const fn retained_bytes(&self) -> u64 {
         self.bytes
     }
 
-    /// Simultaneously live new reference and eviction-plan scratch.
+    /// New reference staged through publication.
     pub(crate) const fn staged_bytes(&self) -> u64 {
-        self.bytes.saturating_add(self.scratch_bytes)
+        self.bytes
+    }
+
+    /// Publish the reserved entry after graph publication succeeds.
+    pub(crate) fn admit(
+        self,
+        kind: Kind,
+        proof: Arc<[u8]>,
+        root: Option<Handle>,
+        judgment: Handle,
+    ) {
+        let Self {
+            index,
+            statement,
+            bytes,
+            evict_count,
+        } = self;
+        for _ in 0..evict_count {
+            let position = index
+                .entries
+                .iter()
+                .position(|entry| !entry.pinned)
+                .expect("reserved eligible warm victim");
+            let entry = index.entries.remove(position);
+            let recovered = (size_of::<WarmEntry>() as u64)
+                .saturating_add(entry.reference.statement.len() as u64);
+            index.bytes = index.bytes.saturating_sub(recovered);
+            index.history.push(WarmHistory {
+                serial: entry.reference.serial,
+                recovered_bytes: recovered,
+            });
+            index.bytes = index.bytes.saturating_add(size_of::<WarmHistory>() as u64);
+        }
+        index.entries.push(WarmEntry {
+            reference: Entry {
+                kind,
+                statement,
+                proof,
+                root,
+                judgment,
+                serial: index.next_serial,
+            },
+            pinned: false,
+        });
+        index.next_serial += 1;
+        index.bytes = index.bytes.saturating_add(bytes);
     }
 }
 
@@ -273,11 +318,12 @@ impl ExactWarmIndex {
     }
 
     /// Preflight capacity and an oldest-first eviction plan, without releasing authority.
+    /// The returned proposal borrows the index until it is discarded or admitted.
     pub(crate) fn reserve(
         &mut self,
         statement: &[u8],
         budget: &mut Budget,
-    ) -> Result<WarmProposal, Fault> {
+    ) -> Result<WarmProposal<'_>, Fault> {
         if self.next_serial == u64::MAX {
             return Err(Fault::capacity(BudgetKind::Work, AT));
         }
@@ -287,19 +333,19 @@ impl ExactWarmIndex {
             return Err(Fault::capacity(BudgetKind::PayloadBytes, AT));
         }
         let mut recovered = 0_u64;
-        let mut evict_serials = Vec::new();
+        let mut evict_count = 0_usize;
         while self
             .bytes
             .saturating_sub(recovered)
             .saturating_add(bytes)
-            .saturating_add((evict_serials.len() as u64).saturating_mul(history_bytes))
+            .saturating_add((evict_count as u64).saturating_mul(history_bytes))
             > self.max_bytes
         {
             let Some(entry) = self
                 .entries
                 .iter()
                 .filter(|entry| !entry.pinned)
-                .nth(evict_serials.len())
+                .nth(evict_count)
             else {
                 return Err(Fault::capacity(BudgetKind::PayloadBytes, AT));
             };
@@ -307,34 +353,23 @@ impl ExactWarmIndex {
             recovered = recovered.saturating_add(
                 (size_of::<WarmEntry>() as u64).saturating_add(entry.statement.len() as u64),
             );
-            evict_serials.push(entry.serial);
+            evict_count += 1;
         }
-        if self.history.len().saturating_add(evict_serials.len()) > self.max_history {
+        if self.history.len().saturating_add(evict_count) > self.max_history {
             return Err(Fault::capacity(BudgetKind::PayloadBytes, AT));
         }
         let next = self
             .bytes
             .saturating_sub(recovered)
             .saturating_add(bytes)
-            .saturating_add((evict_serials.len() as u64).saturating_mul(history_bytes));
+            .saturating_add((evict_count as u64).saturating_mul(history_bytes));
         if next > self.max_bytes {
             return Err(Fault::capacity(BudgetKind::PayloadBytes, AT));
         }
         budget.check(BudgetKind::PayloadBytes, next, AT)?;
         budget.check(BudgetKind::OutputBytes, bytes, AT)?;
-        let scratch_bytes =
-            (evict_serials.capacity() as u64).saturating_mul(size_of::<u64>() as u64);
-        budget.check(
-            BudgetKind::StagedPayloadBytes,
-            bytes.saturating_add(scratch_bytes),
-            AT,
-        )?;
-        budget.work(
-            bytes
-                .saturating_add(1)
-                .saturating_add(evict_serials.len() as u64),
-            AT,
-        )?;
+        budget.check(BudgetKind::StagedPayloadBytes, bytes, AT)?;
+        budget.work(bytes.saturating_add(1), AT)?;
         let mut key = Vec::new();
         key.try_reserve_exact(statement.len())
             .map_err(|_| Fault::allocation(AT))?;
@@ -343,55 +378,14 @@ impl ExactWarmIndex {
             .try_reserve_exact(1)
             .map_err(|_| Fault::allocation(AT))?;
         self.history
-            .try_reserve_exact(evict_serials.len())
+            .try_reserve_exact(evict_count)
             .map_err(|_| Fault::allocation(AT))?;
         Ok(WarmProposal {
+            index: self,
             statement: key,
             bytes,
-            evict_serials,
-            scratch_bytes,
+            evict_count,
         })
-    }
-
-    /// Commit a preflighted reference after the graph and session have committed.
-    pub(crate) fn admit(
-        &mut self,
-        kind: Kind,
-        proposal: WarmProposal,
-        proof: Arc<[u8]>,
-        root: Option<Handle>,
-        judgment: Handle,
-    ) {
-        for serial in proposal.evict_serials {
-            if let Some(position) = self
-                .entries
-                .iter()
-                .position(|entry| entry.reference.serial == serial)
-            {
-                let entry = self.entries.remove(position);
-                let recovered = (size_of::<WarmEntry>() as u64)
-                    .saturating_add(entry.reference.statement.len() as u64);
-                self.bytes = self.bytes.saturating_sub(recovered);
-                self.history.push(WarmHistory {
-                    serial,
-                    recovered_bytes: recovered,
-                });
-                self.bytes = self.bytes.saturating_add(size_of::<WarmHistory>() as u64);
-            }
-        }
-        self.entries.push(WarmEntry {
-            reference: Entry {
-                kind,
-                statement: proposal.statement,
-                proof,
-                root,
-                judgment,
-                serial: self.next_serial,
-            },
-            pinned: false,
-        });
-        self.next_serial += 1;
-        self.bytes = self.bytes.saturating_add(proposal.bytes);
     }
 
     #[cfg(test)]
@@ -433,6 +427,13 @@ impl ExactWarmIndex {
     #[cfg(test)]
     pub(crate) const fn saturate_serial_for_test(&mut self) {
         self.next_serial = u64::MAX;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pinned_for_test(&self, serial: u64) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| entry.reference.serial == serial && entry.pinned)
     }
 }
 
