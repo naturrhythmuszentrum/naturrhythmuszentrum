@@ -108,12 +108,12 @@ const NAMES: &[&str] = &[
 // Solving admission rows that replay the same preflight move by 6 or 10
 // for measured 3-byte or 5-byte target headers.
 const SNAPSHOTS: &str = r"tests::family_solver::lc::costs::lc_replay_work_attribution
-coeff.identity	exclusion.factor-preparation	exact coefficients	794
-coeff.identity	exclusion.factor-search	exact coefficients	1040
-coeff.identity	exclusion.factor-search	rational constructor	3072
-coeff.identity	exclusion.factor-search	rational division	768
-coeff.identity	exclusion.factor-search	rational multiplication	7680
-coeff.identity	validation	exact coefficients	9111
+coeff.identity	exclusion.factor-preparation	exact coefficients	807
+coeff.identity	exclusion.factor-search	exact coefficients	910
+coeff.identity	exclusion.factor-search	rational constructor	2688
+coeff.identity	exclusion.factor-search	rational division	672
+coeff.identity	exclusion.factor-search	rational multiplication	6720
+coeff.identity	validation	exact coefficients	9156
 coeff.identity	validation	local family evaluation	11
 coeff.identity	validation	rational addition	6624
 coeff.identity	validation	rational comparison	9568
@@ -133,7 +133,7 @@ ctx.weaken	validation	solving object admission	3388
 ctx.weaken	validation	statement object roles	2
 ctx.weaken	validation	typed syntax descriptor	1856
 extension.adjoin	exclusion.factor-preparation	exact coefficients	20
-extension.adjoin	validation	exact coefficients	240
+extension.adjoin	validation	exact coefficients	249
 extension.adjoin	validation	rational addition	288
 extension.adjoin	validation	rational comparison	224
 extension.adjoin	validation	rational constructor	128
@@ -143,7 +143,7 @@ extension.adjoin	validation	semantic header	2
 extension.adjoin	validation	solving object admission	38
 extension.adjoin	validation	statement object roles	1
 extension.unit	exclusion.factor-preparation	exact coefficients	140
-extension.unit	validation	exact coefficients	4186
+extension.unit	validation	exact coefficients	4264
 extension.unit	validation	rational addition	4608
 extension.unit	validation	rational comparison	5824
 extension.unit	validation	rational constructor	2048
@@ -237,13 +237,13 @@ solve.product	exclusion.equation	rational comparison	4480
 solve.product	exclusion.equation	rational constructor	128
 solve.product	exclusion.equation	rational multiplication	320
 solve.product	exclusion.equation	rational negation	64
-solve.product	exclusion.factor-preparation	exact coefficients	616
+solve.product	exclusion.factor-preparation	exact coefficients	688
 solve.product	exclusion.factor-search	exact coefficients	520
 solve.product	exclusion.factor-search	rational constructor	1536
 solve.product	exclusion.factor-search	rational division	384
 solve.product	exclusion.factor-search	rational multiplication	3840
 solve.product	exclusion.factors	elementary solving	127
-solve.product	exclusion.factors	exact coefficients	4390
+solve.product	exclusion.factors	exact coefficients	4392
 solve.product	exclusion.factors	local family evaluation	300
 solve.product	exclusion.factors	rational addition	1120
 solve.product	exclusion.factors	rational comparison	14720
@@ -263,12 +263,12 @@ solve.product	exclusion.scalar-nonzero	elementary solving	78
 solve.product	exclusion.scalar-nonzero	exact coefficients	417
 solve.product	exclusion.scalar-nonzero	rational comparison	6272
 solve.product	exclusion.sign-leaves	elementary solving	62
-solve.product	exclusion.sign-leaves	empty region DAG	7
+solve.product	exclusion.sign-leaves	empty region DAG	19
 solve.product	exclusion.sign-leaves	exact coefficients	253
 solve.product	exclusion.sign-leaves	local family evaluation	7
 solve.product	exclusion.sign-leaves	rational negation	32
-solve.product	existence.membership	elementary solving	234
-solve.product	existence.membership	exact coefficients	6436
+solve.product	existence.membership	elementary solving	260
+solve.product	existence.membership	exact coefficients	6440
 solve.product	existence.membership	local family evaluation	262
 solve.product	existence.membership	rational addition	1152
 solve.product	existence.membership	rational comparison	18848
@@ -1024,12 +1024,12 @@ region.decide	validation	typed statement	0
 solve.split	validation	typed statement	0
 
 tests::family_solver::lc::refusals::lc_root_factor_coverage_rejects_omissions
-coeff.identity	exclusion.factor-preparation	exact coefficients	794
-coeff.identity	exclusion.factor-search	exact coefficients	1040
-coeff.identity	exclusion.factor-search	rational constructor	3072
-coeff.identity	exclusion.factor-search	rational division	768
-coeff.identity	exclusion.factor-search	rational multiplication	7680
-coeff.identity	validation	exact coefficients	9111
+coeff.identity	exclusion.factor-preparation	exact coefficients	807
+coeff.identity	exclusion.factor-search	exact coefficients	910
+coeff.identity	exclusion.factor-search	rational constructor	2688
+coeff.identity	exclusion.factor-search	rational division	672
+coeff.identity	exclusion.factor-search	rational multiplication	6720
+coeff.identity	validation	exact coefficients	9156
 coeff.identity	validation	local family evaluation	11
 coeff.identity	validation	rational addition	6624
 coeff.identity	validation	rational comparison	9568
@@ -1049,7 +1049,7 @@ ctx.weaken	validation	solving object admission	3388
 ctx.weaken	validation	statement object roles	2
 ctx.weaken	validation	typed syntax descriptor	1856
 extension.adjoin	exclusion.factor-preparation	exact coefficients	20
-extension.adjoin	validation	exact coefficients	240
+extension.adjoin	validation	exact coefficients	249
 extension.adjoin	validation	rational addition	288
 extension.adjoin	validation	rational comparison	224
 extension.adjoin	validation	rational constructor	128
@@ -1059,7 +1059,7 @@ extension.adjoin	validation	semantic header	2
 extension.adjoin	validation	solving object admission	38
 extension.adjoin	validation	statement object roles	1
 extension.unit	exclusion.factor-preparation	exact coefficients	140
-extension.unit	validation	exact coefficients	4186
+extension.unit	validation	exact coefficients	4264
 extension.unit	validation	rational addition	4608
 extension.unit	validation	rational comparison	5824
 extension.unit	validation	rational constructor	2048
@@ -1110,13 +1110,13 @@ root.select	validation	scalar statement view	622
 root.select	validation	semantic header	2
 root.select	validation	solving object admission	38
 root.select	validation	statement object roles	1
-solve.product	exclusion.factor-preparation	exact coefficients	368
+solve.product	exclusion.factor-preparation	exact coefficients	404
 solve.product	exclusion.factor-search	exact coefficients	260
 solve.product	exclusion.factor-search	rational constructor	768
 solve.product	exclusion.factor-search	rational division	192
 solve.product	exclusion.factor-search	rational multiplication	1920
 solve.product	exclusion.factors	elementary solving	278
-solve.product	exclusion.factors	exact coefficients	4009
+solve.product	exclusion.factors	exact coefficients	4019
 solve.product	exclusion.factors	local family evaluation	253
 solve.product	exclusion.factors	rational addition	544
 solve.product	exclusion.factors	rational comparison	9984
@@ -1128,12 +1128,12 @@ solve.product	exclusion.scalar-nonzero	elementary solving	34
 solve.product	exclusion.scalar-nonzero	exact coefficients	189
 solve.product	exclusion.scalar-nonzero	rational comparison	2688
 solve.product	exclusion.sign-leaves	elementary solving	62
-solve.product	exclusion.sign-leaves	empty region DAG	7
+solve.product	exclusion.sign-leaves	empty region DAG	19
 solve.product	exclusion.sign-leaves	exact coefficients	253
 solve.product	exclusion.sign-leaves	local family evaluation	7
 solve.product	exclusion.sign-leaves	rational negation	32
-solve.product	existence.membership	elementary solving	117
-solve.product	existence.membership	exact coefficients	3191
+solve.product	existence.membership	elementary solving	130
+solve.product	existence.membership	exact coefficients	3193
 solve.product	existence.membership	local family evaluation	131
 solve.product	existence.membership	rational addition	576
 solve.product	existence.membership	rational comparison	9184
@@ -1155,12 +1155,12 @@ root.select	validation	typed statement	0
 solve.product	validation	typed statement	0
 
 tests::family_solver::lc::refusals::lc_root_factor_coverage_rejects_omissions
-coeff.identity	exclusion.factor-preparation	exact coefficients	794
-coeff.identity	exclusion.factor-search	exact coefficients	1040
-coeff.identity	exclusion.factor-search	rational constructor	3072
-coeff.identity	exclusion.factor-search	rational division	768
-coeff.identity	exclusion.factor-search	rational multiplication	7680
-coeff.identity	validation	exact coefficients	9111
+coeff.identity	exclusion.factor-preparation	exact coefficients	807
+coeff.identity	exclusion.factor-search	exact coefficients	910
+coeff.identity	exclusion.factor-search	rational constructor	2688
+coeff.identity	exclusion.factor-search	rational division	672
+coeff.identity	exclusion.factor-search	rational multiplication	6720
+coeff.identity	validation	exact coefficients	9156
 coeff.identity	validation	local family evaluation	11
 coeff.identity	validation	rational addition	6624
 coeff.identity	validation	rational comparison	9568
@@ -1180,7 +1180,7 @@ ctx.weaken	validation	solving object admission	3388
 ctx.weaken	validation	statement object roles	2
 ctx.weaken	validation	typed syntax descriptor	1856
 extension.adjoin	exclusion.factor-preparation	exact coefficients	20
-extension.adjoin	validation	exact coefficients	240
+extension.adjoin	validation	exact coefficients	249
 extension.adjoin	validation	rational addition	288
 extension.adjoin	validation	rational comparison	224
 extension.adjoin	validation	rational constructor	128
@@ -1190,7 +1190,7 @@ extension.adjoin	validation	semantic header	2
 extension.adjoin	validation	solving object admission	38
 extension.adjoin	validation	statement object roles	1
 extension.unit	exclusion.factor-preparation	exact coefficients	140
-extension.unit	validation	exact coefficients	4186
+extension.unit	validation	exact coefficients	4264
 extension.unit	validation	rational addition	4608
 extension.unit	validation	rational comparison	5824
 extension.unit	validation	rational constructor	2048
@@ -1248,7 +1248,7 @@ solve.product	exclusion.equation	rational comparison	4480
 solve.product	exclusion.equation	rational constructor	128
 solve.product	exclusion.equation	rational multiplication	320
 solve.product	exclusion.equation	rational negation	64
-solve.product	exclusion.factor-preparation	exact coefficients	764
+solve.product	exclusion.factor-preparation	exact coefficients	872
 solve.product	exclusion.factor-search	exact coefficients	780
 solve.product	exclusion.factor-search	rational constructor	2304
 solve.product	exclusion.factor-search	rational division	576
@@ -1261,7 +1261,7 @@ solve.product	exclusion.factors	rational comparison	4704
 solve.product	exclusion.factors	rational constructor	128
 solve.product	exclusion.factors	rational negation	64
 solve.product	exclusion.identity	elementary solving	321
-solve.product	exclusion.identity	exact coefficients	7028
+solve.product	exclusion.identity	exact coefficients	7034
 solve.product	exclusion.identity	local family evaluation	311
 solve.product	exclusion.identity	rational addition	1728
 solve.product	exclusion.identity	rational comparison	21056
@@ -1272,12 +1272,12 @@ solve.product	exclusion.scalar-nonzero	elementary solving	78
 solve.product	exclusion.scalar-nonzero	exact coefficients	417
 solve.product	exclusion.scalar-nonzero	rational comparison	6272
 solve.product	exclusion.sign-leaves	elementary solving	62
-solve.product	exclusion.sign-leaves	empty region DAG	7
+solve.product	exclusion.sign-leaves	empty region DAG	19
 solve.product	exclusion.sign-leaves	exact coefficients	253
 solve.product	exclusion.sign-leaves	local family evaluation	7
 solve.product	exclusion.sign-leaves	rational negation	32
-solve.product	existence.membership	elementary solving	234
-solve.product	existence.membership	exact coefficients	6436
+solve.product	existence.membership	elementary solving	260
+solve.product	existence.membership	exact coefficients	6440
 solve.product	existence.membership	local family evaluation	262
 solve.product	existence.membership	rational addition	1152
 solve.product	existence.membership	rational comparison	18848
@@ -1299,12 +1299,12 @@ root.select	validation	typed statement	0
 solve.product	validation	typed statement	0
 
 tests::family_solver::lc::refusals::lc_root_replay_retains_original_premises
-coeff.identity	exclusion.factor-preparation	exact coefficients	794
-coeff.identity	exclusion.factor-search	exact coefficients	1040
-coeff.identity	exclusion.factor-search	rational constructor	3072
-coeff.identity	exclusion.factor-search	rational division	768
-coeff.identity	exclusion.factor-search	rational multiplication	7680
-coeff.identity	validation	exact coefficients	9111
+coeff.identity	exclusion.factor-preparation	exact coefficients	807
+coeff.identity	exclusion.factor-search	exact coefficients	910
+coeff.identity	exclusion.factor-search	rational constructor	2688
+coeff.identity	exclusion.factor-search	rational division	672
+coeff.identity	exclusion.factor-search	rational multiplication	6720
+coeff.identity	validation	exact coefficients	9156
 coeff.identity	validation	local family evaluation	11
 coeff.identity	validation	rational addition	6624
 coeff.identity	validation	rational comparison	9568
@@ -1324,7 +1324,7 @@ ctx.weaken	validation	solving object admission	3388
 ctx.weaken	validation	statement object roles	2
 ctx.weaken	validation	typed syntax descriptor	1856
 extension.adjoin	exclusion.factor-preparation	exact coefficients	20
-extension.adjoin	validation	exact coefficients	240
+extension.adjoin	validation	exact coefficients	249
 extension.adjoin	validation	rational addition	288
 extension.adjoin	validation	rational comparison	224
 extension.adjoin	validation	rational constructor	128
@@ -1334,7 +1334,7 @@ extension.adjoin	validation	semantic header	2
 extension.adjoin	validation	solving object admission	38
 extension.adjoin	validation	statement object roles	1
 extension.unit	exclusion.factor-preparation	exact coefficients	140
-extension.unit	validation	exact coefficients	4186
+extension.unit	validation	exact coefficients	4264
 extension.unit	validation	rational addition	4608
 extension.unit	validation	rational comparison	5824
 extension.unit	validation	rational constructor	2048
@@ -1431,13 +1431,13 @@ solve.product	exclusion.equation	rational comparison	4480
 solve.product	exclusion.equation	rational constructor	128
 solve.product	exclusion.equation	rational multiplication	320
 solve.product	exclusion.equation	rational negation	64
-solve.product	exclusion.factor-preparation	exact coefficients	616
+solve.product	exclusion.factor-preparation	exact coefficients	688
 solve.product	exclusion.factor-search	exact coefficients	520
 solve.product	exclusion.factor-search	rational constructor	1536
 solve.product	exclusion.factor-search	rational division	384
 solve.product	exclusion.factor-search	rational multiplication	3840
 solve.product	exclusion.factors	elementary solving	127
-solve.product	exclusion.factors	exact coefficients	4390
+solve.product	exclusion.factors	exact coefficients	4392
 solve.product	exclusion.factors	local family evaluation	300
 solve.product	exclusion.factors	rational addition	1120
 solve.product	exclusion.factors	rational comparison	14720
@@ -1457,12 +1457,12 @@ solve.product	exclusion.scalar-nonzero	elementary solving	78
 solve.product	exclusion.scalar-nonzero	exact coefficients	417
 solve.product	exclusion.scalar-nonzero	rational comparison	6272
 solve.product	exclusion.sign-leaves	elementary solving	62
-solve.product	exclusion.sign-leaves	empty region DAG	7
+solve.product	exclusion.sign-leaves	empty region DAG	19
 solve.product	exclusion.sign-leaves	exact coefficients	253
 solve.product	exclusion.sign-leaves	local family evaluation	7
 solve.product	exclusion.sign-leaves	rational negation	32
-solve.product	existence.membership	elementary solving	234
-solve.product	existence.membership	exact coefficients	6436
+solve.product	existence.membership	elementary solving	260
+solve.product	existence.membership	exact coefficients	6440
 solve.product	existence.membership	local family evaluation	262
 solve.product	existence.membership	rational addition	1152
 solve.product	existence.membership	rational comparison	18848
@@ -1487,12 +1487,12 @@ root.select	validation	typed statement	0
 solve.product	validation	typed statement	0
 
 tests::family_solver::lc::refusals::lc_root_replay_retains_original_premises
-coeff.identity	exclusion.factor-preparation	exact coefficients	794
-coeff.identity	exclusion.factor-search	exact coefficients	1040
-coeff.identity	exclusion.factor-search	rational constructor	3072
-coeff.identity	exclusion.factor-search	rational division	768
-coeff.identity	exclusion.factor-search	rational multiplication	7680
-coeff.identity	validation	exact coefficients	9111
+coeff.identity	exclusion.factor-preparation	exact coefficients	807
+coeff.identity	exclusion.factor-search	exact coefficients	910
+coeff.identity	exclusion.factor-search	rational constructor	2688
+coeff.identity	exclusion.factor-search	rational division	672
+coeff.identity	exclusion.factor-search	rational multiplication	6720
+coeff.identity	validation	exact coefficients	9156
 coeff.identity	validation	local family evaluation	11
 coeff.identity	validation	rational addition	6624
 coeff.identity	validation	rational comparison	9568
@@ -1512,7 +1512,7 @@ ctx.weaken	validation	solving object admission	3388
 ctx.weaken	validation	statement object roles	2
 ctx.weaken	validation	typed syntax descriptor	1856
 extension.adjoin	exclusion.factor-preparation	exact coefficients	20
-extension.adjoin	validation	exact coefficients	240
+extension.adjoin	validation	exact coefficients	249
 extension.adjoin	validation	rational addition	288
 extension.adjoin	validation	rational comparison	224
 extension.adjoin	validation	rational constructor	128
@@ -1522,7 +1522,7 @@ extension.adjoin	validation	semantic header	2
 extension.adjoin	validation	solving object admission	38
 extension.adjoin	validation	statement object roles	1
 extension.unit	exclusion.factor-preparation	exact coefficients	140
-extension.unit	validation	exact coefficients	4186
+extension.unit	validation	exact coefficients	4264
 extension.unit	validation	rational addition	4608
 extension.unit	validation	rational comparison	5824
 extension.unit	validation	rational constructor	2048
@@ -1619,13 +1619,13 @@ solve.product	exclusion.equation	rational comparison	4480
 solve.product	exclusion.equation	rational constructor	128
 solve.product	exclusion.equation	rational multiplication	320
 solve.product	exclusion.equation	rational negation	64
-solve.product	exclusion.factor-preparation	exact coefficients	616
+solve.product	exclusion.factor-preparation	exact coefficients	688
 solve.product	exclusion.factor-search	exact coefficients	520
 solve.product	exclusion.factor-search	rational constructor	1536
 solve.product	exclusion.factor-search	rational division	384
 solve.product	exclusion.factor-search	rational multiplication	3840
 solve.product	exclusion.factors	elementary solving	127
-solve.product	exclusion.factors	exact coefficients	4390
+solve.product	exclusion.factors	exact coefficients	4392
 solve.product	exclusion.factors	local family evaluation	300
 solve.product	exclusion.factors	rational addition	1120
 solve.product	exclusion.factors	rational comparison	14720
@@ -1645,12 +1645,12 @@ solve.product	exclusion.scalar-nonzero	elementary solving	78
 solve.product	exclusion.scalar-nonzero	exact coefficients	417
 solve.product	exclusion.scalar-nonzero	rational comparison	6272
 solve.product	exclusion.sign-leaves	elementary solving	62
-solve.product	exclusion.sign-leaves	empty region DAG	7
+solve.product	exclusion.sign-leaves	empty region DAG	19
 solve.product	exclusion.sign-leaves	exact coefficients	253
 solve.product	exclusion.sign-leaves	local family evaluation	7
 solve.product	exclusion.sign-leaves	rational negation	32
-solve.product	existence.membership	elementary solving	234
-solve.product	existence.membership	exact coefficients	6436
+solve.product	existence.membership	elementary solving	260
+solve.product	existence.membership	exact coefficients	6440
 solve.product	existence.membership	local family evaluation	262
 solve.product	existence.membership	rational addition	1152
 solve.product	existence.membership	rational comparison	18848
@@ -1675,12 +1675,12 @@ root.select	validation	typed statement	0
 solve.product	validation	typed statement	0
 
 tests::family_solver::lc::refusals::lc_root_replay_retains_original_premises
-coeff.identity	exclusion.factor-preparation	exact coefficients	794
-coeff.identity	exclusion.factor-search	exact coefficients	1040
-coeff.identity	exclusion.factor-search	rational constructor	3072
-coeff.identity	exclusion.factor-search	rational division	768
-coeff.identity	exclusion.factor-search	rational multiplication	7680
-coeff.identity	validation	exact coefficients	9111
+coeff.identity	exclusion.factor-preparation	exact coefficients	807
+coeff.identity	exclusion.factor-search	exact coefficients	910
+coeff.identity	exclusion.factor-search	rational constructor	2688
+coeff.identity	exclusion.factor-search	rational division	672
+coeff.identity	exclusion.factor-search	rational multiplication	6720
+coeff.identity	validation	exact coefficients	9156
 coeff.identity	validation	local family evaluation	11
 coeff.identity	validation	rational addition	6624
 coeff.identity	validation	rational comparison	9568
@@ -1700,7 +1700,7 @@ ctx.weaken	validation	solving object admission	3388
 ctx.weaken	validation	statement object roles	2
 ctx.weaken	validation	typed syntax descriptor	1856
 extension.adjoin	exclusion.factor-preparation	exact coefficients	20
-extension.adjoin	validation	exact coefficients	240
+extension.adjoin	validation	exact coefficients	249
 extension.adjoin	validation	rational addition	288
 extension.adjoin	validation	rational comparison	224
 extension.adjoin	validation	rational constructor	128
@@ -1710,7 +1710,7 @@ extension.adjoin	validation	semantic header	2
 extension.adjoin	validation	solving object admission	38
 extension.adjoin	validation	statement object roles	1
 extension.unit	exclusion.factor-preparation	exact coefficients	140
-extension.unit	validation	exact coefficients	4186
+extension.unit	validation	exact coefficients	4264
 extension.unit	validation	rational addition	4608
 extension.unit	validation	rational comparison	5824
 extension.unit	validation	rational constructor	2048
@@ -1807,13 +1807,13 @@ solve.product	exclusion.equation	rational comparison	4480
 solve.product	exclusion.equation	rational constructor	128
 solve.product	exclusion.equation	rational multiplication	320
 solve.product	exclusion.equation	rational negation	64
-solve.product	exclusion.factor-preparation	exact coefficients	616
+solve.product	exclusion.factor-preparation	exact coefficients	688
 solve.product	exclusion.factor-search	exact coefficients	520
 solve.product	exclusion.factor-search	rational constructor	1536
 solve.product	exclusion.factor-search	rational division	384
 solve.product	exclusion.factor-search	rational multiplication	3840
 solve.product	exclusion.factors	elementary solving	127
-solve.product	exclusion.factors	exact coefficients	4390
+solve.product	exclusion.factors	exact coefficients	4392
 solve.product	exclusion.factors	local family evaluation	300
 solve.product	exclusion.factors	rational addition	1120
 solve.product	exclusion.factors	rational comparison	14720
@@ -1833,12 +1833,12 @@ solve.product	exclusion.scalar-nonzero	elementary solving	78
 solve.product	exclusion.scalar-nonzero	exact coefficients	417
 solve.product	exclusion.scalar-nonzero	rational comparison	6272
 solve.product	exclusion.sign-leaves	elementary solving	62
-solve.product	exclusion.sign-leaves	empty region DAG	7
+solve.product	exclusion.sign-leaves	empty region DAG	19
 solve.product	exclusion.sign-leaves	exact coefficients	253
 solve.product	exclusion.sign-leaves	local family evaluation	7
 solve.product	exclusion.sign-leaves	rational negation	32
-solve.product	existence.membership	elementary solving	234
-solve.product	existence.membership	exact coefficients	6436
+solve.product	existence.membership	elementary solving	260
+solve.product	existence.membership	exact coefficients	6440
 solve.product	existence.membership	local family evaluation	262
 solve.product	existence.membership	rational addition	1152
 solve.product	existence.membership	rational comparison	18848
@@ -1863,12 +1863,12 @@ root.select	validation	typed statement	0
 solve.product	validation	typed statement	0
 
 tests::family_solver::lc::refusals::lc_root_replay_retains_original_premises
-coeff.identity	exclusion.factor-preparation	exact coefficients	794
-coeff.identity	exclusion.factor-search	exact coefficients	1040
-coeff.identity	exclusion.factor-search	rational constructor	3072
-coeff.identity	exclusion.factor-search	rational division	768
-coeff.identity	exclusion.factor-search	rational multiplication	7680
-coeff.identity	validation	exact coefficients	9111
+coeff.identity	exclusion.factor-preparation	exact coefficients	807
+coeff.identity	exclusion.factor-search	exact coefficients	910
+coeff.identity	exclusion.factor-search	rational constructor	2688
+coeff.identity	exclusion.factor-search	rational division	672
+coeff.identity	exclusion.factor-search	rational multiplication	6720
+coeff.identity	validation	exact coefficients	9156
 coeff.identity	validation	local family evaluation	11
 coeff.identity	validation	rational addition	6624
 coeff.identity	validation	rational comparison	9568
@@ -1888,7 +1888,7 @@ ctx.weaken	validation	solving object admission	3388
 ctx.weaken	validation	statement object roles	2
 ctx.weaken	validation	typed syntax descriptor	1856
 extension.adjoin	exclusion.factor-preparation	exact coefficients	20
-extension.adjoin	validation	exact coefficients	240
+extension.adjoin	validation	exact coefficients	249
 extension.adjoin	validation	rational addition	288
 extension.adjoin	validation	rational comparison	224
 extension.adjoin	validation	rational constructor	128
@@ -1898,7 +1898,7 @@ extension.adjoin	validation	semantic header	2
 extension.adjoin	validation	solving object admission	38
 extension.adjoin	validation	statement object roles	1
 extension.unit	exclusion.factor-preparation	exact coefficients	140
-extension.unit	validation	exact coefficients	4186
+extension.unit	validation	exact coefficients	4264
 extension.unit	validation	rational addition	4608
 extension.unit	validation	rational comparison	5824
 extension.unit	validation	rational constructor	2048
@@ -1995,13 +1995,13 @@ solve.product	exclusion.equation	rational comparison	4480
 solve.product	exclusion.equation	rational constructor	128
 solve.product	exclusion.equation	rational multiplication	320
 solve.product	exclusion.equation	rational negation	64
-solve.product	exclusion.factor-preparation	exact coefficients	616
+solve.product	exclusion.factor-preparation	exact coefficients	688
 solve.product	exclusion.factor-search	exact coefficients	520
 solve.product	exclusion.factor-search	rational constructor	1536
 solve.product	exclusion.factor-search	rational division	384
 solve.product	exclusion.factor-search	rational multiplication	3840
 solve.product	exclusion.factors	elementary solving	127
-solve.product	exclusion.factors	exact coefficients	4390
+solve.product	exclusion.factors	exact coefficients	4392
 solve.product	exclusion.factors	local family evaluation	300
 solve.product	exclusion.factors	rational addition	1120
 solve.product	exclusion.factors	rational comparison	14720
@@ -2021,12 +2021,12 @@ solve.product	exclusion.scalar-nonzero	elementary solving	78
 solve.product	exclusion.scalar-nonzero	exact coefficients	417
 solve.product	exclusion.scalar-nonzero	rational comparison	6272
 solve.product	exclusion.sign-leaves	elementary solving	62
-solve.product	exclusion.sign-leaves	empty region DAG	7
+solve.product	exclusion.sign-leaves	empty region DAG	19
 solve.product	exclusion.sign-leaves	exact coefficients	253
 solve.product	exclusion.sign-leaves	local family evaluation	7
 solve.product	exclusion.sign-leaves	rational negation	32
-solve.product	existence.membership	elementary solving	234
-solve.product	existence.membership	exact coefficients	6436
+solve.product	existence.membership	elementary solving	260
+solve.product	existence.membership	exact coefficients	6440
 solve.product	existence.membership	local family evaluation	262
 solve.product	existence.membership	rational addition	1152
 solve.product	existence.membership	rational comparison	18848
@@ -2051,12 +2051,12 @@ root.select	validation	typed statement	0
 solve.product	validation	typed statement	0
 
 tests::family_solver::lc::refusals::lc_root_replay_retains_original_premises
-coeff.identity	exclusion.factor-preparation	exact coefficients	794
-coeff.identity	exclusion.factor-search	exact coefficients	1040
-coeff.identity	exclusion.factor-search	rational constructor	3072
-coeff.identity	exclusion.factor-search	rational division	768
-coeff.identity	exclusion.factor-search	rational multiplication	7680
-coeff.identity	validation	exact coefficients	9111
+coeff.identity	exclusion.factor-preparation	exact coefficients	807
+coeff.identity	exclusion.factor-search	exact coefficients	910
+coeff.identity	exclusion.factor-search	rational constructor	2688
+coeff.identity	exclusion.factor-search	rational division	672
+coeff.identity	exclusion.factor-search	rational multiplication	6720
+coeff.identity	validation	exact coefficients	9156
 coeff.identity	validation	local family evaluation	11
 coeff.identity	validation	rational addition	6624
 coeff.identity	validation	rational comparison	9568
@@ -2076,7 +2076,7 @@ ctx.weaken	validation	solving object admission	3388
 ctx.weaken	validation	statement object roles	2
 ctx.weaken	validation	typed syntax descriptor	1856
 extension.adjoin	exclusion.factor-preparation	exact coefficients	20
-extension.adjoin	validation	exact coefficients	240
+extension.adjoin	validation	exact coefficients	249
 extension.adjoin	validation	rational addition	288
 extension.adjoin	validation	rational comparison	224
 extension.adjoin	validation	rational constructor	128
@@ -2086,7 +2086,7 @@ extension.adjoin	validation	semantic header	2
 extension.adjoin	validation	solving object admission	38
 extension.adjoin	validation	statement object roles	1
 extension.unit	exclusion.factor-preparation	exact coefficients	140
-extension.unit	validation	exact coefficients	4186
+extension.unit	validation	exact coefficients	4264
 extension.unit	validation	rational addition	4608
 extension.unit	validation	rational comparison	5824
 extension.unit	validation	rational constructor	2048
@@ -2183,13 +2183,13 @@ solve.product	exclusion.equation	rational comparison	4480
 solve.product	exclusion.equation	rational constructor	128
 solve.product	exclusion.equation	rational multiplication	320
 solve.product	exclusion.equation	rational negation	64
-solve.product	exclusion.factor-preparation	exact coefficients	616
+solve.product	exclusion.factor-preparation	exact coefficients	688
 solve.product	exclusion.factor-search	exact coefficients	520
 solve.product	exclusion.factor-search	rational constructor	1536
 solve.product	exclusion.factor-search	rational division	384
 solve.product	exclusion.factor-search	rational multiplication	3840
 solve.product	exclusion.factors	elementary solving	127
-solve.product	exclusion.factors	exact coefficients	4390
+solve.product	exclusion.factors	exact coefficients	4392
 solve.product	exclusion.factors	local family evaluation	300
 solve.product	exclusion.factors	rational addition	1120
 solve.product	exclusion.factors	rational comparison	14720
@@ -2209,12 +2209,12 @@ solve.product	exclusion.scalar-nonzero	elementary solving	78
 solve.product	exclusion.scalar-nonzero	exact coefficients	417
 solve.product	exclusion.scalar-nonzero	rational comparison	6272
 solve.product	exclusion.sign-leaves	elementary solving	62
-solve.product	exclusion.sign-leaves	empty region DAG	7
+solve.product	exclusion.sign-leaves	empty region DAG	19
 solve.product	exclusion.sign-leaves	exact coefficients	253
 solve.product	exclusion.sign-leaves	local family evaluation	7
 solve.product	exclusion.sign-leaves	rational negation	32
-solve.product	existence.membership	elementary solving	234
-solve.product	existence.membership	exact coefficients	6436
+solve.product	existence.membership	elementary solving	260
+solve.product	existence.membership	exact coefficients	6440
 solve.product	existence.membership	local family evaluation	262
 solve.product	existence.membership	rational addition	1152
 solve.product	existence.membership	rational comparison	18848

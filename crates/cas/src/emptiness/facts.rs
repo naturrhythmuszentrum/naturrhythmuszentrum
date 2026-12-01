@@ -6,8 +6,9 @@ use super::{AT, invalid};
 use crate::budget::Budget;
 use crate::domain_model::RegionExpr;
 use crate::error::Fault;
-use crate::graph::{Cas, Handle};
+use crate::graph::{Cas, Handle, LogicalId};
 use crate::model::{Operator, PredicateKind};
+use crate::ordered_scratch::Visited;
 use crate::proof_model::{CheckedApplication, Statement};
 use crate::solving::{RealSignConclusion, SolveStatement};
 
@@ -22,7 +23,11 @@ pub(super) fn contained(
         let mut pending = crate::solving::coefficients::storage::vector(1, budget)?;
         pending.push(cas.checked(region, budget)?);
         let target = cas.checked(ancestor, budget)?;
+        let mut seen = Visited::<LogicalId>::new(1);
         while let Some(id) = pending.pop() {
+            if !seen.mark(id, &pending, budget, AT)? {
+                continue;
+            }
             budget.work(1, AT)?;
             if id == target {
                 return Ok(true);
@@ -32,11 +37,7 @@ pub(super) fn contained(
                 | RegionExpr::GuardFalse { base, .. }
                 | RegionExpr::Difference { base, .. } => pending.push(*base),
                 RegionExpr::Meet(members) => {
-                    crate::solving::coefficients::storage::reserve(
-                        &mut pending,
-                        members.len(),
-                        budget,
-                    )?;
+                    seen.reserve_pending(&mut pending, members.len(), budget, AT)?;
                     pending.extend(members);
                 }
                 _ => {}
@@ -66,7 +67,11 @@ pub(super) fn zero(
     let mut pending = crate::solving::coefficients::storage::vector(1, budget)?;
     pending.push(cas.checked(region, budget)?);
     let subject = cas.checked(subject, budget)?;
+    let mut seen = Visited::<LogicalId>::new(1);
     while let Some(id) = pending.pop() {
+        if !seen.mark(id, &pending, budget, AT)? {
+            continue;
+        }
         budget.work(1, AT)?;
         match &cas.state.region(id, budget)?.expression {
             RegionExpr::GuardTrue { base, predicate } => {
@@ -85,11 +90,7 @@ pub(super) fn zero(
                 pending.push(*base);
             }
             RegionExpr::Meet(members) => {
-                crate::solving::coefficients::storage::reserve(
-                    &mut pending,
-                    members.len(),
-                    budget,
-                )?;
+                seen.reserve_pending(&mut pending, members.len(), budget, AT)?;
                 pending.extend(members);
             }
             _ => {}

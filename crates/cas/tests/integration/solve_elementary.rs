@@ -599,10 +599,9 @@ fn real_witness_work_boundary() -> TestResult {
         .cas
         .check_proof(&fixture.base.context, &fixture.steps, &mut measured)?;
     let required = measured.usage().work;
-    // Remaining operation Work 127,216 after the listed event increments;
-    // +8 retained-kind replacements +2 first-kind entries
-    // +12 identity-index insertions +12 admissions = 127,250.
-    assert_eq!(required, 127_252);
+    // The ordered regional-zero walk adds 48 Work to the previous 127,252
+    // inclusion receipt: one unit for each first region expansion.
+    assert_eq!(required, 127_300);
     for cap in [
         required,
         required.checked_sub(1).ok_or("empty inclusion ledger")?,

@@ -222,7 +222,7 @@ impl Evaluation<'_> {
                 budget,
             )?;
         }
-        let mut remainder = value.numerator.copy(budget)?;
+        let remainder = value.numerator.copy(budget)?;
         if frame
             .coordinates
             .first()
@@ -230,12 +230,7 @@ impl Evaluation<'_> {
         {
             return crate::solving::real::zero::reduce(remainder, &relations, budget);
         }
-        for relation in &relations {
-            let (_, reduced) =
-                crate::solving::coefficients::gcd::division(&remainder, relation, budget)?;
-            remainder = reduced;
-        }
-        remainder.zero(budget)
+        crate::solving::coefficients::regional::reduces_to_zero(remainder, &relations, budget)
     }
 
     /// Ground scalars enter the actual algebra through its canonical parent chain.

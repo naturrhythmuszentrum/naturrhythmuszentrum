@@ -1003,6 +1003,198 @@ fn blind_supplied_nonzero_consequence() -> TestResult {
     Ok(())
 }
 
+/// Search retains z and the two ordered unit multiples, then checks the
+/// supplied certificate through the independent public proof replay.
+/// ´test:crate:blind-regional-ordered-nonzero-consequence´
+#[test]
+#[allow(clippy::too_many_lines)]
+fn blind_regional_ordered_nonzero_consequence() -> TestResult {
+    use crate::domain::RegionExpr;
+    use crate::graph::{Draft, Reference};
+    use crate::model::{Field, PredicateKind};
+    use crate::solving::coefficients::{
+        arithmetic::Engine,
+        consequence,
+        fraction::Fraction,
+        model::{EvaluationScope, Value, ZeroDecision},
+        polynomial::{Polynomial, Term},
+        scalar::Scalar,
+    };
+    use crate::solving::radicals::construction::Construction;
+    use crate::syntax::Operator;
+    use crate::testing::solve_coefficients::Fixture as CoefficientFixture;
+    use crate::testing::solve_graph::admit;
+    let mut fixture =
+        CoefficientFixture::with_keys_in_field(&["w", "x", "y", "z"], &Field::Complex)
+            .map_err(|error| format!("coefficient frame: {error:?}"))?;
+    let w = fixture
+        .guard_expression_in_field(Operator::Free("w".into()), &[], Field::Complex)
+        .map_err(|error| format!("free w: {error:?}"))?;
+    let x = fixture
+        .guard_expression_in_field(Operator::Free("x".into()), &[], Field::Complex)
+        .map_err(|error| format!("free x: {error:?}"))?;
+    let y = fixture
+        .guard_expression_in_field(Operator::Free("y".into()), &[], Field::Complex)
+        .map_err(|error| format!("free y: {error:?}"))?;
+    let z = fixture
+        .guard_expression_in_field(Operator::Free("z".into()), &[], Field::Complex)
+        .map_err(|error| format!("free z: {error:?}"))?;
+    let x_minus_y = fixture
+        .guard_expression_in_field(Operator::Sub, &[x.clone(), y], Field::Complex)
+        .map_err(|error| format!("x-y: {error:?}"))?;
+    let w_minus_x = fixture
+        .guard_expression_in_field(Operator::Sub, &[w, x], Field::Complex)
+        .map_err(|error| format!("w-x: {error:?}"))?;
+    let zero = fixture
+        .guard_expression_in_field(
+            Operator::Rational(crate::number::Rational::zero()),
+            &[],
+            Field::Complex,
+        )
+        .map_err(|error| format!("zero: {error:?}"))?;
+    for (expression, kind) in [
+        (x_minus_y, PredicateKind::Equal),
+        (w_minus_x, PredicateKind::Equal),
+        (z, PredicateKind::NonZero),
+    ] {
+        let arguments = if kind == PredicateKind::Equal {
+            vec![
+                Reference::Existing(expression),
+                Reference::Existing(zero.clone()),
+            ]
+        } else {
+            vec![Reference::Existing(expression)]
+        };
+        let condition = admit(
+            &mut fixture.cas,
+            &Draft::Condition {
+                header: Reference::Existing(fixture.header.clone()),
+                scope: Vec::new(),
+                kind,
+                arguments,
+            },
+        )
+        .map_err(|error| format!("guard condition: {error:?}"))?;
+        fixture.region = fixture
+            .region_expression(RegionExpr::GuardTrue {
+                base: Reference::Existing(fixture.region.clone()),
+                predicate: Reference::Existing(condition),
+            })
+            .map_err(|error| format!("guard region: {error:?}"))?;
+    }
+    let region = fixture.region.clone();
+    fixture
+        .on_region(&region)
+        .map_err(|error| format!("context: {error:?}"))?;
+    let mut budget = Budget::new(Limits::blind_cubic())?;
+    let engine = Engine {
+        state: &fixture.cas.state,
+        domain: &fixture.fractions,
+    };
+    let (ground, width, _) = engine
+        .fraction_shape(&mut budget)
+        .map_err(|error| format!("shape: {error:?}"))?;
+    assert_eq!(width, 4);
+    let polynomial = Polynomial::new(
+        width,
+        ground,
+        vec![
+            Term {
+                powers: vec![1, 0, 0, 0],
+                coefficient: Scalar::constant(ground, true, &mut budget)?,
+            },
+            Term {
+                powers: vec![0, 0, 1, 0],
+                coefficient: Scalar::constant(ground, true, &mut budget)?.neg(&mut budget)?,
+            },
+            Term {
+                powers: vec![0, 0, 0, 1],
+                coefficient: Scalar::constant(ground, true, &mut budget)?,
+            },
+        ],
+        &mut budget,
+    )?;
+    let found = consequence::search(
+        &fixture.cas.state,
+        &fixture.fractions,
+        &polynomial,
+        &fixture.region,
+        &mut budget,
+    )
+    .map_err(|error| format!("search: {error:?}"))?
+    .ok_or("missing ordered consequence")?;
+    assert_eq!(found.exponent, 1);
+    assert_eq!(found.multiples.len(), 2);
+    let one = polynomial.one(&mut budget)?;
+    for (multiplier, _) in &found.multiples {
+        assert!(multiplier.equals(&one, &mut budget)?);
+    }
+    let expected_relations = [
+        [([1, 0, 0, 0], 1), ([0, 1, 0, 0], -1)],
+        [([0, 1, 0, 0], 1), ([0, 0, 1, 0], -1)],
+    ];
+    for (found, expected) in found.multiples.iter().zip(expected_relations) {
+        let terms = expected
+            .into_iter()
+            .map(|(powers, sign)| {
+                Ok(Term {
+                    powers: powers.to_vec(),
+                    coefficient: if sign > 0 {
+                        Scalar::constant(ground, true, &mut budget)?
+                    } else {
+                        Scalar::constant(ground, true, &mut budget)?.neg(&mut budget)?
+                    },
+                })
+            })
+            .collect::<Result<Vec<_>, crate::Fault>>()?;
+        let relation = Polynomial::new(width, ground, terms, &mut budget)?;
+        assert!(found.1.equals(&relation, &mut budget)?);
+    }
+    let z_polynomial = Polynomial::new(
+        width,
+        ground,
+        vec![Term {
+            powers: vec![0, 0, 0, 1],
+            coefficient: Scalar::constant(ground, true, &mut budget)?,
+        }],
+        &mut budget,
+    )?;
+    assert!(found.product.equals(&z_polynomial, &mut budget)?);
+    let value = engine.element(Value::Fraction(Fraction::new(
+        &polynomial,
+        &one,
+        &mut budget,
+    )?));
+    let scope = EvaluationScope {
+        context: &fixture.context,
+        region: &fixture.region,
+        premises: &[],
+        localization: &[],
+    };
+    let ZeroDecision::Undetermined(obligation) = engine
+        .zero_test(&value, &scope, &mut budget)
+        .map_err(|error| format!("zero test: {error:?}"))?
+    else {
+        return Err("expected a supplied consequence obligation".into());
+    };
+    let mut construction = Construction {
+        header: fixture.header.clone(),
+        context: fixture.context.clone(),
+        region: fixture.region.clone(),
+        steps: Vec::new(),
+    };
+    let witness = crate::solving::radicals::consequence::certify(
+        &mut fixture.cas,
+        &mut construction,
+        &obligation,
+        &mut budget,
+    )
+    .map_err(|error| format!("replay: {error:?}"))?
+    .ok_or("independent consequence replay failed")?;
+    assert!(witness.is_discharged());
+    Ok(())
+}
+
 /// A symbolic fraction never enters an unrelated ground field through the constant fallback.
 /// ´test:crate:blind-unrelated-fraction-is-not-ground´
 #[test]

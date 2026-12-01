@@ -24,18 +24,18 @@ fn generation(work: u64, arithmetic_steps: u64, denominator_factors: u64) -> Bud
 
 fn replay() -> BudgetUsage {
     BudgetUsage {
-        work: 1_414_902,
-        arithmetic_steps: 15_576,
+        work: 1_413_606,
+        arithmetic_steps: 15_507,
         condition_steps: 43,
         case_arms: 1,
         region_nodes: 5,
-        coefficient_ops: 19_176,
+        coefficient_ops: 19_093,
         denominator_factors: 4,
         coefficient_maps: 4,
         tower_levels: 1,
         tower_degree: 2,
         tower_reductions: 1,
-        gcd_steps: 72,
+        gcd_steps: 67,
         selection_slots: 1,
         solution_branches: 1,
         solve_identities: 3,
@@ -62,7 +62,7 @@ fn lc_original_root_factor_theorem_replays() -> TestResult {
     super::replay::fresh(&source.cas, &answer.set, &bytes, &mut checking)?;
     assert_eq!(
         (usage, checking.usage(), bytes.len()),
-        (generation(800_183, 3_350, 4), replay(), 6_140)
+        (generation(800_300, 3_350, 4), replay(), 6_140)
     );
     Ok(())
 }
@@ -107,15 +107,15 @@ fn lc_root_theorem_separate_ledgers() -> TestResult {
             rules
         ),
         (
-            generation(266_063, 3_346, 2),
+            generation(266_180, 3_346, 2),
             BudgetUsage {
-                work: 1_079_648,
-                arithmetic_steps: 15_810,
+                work: 1_078_453,
+                arithmetic_steps: 15_737,
                 condition_steps: 53,
-                coefficient_ops: 19_717,
+                coefficient_ops: 19_626,
                 denominator_factors: 2,
                 tower_reductions: 1,
-                gcd_steps: 88,
+                gcd_steps: 83,
                 selection_slots: 1,
                 solve_identities: 4,
                 isolation_steps: 10,
@@ -125,17 +125,17 @@ fn lc_root_theorem_separate_ledgers() -> TestResult {
             6_140,
             vec![
                 ("real.sign", 1_502),
-                ("extension.unit", 9_484),
+                ("extension.unit", 9_523),
                 ("real.sign", 5_261),
                 ("real.sign", 1_026),
-                ("extension.unit", 9_490),
-                ("extension.adjoin", 1_595),
+                ("extension.unit", 9_529),
+                ("extension.adjoin", 1_604),
                 ("region.construct", 556),
                 ("ctx.weaken", 3_354),
                 ("ctx.weaken", 4_042),
                 ("root.select", 191_482),
-                ("coeff.identity", 51_045),
-                ("solve.product", 93_658),
+                ("coeff.identity", 49_533),
+                ("solve.product", 93_787),
             ]
         )
     );

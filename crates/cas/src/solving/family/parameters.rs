@@ -75,13 +75,11 @@ pub(crate) fn zero(
         evaluation.region,
         budget,
     )?;
-    let mut remainder = value.numerator.copy(budget)?;
-    for relation in &relations {
-        let (_, reduced) =
-            crate::solving::coefficients::gcd::division(&remainder, relation, budget)?;
-        remainder = reduced;
-    }
-    remainder.zero(budget)
+    crate::solving::coefficients::regional::reduces_to_zero(
+        value.numerator.copy(budget)?,
+        &relations,
+        budget,
+    )
 }
 
 /// Canonical fraction reuse follows checked family images and every original strict denominator.

@@ -20,6 +20,14 @@ pub(crate) struct Factors {
 }
 
 impl Factors {
+    /// Vector slots retained while regional guards are scanned.
+    pub(crate) fn retained_slot_bytes(&self) -> Result<u64, Fault> {
+        super::storage::product(
+            size(self.values.len(), AT)?,
+            size(std::mem::size_of::<Polynomial>(), AT)?,
+        )
+    }
+
     /// Producer search begins in the exact queried polynomial ring.
     pub(crate) const fn new(polynomial: &Polynomial) -> Self {
         Self {

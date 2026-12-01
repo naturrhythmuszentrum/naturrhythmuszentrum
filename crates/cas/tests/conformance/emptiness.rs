@@ -600,10 +600,9 @@ fn emptiness_resource_measurements() -> TestResult {
             fixture.cas.counts().payload_bytes - before
         ],
         // Four reached-region gets and three distinct inserts cost 14 instead of 8 Work, adding 6 to the first operation; the others are unchanged.
-        // Operation Work: [5016, 43200, 72682, 789, 789, 3178].
-        // Check/replay each add 8 retained kinds + 2 local kinds
-        // + 12 identity insertions + 12 vertex admissions = 34 Work.
-        [5_016, 43_236, 72_208, 789, 789, 3_178]
+        // Check and replay each add nine first expansions in the ordered
+        // regional-zero walk. Generation, export, bytes and payload stay fixed.
+        [5_016, 43_245, 72_217, 789, 789, 3_178]
     );
     Ok(())
 }

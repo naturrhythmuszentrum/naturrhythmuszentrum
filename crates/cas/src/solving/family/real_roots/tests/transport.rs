@@ -160,7 +160,7 @@ fn lc_coefficient_transport_boundaries() -> TestResult {
     }
     assert_eq!(
         measurements,
-        vec![(0, 5_026, 3_600), (1, 12_349, 10_510), (2, 9_513, 9_562)]
+        vec![(0, 5_035, 3_720), (1, 12_349, 10_510), (2, 9_522, 9_562)]
     );
     Ok(())
 }

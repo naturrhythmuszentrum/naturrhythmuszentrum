@@ -34,20 +34,35 @@ pub(crate) struct Fixture {
 impl Fixture {
     /// Construct the shared scope using only ordinary public graph admission.
     pub(crate) fn new() -> TestResult<Self> {
+        Self::with_keys(&["x", "y"])
+    }
+
+    /// Construct a source with an exact ordered parameter list for regional controls.
+    pub(crate) fn with_keys(keys: &[&str]) -> TestResult<Self> {
+        Self::with_keys_in_field(keys, &Field::Real)
+    }
+
+    /// Complex replay uses the same parameter frame over Gaussian ground scalars.
+    pub(crate) fn with_keys_in_field(keys: &[&str], field: &Field) -> TestResult<Self> {
         let mut cas = Cas::new(Limits::blind_cubic())?;
-        let declarations = ["x", "y"]
-            .into_iter()
+        let declarations = keys
+            .iter()
+            .copied()
             .map(|key| Declaration {
                 key: key.into(),
                 display_name: key.into(),
-                sort: Sort::Value(AtomicSort::Scalar(Field::Real)),
+                sort: Sort::Value(AtomicSort::Scalar(field.clone())),
             })
             .collect();
         let header = admit(
             &mut cas,
             &Draft::Header(HeaderDraft::Core(Environment {
-                field: Field::Real,
-                branch: Branch::StrictReal,
+                field: field.clone(),
+                branch: if *field == Field::Complex {
+                    Branch::PrincipalComplex
+                } else {
+                    Branch::StrictReal
+                },
                 declarations,
             })),
         )?;
@@ -56,11 +71,12 @@ impl Fixture {
             &Draft::Solve(SolveDraft::CoordinateSpace(CoordinateSpaceData {
                 scalar_spaces: Vec::new(),
                 header: Reference::Existing(header.clone()),
-                coordinates: ["x", "y"]
-                    .into_iter()
+                coordinates: keys
+                    .iter()
+                    .copied()
                     .map(|key| Coordinate {
                         key: key.into(),
-                        field: Field::Real,
+                        field: field.clone(),
                         role: CoordinateRole::Coefficient,
                     })
                     .collect(),
@@ -101,7 +117,11 @@ impl Fixture {
             &mut cas,
             &Draft::Solve(SolveDraft::CoefficientDomain(
                 CoefficientDomainData::Fraction {
-                    base: Reference::Existing(rational.clone()),
+                    base: Reference::Existing(if *field == Field::Complex {
+                        gaussian.clone()
+                    } else {
+                        rational.clone()
+                    }),
                     coordinates: Reference::Existing(coordinates),
                 },
             )),
@@ -633,12 +653,22 @@ impl Fixture {
         operator: crate::test_api::syntax::Operator,
         operands: &[Handle],
     ) -> TestResult<Handle> {
+        self.guard_expression_in_field(operator, operands, Field::Real)
+    }
+
+    /// Admit a scalar guard in the source field of a regional replay fixture.
+    pub(crate) fn guard_expression_in_field(
+        &mut self,
+        operator: crate::test_api::syntax::Operator,
+        operands: &[Handle],
+        field: Field,
+    ) -> TestResult<Handle> {
         admit(
             &mut self.cas,
             &crate::testing::solve_graph::expression(
                 Reference::Existing(self.header.clone()),
                 operator,
-                Sort::Value(AtomicSort::Scalar(Field::Real)),
+                Sort::Value(AtomicSort::Scalar(field)),
                 operands.iter().cloned().map(Reference::Existing).collect(),
             ),
         )

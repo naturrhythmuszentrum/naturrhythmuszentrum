@@ -96,8 +96,8 @@ fn at_cap(
 /// The receiver and replay ledger both retain the unchanged blind-cubic profile except the tested cap.
 pub(crate) fn check(field: &Field) -> TestResult {
     let (coefficient_ops, work) = match field {
-        Field::Complex => (2_904_243, 380_491_136),
-        Field::Real => (1_979_919, 378_852_888),
+        Field::Complex => (2_717_154, 373_373_537),
+        Field::Real => (1_789_651, 369_396_988),
         _ => return Err("symbolic boundary field".into()),
     };
     let (cas, answer) = source(field)?;

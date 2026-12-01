@@ -6,7 +6,8 @@ use super::model::CoefficientFailure;
 use super::storage::{AT, domain, invalid, polynomial};
 use crate::budget::Budget;
 use crate::error::Fault;
-use crate::graph::{Cas, Handle};
+use crate::graph::{Cas, Handle, LogicalId};
+use crate::ordered_scratch::Visited;
 use crate::proof_model::{ApplicationDraft, CheckedApplication, ScopedConditions};
 use crate::solving::{
     CoefficientDomainData, CoefficientMapData, CoefficientValueData, MapTarget, SolveDraft,
@@ -153,13 +154,17 @@ pub(crate) fn defined(
     crate::work_observation::observe!(budget, AT, {
         let mut pending = super::storage::vector(1, budget)?;
         pending.push(handle);
+        let mut seen = Visited::<LogicalId>::new(1);
         while let Some(current) = pending.pop() {
+            let id = cas.checked(current, budget)?;
+            if !seen.mark(id, &pending, budget, AT)? {
+                continue;
+            }
             budget.work(1, AT)?;
-            match crate::solving::graph::object(&cas.state, cas.checked(current, budget)?, budget)?
-            {
+            match crate::solving::graph::object(&cas.state, id, budget)? {
                 SolveDraft::Polynomial(_) => {
                     let stored = polynomial(&cas.state, current, budget)?;
-                    super::storage::reserve(&mut pending, stored.terms.len(), budget)?;
+                    seen.reserve_pending(&mut pending, stored.terms.len(), budget, AT)?;
                     pending.extend(stored.terms.iter().map(|term| &term.coefficient));
                 }
                 SolveDraft::CoefficientValue(stored) => match &stored.value {
@@ -175,9 +180,9 @@ pub(crate) fn defined(
                         let (_, extension) =
                             crate::solving::towers::arithmetic::level(&engine, budget)
                                 .map_err(|error| fault(&error))?;
-                        super::storage::reserve(&mut pending, 1, budget)?;
+                        seen.reserve_pending(&mut pending, 1, budget, AT)?;
                         pending.push(&extension.polynomial);
-                        super::storage::reserve(&mut pending, coefficients.len(), budget)?;
+                        seen.reserve_pending(&mut pending, coefficients.len(), budget, AT)?;
                         pending.extend(coefficients);
                     }
                     CoefficientValueData::Rational { .. }
