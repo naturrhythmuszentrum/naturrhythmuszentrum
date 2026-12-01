@@ -166,8 +166,8 @@ fn covariance<P: Scalar + 'static>() -> TestResult {
 /// ´test:integration:pi-coordinate-schema-owner-boundaries´
 #[test]
 fn pi_coordinate_schema_owner_boundaries() -> TestResult {
-    boundaries::<f32>(82_168, 152)?;
-    boundaries::<f64>(82_232, 184)
+    boundaries::<f32>(82_152, 136)?;
+    boundaries::<f64>(82_216, 168)
 }
 
 /// Exact limits cover each cold direction and prior caller Work; valid retries remain cold.
@@ -203,7 +203,7 @@ fn boundaries<P: Scalar + 'static>(staged: u64, output: u64) -> TestResult {
             assert!(!cold.reused());
             assert_eq!(budget.usage().work, work + 17);
             let mut warm = Budget::new(Limits {
-                work: 2,
+                work: 1,
                 staged_payload_bytes: 24,
                 output_bytes: 24,
                 ..Limits::default()

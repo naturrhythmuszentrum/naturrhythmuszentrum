@@ -42,7 +42,6 @@ fn retained<P: Scalar>(state: usize) -> usize {
     let word = size_of::<usize>();
     let coefficient = 4 * size_of::<P>() + size_of::<u64>();
     let shared = (word + 2 * coefficient + size_of::<u32>()).div_ceil(word) * word + 2 * word;
-    let cache_entry = 2 * word;
     let owners = match state {
         0 => 2,
         1 | 2 => 1,
@@ -55,7 +54,7 @@ fn retained<P: Scalar>(state: usize) -> usize {
         + slabs
         + size_of::<crate::ExecutionId>()
         + 7 * word
-        + owners * (shared + cache_entry)
+        + owners * shared
 }
 
 /// Refusal precedes numerical preparation; success fills every required cache and publishes both outputs.
@@ -115,8 +114,8 @@ fn boundaries<P: Scalar + 'static>() -> TestResult {
 /// ´test:unit:loan-statistical-affine-cache-retained-neighbours´
 #[test]
 fn loan_statistical_affine_cache_retained_neighbours() -> TestResult {
-    assert_eq!(retained::<f32>(0), 9_440);
-    assert_eq!(retained::<f64>(0), 10_528);
+    assert_eq!(retained::<f32>(0), 9_408);
+    assert_eq!(retained::<f64>(0), 10_496);
     boundaries::<f32>()?;
     boundaries::<f64>()
 }

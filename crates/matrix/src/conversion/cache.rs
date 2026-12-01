@@ -38,20 +38,15 @@ impl Lowered {
             Self::Single(_) | Self::Double(_) => None,
         }
     }
-    /// Return the sealed format without inspecting numerical data.
-    const fn precision(&self) -> Precision {
-        match self {
-            Self::Single(_) | Self::CertifiedSingle(_) => Precision::F32,
-            Self::Double(_) | Self::CertifiedDouble(_) => Precision::F64,
-        }
-    }
 }
 
 /// At most two immutable numerical owners, one per sealed format.
 #[derive(Debug, Default)]
 pub(crate) struct ConstantCache {
-    /// At most one admitted numerical owner for each sealed format.
-    entries: Vec<Lowered>,
+    /// Direct sealed-format slots are part of this cache's fixed allocation.
+    single: Option<Lowered>,
+    /// Binary64 numerical owner, independent of the binary32 slot.
+    double: Option<Lowered>,
 }
 
 /// A fully allocated and type-checked entry awaiting the one ledger commit.
@@ -62,20 +57,39 @@ pub(crate) struct PreparedPi {
 }
 
 impl ConstantCache {
-    /// Reuse matching coefficients or lower rational coefficients with the ordinary decoder.
+    /// Select only the requested format's retained owner.
+    const fn slot(&self, precision: Precision) -> Option<&Lowered> {
+        match precision {
+            Precision::F32 => self.single.as_ref(),
+            Precision::F64 => self.double.as_ref(),
+        }
+    }
+
+    /// Select the requested format for atomic publication.
+    const fn slot_mut(&mut self, precision: Precision) -> &mut Option<Lowered> {
+        match precision {
+            Precision::F32 => &mut self.single,
+            Precision::F64 => &mut self.double,
+        }
+    }
+
+    /// Reuse matching coefficients or lower rational coefficients into an empty format slot.
     pub(crate) fn get<P: Scalar + 'static>(
         &mut self,
         map: &Rc<CheckedMap>,
         limits: LiteralLimits,
         context: &ArithmeticContext,
     ) -> Result<Rc<LoweredMap<P>>, ConversionError> {
-        for entry in &self.entries {
-            if let Some(value) = entry.erased_map().downcast_ref::<Rc<LoweredMap<P>>>()
-                && value.revision == context.revision()
-                && value.exact == *map
-            {
+        if let Some(entry) = self.slot(P::PRECISION) {
+            let value = entry
+                .erased_map()
+                .downcast_ref::<Rc<LoweredMap<P>>>()
+                .ok_or(ConversionError::Contract)?;
+            if value.revision == context.revision() && value.exact == *map {
                 return Ok(Rc::clone(value));
             }
+            // A different retained owner cannot be overwritten by rational lowering.
+            return Err(ConversionError::Contract);
         }
         let lowered = Rc::new(LoweredMap::<P>::new(map, limits, context)?);
         let erased = &lowered as &dyn Any;
@@ -91,8 +105,7 @@ impl ConstantCache {
                     .ok_or(ConversionError::Contract)?,
             )),
         };
-        self.reserve()?;
-        self.entries.push(entry);
+        *self.slot_mut(P::PRECISION) = Some(entry);
         Ok(lowered)
     }
 
@@ -103,7 +116,7 @@ impl ConstantCache {
         pi: &PiConstant<P>,
         context: &ArithmeticContext,
     ) -> Option<Rc<CertifiedMap<P>>> {
-        self.entries.iter().find_map(|entry| {
+        self.slot(P::PRECISION).and_then(|entry| {
             let value = entry.erased_pi()?.downcast_ref::<Rc<CertifiedMap<P>>>()?;
             let same_map = value.map.exact == *map;
             let same_region = value.pi.same_region(pi);
@@ -117,7 +130,7 @@ impl ConstantCache {
         &self,
         map: &Rc<LoweredMap<P>>,
     ) -> Option<PiConstantEvidence> {
-        self.entries.iter().find_map(|entry| {
+        self.slot(P::PRECISION).and_then(|entry| {
             let value = entry.erased_pi()?.downcast_ref::<Rc<CertifiedMap<P>>>()?;
             Rc::ptr_eq(map, &value.map).then(|| value.pi.evidence())
         })
@@ -130,71 +143,35 @@ impl ConstantCache {
         rational || self.evidence(map).is_some()
     }
 
-    /// Charge one lookup entry plus each currently retained format.
-    pub(crate) fn lookup_work(&self) -> Result<u64, ConversionError> {
-        u64::try_from(self.entries.len() + 1).map_err(|_| ConversionError::ResourceLimit)
+    /// A selected format probe has a fixed one-unit tariff.
+    pub(crate) const fn lookup_work() -> u64 {
+        1
     }
 
-    /// Cold lowering retains one shared coefficient owner and exact cache backing growth.
+    /// Cold lowering retains one shared coefficient owner; slots are already inline.
     /// Existing rational or certified owners remain borrowed, outside the new call's bytes.
     pub(super) fn physical_growth<P: Scalar>(&self) -> Result<[usize; 2], ConversionError> {
         if self.contains::<P>() {
             return Ok([0; 2]);
         }
-        let next = self
-            .entries
-            .len()
-            .checked_add(1)
+        let owner = size_of::<LoweredMap<P>>()
+            .checked_add(2 * size_of::<usize>())
             .ok_or(ConversionError::ResourceLimit)?;
-        if next > 2 {
-            return Err(ConversionError::ResourceLimit);
-        }
-        let old = self.entries.capacity();
-        let growth = next.saturating_sub(old);
-        let owner = size_of::<LoweredMap<P>>() + 2 * size_of::<usize>();
-        let retained = growth
-            .checked_mul(size_of::<Lowered>())
-            .and_then(|bytes| bytes.checked_add(owner))
-            .ok_or(ConversionError::ResourceLimit)?;
-        let scratch = if growth == 0 {
-            0
-        } else {
-            old.checked_mul(2 * size_of::<Lowered>())
-                .ok_or(ConversionError::ResourceLimit)?
-        };
-        Ok([retained, scratch])
-    }
-
-    /// Logical bytes of one retained cache slot.
-    pub(crate) const fn entry_bytes() -> usize {
-        size_of::<Lowered>()
+        Ok([owner, 0])
     }
 
     /// Whether this cache already owns the one slot for the sealed format.
-    pub(crate) fn contains<P: Scalar>(&self) -> bool {
-        self.entries
-            .iter()
-            .any(|entry| entry.precision() == P::PRECISION)
-    }
-
-    /// Reserve a missing format slot before committing caller Work.
-    pub(crate) fn prepare_pi<P: Scalar + 'static>(&mut self) -> Result<(), ConversionError> {
-        if self
-            .entries
-            .iter()
-            .any(|entry| entry.precision() == P::PRECISION)
-        {
-            return Ok(());
+    pub(crate) const fn contains<P: Scalar>(&self) -> bool {
+        match P::PRECISION {
+            Precision::F32 => self.single.is_some(),
+            Precision::F64 => self.double.is_some(),
         }
-        self.reserve()
     }
 
-    /// Complete fallible allocation and sealed format erasure before publication.
+    /// Complete sealed format erasure before publication.
     pub(crate) fn stage_pi<P: Scalar + 'static>(
-        &mut self,
         value: &Rc<CertifiedMap<P>>,
     ) -> Result<PreparedPi, ConversionError> {
-        self.prepare_pi::<P>()?;
         let erased = value as &dyn Any;
         let entry = match P::PRECISION {
             Precision::F32 => Lowered::CertifiedSingle(Rc::clone(
@@ -213,24 +190,85 @@ impl ConstantCache {
 
     /// Publish a previously prepared entry without further fallible work.
     pub(crate) fn commit_pi(&mut self, prepared: PreparedPi) {
-        if let Some(previous) = self
-            .entries
-            .iter_mut()
-            .find(|entry| entry.precision() == prepared.entry.precision())
-        {
-            *previous = prepared.entry;
-        } else {
-            self.entries.push(prepared.entry);
-        }
+        let precision = match &prepared.entry {
+            Lowered::Single(_) | Lowered::CertifiedSingle(_) => Precision::F32,
+            Lowered::Double(_) | Lowered::CertifiedDouble(_) => Precision::F64,
+        };
+        *self.slot_mut(precision) = Some(prepared.entry);
     }
+}
 
-    /// Reserve one logical format slot, bounded by the two sealed formats.
-    fn reserve(&mut self) -> Result<(), ConversionError> {
-        if self.entries.len() >= 2 {
-            return Err(ConversionError::ResourceLimit);
-        }
-        self.entries
-            .try_reserve_exact(1)
-            .map_err(|_| ConversionError::ResourceLimit)
+#[cfg(test)]
+mod tests {
+    use super::{CertifiedMap, ConstantCache, ConversionError, PiConstant};
+    use crate::conversion_testing::{TestResult, owner};
+    use nrz_bindings::{Budget, Descriptor, Limits};
+    use nrz_scalar::{ArithmeticContext, Finite, LiteralLimits, PiLimits, Scalar};
+    use std::rc::Rc;
+
+    /// Selected rational and certified owners retain exact map, revision, region and pointer identity.
+    /// ´test:unit:conversion-format-selected-identities´
+    #[test]
+    fn conversion_format_selected_identities() -> TestResult {
+        let context = ArithmeticContext::new()?;
+        let declarations = owner()?;
+        let map = Rc::new(declarations.conversion_map(&Descriptor::ratio(), &Descriptor::ratio())?);
+        let other_owner = owner()?;
+        let other_map =
+            Rc::new(other_owner.conversion_map(&Descriptor::ratio(), &Descriptor::ratio())?);
+        assert_ne!(map, other_map);
+        let mut rational = ConstantCache::default();
+        let first = rational.get::<f32>(&map, LiteralLimits::default(), &context)?;
+        let repeated = rational.get::<f32>(&map, LiteralLimits::default(), &context)?;
+        assert!(Rc::ptr_eq(&first, &repeated));
+        assert!(matches!(
+            rational.get::<f32>(&other_map, LiteralLimits::default(), &context),
+            Err(ConversionError::Contract)
+        ));
+        drop(rational.get::<f64>(&map, LiteralLimits::default(), &context)?);
+        assert!(rational.contains::<f32>() && rational.contains::<f64>());
+        assert!(rational.evidence(&first).is_none());
+
+        let tolerance =
+            Finite::new(<f32 as Scalar>::parse_nearest("0.0000003").ok_or("tolerance")?)?;
+        let limits = PiLimits {
+            work: 668,
+            steps: 5,
+            staged_bytes: 240,
+            output_bytes: 64,
+        };
+        let mut budget = Budget::new(Limits::default())?;
+        let pi = PiConstant::<f32>::new(tolerance, limits, &context, &mut budget)?;
+        let other_pi = PiConstant::<f32>::new(tolerance, limits, &context, &mut budget)?;
+        assert!(!pi.same_region(&other_pi));
+        let certified = Rc::new(CertifiedMap {
+            map: Rc::clone(&first),
+            pi: pi.clone(),
+        });
+        let mut cache = ConstantCache::default();
+        cache.commit_pi(ConstantCache::stage_pi(&certified)?);
+        let found = cache
+            .find_pi(&map, &pi, &context)
+            .ok_or("selected certified owner")?;
+        assert!(Rc::ptr_eq(&found, &certified));
+        assert!(cache.find_pi(&other_map, &pi, &context).is_none());
+        assert!(cache.find_pi(&map, &other_pi, &context).is_none());
+        assert!(cache.evidence(&first).is_some());
+        assert!(cache.evidence(&Rc::new((*first).clone())).is_none());
+
+        let mut stale = (*first).clone();
+        stale.revision = 0;
+        let stale_certified = Rc::new(CertifiedMap {
+            map: Rc::new(stale),
+            pi,
+        });
+        let mut stale_cache = ConstantCache::default();
+        stale_cache.commit_pi(ConstantCache::stage_pi(&stale_certified)?);
+        assert!(
+            stale_cache
+                .find_pi(&map, &stale_certified.pi, &context)
+                .is_none()
+        );
+        Ok(())
     }
 }

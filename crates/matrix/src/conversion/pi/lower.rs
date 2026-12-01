@@ -26,7 +26,7 @@ pub(crate) struct CertifiedMap<P: Scalar> {
 pub struct PiConversionUse {
     /// Work added to the caller's existing ledger.
     work: u64,
-    /// Newly retained map/cache bytes, excluding this fixed-size receipt.
+    /// Newly retained map bytes, excluding the existing cache and this fixed-size receipt.
     bytes: usize,
     /// Whether the original exact map and numerical region were reused.
     reused: bool,
@@ -38,7 +38,7 @@ impl PiConversionUse {
     pub const fn work(self) -> u64 {
         self.work
     }
-    /// Newly retained numerical owner/cache bytes; shared exact maps and pi are separate owners.
+    /// Newly retained numerical owner bytes; cache slots, exact maps and pi are separate owners.
     #[must_use]
     pub const fn new_owned_bytes(self) -> usize {
         self.bytes
@@ -91,7 +91,7 @@ impl ConversionContract {
             size_of::<PiConversionUse>(),
         )?;
         let before = budget.usage().work;
-        let lookup = cache.lookup_work()?;
+        let lookup = super::super::cache::ConstantCache::lookup_work();
         super::charge(budget, lookup)?;
         if cache.find_pi(&self.map, pi, context).is_some() {
             return Ok(PiConversionUse {
@@ -100,19 +100,14 @@ impl ConversionContract {
                 reused: true,
             });
         }
-        let reused_slot = if cache.contains::<P>() {
-            super::super::cache::ConstantCache::entry_bytes()
-        } else {
-            0
-        };
-        let bytes = owned_bytes::<P>() - reused_slot;
+        let bytes = owned_bytes::<P>();
         reserve(pi, exact, bytes, budget)?;
         let map = lower(self, pi, exact, context, budget)?;
         let materialized = Rc::new(CertifiedMap {
             map: Rc::new(map),
             pi: pi.clone(),
         });
-        let prepared = cache.stage_pi(&materialized)?;
+        let prepared = super::super::cache::ConstantCache::stage_pi(&materialized)?;
         let work = budget.usage().work - before;
         cache.commit_pi(prepared);
         Ok(PiConversionUse {
@@ -123,12 +118,9 @@ impl ConversionContract {
     }
 }
 
-/// Count newly retained coefficient owners, reference headers and cache slot.
+/// Count newly retained coefficient owners and reference headers.
 const fn owned_bytes<P: Scalar>() -> usize {
-    size_of::<LoweredMap<P>>()
-        + size_of::<CertifiedMap<P>>()
-        + 4 * size_of::<usize>()
-        + super::super::cache::ConstantCache::entry_bytes()
+    size_of::<LoweredMap<P>>() + size_of::<CertifiedMap<P>>() + 4 * size_of::<usize>()
 }
 
 /// Reserve a named exact-arithmetic allowance rather than pretending it is measured allocator memory.

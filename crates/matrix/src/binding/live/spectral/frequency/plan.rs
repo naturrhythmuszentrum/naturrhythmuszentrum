@@ -77,7 +77,7 @@ impl<P: Scalar + 'static> LcFrequencyPublication<P> {
             .certify_pi(pi, exact, context, budget)
             .map_err(OperationError::from)?;
         let cache = conversion.cache.try_borrow().map_err(|_| Error::Identity)?;
-        budget.work(cache.lookup_work().map_err(OperationError::from)?, AT)?;
+        budget.work(crate::conversion::cache::ConstantCache::lookup_work(), AT)?;
         let certified = cache
             .find_pi(&conversion.map, pi, context)
             .ok_or(Error::Identity)?;

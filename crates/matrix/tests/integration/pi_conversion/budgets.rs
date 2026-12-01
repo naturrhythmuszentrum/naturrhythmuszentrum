@@ -49,8 +49,8 @@ fn constant<P: Scalar + 'static>(work: u64, staged: u64, output: u64) -> TestRes
 /// ´test:integration:pi-conversion-coefficient-resource-boundaries´
 #[test]
 fn pi_conversion_coefficient_resource_boundaries() -> TestResult {
-    coefficients::<f32>(82_168, 152)?;
-    coefficients::<f64>(82_232, 184)
+    coefficients::<f32>(82_152, 136)?;
+    coefficients::<f64>(82_216, 168)
 }
 
 /// After each failed attempt the first valid retry is still a cold admission.
@@ -107,7 +107,7 @@ fn warm<P: Scalar + 'static>() -> TestResult {
     )?;
     let cloned = original.clone();
     let exact = Limits {
-        work: 19,
+        work: 18,
         staged_payload_bytes: 24,
         output_bytes: 24,
         ..Limits::default()
@@ -130,10 +130,10 @@ fn warm<P: Scalar + 'static>() -> TestResult {
     }
     let mut complete = ledger(exact)?;
     let hit = cloned.certify_pi(&circle, &exact_policy(), &context, &mut complete)?;
-    assert_eq!(hit.work(), 2);
+    assert_eq!(hit.work(), 1);
     assert_eq!(hit.new_owned_bytes(), 0);
     assert!(hit.reused());
-    assert_eq!(complete.usage().work, 19);
+    assert_eq!(complete.usage().work, 18);
     assert_eq!(original.map(), cloned.map());
     Ok(())
 }
@@ -175,18 +175,59 @@ fn pi_conversion_cache_keys_retain_original_regions() -> TestResult {
     let first = conversion.certify_pi(&single, &exact_policy(), &context, &mut complete)?;
     let second = conversion.certify_pi(&double, &exact_policy(), &context, &mut complete)?;
     assert_eq!(first.work(), 84_711);
-    assert_eq!(second.work(), 84_712);
+    assert_eq!(second.work(), 84_711);
     assert!(!second.reused());
     let hit = conversion.certify_pi(&single, &exact_policy(), &context, &mut complete)?;
-    assert_eq!(hit.work(), 3);
+    assert_eq!(hit.work(), 1);
     assert_eq!(hit.new_owned_bytes(), 0);
     assert!(hit.reused());
     let distinct = pi::<f32>(&context, &mut Budget::new(Limits::default())?)?;
     assert!(!single.same_region(&distinct));
     let replacement = conversion.certify_pi(&distinct, &exact_policy(), &context, &mut complete)?;
     assert!(!replacement.reused());
-    assert_eq!(replacement.work(), 84_713);
+    assert_eq!(replacement.work(), 84_711);
     assert_eq!(replacement.new_owned_bytes(), 112);
+    Ok(())
+}
+
+/// Another sealed format cannot change a selected cold or warm lookup tariff.
+/// ´test:integration:pi-conversion-selected-format-work´
+#[test]
+fn pi_conversion_selected_format_work() -> TestResult {
+    selected_format::<f32, f64>(112)?;
+    selected_format::<f64, f32>(144)
+}
+
+/// Test both admission orders while the selected numerical request stays identical.
+fn selected_format<P: Scalar + 'static, Q: Scalar + 'static>(owned: usize) -> TestResult {
+    let context = ArithmeticContext::new()?;
+    let selected = pi::<P>(&context, &mut Budget::new(Limits::default())?)?;
+    let other = pi::<Q>(&context, &mut Budget::new(Limits::default())?)?;
+    let mut observed = None;
+    for other_first in [false, true] {
+        let conversion = contract()?;
+        if other_first {
+            conversion.certify_pi(
+                &other,
+                &exact_policy(),
+                &context,
+                &mut Budget::new(Limits::default())?,
+            )?;
+        }
+        let mut budget = Budget::new(Limits::default())?;
+        let cold = conversion.certify_pi(&selected, &exact_policy(), &context, &mut budget)?;
+        assert_eq!(cold.new_owned_bytes(), owned);
+        let warm = conversion.certify_pi(&selected, &exact_policy(), &context, &mut budget)?;
+        assert!(warm.reused());
+        assert_eq!(warm.new_owned_bytes(), 0);
+        let pair = (cold.work(), warm.work());
+        if let Some(first) = observed {
+            assert_eq!(pair, first);
+        } else {
+            observed = Some(pair);
+        }
+    }
+    assert_eq!(observed, Some((84_711, 1)));
     Ok(())
 }
 
@@ -194,8 +235,8 @@ fn pi_conversion_cache_keys_retain_original_regions() -> TestResult {
 /// ´test:integration:pi-conversion-cumulative-owner-boundary´
 #[test]
 fn pi_conversion_cumulative_owner_boundary() -> TestResult {
-    cumulative::<f32>(85_399)?;
-    cumulative::<f64>(86_785)
+    cumulative::<f32>(85_398)?;
+    cumulative::<f64>(86_784)
 }
 
 /// The final cache hit succeeds at the complete limit and refuses atomically one Work below it.
@@ -237,14 +278,14 @@ fn pi_conversion_failed_replacement_preserves_cache_and_spend() -> TestResult {
         &mut Budget::new(Limits::default())?,
     )?;
     let mut budget = ledger(Limits {
-        work: 23,
+        work: 20,
         ..Limits::default()
     })?;
     let exact = nrz_bindings::LimitsOverride {
         work: Some(0),
         ..exact_policy()
     };
-    for expected in [19, 21] {
+    for expected in [18, 19] {
         assert!(
             conversion
                 .certify_pi(&replacement, &exact, &context, &mut budget)
@@ -255,13 +296,13 @@ fn pi_conversion_failed_replacement_preserves_cache_and_spend() -> TestResult {
     let hit = conversion.certify_pi(&original, &exact_policy(), &context, &mut budget)?;
     assert!(hit.reused());
     assert_eq!(hit.new_owned_bytes(), 0);
-    assert_eq!(budget.usage().work, 23);
+    assert_eq!(budget.usage().work, 20);
     assert!(
         conversion
             .certify_pi(&replacement, &exact, &context, &mut budget)
             .is_err()
     );
-    assert_eq!(budget.usage().work, 23);
+    assert_eq!(budget.usage().work, 20);
     Ok(())
 }
 

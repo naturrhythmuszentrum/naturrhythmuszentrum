@@ -9,8 +9,8 @@ use nrz_scalar::Scalar;
 /// ´test:integration:quantity-frequency-resource-boundaries´
 #[test]
 fn quantity_frequency_resource_boundaries() -> TestResult {
-    boundaries::<f32>(82_168, 176, 94_364)?;
-    boundaries::<f64>(82_232, 184, 3)
+    boundaries::<f32>(82_152, 176, 94_364)?;
+    boundaries::<f64>(82_216, 176, 94_364)
 }
 
 fn boundaries<P: Scalar + 'static>(staged: u64, output: u64, output_prefix: u64) -> TestResult {

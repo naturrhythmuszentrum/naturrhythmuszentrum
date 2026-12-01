@@ -71,7 +71,7 @@ pub(crate) fn same_format<P: nrz_scalar::Scalar + 'static, Q: nrz_scalar::Scalar
         .ok_or_else(|| crate::HeapError::PrecisionMismatch.into())
 }
 
-mod cache;
+pub(crate) mod cache;
 mod resources;
 pub(crate) use resources::physical_bytes;
 

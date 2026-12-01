@@ -69,9 +69,7 @@ fn expected_bytes<P: Scalar>(state: usize) -> [usize; 2] {
     let word = size_of::<usize>();
     let coefficient = 4 * size_of::<P>() + size_of::<u64>();
     let shared = (word + 2 * coefficient + size_of::<u32>()).div_ceil(word) * word + 2 * word;
-    let cache_entry = 2 * word;
-    let cold = if state == 1 { 0 } else { shared + cache_entry };
-    let replacement = if state == 2 { 2 * cache_entry } else { 0 };
+    let cold = if state == 1 { 0 } else { shared };
     let trace = size_of::<crate::ExecutionId>() + 7 * word;
     let retained = 6 * 64 + trace + cold;
     let staged = retained
@@ -81,8 +79,7 @@ fn expected_bytes<P: Scalar>(state: usize) -> [usize; 2] {
         + 2 * size_of::<crate::publication::Payload<P>>()
         + trace
         + (6 + 8) * size_of::<P>()
-        + 2 * word
-        + replacement;
+        + 2 * word;
     [retained, staged]
 }
 
