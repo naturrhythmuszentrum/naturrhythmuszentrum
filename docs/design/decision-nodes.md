@@ -127,6 +127,10 @@ Case elimination consumes this fact only at its qualified region. A result at on
 
 Every proof fact in the path is a lemma: a named formal schema with anonymous instances, a retained anonymous checked lemma, or a derivation inline within a checked application. Reuse versus inline derivation is chosen by the existing cost policy and complete judgment identity; none is a free or trusted flag. Reuse charges comparisons, retained storage and replay, with scope, premises and proof revisions in the key. The design adds no cost-policy shortcut and makes no claim about cheaper search (`rule:nrz:cas-design-derived-shortcuts`), (`rule:nrz:cas-piecewise-design-frozen-shortcuts`).
 
+**Observation (Work conformance beside the adopted rule)** · `obs:nrz:decision-reuse-work-scope`
+
+The comparison, storage and replay rule above is unchanged. Its implementation also owes request-scoped Work under (`rule:nrz:work-independent-of-global-state`). The bounded-discovery distinction is (`crit:nrz:work-mechanisms-capacity-repair`); checked citation and independently supplied evidence remain distinct under (`rule:nrz:reuse-work`).
+
 **Rule (Live attachment and archived theorem lifetimes)** · `rule:nrz:decision-attachment-lifetime`
 
 The live attachment is invalidated when any evidence dependency changes, including a companion-only change or changed exact map with identical center bytes. CAS keeps its immutable mathematical theorem about the old exact snapshot; it neither polls the heap nor mutates an old theorem into a new one. Bindings retires the live hypothesis attachment and every descriptor/check/lowering derived from it. A later use must revalidate the complete external dependency key and rebuild or reattach checked evidence for the new snapshot. A portable theorem cannot authenticate a live heap version: its receiving facade must separately validate that association before using it to execute a graph (`rule:nrz:cas-design-replay-authentication`), (`rule:nrz:computation-result-cache`).

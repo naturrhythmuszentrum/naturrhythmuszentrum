@@ -70,6 +70,10 @@ Determinism requires the same ordered sources and declarations, mathematical con
 
 The result distinguishes a replayed witness, an explicitly conditional witness, a well-formed unresolved request, an unsupported operation/domain, an invalid input and resource exhaustion. An exhausted search may retain a best verified witness, its conditions and cost, alongside the exhaustion reason and counters. Exhaustion is not inequality, nonexistence of an antiderivative or absence of solutions. An optimality statement applies only after complete shortest-path exploration of a named finite frozen graph, and only for its cost policy. A best-ranked expression is only best among the admitted compared candidates. No graph-search mechanism makes the ungenerated mathematical universe finite or complete.
 
+**Observation (Work conformance beside the adopted rule)** · `obs:nrz:cas-search-phase-accounting`
+
+The finite-counter requirement above remains unchanged. The adopted complete Work phase is described by (`dec:nrz:lc-work-exact-phase-budget`) and (`def:nrz:work-mechanisms-phase`); its effort proof must show how the existing counters and safeguards still apply. A counter need not be a separate caller Work debit under (`rule:nrz:work-bounded-effort`).
+
 ## Calculus and its boundaries · `sec:nrz:cas-concept-calculus`
 
 **Caveat (Calculus requires its hypotheses)** · `cav:nrz:cas-calculus-boundaries`

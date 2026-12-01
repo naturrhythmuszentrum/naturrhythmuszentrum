@@ -630,3 +630,7 @@ Scalar identity readings of expanded families may enter native storage when ever
 **Argument (Placement concept relation)** · `arg:nrz:placement-from-descriptor-binding`
 
 Its reading maps, overlapping coverage and authenticated numerical versions constrain the placement concept (`spec:nrz:placement-concept`). That concept records collection conflicts for a later design and does not replace the contracts here.
+
+**Argument (Dependency relations retain their own projections)** · `arg:nrz:descriptor-work-mechanisms`
+
+Provenance already retains forward parents and reverse source edges; live symbolic invalidation is a different relation, as distinguished in (`def:nrz:work-mechanisms-dependencies`). Exact source authority, current numerical attachment and allocation occupation remain separate; sharing an index cannot replace the graph distinctions in (`prin:nrz:descriptor-binding-two-graphs`).

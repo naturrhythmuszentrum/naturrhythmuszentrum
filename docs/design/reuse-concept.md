@@ -434,3 +434,7 @@ Which workloads need cost-directed selection among several valid derivations rat
 **Open Question (Binder identity and canonical completeness)** · `open:nrz:reuse-native-binder-identity`
 
 Should a later request-key representation encode bound variables by validated telescope position so alpha-equivalent requests converge under (`conv:nrz:reuse-canonical-form`)? The proposed first implementation keeps existing binder and occurrence identities, a sound refinement with additional misses and independent-check cost. Positional encoding would need evidence for nested/shadowed binders, capture avoidance, ordered premises, free declarations and source occurrences that must remain distinct, plus a measured benefit exceeding its validation cost. Until then, canonical portable equality does not imply one local R or one retained L; this is a documented completeness gap in reuse, not a gap in checked authority.
+
+**Argument (Authority transactions across Work mechanisms)** · `arg:nrz:reuse-work-mechanisms`
+
+The find, authenticate and publish cycle, its per-kind boundaries and the distinction between citation and numerical freshness are developed in (`def:nrz:work-mechanisms-citation`), (`tab:nrz:work-mechanisms-citation-instances`). The selection caveat in (`cav:nrz:work-mechanisms-selection`) preserves adopted contracts while the native representative proposal remains under consideration.

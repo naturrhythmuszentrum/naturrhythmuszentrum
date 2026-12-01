@@ -75,6 +75,10 @@ output = "docs/design/reuse-concept.md"
 requires = []
 
 [[document]]
+output = "docs/design/work-mechanisms-concept.md"
+requires = []
+
+[[document]]
 output = "docs/design/compute-benchmarks-concept.md"
 requires = []
 
