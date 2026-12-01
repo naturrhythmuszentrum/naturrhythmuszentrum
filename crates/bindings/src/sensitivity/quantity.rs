@@ -9,7 +9,7 @@ use super::{
     CheckedSensitivity, JacobianEntry, JacobianEvidence, SensitivityEntry, SensitivityError,
     SensitivityKernel, SensitivityRecipe, graph::Graph, native, replay,
 };
-use crate::{BinaryOp, CheckedDeclarations, CheckedExpression, Context, PairingWitness};
+use crate::{BinaryOp, Budget, CheckedDeclarations, CheckedExpression, Context, PairingWitness};
 use nrz_cas::{Location, limits::LimitsOverride, source::OriginalForm, syntax::Operator};
 
 impl Context {
@@ -138,6 +138,25 @@ impl CheckedSensitivity {
         budget: &mut crate::Budget,
     ) -> Result<bool, SensitivityError> {
         Ok(self.declarations.matches_symbolic_policy(budget)?)
+    }
+
+    /// Pay one finder unit and one complete policy allowance before a bounded candidate scan.
+    ///
+    /// The returned matcher carries the paid ledger borrow, so independent callers cannot
+    /// compare policy without first paying the allowance. It grants no proof authority.
+    /// # Errors
+    /// Refuses caller Work exhaustion before any candidate is inspected.
+    #[doc(hidden)]
+    pub fn prepaid_symbolic_policy_matcher(
+        budget: &mut Budget,
+    ) -> Result<impl Fn(&Self) -> bool + '_, nrz_cas::Fault> {
+        let words = size_of::<crate::Limits>() / size_of::<u64>();
+        let allowance = 1usize.saturating_add(3usize.saturating_mul(words));
+        budget.work(
+            u64::try_from(allowance).unwrap_or(u64::MAX),
+            nrz_cas::Location::new("quantity sensitivity lookup"),
+        )?;
+        Ok(move |proof: &Self| proof.declarations.same_symbolic_policy(budget))
     }
 
     /// Prepare one exact quantity-product identity on the original caller Work ledger.

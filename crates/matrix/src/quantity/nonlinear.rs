@@ -220,14 +220,7 @@ impl QuantityContext {
         if shape.extent().rows() != 1 || shape.extent().columns() != 1 {
             return Err(QuantityError::NonlinearExtent);
         }
-        charge(
-            budget,
-            1 + heap
-                .joint
-                .records
-                .len()
-                .saturating_add(heap.statistics.records.len()),
-        )?;
+        charge(budget, 1)?;
         let stamp = input.view(heap)?.stamp();
         let joint = heap
             .joint

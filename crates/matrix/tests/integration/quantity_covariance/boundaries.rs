@@ -9,13 +9,13 @@ use nrz_bindings::{Budget, Descriptor, Limits};
 /// ´claim:matrix:quantity-product-covariance-work-boundaries´ Cold and warm quantity products accept their literal Work allowances, retain exact consumed charges and refuse one unit below with named exhaustion and no publication prefix.
 #[test]
 fn quantity_product_covariance_work_boundaries() -> TestResult {
-    // Cold exact/one-below allowances are 856,847/856,846 with 802,473 spent
-    // on success and 701,861 at the partial-service refusal. The proof's final
+    // Cold exact/one-below allowances are 857,059/857,058 with 802,685 spent
+    // on success and 702,073 at the partial-service refusal. The proof's final
     // half-split reservation exceeds spent Work. Warm reuse exercises
-    // 8,259/8,258, spending 8,259 on success and 6,578 on refusal.
+    // 8,255/8,254, spending 8,255 on success and 6,574 on refusal.
     for (warm, required, charged, refused) in [
-        (false, 856_847, 802_473, 701_861),
-        (true, 8_259, 8_259, 6_578),
+        (false, 857_059, 802_685, 702_073),
+        (true, 8_255, 8_255, 6_574),
     ] {
         for accepted in [true, false] {
             let ratio = Descriptor::ratio();
@@ -66,6 +66,46 @@ fn quantity_product_covariance_work_boundaries() -> TestResult {
     Ok(())
 }
 
+/// A wrong-policy newer record cannot change the matching symbolic finder tariff.
+/// ´test:integration:quantity-sensitivity-newest-compatible-work´
+#[test]
+fn quantity_sensitivity_newest_compatible_work() -> TestResult {
+    fn run(wrong_policy: bool) -> TestResult<u64> {
+        let ratio = Descriptor::ratio();
+        let mut case = pair::<f64>([&ratio, &ratio])?;
+        let original = case.context.multiply(
+            &mut case.heap,
+            &case.values[0],
+            &case.values[1],
+            &mut Budget::new(Limits::default())?,
+        )?;
+        let identity = super::proof_identity(&case.heap, &original)?;
+        if wrong_policy {
+            let mut limits = Limits::default();
+            limits.replay_work -= 1;
+            let mismatched = case.context.multiply(
+                &mut case.heap,
+                &case.values[0],
+                &case.values[1],
+                &mut Budget::new(limits)?,
+            )?;
+            assert_ne!(super::proof_identity(&case.heap, &mismatched)?, identity);
+        }
+        let mut budget = Budget::new(Limits::default())?;
+        let reused = case.context.multiply(
+            &mut case.heap,
+            &case.values[0],
+            &case.values[1],
+            &mut budget,
+        )?;
+        assert_eq!(super::proof_identity(&case.heap, &reused)?, identity);
+        assert_eq!(reused.view(&case.heap)?.region().get(0, 0)?, 6.0);
+        Ok(budget.usage().work)
+    }
+    assert_eq!(run(false)?, run(true)?);
+    Ok(())
+}
+
 /// Cold symbolic and warm numerical admission retain different owners of the same named resource.
 fn exhaustion(fault: nrz_matrix::QuantityError<f64>, warm: bool) {
     use nrz_bindings::readings::algebra::{FaultKind, limits::BudgetKind};
@@ -77,8 +117,8 @@ fn exhaustion(fault: nrz_matrix::QuantityError<f64>, warm: bool) {
             fault.kind,
             FaultKind::Exhausted {
                 budget: BudgetKind::Work,
-                limit: 8_258,
-                needed: 8_259,
+                limit: 8_254,
+                needed: 8_255,
                 ..
             }
         ));

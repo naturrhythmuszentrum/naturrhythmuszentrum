@@ -52,6 +52,38 @@ fn quantity_registry_copy_entry_boundaries() -> TestResult {
     Ok(())
 }
 
+/// Independent policy callers retain the complete three-copy Work charge.
+/// ´test:integration:quantity-sensitivity-public-policy-work´
+#[test]
+fn quantity_sensitivity_public_policy_work() -> TestResult {
+    let ratio = Descriptor::ratio();
+    let proof = nrz_bindings::CheckedSensitivity::quantity_product(
+        &nrz_bindings::Registry::new(nrz_bindings::ExponentPolicy::Rational),
+        [&ratio, &ratio],
+        &mut Budget::new(Limits::default())?,
+    )?;
+    let policy_work = 3 * (std::mem::size_of::<Limits>() / std::mem::size_of::<u64>()) as u64;
+    let mut exact = Budget::new(Limits {
+        work: policy_work,
+        ..Limits::default()
+    })?;
+    assert!(proof.matches_symbolic_policy(&mut exact)?);
+    assert_eq!(exact.usage().work, policy_work);
+    let mut below = Budget::new(Limits {
+        work: policy_work - 1,
+        ..Limits::default()
+    })?;
+    let failure = proof
+        .matches_symbolic_policy(&mut below)
+        .expect_err("policy Work required");
+    assert!(matches!(
+        failure,
+        nrz_bindings::SensitivityError::Algebra(_)
+    ));
+    assert_eq!(below.usage().work, 0);
+    Ok(())
+}
+
 /// Existing checks, native lowering and read-only proof inspection share one immutable owner.
 /// ´test:integration:native-sensitivity-frozen-owner-lifecycle´
 #[test]

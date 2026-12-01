@@ -95,11 +95,8 @@ fn reused(
     operation: &CheckedOperation,
     budget: &mut Budget,
 ) -> Result<Option<Rc<CheckedSensitivity>>, OperationError> {
+    let policy = CheckedSensitivity::prepaid_symbolic_policy_matcher(budget)?;
     for record in heap.statistics.records.iter().rev() {
-        budget.work(
-            1,
-            nrz_bindings::readings::algebra::Location::new("quantity sensitivity lookup"),
-        )?;
         let Some(proof) = &record.derivative else {
             continue;
         };
@@ -124,7 +121,7 @@ fn reused(
                 .iter()
                 .zip(operation.outputs())
                 .all(|(left, right)| left.descriptor() == right.descriptor());
-        if same_inputs && same_outputs && proof.matches_symbolic_policy(budget).map_err(refusal)? {
+        if same_inputs && same_outputs && policy(proof) {
             return Ok(Some(Rc::clone(proof)));
         }
     }

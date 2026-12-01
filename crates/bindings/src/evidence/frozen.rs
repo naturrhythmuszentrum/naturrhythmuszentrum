@@ -49,11 +49,16 @@ impl CheckedDeclarations {
             3 * POLICY_WORK,
             nrz_cas::Location::new("quantity sensitivity policy"),
         )?;
+        Ok(self.same_symbolic_policy(budget))
+    }
+
+    /// Compare the complete retained policy after an enclosing caller has prepaid the work.
+    pub(crate) fn same_symbolic_policy(&self, budget: &crate::Budget) -> bool {
         let mut retained = self.context.cas_limits.clone();
         let mut requested = budget.limits().clone();
         retained.work = 0;
         requested.work = 0;
-        Ok(retained == requested)
+        retained == requested
     }
 
     /// Exact identity retained by every check in this snapshot.
