@@ -513,12 +513,12 @@ Every source premise path checks typed arity before sizing or copying. Productio
 
 |Hand source fixture|Checking Work|Fresh production Work|Fresh replay Work|
 |-------------------|-------------|---------------------|-----------------|
-|Sine origin, order six|114,279|180,849|213,734|
-|Cosine origin, order six|114,279|180,849|213,734|
-|Arctangent origin, order six|85,931|139,256|179,099|
-|Polynomial x²+2x+1 at a=2, order six|121,722|198,414|626,763|
-|Lifted sine plus cosine, order four|207,388|233,846|674,231|
-|Lifted sine times sine, order four|195,648|224,937|589,743|
+|Sine origin, order six|114,279|180,849|213,388|
+|Cosine origin, order six|114,279|180,849|213,388|
+|Arctangent origin, order six|85,931|139,256|178,753|
+|Polynomial x²+2x+1 at a=2, order six|121,722|198,414|578,364|
+|Lifted sine plus cosine, order four|207,388|233,846|673,885|
+|Lifted sine times sine, order four|195,648|224,937|589,397|
 
 These complete source operations include 37 prior Work and 113 retained caller bytes. The full literal tables separately pin checking, fresh production, retained production, export and fresh replay across eighteen existing budget dimensions, including successful N and one-unit-short refusal prefixes with canonical rollback (`test:integration:series-source-complete-resource-boundaries`). Origin and seed production starts without output syntax; lifted production consumes the already checked matching object computation. The independent goldens and complete-operation replay controls use receivers containing only syntax and independently constructed expectations. Cold and retained admission of the order-six sine representative has a separate complete boundary control (`test:integration:series-source-object-admission`). Independent origin, seed, lifted-sum and repeated-source product goldens retain their mixed ordinary/series closure; self-export is a separate control (`test:integration:series-source-independent-goldens`), (`test:integration:series-source-lifted-independent-goldens`).
 
@@ -532,15 +532,15 @@ Existing `JetOrder` bounds n−1 for an object of order n; an integral output co
 |------------|-------------|---------------|-----------------|-------------|
 |Truncate to order one|35,331|36,582|65,984|731|
 |Add at order three|62,641|65,788|108,058|1,034|
-|Scale by −1/2|105,471|78,260|161,207|1,242|
+|Scale by −1/2|105,125|78,260|160,861|1,242|
 |Product at order three|102,919|107,289|158,439|1,307|
 |Product at order two with restriction|100,613|98,576|194,741|1,395|
 |First or last coefficient|34,105|33,431|62,318|703|
 |Derive `[1,2,3]`|48,701|51,449|83,871|840|
 |Derive `[7,0]`|36,482|38,046|62,598|643|
-|Integrate `[2,6]`, C=1|99,587|73,378|149,044|1,139|
-|Integrate `[1,−2,3]`, C=−1/2|111,358|86,610|166,073|1,245|
-|Integrate `[0,0]`, C=0|93,589|67,243|131,800|935|
+|Integrate `[2,6]`, C=1|99,241|73,378|148,698|1,139|
+|Integrate `[1,−2,3]`, C=−1/2|111,012|86,610|165,727|1,245|
+|Integrate `[0,0]`, C=0|93,243|67,243|131,454|935|
 |Derive after explicit restriction to order two|38,049|39,607|66,607|695|
 
 These complete-operation figures include 37 prior Work and 113 retained caller bytes. Production begins without output syntax; scale, integration and the order-two product retain their required checked premise. The restricted derivative retains its separately checked truncation before the measured calculus call. Enlarged integral-output admission is independently pinned in cold and retained stores (`test:integration:series-calculus-object-resource-boundaries`). The checking, production, retained-production, export and replay rows independently pin staged and retained graph resources, output, witness, depth, arithmetic, conditions, component/intermediate bits, order, entries, proof nodes and replay Work, with consumed prefixes and rollback at every positive N−1 boundary (`test:integration:series-checking-resource-boundaries`), (`test:integration:series-lifecycle-resource-boundaries`). Coordinate substitution separately pins 27,332 Work and 24,001 staged bytes, including the same prior usage (`test:integration:series-substitution-resource-boundaries`).
@@ -1077,7 +1077,7 @@ For one-byte names at three and thirty-three declarations, the experimental look
 
 **Caveat (Same-phase exhaustion diagnostic changes)** · `cav:cas:lookup-refusal-diagnostic`
 
-The following diagnostic describes the earlier byte-metered lookup experiment, not the current selected-preflight implementation. In that experiment, the matrix test `integration::acceptance::symbolic_budget::integrated_full_ladder_retains_symbolic_work_refusal` was category (c): it returned `Outcome::Exhausted` for `ReplayWork` at limit 2,000,000 and location `typed witness DAG`, while `needed` changed from 2,000,017 to 2,000,080. The refused run records 1,880,233 generation Work and 1,999,024 replay Work, so the next unperformed replay charge is 1,056 and exceeds the remaining 976 units. The location assertion passes before the differing assertion; neither a new typed outcome nor a different phase is established. `needed` describes the attempted next charge, not consumed Work, so its 63-unit rise is neither a falling Work pin nor a proof of increased total effort. The existing assertion compares formatted fault text. That byte-metered lookup adoption remains deferred until its diagnostic change is reviewed without raising a limit or accepting a larger pin. The selected-preflight change now has a different bounded outcome: this ladder completes its maximum 1,909,480 replay request below the default 2,000,000 allowance and then refuses `Work` at proof generation with 2,001,975 needed. Its separate explicit one-below maximum replay control refuses at `proof admission`: 1,909,479 Work is consumed and the final eight-Work charge needs 1,909,480 against 1,909,479. The integrated refusal remains atomic with no provenance record. The measurement and proposed consumption policy alone are retained under (`crit:cas:declaration-lookup-adoption`), (`rule:cas:declaration-lookup-refusal-reporting`), (`ex:cas:declaration-lookup-failure-census`).
+The following diagnostic describes the earlier byte-metered lookup experiment, not the current selected-preflight implementation. In that experiment, the matrix test `integration::acceptance::symbolic_budget::integrated_full_ladder_retains_symbolic_work_refusal` was category (c): it returned `Outcome::Exhausted` for `ReplayWork` at limit 2,000,000 and location `typed witness DAG`, while `needed` changed from 2,000,017 to 2,000,080. The refused run records 1,880,233 generation Work and 1,999,024 replay Work, so the next unperformed replay charge is 1,056 and exceeds the remaining 976 units. The location assertion passes before the differing assertion; neither a new typed outcome nor a different phase is established. `needed` describes the attempted next charge, not consumed Work, so its 63-unit rise is neither a falling Work pin nor a proof of increased total effort. The existing assertion compares formatted fault text. That byte-metered lookup adoption remains deferred until its diagnostic change is reviewed without raising a limit or accepting a larger pin. The selected-preflight change now has a different bounded outcome: this ladder completes its maximum 1,909,480 replay request below the default 2,000,000 allowance and then refuses `Work` at proof generation with 2,000,358 needed. Its separate explicit one-below maximum replay control refuses at `proof admission`: 1,909,479 Work is consumed and the final eight-Work charge needs 1,909,480 against 1,909,479. The integrated refusal remains atomic with no provenance record. The measurement and proposed consumption policy alone are retained under (`crit:cas:declaration-lookup-adoption`), (`rule:cas:declaration-lookup-refusal-reporting`), (`ex:cas:declaration-lookup-failure-census`).
 
 **Decision (Proposed consumption for declaration lookup)** · `dec:cas:declaration-lookup-consumption`
 
@@ -1328,7 +1328,7 @@ Search producers are bounded proposals, with separate cumulative generation and 
 
 Typed supplied proofs and ordinary application records check the primitive's declared premise shape before sizing or copying evidence; dependent shapes remain bounded by the active `ProofNodes` ceiling. Both routes sum `application_bytes` for every premise occurrence, reserve that aggregate before the first owned copy, and retain it through checking and publication. Repeated references own repeated payloads. The sizing pass charges Work and any exact certificate arithmetic on the caller's ledger; its cost is separate from the subsequent copy. Every return restores the caller's retained allowance (`test:crate:supplied-premise-surplus-slots`), (`test:crate:supplied-premise-variable-bound`).
 
-The complete surplus integration proof refuses before any premise copy at 32,541 cumulative Work; the isolated ordinary record refuses at 1,329. With 37 prior Work, 113 retained caller bytes and a 576-byte transaction checkpoint, a 4,408-byte premise succeeds at 170,099 staged bytes and refuses at 170,098. Two references require 174,507/174,506 bytes, an additional complete premise payload. Their one-below faults report a 159,545-byte effective allowance against 159,546 bytes of univariate scratch. Supplied/decoded successful Work is 1,704,230/1,759,080 for one occurrence and 1,740,229/1,795,595 for two; refusal prefixes are 1,102,159/1,157,009 and 1,138,140/1,193,506. An aggregate-only two-occurrence refusal at 9,504 staged bytes copies nothing, consuming 36,273/91,639 Work. Both allocation orders preserve full rollback snapshots and canonical witness bytes (`test:crate:supplied-premise-single-payload`), (`test:crate:supplied-premise-repeated-payload`).
+The complete surplus integration proof refuses before any premise copy at 32,195 cumulative Work; the isolated ordinary record refuses at 1,329. With 37 prior Work, 113 retained caller bytes and a 576-byte transaction checkpoint, a 4,408-byte premise succeeds at 170,099 staged bytes and refuses at 170,098. Two references require 174,507/174,506 bytes, an additional complete premise payload. Their one-below faults report a 159,545-byte effective allowance against 159,546 bytes of univariate scratch. Supplied/decoded successful Work is 1,706,063/1,760,913 for one occurrence and 1,742,062/1,797,428 for two; refusal prefixes are 1,105,016/1,159,866 and 1,140,997/1,196,363. An aggregate-only two-occurrence refusal at 9,504 staged bytes copies nothing, consuming 36,273/91,639 Work. Both allocation orders preserve full rollback snapshots and canonical witness bytes (`test:crate:supplied-premise-single-payload`), (`test:crate:supplied-premise-repeated-payload`).
 
 ## Current scope and limits · `sec:cas:scope`
 
@@ -1361,11 +1361,11 @@ The certified-decision design in `docs/design/decision-nodes.md` requires two ch
 |Fixture and lifecycle|Work|Minimum staged bytes|Minimum retained ceiling|Added graph bytes|Witness bytes|
 |---------------------|----|--------------------|------------------------|-----------------|-------------|
 |Integer membership|29,324|20,816|14,095|2,055|783|
-|Integer selection|958,078 generation; 1,715,671 checker|169,741|38,069|16,060|1,610|
+|Integer selection|893,364 generation; 1,632,471 checker|169,741|29,303|7,294|1,610|
 |Negative-sign membership|29,364|20,848|11,645|2,055|785|
-|Negative-sign selection|744,183 generation; 1,336,818 checker|168,496|31,813|16,006|1,391|
+|Negative-sign selection|684,463 generation; 1,262,353 checker|168,496|23,047|7,240|1,391|
 |Upper-left membership|43,810|33,120|18,188|2,079|1,193|
-|Upper-left pending selection|209,755 generation|39,431|35,971|11,276|None|
+|Upper-left pending selection|208,764 generation|30,665|27,205|2,510|None|
 
 The integer box is `[203/64,205/64]` inside `[3,4)`, the sign box is `[-301/4,-299/4]`, and the upper-left rectangle is `[-7/4,-5/4] × [1/4,1/2]`. Retained ceilings include existing fixture syntax; they are distinct from added graph payload. Generation includes the optional response envelope, with an exact Work boundary for retaining that envelope. Checker Work has its own allowance. Pending selection retains a request record but no selection witness. Each admission call rolls back its own refused graph changes, while earlier successful calls and spent Work remain retained. Witness export checks its byte allowance before spending Work.
 
@@ -1531,7 +1531,7 @@ Portable import reconstructs the original source proofs, partition, cut and encl
 
 **Example (Certified selection costs)** · `ex:cas:decision-certified-selection-costs`
 
-Citing the retained partition reduces the integer-surrogate request to 384,968 generation and 1,438,838 checker Work, with a 3,186-byte witness; sign requires 125,900 and 614,694 Work with a 1,844-byte witness. The minimum successful generation allowances are 377,582 and 119,856 because optional response-envelope work can be omitted. Staged thresholds are 166,333 and 161,277 bytes; retained payload thresholds are 94,036 and 46,950 bytes. Phase selection remains `PendingPremise` at the exact-region boundary after 128,644 generation Work, requiring 92,041 staged and 89,460 retained bytes. Default limits are unchanged (`test:integration:decision-certified-selection-costs`), (`test:integration:decision-certified-selection-boundaries`), (`test:integration:decision-baseline-costs`).
+Citing the retained partition reduces the integer-surrogate request to 370,442 generation and 1,427,668 checker Work, with a 3,186-byte witness; sign requires 112,596 and 605,968 Work with a 1,844-byte witness. The minimum successful generation allowances are 365,978 and 109,474 because optional response-envelope work can be omitted. Staged thresholds are 166,333 and 161,277 bytes; retained payload thresholds are 85,270 and 38,184 bytes. Phase selection remains `PendingPremise` at the exact-region boundary after 127,177 generation Work, requiring 83,275 staged and 80,694 retained bytes. Default limits are unchanged (`test:integration:decision-certified-selection-costs`), (`test:integration:decision-certified-selection-boundaries`), (`test:integration:decision-baseline-costs`).
 
 **Theorem (Certified membership nonzero consequence)** · `thm:cas:decision-membership-nonzero`
 

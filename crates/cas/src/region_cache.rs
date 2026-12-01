@@ -95,10 +95,8 @@ fn structural_key(
 /// Lookup and copying consume work and remain subject to all active storage ceilings.
 fn lookup(key: &[u8], budget: &mut Budget) -> Result<Option<RegionCertificate>, Fault> {
     budget.check(BudgetKind::StagedPayloadBytes, 0, AT)?;
-    let count = size(budget.region_partitions.entries.len(), AT)?;
     let work = size(key.len(), AT)?
         .checked_add(512)
-        .and_then(|bytes| bytes.checked_mul(count))
         .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
     budget.work(work, AT)?;
     let found = budget
@@ -140,9 +138,8 @@ fn retain(key: Vec<u8>, value: &RegionCertificate, budget: &mut Budget) -> Resul
         bytes.checked_mul(2).ok_or_else(invalid)?,
         AT,
     )?;
-    let work = count
-        .checked_mul(1024)
-        .and_then(|growth| growth.checked_add(bytes))
+    let work = 1024_u64
+        .checked_add(bytes)
         .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
     budget.work(work, AT)?;
     let retained = budget
@@ -188,4 +185,109 @@ fn footprint(key: &[u8], value: &RegionCertificate, budget: &mut Budget) -> Resu
 /// Internal index arithmetic cannot manufacture an accepted decision.
 const fn invalid() -> Fault {
     Fault::capacity(BudgetKind::StagedPayloadBytes, AT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::FaultKind;
+
+    fn ledger(population: usize) -> Result<Budget, Fault> {
+        let mut budget = Budget::new(Limits::default())?;
+        let limits = budget.limits().clone();
+        for index in 0..population {
+            budget.region_partitions.entries.push(Entry {
+                key: format!("unrelated-{index}").into_bytes(),
+                limits: limits.clone(),
+                value: RegionCertificate {
+                    cuts: Vec::new(),
+                    membership: Vec::new(),
+                },
+                bytes: 1024,
+            });
+            budget.region_partitions.bytes += 1024;
+        }
+        Ok(budget)
+    }
+
+    /// Lookup and retention debit the requested key and value, independent of prior entries.
+    /// ´test:unit:region-partition-request-events´
+    #[test]
+    fn region_partition_request_events() -> Result<(), Box<dyn std::error::Error>> {
+        let key = b"target";
+        let value = RegionCertificate {
+            cuts: Vec::new(),
+            membership: Vec::new(),
+        };
+        let lookup_work = size(key.len(), AT)? + 512;
+        let retained_bytes = size(key.len(), AT)? + 1024;
+        for population in [0, 16] {
+            let mut budget = ledger(population)?;
+            assert!(lookup(key, &mut budget)?.is_none());
+            assert_eq!(budget.usage().work, lookup_work);
+            retain(key.to_vec(), &value, &mut budget)?;
+            assert_eq!(budget.usage().work, lookup_work + 1024 + retained_bytes);
+            let before = budget.usage().work;
+            assert_eq!(lookup(key, &mut budget)?, Some(value.clone()));
+            assert_eq!(budget.usage().work - before, lookup_work + retained_bytes);
+        }
+        let mut short = Budget::new(Limits {
+            work: lookup_work - 1,
+            ..Limits::default()
+        })?;
+        assert!(matches!(
+            lookup(key, &mut short),
+            Err(Fault {
+                kind: FaultKind::Exhausted {
+                    budget: BudgetKind::Work,
+                    ..
+                },
+                ..
+            })
+        ));
+        assert_eq!(short.usage().work, 0);
+        Ok(())
+    }
+
+    /// A selected value still checks its own copy bytes after the request lookup debit.
+    /// ´test:unit:region-partition-selected-copy-refusal´
+    #[test]
+    fn region_partition_selected_copy_refusal() -> Result<(), Box<dyn std::error::Error>> {
+        let key = b"target";
+        let bytes = size(key.len(), AT)? + 1024;
+        let limits = Limits {
+            staged_payload_bytes: bytes + 1,
+            ..Limits::default()
+        };
+        let mut budget = Budget::new(limits.clone())?;
+        budget.region_partitions.entries.push(Entry {
+            key: key.to_vec(),
+            limits,
+            value: RegionCertificate {
+                cuts: Vec::new(),
+                membership: Vec::new(),
+            },
+            bytes,
+        });
+        budget.region_partitions.bytes = bytes;
+        assert!(matches!(
+            lookup(key, &mut budget),
+            Err(Fault {
+                kind: FaultKind::Exhausted {
+                    budget: BudgetKind::StagedPayloadBytes,
+                    ..
+                },
+                ..
+            })
+        ));
+        assert_eq!(budget.usage().work, size(key.len(), AT)? + 512);
+        assert_eq!(budget.region_partitions.entries.len(), 1);
+
+        let mut mismatch = ledger(1)?;
+        mismatch.region_partitions.entries[0].key = key.to_vec();
+        mismatch.region_partitions.entries[0].limits.work -= 1;
+        assert!(lookup(key, &mut mismatch)?.is_none());
+        assert_eq!(mismatch.usage().work, size(key.len(), AT)? + 512);
+        Ok(())
+    }
 }

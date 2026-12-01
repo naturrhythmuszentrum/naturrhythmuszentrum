@@ -9,12 +9,12 @@ use nrz_bindings::{Budget, Descriptor, Limits};
 /// ´claim:matrix:quantity-product-covariance-work-boundaries´ Cold and warm quantity products accept their literal Work allowances, retain exact consumed charges and refuse one unit below with named exhaustion and no publication prefix.
 #[test]
 fn quantity_product_covariance_work_boundaries() -> TestResult {
-    // Cold exact/one-below allowances are 857,059/857,058 with 802,685 spent
-    // on success and 702,073 at the partial-service refusal. The proof's final
+    // Cold exact/one-below allowances are 858,431/858,430 with 805,429 spent
+    // on success and 704,131 at the partial-service refusal. The proof's final
     // half-split reservation exceeds spent Work. Warm reuse exercises
     // 8,255/8,254, spending 8,255 on success and 6,574 on refusal.
     for (warm, required, charged, refused) in [
-        (false, 857_059, 802_685, 702_073),
+        (false, 858_431, 805_429, 704_131),
         (true, 8_255, 8_255, 6_574),
     ] {
         for accepted in [true, false] {

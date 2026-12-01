@@ -299,13 +299,13 @@ fn coverage_attempt(work: u64) -> TestResult<(bool, u64, bool)> {
 /// floors equally. Other `Cas::run` ledgers are excluded from this receipt.
 /// The policy reference is bounded; adding unrelated compiled rules does not
 /// change this request's Work. Only the reached three-node chain is charged.
-/// A proved result needs 196,969 Work; the next lower ceiling stops after
-/// 196,377. The optional 2,466-byte response begins fitting at 199,435.
+/// A proved result needs 158,434 Work; the next lower ceiling stops after
+/// 157,842. The optional 2,466-byte response begins fitting at 160,900.
 #[test]
 fn trig_defined_coverage_request_boundary() -> TestResult {
-    assert_eq!(coverage_attempt(196_969)?, (true, 196_969, false));
-    assert_eq!(coverage_attempt(196_968)?, (false, 196_377, false));
-    assert_eq!(coverage_attempt(199_435)?, (true, 199_435, true));
-    assert_eq!(coverage_attempt(199_434)?, (true, 199_434, false));
+    assert_eq!(coverage_attempt(158_434)?, (true, 158_434, false));
+    assert_eq!(coverage_attempt(158_433)?, (false, 157_842, false));
+    assert_eq!(coverage_attempt(160_900)?, (true, 160_900, true));
+    assert_eq!(coverage_attempt(160_899)?, (true, 160_899, false));
     Ok(())
 }

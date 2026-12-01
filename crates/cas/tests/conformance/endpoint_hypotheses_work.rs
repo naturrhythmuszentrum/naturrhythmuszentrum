@@ -42,7 +42,7 @@ fn endpoint_closure_work_boundaries() -> TestResult {
     // Totals include 37 prior Work and retain 19 caller payload bytes throughout.
     // Local entries add 8+2+12+12 = 34 or 14+2+18+18 = 52 Work.
     // Selected preflight removes 38 Work in each case; the final charge is 4.
-    for (consume, total, prefix) in [(false, 47_395, 47_391), (true, 95_372, 95_368)] {
+    for (consume, total, prefix) in [(false, 47_395, 47_391), (true, 95_172, 95_168)] {
         assert_eq!(attempt(consume, total)?, (true, total));
         assert_eq!(attempt(consume, total - 1)?, (false, prefix));
     }

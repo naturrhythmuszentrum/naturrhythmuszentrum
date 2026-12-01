@@ -206,7 +206,7 @@ fn supplied_premise_surplus_slots() -> TestResult {
             fault,
             Fault::invalid(InvalidCode::Rule, Location::new("typed proof admission"))
         );
-        assert_eq!(budget.usage().work, 32_541);
+        assert_eq!(budget.usage().work, 32_195);
         assert_eq!(budget.limits(), &limits);
         assert_eq!(snapshot(&base.cas)?, before);
         let ordinary = base
@@ -431,10 +431,10 @@ fn probe(count: usize) -> TestResult {
                 assert_eq!(spent, if decoded { 91_639 } else { 36_273 });
             }
             let (allowance, successful_work, refused_work) = match (count, decoded) {
-                (1, false) => (170_099, 1_704_230, 1_102_159),
-                (1, true) => (170_099, 1_759_080, 1_157_009),
-                (2, false) => (174_507, 1_740_229, 1_138_140),
-                (2, true) => (174_507, 1_795_595, 1_193_506),
+                (1, false) => (170_099, 1_706_063, 1_105_016),
+                (1, true) => (170_099, 1_760_913, 1_159_866),
+                (2, false) => (174_507, 1_742_062, 1_140_997),
+                (2, true) => (174_507, 1_797_428, 1_196_363),
                 _ => return Err("unsupported premise count".into()),
             };
             let (success, work) = attempt(&base.cas, &step, &proof, &record, decoded, allowance)?;

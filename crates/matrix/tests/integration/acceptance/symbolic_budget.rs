@@ -51,7 +51,7 @@ fn integrated_full_ladder_retains_symbolic_work_refusal() -> ResultOf {
     // Replay fits the default allowance; the later proof-generation charge exceeds Work.
     assert_eq!(
         format!("{:?}", fault.kind),
-        "Exhausted { reason: Limit, budget: Work, limit: 2000000, needed: 2001975 }"
+        "Exhausted { reason: Limit, budget: Work, limit: 2000000, needed: 2000358 }"
     );
     assert_eq!(heap.provenance_usage().records(), 0);
     Ok(())

@@ -227,12 +227,12 @@ fn quantity_product_sensitivity_refusal_twins() -> TestResult {
 /// ´claim:bindings:quantity-product-sensitivity-work-boundary´ Product sensitivity accepts its literal cumulative allowance, charges only actual preparation and four service receipts, and preserves named exhaustion and spent Work one unit below.
 #[test]
 fn quantity_product_sensitivity_work_boundary() -> TestResult {
-    // The exact/one-below allowances are 856,387/856,386: the last proof service
+    // The exact/one-below allowances are 857,759/857,758: the last proof service
     // reserves a half-split generation/replay budget beyond consumed Work. The
-    // accepted ledger spends 791,414; the partial-service refusal spends 701,401.
+    // accepted ledger spends 794,158; the partial-service refusal spends 703,459.
     for accepted in [true, false] {
         let mut budget = Budget::new(Limits {
-            work: if accepted { 856_387 } else { 856_386 },
+            work: if accepted { 857_759 } else { 857_758 },
             ..Limits::default()
         })?;
         let ratio = Descriptor::ratio();
@@ -243,12 +243,12 @@ fn quantity_product_sensitivity_work_boundary() -> TestResult {
         );
         if accepted {
             let proof = result?;
-            assert_eq!(budget.usage().work, 791_414);
+            assert_eq!(budget.usage().work, 794_158);
             assert_eq!(
                 proof.jacobian().work(),
                 nrz_bindings::SensitivityWork {
                     construction: 24_989,
-                    generation: 63_437,
+                    generation: 64_123,
                     replay: 216_135,
                     requests: 4,
                 }
@@ -269,7 +269,7 @@ fn quantity_product_sensitivity_work_boundary() -> TestResult {
                 *outcome,
                 nrz_cas::request::Outcome::Exhausted { .. }
             ));
-            assert_eq!(budget.usage().work, 701_401);
+            assert_eq!(budget.usage().work, 703_459);
         }
     }
     Ok(())
