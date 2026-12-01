@@ -16,7 +16,7 @@ use nrz_bindings::{
 use nrz_scalar::{ArithmeticContext, Precision, Scalar};
 use std::{any::Any, rc::Rc};
 
-/// One checked lookup entry and one source-key comparison are charged as discrete operations.
+/// One checked lookup entry is charged before the bounded cache scan.
 const AT: Location = Location::new("invariant reciprocal materialization");
 
 /// A bounded cache of fixed declaration versions, shared by later grid consumers.
@@ -196,19 +196,15 @@ impl InvariantCache {
         context: &ArithmeticContext,
         budget: &mut Budget,
     ) -> Result<Option<InvariantValue<P>>, OperationError> {
+        budget.work(1, AT)?;
         for entry in &self.entries {
-            budget.work(1, AT)?;
             if entry.precision != P::PRECISION || entry.revision != context.revision() {
                 continue;
             }
             let record = heap.historical_record(entry.record)?;
-            if !key::same_operation(record.operation(), &request.operation, budget)? {
+            if !key::same_operation(record.operation(), &request.operation)? {
                 continue;
             }
-            budget.work(
-                u64::try_from(sources.len()).map_err(|_| OperationError::ResourceLimit)?,
-                AT,
-            )?;
             if sources.len() != record.inputs().len()
                 || !sources
                     .iter()

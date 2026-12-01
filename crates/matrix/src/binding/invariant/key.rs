@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Sealed local proof identity retains the complete canonical map key and all original guards.
 
-use super::{AT, NativeRecipe, OperationError};
+use super::{NativeRecipe, OperationError};
 use crate::{CheckedOperation, RegionContract};
-use nrz_bindings::Budget;
 use nrz_scalar::LiteralLimits;
 use std::rc::Rc;
 
@@ -19,7 +18,6 @@ pub(super) fn work(operation: &CheckedOperation) -> Result<u64, OperationError> 
 pub(super) fn same_operation(
     left: &CheckedOperation,
     right: &CheckedOperation,
-    budget: &mut Budget,
 ) -> Result<bool, OperationError> {
     let (Some(first), Some(second)) = (left.reciprocal_map(), right.reciprocal_map()) else {
         return Ok(false);
@@ -32,8 +30,7 @@ pub(super) fn same_operation(
     {
         return Ok(false);
     }
-    Ok(contracts(&left.inputs, &right.inputs, budget)?
-        && contracts(&left.outputs, &right.outputs, budget)?)
+    Ok(contracts(&left.inputs, &right.inputs) && contracts(&left.outputs, &right.outputs))
 }
 
 /// Import policy is an explicit part of the arithmetic model, even when decoded bits agree.
@@ -48,28 +45,14 @@ fn literals(operation: &CheckedOperation) -> Result<LiteralLimits, OperationErro
 }
 
 /// Shared frozen contracts compare in constant time; independent snapshots compare every entry.
-fn contracts(
-    left: &Rc<[RegionContract]>,
-    right: &Rc<[RegionContract]>,
-    budget: &mut Budget,
-) -> Result<bool, OperationError> {
+fn contracts(left: &Rc<[RegionContract]>, right: &Rc<[RegionContract]>) -> bool {
     if Rc::ptr_eq(left, right) {
-        return Ok(true);
+        return true;
     }
     if left.len() != right.len() {
-        return Ok(false);
+        return false;
     }
     for (left, right) in left.iter().zip(right.iter()) {
-        let count = left
-            .shape()
-            .extent()
-            .entries()
-            .checked_add(1)
-            .ok_or(OperationError::ResourceLimit)?;
-        budget.work(
-            u64::try_from(count).map_err(|_| OperationError::ResourceLimit)?,
-            AT,
-        )?;
         let first = left.shape();
         let second = right.shape();
         if left.descriptor() != right.descriptor()
@@ -81,10 +64,10 @@ fn contracts(
             || first.structure_scope() != second.structure_scope()
             || first.recipe() != second.recipe()
         {
-            return Ok(false);
+            return false;
         }
     }
-    Ok(true)
+    true
 }
 
 /// Original syntax and its frozen semantic snapshot determine each sealed entry interpretation.
@@ -107,4 +90,25 @@ fn entries(left: &[crate::EntryContract], right: &[crate::EntryContract]) -> boo
                 && left.is_zero() == right.is_zero()
                 && left.original() == right.original()
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_operation;
+    use crate::{ExecutionLimits, Extent, reading_testing::TestResult};
+
+    /// A retained candidate with the same sealed map cannot pass a changed contract extent.
+    /// ´test:unit:invariant-key-rejects-contract-extent´
+    #[test]
+    fn invariant_key_rejects_contract_extent() -> TestResult {
+        let (prepared, map) = crate::reciprocal_testing::proved()?;
+        let operation =
+            crate::reciprocal_testing::draft(&prepared, &map)?.check(ExecutionLimits::default())?;
+        let mut candidate = operation.clone();
+        let mut inputs = candidate.inputs.to_vec();
+        inputs[0].shape.extent = Extent::new(1, 2)?;
+        candidate.inputs = inputs.into();
+        assert!(!same_operation(&operation, &candidate)?);
+        Ok(())
+    }
 }

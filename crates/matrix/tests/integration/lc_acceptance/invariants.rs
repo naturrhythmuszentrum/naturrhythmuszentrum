@@ -66,9 +66,9 @@ fn lc_invariant_materializes_once_across_grid_consumers() -> TestResult {
     )?;
     assert_eq!(
         (first.work(), second.work(), budget.usage().work),
-        (958, 5, 963)
+        (959, 3, 962)
     );
-    assert_eq!(first.work() - second.work(), 953);
+    assert_eq!(first.work() - second.work(), 956);
     assert_eq!(first.value().owned_bytes(), 848);
     assert_eq!(second.avoided_evaluation_work(), 956);
     Ok(())
@@ -153,18 +153,62 @@ fn lc_invariant_rechecks_every_source_and_companion_version() -> TestResult {
             .map_err(|e| format!("stale invariant materialization: {e:?}"))?;
         mutate(&mut heap, &sources, change)?;
         assert!(value.value().binding(&heap, &context).is_err());
-        assert!(
-            cache
-                .materialize(
-                    &mut heap,
-                    request(&operation, &selected),
-                    &context,
-                    &mut ledger()?
-                )
-                .is_err()
-        );
+        let failure = cache
+            .materialize(
+                &mut heap,
+                request(&operation, &selected),
+                &context,
+                &mut ledger()?,
+            )
+            .expect_err("stale selected source must refuse reuse");
+        assert!(!matches!(
+            failure,
+            nrz_matrix::InvariantError::Admission(nrz_matrix::OperationError::Heap(
+                nrz_matrix::HeapError::Capacity
+            ))
+        ));
         assert_eq!(cache.materializations(), 1);
     }
+    Ok(())
+}
+
+/// A newly selected source version misses the old key before capacity refusal.
+/// ´test:integration:lc-invariant-source-version-miss´
+#[test]
+fn lc_invariant_source_version_miss() -> TestResult {
+    let fixture = Fixture::new(["5", "1/10", "1/2000"])?;
+    let operation = super::operator(&fixture)?;
+    let (mut heap, sources) = fixture.import([[0.25_f64, 0.0, 0.0], [0.0625, 0.0, 0.0]])?;
+    let selected = selections(&mut heap, &sources)?;
+    let context = ArithmeticContext::new()?;
+    let mut cache = InvariantCache::new(&heap, 1);
+    cache.materialize(
+        &mut heap,
+        request(&operation, &selected),
+        &context,
+        &mut ledger()?,
+    )?;
+    let renewed_sources = fixture.import_into(
+        &mut heap,
+        [[0.25_f64, 0.0, 0.0], [0.0625, 0.0, 0.0]],
+        &mut ledger()?,
+    )?;
+    let renewed = selections(&mut heap, &renewed_sources)?;
+    let failure = cache
+        .materialize(
+            &mut heap,
+            request(&operation, &renewed),
+            &context,
+            &mut ledger()?,
+        )
+        .expect_err("new source version must miss full cache");
+    assert!(matches!(
+        failure,
+        nrz_matrix::InvariantError::Admission(nrz_matrix::OperationError::Heap(
+            nrz_matrix::HeapError::Capacity
+        ))
+    ));
+    assert_eq!(cache.materializations(), 1);
     Ok(())
 }
 
@@ -302,7 +346,7 @@ fn lc_invariant_preserves_positive_guards_and_budget_boundaries() -> TestResult 
     let context =
         ArithmeticContext::new().map_err(|e| format!("guard invariant context: {e:?}"))?;
     let mut cache = InvariantCache::new(&heap, 1);
-    for (limit, prior) in [(957, 0), (958, 1)] {
+    for (limit, prior) in [(958, 0), (959, 1)] {
         assert!(
             cache
                 .materialize(
@@ -320,10 +364,10 @@ fn lc_invariant_preserves_positive_guards_and_budget_boundaries() -> TestResult 
             &mut heap,
             request(&operation, &selected),
             &context,
-            &mut super::costs::policy(0, 958, 0)?,
+            &mut super::costs::policy(0, 959, 0)?,
         )
         .map_err(|e| format!("guard first materialization: {e:?}"))?;
-    for (limit, prior, success) in [(5, 0, true), (4, 0, false), (5, 1, false)] {
+    for (limit, prior, success) in [(3, 0, true), (2, 0, false), (3, 1, false)] {
         assert_eq!(
             cache
                 .materialize(
@@ -436,16 +480,20 @@ fn lc_invariant_rejects_unavailable_materializations() -> TestResult {
             .map_err(|e| format!("original bundle: {e:?}"))?;
         invalidate(&mut heap, bundle, retire)?;
         assert!(original.value().binding(&heap, &context).is_err());
-        assert!(
-            cache
-                .materialize(
-                    &mut heap,
-                    request(&operation, &selected),
-                    &context,
-                    &mut ledger()?
-                )
-                .is_err()
-        );
+        let failure = cache
+            .materialize(
+                &mut heap,
+                request(&operation, &selected),
+                &context,
+                &mut ledger()?,
+            )
+            .expect_err("stale selected output must refuse reuse");
+        assert!(!matches!(
+            failure,
+            nrz_matrix::InvariantError::Admission(nrz_matrix::OperationError::Heap(
+                nrz_matrix::HeapError::Capacity
+            ))
+        ));
         assert_eq!(cache.materializations(), 1);
         foreign_owner(&fixture, &operation, &context, &mut cache)?;
     }
@@ -535,4 +583,88 @@ pub(super) fn request<P: Scalar + 'static>(
         sources.to_vec(),
         ExecutionLimits::default(),
     )
+}
+
+/// Even an empty bounded lookup pays its caller entry before a later capacity refusal.
+/// ´test:integration:lc-invariant-empty-lookup-entry´
+#[test]
+fn lc_invariant_empty_lookup_entry() -> TestResult {
+    let fixture = Fixture::new(["5", "1/10", "1/2000"])?;
+    let operation = super::operator(&fixture)?;
+    let (mut heap, sources) = fixture.import([[0.25_f64, 0.0, 0.0], [0.0625, 0.0, 0.0]])?;
+    let selected = selections(&mut heap, &sources)?;
+    let context = ArithmeticContext::new()?;
+    for (limit, prior, expected) in [(3, 0, 3), (3, 1, 3)] {
+        let mut budget = super::costs::policy(0, limit, prior)?;
+        let mut empty = InvariantCache::new(&heap, 0);
+        let failure = empty
+            .materialize(
+                &mut heap,
+                request(&operation, &selected),
+                &context,
+                &mut budget,
+            )
+            .expect_err("empty cache has no reserve slot");
+        if prior == 0 {
+            assert!(matches!(
+                failure,
+                nrz_matrix::InvariantError::Admission(nrz_matrix::OperationError::Heap(
+                    nrz_matrix::HeapError::Capacity
+                ))
+            ));
+        } else {
+            assert!(matches!(
+                failure,
+                nrz_matrix::InvariantError::Admission(nrz_matrix::OperationError::Exact(_))
+            ));
+        }
+        assert_eq!(budget.usage().work, expected);
+        assert_eq!(empty.materializations(), 0);
+    }
+    Ok(())
+}
+
+/// A later retained candidate pays the same lookup tariff as the first.
+/// ´test:integration:lc-invariant-lookup-occupancy-work´
+#[test]
+fn lc_invariant_lookup_occupancy_work() -> TestResult {
+    let fixture = Fixture::new(["5", "1/10", "1/2000"])?;
+    let operation = super::operator(&fixture)?;
+    let alternate = alternate(&fixture, &operation)?;
+    let (mut heap, sources) = fixture.import([[0.25_f64, 0.0, 0.0], [0.0625, 0.0, 0.0]])?;
+    let selected = selections(&mut heap, &sources)?;
+    let context = ArithmeticContext::new()?;
+    let mut cache = InvariantCache::new(&heap, 2);
+    cache.materialize(
+        &mut heap,
+        request(&operation, &selected),
+        &context,
+        &mut ledger()?,
+    )?;
+    cache.materialize(
+        &mut heap,
+        request(&alternate, &selected),
+        &context,
+        &mut ledger()?,
+    )?;
+    let mut shared_budget = ledger()?;
+    let shared = cache.materialize(
+        &mut heap,
+        request(&operation, &selected),
+        &context,
+        &mut shared_budget,
+    )?;
+    let mut alternate_budget = ledger()?;
+    let later = cache.materialize(
+        &mut heap,
+        request(&alternate, &selected),
+        &context,
+        &mut alternate_budget,
+    )?;
+    assert!(shared.reused());
+    assert!(later.reused());
+    assert_eq!(shared_budget.usage().work, alternate_budget.usage().work);
+    assert_eq!(shared_budget.usage().work, 3);
+    assert_eq!(cache.materializations(), 2);
+    Ok(())
 }

@@ -58,6 +58,10 @@ impl Dependency {
             (None, None) => true,
             _ => false,
         };
+        // An entry write invalidates readings that cover it. A disjoint write
+        // advances the base record version but not the selection cover stamp
+        // captured in InputSnapshot. Retain the stamp comparison for complete
+        // identity, including unselected dependencies.
         selected
             && self.scope == other.scope
             && self.stamp == other.stamp
@@ -310,5 +314,115 @@ impl Dependency {
             coverage: output.coverage(),
             companion,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Dependency;
+    use crate::reading_testing::{Fixture, TestResult, ledger, matrix, real};
+    use crate::{
+        DependencyPolicy, EntryTicket, Extent, Heap, HeapLimits, InputSnapshot, ReadingAdapter,
+        ReadingCoverage, ReadingRegion, SymbolState,
+    };
+    use nrz_bindings::readings::{
+        CoordinateFamily, Representation, RepresentationDefinition,
+        algebra::readings::{AffineMap, EntryIndex, SelectionSpec},
+    };
+    use std::rc::Rc;
+
+    /// A disjoint write preserves the selected reading but changes its base stamp.
+    /// ´test:unit:dependency-selected-disjoint-write-stamp´
+    #[test]
+    fn dependency_selected_disjoint_write_stamp() -> TestResult {
+        let mut fixture = Fixture::new(&[
+            ("z", matrix(2, 1)),
+            ("x", real()),
+            ("y", real()),
+            ("sx", real()),
+            ("sy", real()),
+        ])?;
+        let meaning = crate::reading_testing::meaning("signal", [0; 7])?;
+        let family = CoordinateFamily::new(
+            &fixture.cas,
+            &fixture.context,
+            &fixture.symbol("z")?,
+            vec![meaning.clone(); 2],
+            &mut ledger()?,
+        )?;
+        let mut adapters = Vec::new();
+        for (index, reading_name, representation_name) in [(0, "x", "sx"), (1, "y", "sy")] {
+            let reading = fixture.define(
+                &family,
+                reading_name,
+                SelectionSpec::Entry(EntryIndex {
+                    row: index,
+                    column: 0,
+                }),
+                AffineMap::identity(1, &mut ledger()?)?,
+                vec![meaning.clone()],
+            )?;
+            let symbol = fixture.symbol(representation_name)?;
+            let representation = Representation::prove(
+                &mut fixture.cas,
+                &reading,
+                RepresentationDefinition::Defined {
+                    symbol,
+                    expansion: AffineMap::identity(1, &mut ledger()?)?,
+                },
+                &mut ledger()?,
+            )?;
+            adapters.push(ReadingAdapter::new(
+                representation,
+                vec![EntryTicket {
+                    region: 0,
+                    index: u64::from(index),
+                }],
+                &mut ledger()?,
+            )?);
+        }
+        let coverage = ReadingCoverage::new(
+            vec![
+                EntryTicket {
+                    region: 0,
+                    index: 0,
+                },
+                EntryTicket {
+                    region: 0,
+                    index: 1,
+                },
+            ],
+            adapters,
+            Vec::new(),
+            &mut ledger()?,
+        )?;
+        let mut heap = Heap::new(HeapLimits::default())?;
+        let imported = heap.import_readings(
+            Rc::new(fixture.cas),
+            coverage,
+            Vec::new(),
+            &[ReadingRegion {
+                extent: Extent::new(2, 1)?,
+                values: vec![1.0_f64, 2.0],
+            }],
+            DependencyPolicy::Entries,
+            &mut ledger()?,
+        )?;
+        let selected = heap.select_reading(&imported.bindings()[0], &mut ledger()?)?;
+        let before = Dependency::from_snapshot(&InputSnapshot::capture(&heap, selected.handle())?);
+        let base_before = heap.value(selected.handle())?.stamp();
+        heap.replace_reading_entries(&imported.bindings()[1], &[3.0], &mut ledger()?)?;
+        assert_eq!(imported.bindings()[0].state(), SymbolState::Published);
+        let selected = heap.select_reading(&imported.bindings()[0], &mut ledger()?)?;
+        let after = Dependency::from_snapshot(&InputSnapshot::capture(&heap, selected.handle())?);
+        let base_after = heap.value(selected.handle())?.stamp();
+        assert_eq!(base_before.id(), base_after.id());
+        assert_ne!(base_before, base_after);
+        before.validate(&heap)?;
+        after.validate(&heap)?;
+        assert_eq!(before.stamp.id(), after.stamp.id());
+        assert_eq!(before.stamp, after.stamp);
+        assert!(before.same_source(&after));
+        Ok(())
     }
 }
