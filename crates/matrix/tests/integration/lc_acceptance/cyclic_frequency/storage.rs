@@ -15,8 +15,8 @@ fn lc_frequency_heap_storage_boundaries() -> TestResult {
 }
 
 fn boundaries<P: Scalar + 'static>(prepared: &Prepared) -> TestResult {
-    for (kind, required, prefix) in [(0, 20, 270), (1, 25, 3_844)] {
-        assert_eq!(attempt::<P>(prepared, kind, required)?, (true, 3_844));
+    for (kind, required, prefix) in [(0, 20, 3_852), (1, 25, 3_852)] {
+        assert_eq!(attempt::<P>(prepared, kind, required)?, (true, 3_852));
         assert_eq!(attempt::<P>(prepared, kind, required - 1)?, (false, prefix));
     }
     Ok(())

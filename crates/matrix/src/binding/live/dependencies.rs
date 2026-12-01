@@ -23,6 +23,10 @@ pub(crate) enum ReadDependencies {
 }
 
 /// Prepare all exact closures before storage allocation or result evaluation.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "sealed group needs every admission component"
+)]
 pub(crate) fn prepare(
     graph: Rc<Cas>,
     coverage: ReadingCoverage<usize>,
@@ -30,22 +34,38 @@ pub(crate) fn prepare(
     tickets: Vec<RegionTicket>,
     policy: DependencyPolicy,
     format: (u64, nrz_scalar::Precision),
+    extent_limit: u64,
     budget: &mut Budget,
 ) -> Result<Rc<Group>, LiveBindingError> {
+    let mut extent = super::extent::Measure::new(extent_limit);
+    extent.coverage(&coverage)?;
+    for companion in &companions {
+        extent.companion(companion)?;
+    }
+    for ticket in &tickets {
+        extent.add(ticket.layout.logical_extent()?)?;
+        extent.count(ticket.versions.len())?;
+    }
     charge::<DependencyInventory>(coverage.readings().len(), budget)?;
     let mut reads = Vec::new();
     let mut proofs = Vec::new();
     if policy == DependencyPolicy::Entries {
         for (index, adapter) in coverage.readings().iter().enumerate() {
-            reads.push(graph.reading_dependencies(adapter.reading().node(), budget)?);
+            let inventory = graph.reading_dependencies(adapter.reading().node(), budget)?;
+            extent.add(1)?;
+            extent.dependency(&inventory)?;
+            reads.push(inventory);
+            let inventory =
+                graph.witness_dependencies(adapter.representation().witness(), budget)?;
+            extent.add(3)?; // proof member, reader vector and its one index
+            extent.dependency(&inventory)?;
             proofs.push(ProofDependency {
-                inventory: graph
-                    .witness_dependencies(adapter.representation().witness(), budget)?,
+                inventory,
                 readers: vec![index],
             });
         }
         for relation in coverage.overlaps() {
-            let readers = coverage
+            let readers: Vec<_> = coverage
                 .readings()
                 .iter()
                 .enumerate()
@@ -55,25 +75,32 @@ pub(crate) fn prepare(
                     (left || right).then_some(index)
                 })
                 .collect();
-            proofs.push(ProofDependency {
-                inventory: graph.witness_dependencies(relation.witness(), budget)?,
-                readers,
-            });
+            let inventory = graph.witness_dependencies(relation.witness(), budget)?;
+            extent.add(2)?; // proof member and reader vector
+            extent.count(readers.len())?;
+            extent.dependency(&inventory)?;
+            proofs.push(ProofDependency { inventory, readers });
         }
     }
-    let homogeneous = homogeneous(&graph, &coverage, budget)?;
+    let homogeneous = homogeneous(&graph, &coverage, &mut extent, budget)?;
     let mut companion_reads = Vec::new();
     // Whole-base writes already invalidate every reader before these fine inventories
     // could be queried. Extract them only for the policy that consumes them.
     if policy == DependencyPolicy::Entries {
         for companion in &companions {
-            companion_reads.push(graph.reading_dependencies(companion.companion().node(), budget)?);
+            let inventory = graph.reading_dependencies(companion.companion().node(), budget)?;
+            extent.add(1)?;
+            extent.dependency(&inventory)?;
+            companion_reads.push(inventory);
         }
     }
     let states = (0..coverage.readings().len())
         .map(|_| Cell::new(SymbolState::Pending))
         .collect();
-    Ok(Rc::new(Group {
+    let mut group = Group {
+        extent_limit,
+        local_extent: 0,
+        complete_extent: 0,
         scope: format.0,
         precision: format.1,
         graph,
@@ -93,13 +120,16 @@ pub(crate) fn prepare(
         result_definition: None,
         phasor_inputs: None,
         copies: Vec::new(),
-    }))
+    };
+    super::extent::check_group(&mut group, extent_limit)?;
+    Ok(Rc::new(group))
 }
 
 /// Cache the closed homogeneous restriction once without discarding unsupported general readings.
 fn homogeneous(
     graph: &Rc<Cas>,
     coverage: &ReadingCoverage<usize>,
+    extent: &mut super::extent::Measure,
     budget: &mut Budget,
 ) -> Result<Vec<Option<nrz_bindings::BindingSymbols>>, LiveBindingError> {
     let mut result = Vec::new();
@@ -109,13 +139,20 @@ fn homogeneous(
             adapter.reading(),
             budget,
         ) {
-            Ok(symbols) => result.push(Some(symbols)),
+            Ok(symbols) => {
+                extent.add(1)?;
+                extent.binding_symbols(&symbols)?;
+                result.push(Some(symbols));
+            }
             // Noncoherent parameter measures remain valid general readings; only the
             // optional coherent homogeneous recipe is unavailable for them.
             Err(
                 nrz_bindings::AdmissionError::UnsupportedRecipe
                 | nrz_bindings::AdmissionError::ValueMismatch,
-            ) => result.push(None),
+            ) => {
+                extent.add(1)?;
+                result.push(None);
+            }
             Err(cause) => return Err(crate::HeapError::from(cause).into()),
         }
     }

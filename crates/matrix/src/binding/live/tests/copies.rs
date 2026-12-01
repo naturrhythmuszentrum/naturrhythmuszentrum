@@ -5,6 +5,47 @@ use crate::copy_testing as fixture;
 
 use super::*;
 
+/// Copy discrepancy evidence is measured before descriptor backing can grow.
+#[test]
+fn complex_copy_group_extent_rolls_back_at_boundary() -> TestResult {
+    let prepared = fixture::plan(false, true)?;
+    let regions = fixture::regions::<f64>(false, true)?;
+    let mut baseline = Heap::new(HeapLimits::default())?;
+    let admitted = baseline.import_readings(
+        Rc::clone(&prepared.graph),
+        prepared.coverage.clone(),
+        prepared.companions.clone(),
+        &regions,
+        DependencyPolicy::WholeBase,
+        &mut ledger()?,
+    )?;
+    let required = admitted.bindings()[0].group.complete_extent;
+    verify_group_fields(admitted.bindings()[0].group.as_ref())?;
+    assert!(admitted.bindings()[0].copy_discrepancies().next().is_some());
+    for (limit, success) in [(required, true), (required - 1, false)] {
+        let mut heap = Heap::new(HeapLimits::default().with_group_extent(limit))?;
+        let before = heap.resource_bytes()?;
+        let result = heap.import_readings(
+            Rc::clone(&prepared.graph),
+            prepared.coverage.clone(),
+            prepared.companions.clone(),
+            &regions,
+            DependencyPolicy::WholeBase,
+            &mut ledger()?,
+        );
+        if success {
+            assert_eq!(result?.bindings()[0].group.complete_extent, required);
+        } else {
+            assert!(matches!(
+                result,
+                Err(LiveBindingError::Heap(HeapError::Capacity))
+            ));
+            assert_eq!(heap.resource_bytes()?, before);
+        }
+    }
+    Ok(())
+}
+
 /// Total bounds alone cannot establish numerical agreement of two copies of the nominal target.
 /// ´test:unit:complex-copies-refuse-missing-numerical-coverage´
 #[test]

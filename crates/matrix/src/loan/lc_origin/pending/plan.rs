@@ -100,6 +100,7 @@ impl Plan {
             .resulting_len()
             .max(heap.loans.groups.capacity());
         let debits = add(slots[16], 1)?.max(heap.loans.debits.capacity());
+        heap.limits.check_inventory_records(debits)?;
         let changes = [
             descriptor_keys.growth(&heap.descriptors.slots)?,
             layout_keys.growth(&heap.masks.layouts)?,

@@ -196,6 +196,7 @@ pub(super) fn sources<P: Scalar>(
     operands: &[super::PhasorOperand<P>; 2],
     budget: &mut Budget,
 ) -> Result<SourceClosure, PhasorError> {
+    let mut extent = super::super::extent::Measure::new(operands[0].whole().group.extent_limit);
     let mut result = SourceClosure {
         readings: Vec::new(),
         dependencies: DependencyPolicy::Entries,
@@ -222,6 +223,8 @@ pub(super) fn sources<P: Scalar>(
                 if !result.readings.iter().any(|prior| {
                     Rc::ptr_eq(&prior.group, &source.group) && prior.index == source.index
                 }) {
+                    extent.add(2)?;
+                    extent.add(source.group.local_extent)?;
                     result
                         .readings
                         .try_reserve(1)

@@ -48,6 +48,20 @@ impl Origin {
         &self.definition
     }
 
+    /// Checked connected definition and erased source proof reached by validation.
+    pub(in crate::binding::live) fn logical_extent(
+        &self,
+        limit: u64,
+    ) -> Result<u64, crate::HeapError> {
+        let mut extent = super::super::extent::Measure::new(limit);
+        extent.add(2)?;
+        extent.add(self.definition.retained_payload_bytes())?;
+        extent.add(self.definition.angular().retained_payload_bytes())?;
+        extent.add(self.definition.angular().law().retained_payload_bytes())?;
+        extent.add(self.evidence.logical_extent(limit)?)?;
+        Ok(extent.total())
+    }
+
     /// Raw reading access must also revalidate the original statistical and numerical evidence.
     pub(in crate::binding::live) fn validate(
         &self,
@@ -84,9 +98,22 @@ struct Evidence<P: Scalar> {
 trait SourceEvidence: std::any::Any {
     /// A stale statistical target must retire raw output readings even when its base values survive.
     fn validate(&self, heap: &crate::Heap) -> Result<(), crate::HeapError>;
+    /// Count the typed numerical proof and each complete source validation call.
+    fn logical_extent(&self, limit: u64) -> Result<u64, crate::HeapError>;
 }
 
 impl<P: Scalar + 'static> SourceEvidence for Evidence<P> {
+    fn logical_extent(&self, limit: u64) -> Result<u64, crate::HeapError> {
+        let mut extent = super::super::extent::Measure::new(limit);
+        extent.add(self.angular.evaluation.logical_extent(limit)?)?;
+        extent.add(16)?; // fixed numerical value, Jacobian and covariance records
+        extent.add(self.map.exact.scale().exact().structural_key_bytes())?;
+        extent.add(self.map.exact.shift().exact().structural_key_bytes())?;
+        extent
+            .add(u64::try_from(self.pi.owned_bytes()).map_err(|_| crate::HeapError::Capacity)?)?;
+        Ok(extent.total())
+    }
+
     fn validate(&self, heap: &crate::Heap) -> Result<(), crate::HeapError> {
         let context =
             nrz_scalar::ArithmeticContext::new().map_err(|_| crate::HeapError::StaleEvidence)?;

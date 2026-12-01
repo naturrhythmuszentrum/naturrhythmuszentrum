@@ -87,8 +87,8 @@ fn lc_root_covariance_publication_boundaries() -> TestResult {
     let mut budget = shared::policy()?;
     let mut fixture = Fixture::with_output_store_limits(budget.limits().clone())?;
     let contract = shared::derivative(&mut fixture, &mut budget)?;
-    publication::<f32>(&fixture, &contract, [5238, 1_010_924, 506_116])?;
-    publication::<f64>(&fixture, &contract, [5238, 1_011_032, 506_224])
+    publication::<f32>(&fixture, &contract, [5247, 1_010_948, 506_140])?;
+    publication::<f64>(&fixture, &contract, [5247, 1_011_056, 506_248])
 }
 
 /// Failed publications preserve complete original value and provenance usage on the same heap.

@@ -5,8 +5,10 @@ use super::{CoordinateContract, CoordinateError, CoordinateReading};
 use crate::binding::live::{
     Group, ReadingBinding, RegionTicket, ResultDefinition, selected::SelectedReading,
 };
+use crate::heap::identity::Key;
 use crate::{
-    CompanionAdapter, Coverage, Heap, HeapError, ReadingAdapter, ReadingCoverage, ValueBinding,
+    CompanionAdapter, Coverage, Heap, HeapError, Layout, ReadingAdapter, ReadingCoverage,
+    ValueBinding, ValueId, ValueStamp, ValueVersion,
 };
 use nrz_bindings::{
     BindingSymbols, Budget,
@@ -20,6 +22,8 @@ use std::{any::Any, fmt::Debug, rc::Rc};
 
 /// One retained snapshot can be shared by native inputs of either supported precision.
 pub(crate) trait RestoredSource: Debug {
+    /// Checked contribution of the actual retained snapshot and selected source validation.
+    fn logical_extent(&self, limit: u64) -> Result<u64, HeapError>;
     /// Original selected physical definition.
     fn reading(&self) -> &PhysicalReading;
     /// Original companions retain both ordered covariance targets.
@@ -33,6 +37,15 @@ pub(crate) trait RestoredSource: Debug {
 }
 
 impl<P: Scalar + 'static> RestoredSource for CoordinateReading<P> {
+    fn logical_extent(&self, limit: u64) -> Result<u64, HeapError> {
+        let mut extent = crate::binding::live::extent::Measure::new(limit);
+        extent.add(2)?; // snapshot and original source reference
+        extent.add(self.0.bytes)?;
+        extent.add(self.0.source.group.complete_extent)?;
+        extent.add(self.0.contract.0.bytes)?;
+        Ok(extent.total())
+    }
+
     fn reading(&self) -> &PhysicalReading {
         self.source().reading()
     }
@@ -99,6 +112,13 @@ impl Heap {
         {
             return Err(CoordinateError::Identity);
         }
+        let mut extent = crate::binding::live::extent::Measure::new(self.limits.group_extent);
+        for source in &restored.source().group.antecedents {
+            extent.add(2)?;
+            extent.add(source.group.local_extent)?;
+        }
+        extent.add(2)?;
+        extent.add(restored.source().group.local_extent)?;
         let bytes = reservation(restored, selected, budget)?;
         budget.with_retained_payload(bytes, AT, |budget| {
             let positions = positions(restored.source(), selected, budget)?;
@@ -274,6 +294,7 @@ pub(crate) fn group(
     native: Vec<crate::binding::live::companions::NativeCompanion>,
     scope: u64,
     precision: nrz_scalar::Precision,
+    extent_limit: u64,
     budget: &mut Budget,
 ) -> Result<Rc<Group>, CoordinateError> {
     let mut group = crate::binding::live::dependencies::prepare(
@@ -283,6 +304,7 @@ pub(crate) fn group(
         tickets,
         crate::DependencyPolicy::WholeBase,
         (scope, precision),
+        extent_limit,
         budget,
     )?;
     let data = Rc::get_mut(&mut group).ok_or(HeapError::Capacity)?;
@@ -291,5 +313,82 @@ pub(crate) fn group(
     data.antecedents = plan.sources;
     data.native = native;
     data.result_definition = Some(ResultDefinition::Coordinate(plan.origin));
+    crate::binding::live::extent::check_group(data, extent_limit)?;
     Ok(group)
+}
+
+/// Seal the same group shape before any heap-owned descriptor or symbol backing can grow.
+pub(crate) fn provisional_group<P: Scalar + 'static>(
+    plan: Plan,
+    scope: u64,
+    extent_limit: u64,
+    budget: &mut Budget,
+) -> Result<Rc<Group>, CoordinateError> {
+    let [rows, columns] = plan.symbols.value().shape();
+    let shape = crate::Extent::new(
+        usize::try_from(rows).map_err(|_| HeapError::Capacity)?,
+        usize::try_from(columns).map_err(|_| HeapError::Capacity)?,
+    )?;
+    let layout = Layout::contiguous(shape)?;
+    let mut extent = crate::binding::live::extent::Measure::new(extent_limit);
+    extent.coverage(&plan.coverage)?;
+    for _ in 0..3 {
+        extent.add(layout.logical_extent()?)?;
+        extent.count(shape.entries())?;
+    }
+    for _ in 0..2 {
+        extent.add(layout.logical_extent()?)?;
+    }
+    let key = Key {
+        slot: 0,
+        generation: 0,
+    };
+    let stamp = ValueStamp {
+        id: ValueId(0),
+        version: ValueVersion(1),
+    };
+    let tickets = (0..3)
+        .map(|_| RegionTicket {
+            scope,
+            key,
+            precision: P::PRECISION,
+            layout: layout.clone(),
+            identity: stamp.id(),
+            generation: stamp.version(),
+            schema: 0,
+            versions: vec![1; shape.entries()],
+        })
+        .collect();
+    let native = (0..2)
+        .map(|_| crate::binding::live::companions::NativeCompanion {
+            key,
+            target: key,
+            stamp,
+            schema: 0,
+            layout: layout.clone(),
+        })
+        .collect();
+    group(
+        plan,
+        tickets,
+        native,
+        scope,
+        P::PRECISION,
+        extent_limit,
+        budget,
+    )
+}
+
+/// Replace shape-equivalent provisional identities with the prepared occupations.
+pub(crate) fn finish_group(
+    group: &mut Rc<Group>,
+    tickets: Vec<RegionTicket>,
+    native: Vec<crate::binding::live::companions::NativeCompanion>,
+    extent_limit: u64,
+) -> Result<(), CoordinateError> {
+    let data = Rc::get_mut(group).ok_or(HeapError::Capacity)?;
+    data.tickets = tickets;
+    data.native = native;
+    crate::binding::live::extent::check_group(data, extent_limit)?;
+    Ok(())
 }

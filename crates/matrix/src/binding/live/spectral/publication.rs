@@ -356,6 +356,7 @@ pub(super) fn sources<P: Scalar>(
     inputs: &[crate::ReadingBinding<P>; 2],
     budget: &mut Budget,
 ) -> Result<Vec<crate::binding::live::selected::SelectedReading>, Error> {
+    let mut extent = super::super::extent::Measure::new(inputs[0].group.extent_limit);
     let mut result: Vec<crate::binding::live::selected::SelectedReading> = Vec::new();
     for input in inputs {
         let selected = input.selected();
@@ -371,6 +372,8 @@ pub(super) fn sources<P: Scalar>(
                 .iter()
                 .any(|prior| Rc::ptr_eq(&prior.group, &source.group) && prior.index == source.index)
             {
+                extent.add(2)?;
+                extent.add(source.group.local_extent)?;
                 result.try_reserve(1).map_err(|_| HeapError::Capacity)?;
                 result.push(source.clone());
             }

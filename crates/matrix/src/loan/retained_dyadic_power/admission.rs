@@ -56,6 +56,7 @@ impl Plan {
         charge(budget, heap.loans.debits.len())?;
         let slots = heap.loans.vacant_inventory::<2>(count)?;
         let capacity = add(slots[count - 1], 1)?.max(heap.loans.debits.capacity());
+        heap.limits.check_inventory_records(capacity)?;
         let (growth, old) =
             crate::loan::lifecycle::admission::growth(&heap.loans.debits, capacity)?;
         let owner = evidence_and_keys.map_or(Ok(0), |(evidence, keys)| {

@@ -66,6 +66,10 @@ pub(super) struct Plan {
 }
 impl Plan {
     /// Authenticate inventory and prepay every acquisition/failure prefix on the original ledger.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one atomic plan keeps all capacity checks together"
+    )]
     pub(super) fn new<P: Scalar + 'static>(
         heap: &Heap,
         declaration: &HostTileDeclaration<P>,
@@ -115,6 +119,8 @@ impl Plan {
         charge(budget, heap.loans.pins.len())?;
         let pin_slot = heap.loans.vacant_pin();
         let pin_capacity = add(pin_slot, 1)?.max(heap.loans.pins.capacity());
+        heap.limits.check_inventory_records(debit_capacity)?;
+        heap.limits.check_inventory_records(pin_capacity)?;
         let headers = [
             size_of::<HostCore>(),
             rc_bytes::<LayoutRecord>(),

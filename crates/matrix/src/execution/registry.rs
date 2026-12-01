@@ -16,8 +16,10 @@ struct Entry {
     inventory: ExecutionInventory,
 }
 /// Heap-owned completed executions; publication reserves capacity before its no-fail commit.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Registry {
+    /// Installed physical weak-trace backing ceiling.
+    inventory_records: usize,
     /// Completed records retain immutable observations and independently releasable shares.
     entries: Vec<Entry>,
     /// Original live allocation counters include unpublished escaped factors.
@@ -26,6 +28,19 @@ pub(crate) struct Registry {
     active_shares: usize,
 }
 impl Registry {
+    /// Install the heap's immutable trace capacity before any publication.
+    pub(crate) const fn new(inventory_records: usize) -> Self {
+        Self {
+            inventory_records,
+            entries: Vec::new(),
+            traces: Vec::new(),
+            active_shares: 0,
+        }
+    }
+    #[cfg(test)]
+    pub(crate) const fn trace_backing_capacity(&self) -> usize {
+        self.traces.capacity()
+    }
     /// Unpublished escaped factors participate in the heap's zero-occupied predicate.
     pub(crate) fn has_payload(&self) -> bool {
         self.traces
@@ -100,15 +115,18 @@ impl Registry {
         } else {
             0
         };
+        let trace_capacity =
+            trace_capacity(self.traces.capacity(), trace_count, self.inventory_records)?;
+        let entry_capacity =
+            crate::heap::slots::growth_capacity::<Entry>(self.entries.capacity(), entry_count)?;
         for (old, new, width) in [
             (
                 self.traces.capacity(),
-                trace_count,
+                trace_capacity,
                 size_of::<super::WeakTrace>(),
             ),
-            (self.entries.capacity(), entry_count, size_of::<Entry>()),
+            (self.entries.capacity(), entry_capacity, size_of::<Entry>()),
         ] {
-            let new = crate::heap::slots::growth_capacity::<Entry>(old, new)?;
             if new > old {
                 retained = crate::heap::resources::add(
                     retained,
@@ -130,11 +148,19 @@ impl Registry {
     }
     /// Consume previously admitted backing capacity and install a metadata-only weak witness.
     pub(crate) fn register(&mut self, trace: &super::Trace) -> Result<(), OperationError> {
-        grow(&mut self.entries, 1)?;
-        if let Some(entry) = self.traces.iter_mut().find(|entry| entry.expired()) {
-            *entry = trace.downgrade();
+        let reused = self.traces.iter().position(super::WeakTrace::expired);
+        let required = self
+            .traces
+            .len()
+            .checked_add(usize::from(reused.is_none()))
+            .ok_or(OperationError::ResourceLimit)?;
+        trace_capacity(self.traces.capacity(), required, self.inventory_records)
+            .map_err(|_| OperationError::ResourceLimit)?;
+        grow(&mut self.entries, 1, None)?;
+        if let Some(index) = reused {
+            self.traces[index] = trace.downgrade();
         } else {
-            grow(&mut self.traces, 1)?;
+            grow(&mut self.traces, 1, Some(self.inventory_records))?;
             self.traces.push(trace.downgrade());
         }
         Ok(())
@@ -216,13 +242,23 @@ impl Heap {
 }
 
 /// Exact replacement retains the old table until the admitted new buffer is complete.
-fn grow<T>(values: &mut Vec<T>, additional: usize) -> Result<(), OperationError> {
+fn grow<T>(
+    values: &mut Vec<T>,
+    additional: usize,
+    limit: Option<usize>,
+) -> Result<(), OperationError> {
     let count = values
         .len()
         .checked_add(additional)
         .ok_or(OperationError::ResourceLimit)?;
+    if limit.is_some_and(|limit| count > limit || values.capacity() > limit) {
+        return Err(OperationError::ResourceLimit);
+    }
     if count > values.capacity() {
-        let count = crate::heap::slots::growth_capacity::<T>(values.capacity(), count)?;
+        let mut count = crate::heap::slots::growth_capacity::<T>(values.capacity(), count)?;
+        if let Some(limit) = limit {
+            count = count.min(limit);
+        }
         let mut replacement = crate::binding::buffer(count)?;
         if replacement.capacity() != count {
             return Err(OperationError::ResourceLimit);
@@ -231,4 +267,40 @@ fn grow<T>(values: &mut Vec<T>, additional: usize) -> Result<(), OperationError>
         *values = replacement;
     }
     Ok(())
+}
+
+/// Clamp geometric trace growth to the installed physical backing ceiling.
+fn trace_capacity(old: usize, required: usize, limit: usize) -> Result<usize, HeapError> {
+    if required > limit || old > limit {
+        return Err(HeapError::Capacity);
+    }
+    Ok(crate::heap::slots::growth_capacity::<super::WeakTrace>(old, required)?.min(limit))
+}
+
+#[cfg(test)]
+mod capacity_tests {
+    use super::{grow, trace_capacity};
+    use crate::{HeapError, OperationError};
+
+    #[test]
+    fn trace_growth_clamps_to_installed_capacity() -> Result<(), OperationError> {
+        let mut traces = Vec::<u64>::new();
+        assert_eq!(trace_capacity(0, 1, 3)?, 3);
+        grow(&mut traces, 1, Some(3))?;
+        assert_eq!(traces.capacity(), 3);
+        for value in 0..3 {
+            grow(&mut traces, 1, Some(3))?;
+            traces.push(value);
+        }
+        assert!(matches!(
+            trace_capacity(traces.capacity(), 4, 3),
+            Err(HeapError::Capacity)
+        ));
+        assert!(matches!(
+            grow(&mut traces, 1, Some(3)),
+            Err(OperationError::ResourceLimit)
+        ));
+        assert_eq!((traces.len(), traces.capacity()), (3, 3));
+        Ok(())
+    }
 }

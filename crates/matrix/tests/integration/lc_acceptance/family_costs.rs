@@ -77,10 +77,10 @@ fn boundaries<P: Scalar + 'static>(
 /// ´test:integration:lc-operator-root-family-cumulative-work-boundary´
 #[test]
 fn lc_operator_root_family_cumulative_work_boundary() -> TestResult {
-    cumulative::<f32>(false, 5_541_717)?;
-    cumulative::<f64>(false, 5_541_717)?;
-    cumulative::<f32>(true, 5_541_761)?;
-    cumulative::<f64>(true, 5_541_761)
+    cumulative::<f32>(false, 5_541_731)?;
+    cumulative::<f64>(false, 5_541_731)?;
+    cumulative::<f32>(true, 5_541_775)?;
+    cumulative::<f64>(true, 5_541_775)
 }
 
 fn cumulative<P: Scalar + 'static>(full_rank: bool, required: u64) -> TestResult {
@@ -109,7 +109,7 @@ fn lifecycle<P: Scalar + 'static>(full_rank: bool, budget: &mut Budget) -> TestR
     let contract = shared::derivative(&mut fixture, budget)?;
     let mut case = prepare::<P>(&fixture, &contract, full_rank, budget)?;
     let outputs = family::publish(&fixture, &mut case, budget)?;
-    let published = if full_rank { 5_541_533 } else { 5_541_501 };
+    let published = if full_rank { 5_541_547 } else { 5_541_515 };
     assert_eq!(budget.usage().work - start, published);
     shared_identity(&case, &outputs, &contract, full_rank)?;
     let before = case.heap.provenance_usage();

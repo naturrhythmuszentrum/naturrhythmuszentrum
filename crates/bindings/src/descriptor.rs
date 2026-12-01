@@ -39,6 +39,46 @@ pub struct Descriptor {
 }
 
 impl Descriptor {
+    /// Checked logical size of one complete physical descriptor comparison.
+    #[must_use]
+    pub fn logical_extent(&self) -> Option<u64> {
+        fn rational(value: &nrz_cas::Rational) -> Option<u64> {
+            let (numerator, denominator) = value.component_bits();
+            1_u64
+                .checked_add(numerator.div_ceil(8))?
+                .checked_add(denominator.div_ceil(8))
+        }
+        fn kind(value: &Kind) -> Option<u64> {
+            match value {
+                Kind::Ratio | Kind::Angle => Some(1),
+                Kind::Count(name, _) => 4_u64.checked_add(u64::try_from(name.len()).ok()?),
+                Kind::Named(name, dimension) => {
+                    let mut total = 2_u64.checked_add(u64::try_from(name.len()).ok()?)?;
+                    for exponent in dimension.exponents() {
+                        total = total.checked_add(rational(exponent)?)?;
+                    }
+                    Some(total)
+                }
+                Kind::Uncertainty(_, first, second) => {
+                    let mut total = 2_u64.checked_add(kind(first)?)?;
+                    if let Some(second) = second {
+                        total = total.checked_add(kind(second)?)?;
+                    }
+                    Some(total)
+                }
+            }
+        }
+        let mut total = 2_u64; // descriptor and role
+        for exponent in self.dimension.exponents() {
+            total = total.checked_add(rational(exponent)?)?;
+        }
+        total = total.checked_add(kind(&self.kind)?)?;
+        total = total.checked_add(2)?; // measure and name container
+        total = total.checked_add(u64::try_from(self.measure.name().len()).ok()?)?;
+        total = total.checked_add(self.measure.scale().structural_key_bytes())?;
+        total.checked_add(rational(self.measure.offset())?)
+    }
+
     /// Construct a descriptor consistent with its declared kind and role.
     ///
     /// # Errors

@@ -6,6 +6,7 @@ mod bounded;
 pub(crate) mod companions;
 pub(crate) mod coordinates;
 mod expanded;
+mod extent;
 mod mapped;
 pub use mapped::{MappedReading, ReadingSelection};
 mod parameters;
@@ -301,6 +302,12 @@ pub(crate) enum ResultDefinition {
 /// Shared immutable exact plan, owned by the same inventory as homogeneous covers.
 #[derive(Debug)]
 pub(crate) struct Group {
+    /// Immutable heap policy used when this group was first sealed.
+    pub(crate) extent_limit: u64,
+    /// Checked extent of this owner's local validation only.
+    pub(crate) local_extent: u64,
+    /// Checked extent of this owner and each actual flattened source-validation call.
+    pub(crate) complete_extent: u64,
     /// Owning heap identity, also checked for no-storage readings.
     pub(crate) scope: u64,
     /// Sealed numerical format.

@@ -46,6 +46,13 @@ struct ConstantDeclaration {
 }
 
 impl ConstantDeclaration {
+    /// Checked contribution of one source-free constant and its named payload.
+    fn logical_extent(&self) -> Option<u64> {
+        3_u64 // declaration, fixed identity and name container
+            .checked_add(u64::try_from(self.name.len()).ok()?)?
+            .checked_add(self.descriptor.logical_extent()?)?
+            .checked_add(self.value.structural_key_bytes())
+    }
     /// Resolve only a source-free constant in an already checked owner.
     fn named(owner: &CheckedDeclarations, key: &str) -> Result<Self, MapError> {
         let Some(Declaration::Constant {
@@ -104,6 +111,14 @@ pub struct ReferenceDefinition {
 }
 
 impl ReferenceDefinition {
+    /// Checked logical size of the original named source-free reference.
+    #[must_use]
+    pub fn logical_extent(&self) -> Option<u64> {
+        2_u64
+            .checked_add(self.declaration.logical_extent()?)?
+            .checked_add(u64::try_from(self.reference.name().len()).ok()?)?
+            .checked_add(self.reference.descriptor().logical_extent()?)
+    }
     /// Declare a positive exact reference coordinate in the supplied difference measure.
     ///
     /// # Errors
@@ -172,6 +187,11 @@ pub struct OriginDefinition {
 }
 
 impl OriginDefinition {
+    /// Checked logical size of the original source-free affine origin.
+    #[must_use]
+    pub fn logical_extent(&self) -> Option<u64> {
+        1_u64.checked_add(self.declaration.logical_extent()?)
+    }
     /// Declare the zero coordinate of a point measure as its exact origin.
     ///
     /// This is the bindings-side input for a matrix point-origin definition. A named

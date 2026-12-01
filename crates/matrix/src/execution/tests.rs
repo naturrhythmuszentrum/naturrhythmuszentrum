@@ -21,7 +21,11 @@ struct Case<P: Scalar> {
 impl<P: Scalar + 'static> Case<P> {
     /// Small positive nonsingular system with exact represented entries in both formats.
     fn new() -> TestResult<Self> {
-        let mut heap = Heap::new(HeapLimits::default())?;
+        Self::new_with_limits(HeapLimits::default())
+    }
+    /// The heap policy is installed before any descriptor or execution exists.
+    fn new_with_limits(limits: HeapLimits) -> TestResult<Self> {
+        let mut heap = Heap::new(limits)?;
         let operator = heap.import_represented(
             Extent::new(2, 2)?,
             &Descriptor::ratio(),
@@ -47,6 +51,28 @@ impl<P: Scalar + 'static> Case<P> {
         )
         .validate(&mut self.heap)?)
     }
+}
+
+/// A zero trace ceiling refuses at admission; a three-row ceiling clamps first growth.
+#[test]
+fn execution_trace_backing_installed_limit() -> TestResult {
+    let mut refused =
+        Case::<f64>::new_with_limits(HeapLimits::default().with_inventory_records(0))?;
+    let before = refused.heap.resource_bytes()?;
+    assert!(matches!(
+        refused.bound(),
+        Err(error) if matches!(error.downcast_ref::<crate::OperationError>(), Some(crate::OperationError::ResourceLimit))
+    ));
+    assert_eq!(refused.heap.resource_bytes()?, before);
+    assert_eq!(refused.heap.executions.trace_backing_capacity(), 0);
+
+    let mut admitted =
+        Case::<f64>::new_with_limits(HeapLimits::default().with_inventory_records(3))?;
+    drop(admitted.bound()?);
+    assert_eq!(admitted.heap.executions.trace_backing_capacity(), 3);
+    drop(admitted.bound()?);
+    assert_eq!(admitted.heap.executions.trace_backing_capacity(), 3);
+    Ok(())
 }
 
 /// An unpublished origin drops its share while the external factor remains independently usable.

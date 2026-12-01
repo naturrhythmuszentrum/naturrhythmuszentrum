@@ -80,6 +80,7 @@ pub(super) fn acquire<P: Scalar + 'static>(
         .checked_add(1)
         .ok_or(LoanError::CountOverflow)?
         .max(heap.loans.debits.capacity());
+    heap.limits.check_inventory_records(capacity)?;
     let (growth, old) = crate::loan::lifecycle::admission::growth(&heap.loans.debits, capacity)?;
     let retained = rc_bytes::<Use>()
         .checked_add(growth)

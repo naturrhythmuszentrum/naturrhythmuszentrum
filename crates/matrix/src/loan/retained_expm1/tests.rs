@@ -16,6 +16,27 @@ use crate::{Heap, HeapLimits, Residence, ScanOutcome};
 use fixture::account;
 use std::cell::Cell;
 
+/// A retained owner and its use need two physical debit rows before acquisition.
+#[test]
+fn retained_expm1_inventory_limit_neighbours() -> TestResult {
+    for (limit, success) in [(2, true), (1, false)] {
+        let heap = Heap::new(HeapLimits::default().with_inventory_records(limit))?;
+        let before = heap.resource_bytes()?;
+        let mut budget = nrz_bindings::Budget::new(nrz_bindings::Limits::default())?;
+        let result = super::admission::Plan::new(&heap, 1, Some(0), 2, &mut budget);
+        if success {
+            assert!(result.is_ok());
+        } else {
+            assert!(matches!(
+                result,
+                Err(LoanError::Heap(crate::HeapError::Capacity))
+            ));
+        }
+        assert_eq!(heap.resource_bytes()?, before);
+    }
+    Ok(())
+}
+
 /// Test failures preserve the original exact and managed refusal detail.
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 thread_local! {

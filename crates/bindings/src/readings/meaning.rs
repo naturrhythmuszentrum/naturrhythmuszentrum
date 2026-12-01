@@ -26,6 +26,19 @@ struct Meaning {
 }
 
 impl EntryMeaning {
+    /// Checked logical size of one complete physical meaning comparison.
+    #[must_use]
+    pub fn logical_extent(&self) -> Option<u64> {
+        let mut total = 2_u64 // outer reference and shared meaning container
+            .checked_add(self.descriptor().logical_extent()?)?
+            .checked_add(self.reference().logical_extent()?)?;
+        if let Some(origin) = self.origin() {
+            total = total.checked_add(origin.logical_extent()?)?;
+        }
+        total = total.checked_add(self.0.magnitude.structural_key_bytes())?;
+        total.checked_add(self.0.shift.structural_key_bytes())
+    }
+
     /// Check a continuous entry and its fixed source-free reference and optional origin.
     /// # Errors
     /// Refuses counts, incompatible kinds/roles, absent point origins and exact limits.

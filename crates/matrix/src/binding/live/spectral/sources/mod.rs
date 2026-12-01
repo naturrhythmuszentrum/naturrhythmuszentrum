@@ -70,6 +70,12 @@ impl<P: Scalar + 'static> LcSourceBinding<P> {
         let before = budget.usage();
         spectrum.validate(heap)?;
         admission::targets(&spectrum, &derivative, &map, budget)?;
+        let mut extent = super::super::extent::Measure::new(heap.limits.group_extent);
+        extent.add(spectrum.logical_extent(heap.limits.group_extent)?)?;
+        extent.add(map.retained_payload_bytes())?;
+        for source in &sources {
+            extent.add(source.group.complete_extent)?;
+        }
         derivative.values(heap, &ArithmeticContext::new()?, budget)?;
         let exact = LcRootJacobian::new(
             spectrum.law().clone(),

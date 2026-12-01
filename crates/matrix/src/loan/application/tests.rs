@@ -50,7 +50,27 @@ fn fixture<P: Scalar + 'static>(
     holes: bool,
     limits: Limits,
 ) -> TestResult<Fixture<P>> {
-    fixture_coverage(
+    fixture_with_heap_limits(
+        cells,
+        components,
+        channels,
+        selection,
+        holes,
+        limits,
+        HeapLimits::default(),
+    )
+}
+/// Configure immutable inventory limits before building the original loan source.
+fn fixture_with_heap_limits<P: Scalar + 'static>(
+    cells: usize,
+    components: usize,
+    channels: usize,
+    selection: usize,
+    holes: bool,
+    limits: Limits,
+    heap_limits: HeapLimits,
+) -> TestResult<Fixture<P>> {
+    fixture_coverage_with_heap_limits(
         cells,
         components,
         channels,
@@ -58,6 +78,7 @@ fn fixture<P: Scalar + 'static>(
         holes,
         limits,
         Coverage::RepresentedInputs,
+        heap_limits,
     )
 }
 /// Both declared physical bounds and represented input families retain their original coverage.
@@ -70,7 +91,33 @@ fn fixture_coverage<P: Scalar + 'static>(
     limits: Limits,
     coverage: Coverage,
 ) -> TestResult<Fixture<P>> {
-    let mut heap = Heap::new(HeapLimits::default())?;
+    fixture_coverage_with_heap_limits(
+        cells,
+        components,
+        channels,
+        selection,
+        holes,
+        limits,
+        coverage,
+        HeapLimits::default(),
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "test fixture exposes independent heap policy"
+)]
+fn fixture_coverage_with_heap_limits<P: Scalar + 'static>(
+    cells: usize,
+    components: usize,
+    channels: usize,
+    selection: usize,
+    holes: bool,
+    limits: Limits,
+    coverage: Coverage,
+    heap_limits: HeapLimits,
+) -> TestResult<Fixture<P>> {
+    let mut heap = Heap::new(heap_limits)?;
     let mut symbolic = Budget::new(Limits::default())?;
     let shape = [u32::try_from(cells)?, u32::try_from(components)?];
     let input = BindingSymbols::declare(

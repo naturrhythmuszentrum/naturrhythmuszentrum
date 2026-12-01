@@ -444,6 +444,8 @@ pub(super) enum State {
 /// Bounded per-occupation ownership, debit and weak-pin indexes.
 #[derive(Debug)]
 pub(crate) struct Registry {
+    /// Installed physical backing ceiling for debit and pin indexes.
+    inventory_records: usize,
     /// Parallel group slots indexed by the root descriptor position.
     pub(super) groups: Vec<Option<Group>>,
     /// Non-owning conservative per-allocation capacity records.
@@ -457,8 +459,9 @@ pub(crate) struct Registry {
 }
 impl Registry {
     /// Empty managed tables own no payload allocations.
-    pub(crate) const fn new() -> Self {
+    pub(crate) const fn new(inventory_records: usize) -> Self {
         Self {
+            inventory_records,
             groups: Vec::new(),
             debits: Vec::new(),
             pins: Vec::new(),
@@ -602,6 +605,9 @@ impl Registry {
     }
     /// Install one preallocated weak-pin row, including an occupied private reservation.
     pub(super) fn install_pin(&mut self, index: usize, pin: PinIndex) {
+        debug_assert!(
+            index < self.inventory_records && self.pins.capacity() <= self.inventory_records
+        );
         while self.pins.len() <= index {
             self.pins.push(None);
         }
@@ -637,6 +643,9 @@ impl Registry {
     }
     /// Install a preallocated exact debit row without searching another owner's records.
     pub(super) fn install(&mut self, slot: usize, debit: Debit) {
+        debug_assert!(
+            slot < self.inventory_records && self.debits.capacity() <= self.inventory_records
+        );
         while self.debits.len() <= slot {
             self.debits.push(None);
         }

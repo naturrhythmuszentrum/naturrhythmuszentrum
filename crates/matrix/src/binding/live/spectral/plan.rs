@@ -49,6 +49,24 @@ pub(super) enum Parameters<P: Scalar> {
 }
 
 impl<P: Scalar> LcSpectrum<P> {
+    /// Checked contribution of the exact plan and each complete source validation call.
+    pub(in crate::binding::live) fn logical_extent(&self, limit: u64) -> Result<u64, HeapError> {
+        let mut extent = super::super::extent::Measure::new(limit);
+        extent.add(3)?; // owner, literal policy and caller snapshots
+        extent.add(self.0.law.retained_payload_bytes())?;
+        extent.add(self.0.bytes)?;
+        for input in &self.0.inputs {
+            extent.add(input.group.complete_extent)?;
+        }
+        if let Parameters::Statistical(extension) = &self.0.parameters {
+            extent.add(extension.input.bytes)?;
+            if extension.moments.is_some() {
+                extent.add(1)?;
+            }
+        }
+        Ok(extent.total())
+    }
+
     /// Statistical extensions retain the original constant owner directly.
     pub(super) fn constants(&self) -> &[String; 3] {
         match &self.0.parameters {

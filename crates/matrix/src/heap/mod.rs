@@ -98,7 +98,7 @@ impl Heap {
             limits,
             storage: Storage::new(),
             masks: crate::mask::Store::new(),
-            loans: crate::loan::Registry::new(),
+            loans: crate::loan::Registry::new(limits.inventory_records),
             descriptors: Descriptors::new(),
             schemas: Vec::new(),
             meanings: Vec::new(),
@@ -106,7 +106,7 @@ impl Heap {
             symbols: crate::binding::symbols::Inventory::default(),
             joint: crate::companions::JointStore::default(),
             statistics: crate::statistics::Store::default(),
-            executions: crate::execution::Registry::default(),
+            executions: crate::execution::Registry::new(limits.inventory_records),
         })
     }
 }

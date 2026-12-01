@@ -318,7 +318,13 @@ impl<P: Scalar + 'static, Q: Scalar + 'static> Binding<P, Q> {
             .scratch
             .checked_add(scratch)
             .ok_or(OperationError::ResourceLimit)?;
-        let execution_plan = heap.executions.admission_plan()?;
+        let execution_plan = heap
+            .executions
+            .admission_plan()
+            .map_err(|error| match error {
+                HeapError::Capacity => OperationError::ResourceLimit,
+                other => OperationError::Heap(other),
+            })?;
         plan.retained = plan
             .retained
             .checked_add(execution_plan.retained)

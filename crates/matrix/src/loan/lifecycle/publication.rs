@@ -170,6 +170,7 @@ fn prepare<P: Scalar + 'static>(
     charge(budget, heap.loans.debits.len())?;
     let debit_slot = heap.loans.vacant_debits(1)?[0];
     let debit_capacity = add(debit_slot, 1)?.max(heap.loans.debits.capacity());
+    heap.limits.check_inventory_records(debit_capacity)?;
     let (tables, old_tables) = super::admission::growth(&heap.loans.debits, debit_capacity)?;
     charge(budget, heap.resource_work()?)?;
     let permit = heap.preflight_resources(

@@ -5,7 +5,7 @@ use super::*;
 use crate::{CompanionAdapter, EntryTicket, ReadingAdapter, ReadingCoverage, ReadingRegion};
 use nrz_bindings::readings::algebra::{
     Rational,
-    readings::{AffineMap, SelectionSpec},
+    readings::{AffineMap, EntryIndex, SelectionSpec},
 };
 use nrz_bindings::readings::{
     CompanionParameters, CompanionReading, CompanionReadingKind, CoordinateFamily, EntryMeaning,
@@ -65,19 +65,27 @@ fn meanings(doubled: bool) -> TestResult<Vec<EntryMeaning>> {
 
 /// Exact value and companion declarations share one actual selected coordinate family.
 pub(super) fn plan() -> TestResult<Plan> {
-    build(&meanings(false)?, &meanings(true)?)
+    build(&meanings(false)?, &meanings(true)?, false)
 }
 
 /// Retain two independently supplied exact reference inventories on one declaration graph.
-fn build(entries: &[EntryMeaning], metric_entries: &[EntryMeaning]) -> TestResult<Plan> {
-    let mut case = Fixture::new(&[
+fn build(
+    entries: &[EntryMeaning],
+    metric_entries: &[EntryMeaning],
+    selected: bool,
+) -> TestResult<Plan> {
+    let mut declarations = vec![
         ("z", matrix(2, 1)),
         ("x", matrix(2, 1)),
         ("p", matrix(2, 1)),
         ("r", matrix(2, 1)),
         ("e", matrix(2, 1)),
         ("q", matrix(2, 1)),
-    ])?;
+    ];
+    if selected {
+        declarations.push(("v", crate::binding::adapters::fixtures::real()));
+    }
+    let mut case = Fixture::new(&declarations)?;
     let family = CoordinateFamily::new(
         &case.cas,
         &case.context,
@@ -104,7 +112,44 @@ fn build(entries: &[EntryMeaning], metric_entries: &[EntryMeaning]) -> TestResul
     )?;
     let adapter = ReadingAdapter::new(representation, tickets(0), &mut ledger()?)?;
     let companions = companions(&mut case, &adapter)?;
-    let coverage = ReadingCoverage::new(tickets(0), vec![adapter], Vec::new(), &mut ledger()?)?;
+    let mut readings = vec![adapter];
+    let mut overlaps = Vec::new();
+    if selected {
+        let part = case.define(
+            reading.family(),
+            "v",
+            SelectionSpec::Entry(EntryIndex { row: 0, column: 0 }),
+            AffineMap::identity(1, &mut ledger()?)?,
+            vec![reading.entries()[0].clone()],
+        )?;
+        let symbol = case.symbol("v")?;
+        let representation = Representation::prove(
+            &mut case.cas,
+            &part,
+            RepresentationDefinition::Defined {
+                symbol,
+                expansion: AffineMap::identity(1, &mut ledger()?)?,
+            },
+            &mut ledger()?,
+        )?;
+        readings.push(ReadingAdapter::new(
+            representation,
+            vec![EntryTicket {
+                region: 0,
+                index: 0,
+            }],
+            &mut ledger()?,
+        )?);
+        let left = reading.project_selected(&mut case.cas, &[0], &mut ledger()?)?;
+        let right = part.project_selected(&mut case.cas, &[0], &mut ledger()?)?;
+        overlaps.push(nrz_bindings::readings::ReadingRelation::prove(
+            &mut case.cas,
+            left,
+            right,
+            &mut ledger()?,
+        )?);
+    }
+    let coverage = ReadingCoverage::new(tickets(0), readings, overlaps, &mut ledger()?)?;
     let frame =
         CoordinateNormalization::new(&mut case.cas, &case.context, entries, &mut ledger()?)?;
     let contract = CoordinateContract::new(
@@ -186,6 +231,26 @@ pub(super) fn imported<P: Scalar + 'static>(
     import(plan()?, bounded, P::from_u8(3))
 }
 
+/// A state and one proved projection share the same live group.
+pub(super) fn selected_with_limits(
+    limits: crate::HeapLimits,
+) -> TestResult<(
+    Heap,
+    ReadingBinding<f64>,
+    ReadingBinding<f64>,
+    CoordinateContract,
+)> {
+    let prepared = build(&meanings(false)?, &meanings(true)?, true)?;
+    let contract = prepared.contract.clone();
+    let (heap, bindings) = import_all(prepared, true, 3.0, limits)?;
+    Ok((
+        heap,
+        bindings.first().ok_or("state binding")?.clone(),
+        bindings.get(1).ok_or("selected binding")?.clone(),
+        contract,
+    ))
+}
+
 /// A metric that agrees in its first entry and changes only the last physical kind.
 pub(super) fn incompatible_metric_imported() -> TestResult<(
     Heap,
@@ -209,7 +274,7 @@ pub(super) fn incompatible_metric_imported() -> TestResult<(
         Scale::Exact(Rational::one()),
     )?;
     metric_entries[1] = EntryMeaning::new(descriptor, reference, None, &mut ledger()?)?;
-    import(build(&entries, &metric_entries)?, true, 3.0)
+    import(build(&entries, &metric_entries, false)?, true, 3.0)
 }
 
 /// Use an affine temperature point beside a current difference without changing the storage recipe.
@@ -248,7 +313,7 @@ pub(super) fn point_imported<P: Scalar + 'static>() -> TestResult<(
         Some(nrz_bindings::OriginDefinition::new("freezing", &origin)?),
         &mut ledger()?,
     )?;
-    let prepared = build(&entries, &entries)?;
+    let prepared = build(&entries, &entries, false)?;
     import(prepared, true, P::from_u8(200) + P::from_u8(100))
 }
 
@@ -263,6 +328,37 @@ fn import<P: Scalar + 'static>(
     CoordinateContract,
     CoordinateContract,
 )> {
+    import_with_limits(prepared, bounded, first, crate::HeapLimits::default())
+}
+
+fn import_with_limits<P: Scalar + 'static>(
+    prepared: Plan,
+    bounded: bool,
+    first: P,
+    limits: crate::HeapLimits,
+) -> TestResult<(
+    Heap,
+    ReadingBinding<P>,
+    CoordinateContract,
+    CoordinateContract,
+)> {
+    let contract = prepared.contract.clone();
+    let metric = prepared.metric.clone();
+    let (heap, bindings) = import_all(prepared, bounded, first, limits)?;
+    Ok((
+        heap,
+        bindings.first().ok_or("binding")?.clone(),
+        contract,
+        metric,
+    ))
+}
+
+fn import_all<P: Scalar + 'static>(
+    prepared: Plan,
+    bounded: bool,
+    first: P,
+    limits: crate::HeapLimits,
+) -> TestResult<(Heap, Vec<ReadingBinding<P>>)> {
     let extent = crate::Extent::new(2, 1)?;
     let mut regions = vec![ReadingRegion {
         extent,
@@ -281,7 +377,7 @@ fn import<P: Scalar + 'static>(
     } else {
         Vec::new()
     };
-    let mut heap = Heap::new(crate::HeapLimits::default())?;
+    let mut heap = Heap::new(limits)?;
     let admitted = heap.import_readings(
         Rc::new(prepared.case.cas),
         prepared.coverage,
@@ -290,8 +386,7 @@ fn import<P: Scalar + 'static>(
         crate::DependencyPolicy::Entries,
         &mut ledger()?,
     )?;
-    let binding = admitted.bindings().first().ok_or("binding")?.clone();
-    Ok((heap, binding, prepared.contract, prepared.metric))
+    Ok((heap, admitted.bindings().to_vec()))
 }
 
 /// A valid exact degree reference remains available even when this numerical route cannot export pi.
@@ -307,5 +402,5 @@ pub(super) fn angle_imported() -> TestResult<(
     let degree = registry.measure("degree").ok_or("degree")?;
     let reference = ReferenceDefinition::unit("degree-reference", degree)?;
     entries[0] = EntryMeaning::new(degree.coherent(), reference, None, &mut ledger()?)?;
-    import(build(&entries, &entries)?, false, 3.0)
+    import(build(&entries, &entries, false)?, false, 3.0)
 }

@@ -57,8 +57,8 @@ fn lc_spectral_publication_work_is_atomic() -> TestResult {
 fn lc_spectral_publication_payload_boundaries() -> TestResult {
     let fixture = Fixture::with_outputs(["5", "1/10", "1/2000"])?;
     for (kind, requirements) in [
-        (BudgetKind::StagedPayloadBytes, [503_608, 1_010_208]),
-        (BudgetKind::OutputBytes, [503_608, 505_400]),
+        (BudgetKind::StagedPayloadBytes, [503_608, 1_010_232]),
+        (BudgetKind::OutputBytes, [503_608, 505_424]),
     ] {
         for (planning, required) in [true, false].into_iter().zip(requirements) {
             assert!(attempt(&fixture, kind, required, 0, planning)?);

@@ -8,6 +8,7 @@ pub use publication::PublishedLcAngularFrequency;
 pub(super) use publication::pack;
 
 use super::{AT, SpectralError as Error};
+use crate::HeapError;
 use nrz_scalar::{ArithmeticContext, Enclosure, Scalar};
 
 /// One local statistical parameter with its numerical error, never a physical support radius.
@@ -37,7 +38,7 @@ pub(crate) struct Origin {
     /// Exact sealed physical recipe and ordered parameter declarations.
     definition: nrz_bindings::readings::LcAngularFrequencyDefinition,
     /// Shared immutable numerical proof, including original joint model, point and sensitivities.
-    evidence: std::rc::Rc<dyn std::any::Any>,
+    evidence: std::rc::Rc<dyn AngularEvidence>,
 }
 
 impl std::fmt::Debug for Origin {
@@ -58,7 +59,7 @@ impl Origin {
     ) -> Self {
         Self {
             definition,
-            evidence: std::rc::Rc::clone(evidence) as std::rc::Rc<dyn std::any::Any>,
+            evidence: std::rc::Rc::clone(evidence) as std::rc::Rc<dyn AngularEvidence>,
         }
     }
     /// The original exact output meaning is available independently of mutable numerical values.
@@ -67,11 +68,26 @@ impl Origin {
     ) -> &nrz_bindings::readings::LcAngularFrequencyDefinition {
         &self.definition
     }
+    /// Checked exact definition and erased numerical evidence reached by validation.
+    pub(in crate::binding::live) fn logical_extent(&self, limit: u64) -> Result<u64, HeapError> {
+        let mut extent = super::super::extent::Measure::new(limit);
+        extent.add(2)?;
+        extent.add(self.definition.retained_payload_bytes())?;
+        extent.add(self.definition.law().retained_payload_bytes())?;
+        extent.add(self.evidence.logical_extent(limit)?)?;
+        Ok(extent.total())
+    }
     /// The published wrapper must retain the same numerical proof as its heap-owned origin.
     fn owns<P: Scalar + 'static>(&self, evidence: &std::rc::Rc<Evidence<P>>) -> bool {
-        let erased = std::rc::Rc::clone(evidence) as std::rc::Rc<dyn std::any::Any>;
+        let erased = std::rc::Rc::clone(evidence) as std::rc::Rc<dyn AngularEvidence>;
         std::rc::Rc::ptr_eq(&self.evidence, &erased)
     }
+}
+
+/// Erased angular proof still exposes its bounded retained contribution.
+trait AngularEvidence: std::any::Any {
+    /// Count the typed proof and its complete source validation calls.
+    fn logical_extent(&self, limit: u64) -> Result<u64, HeapError>;
 }
 
 /// Typed immutable numerical provenance is shared by the heap group and returned result.
@@ -83,4 +99,14 @@ pub(super) struct Evidence<P: Scalar> {
     pub(super) point: [P; 2],
     /// Ordered physical source derivative candidates and numerical errors.
     pub(super) jacobian: [LcAngularFrequencyParameter<P>; 2],
+}
+
+impl<P: Scalar + 'static> AngularEvidence for Evidence<P> {
+    fn logical_extent(&self, limit: u64) -> Result<u64, HeapError> {
+        self.evaluation
+            .logical_extent(limit)?
+            .checked_add(8)
+            .filter(|extent| *extent <= limit)
+            .ok_or(HeapError::Capacity)
+    }
 }

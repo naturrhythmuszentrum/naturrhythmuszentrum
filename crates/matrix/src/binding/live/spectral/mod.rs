@@ -129,6 +129,15 @@ pub struct LcSpectralEvaluation<P: Scalar> {
 }
 
 impl<P: Scalar + 'static> LcSpectralEvaluation<P> {
+    /// Complete original source validation and fixed numerical evidence contribution.
+    pub(in crate::binding::live) fn logical_extent(&self, limit: u64) -> Result<u64, HeapError> {
+        self.plan
+            .logical_extent(limit)?
+            .checked_add(8)
+            .filter(|extent| *extent <= limit)
+            .ok_or(HeapError::Capacity)
+    }
+
     /// Revalidated normalized positive imaginary magnitude in dimensionless time.
     /// # Errors
     /// Refuses any stale source, companion or arithmetic revision.

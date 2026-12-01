@@ -36,7 +36,18 @@ fn fixture<P: Scalar + 'static>(
     companions: [bool; 2],
     limits: Limits,
 ) -> TestResult<(Heap, ExecutionAccount, HostTileDeclaration<P>)> {
-    let heap = Heap::new(HeapLimits::default())?;
+    fixture_with_heap_limits::<P>(cells, components, companions, limits, HeapLimits::default())
+}
+
+/// Configure immutable heap capacity before the first loan fixture object exists.
+fn fixture_with_heap_limits<P: Scalar + 'static>(
+    cells: usize,
+    components: usize,
+    companions: [bool; 2],
+    limits: Limits,
+    heap_limits: HeapLimits,
+) -> TestResult<(Heap, ExecutionAccount, HostTileDeclaration<P>)> {
+    let heap = Heap::new(heap_limits)?;
     let mut declarations = Budget::new(Limits::default())?;
     let symbols = BindingSymbols::declare(
         &Descriptor::ratio(),

@@ -104,7 +104,7 @@ fn phasor_solve_rechecks_every_companion_version() -> TestResult {
     Ok(())
 }
 
-/// Measured construction, lowering, solve and restoration costs preserve the complete cumulative ledger.
+/// Import's 1+c entry and each result predeclaration's +1 are included in this cumulative ledger.
 /// ´test:unit:phasor-solve-costs-are-pinned´
 #[test]
 fn phasor_solve_costs_are_pinned() -> TestResult {
@@ -162,17 +162,17 @@ fn phasor_solve_costs_are_pinned() -> TestResult {
             restoration_cost
         ),
         (
-            [153_126, 220_613, 1_641_119, 1_650_226],
+            [153_126, 220_613, 1_641_119, 1_650_243],
             10_840,
             9603,
             336,
             2600,
-            5520,
+            5529,
             752_808,
             95_335,
-            1_711_029,
+            1_711_064,
             [756_904, 756_904],
-            [26_002, 376, 5526, 95_499]
+            [26_002, 376, 5535, 95_499]
         )
     );
     Ok(())

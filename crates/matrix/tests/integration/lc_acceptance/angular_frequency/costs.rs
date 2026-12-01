@@ -15,7 +15,7 @@ fn lc_angular_frequency_cold_warm_work_boundaries() -> TestResult {
 }
 
 fn pipeline_boundaries<P: Scalar + 'static>(prepared: &Prepared) -> TestResult {
-    for (cold, required) in [(true, 5_724_257), (false, 129_589)] {
+    for (cold, required) in [(true, 5_724_266), (false, 129_598)] {
         for (available, prior, success, consumed) in [
             (required, 0, true, required),
             (required - 1, 0, false, required - 1),
@@ -45,12 +45,12 @@ fn pipeline_boundaries<P: Scalar + 'static>(prepared: &Prepared) -> TestResult {
 #[test]
 fn lc_angular_frequency_atomic_publication_boundaries() -> TestResult {
     let prepared = prepared()?;
-    publication_boundaries::<f32>(&prepared, [275_765, 132_220])?;
-    publication_boundaries::<f64>(&prepared, [276_037, 132_320])
+    publication_boundaries::<f32>(&prepared, [275_765, 132_244])?;
+    publication_boundaries::<f64>(&prepared, [276_037, 132_344])
 }
 
 fn publication_boundaries<P: Scalar + 'static>(prepared: &Prepared, bytes: [u64; 2]) -> TestResult {
-    for (kind, required, prefix) in [(0, 1_913, 1_912), (1, bytes[0], 362), (2, bytes[1], 4)] {
+    for (kind, required, prefix) in [(0, 1_917, 1_916), (1, bytes[0], 362), (2, bytes[1], 4)] {
         for (available, success) in [(required, true), (required - 1, false)] {
             publication_attempt::<P>(
                 prepared,
@@ -58,11 +58,11 @@ fn publication_boundaries<P: Scalar + 'static>(prepared: &Prepared, bytes: [u64;
                 available,
                 0,
                 success,
-                if success { 1_913 } else { prefix },
+                if success { 1_917 } else { prefix },
             )?;
         }
     }
-    publication_attempt::<P>(prepared, 0, 1_913, 1, false, 1_913)
+    publication_attempt::<P>(prepared, 0, 1_917, 1, false, 1_917)
 }
 
 fn publication_attempt<P: Scalar + 'static>(

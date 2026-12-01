@@ -52,6 +52,57 @@ fn roundtrip<P: Scalar + 'static>() -> TestResult {
     Ok(())
 }
 
+/// A selected coordinate refuses at B before growing descriptor or symbol tables.
+#[test]
+fn selected_coordinate_group_extent_rolls_back() -> TestResult {
+    let context = ArithmeticContext::new()?;
+    let (mut baseline, source, component, contract) =
+        fixture::selected_with_limits(crate::HeapLimits::default())?;
+    let normalized = baseline.normalize_reading(&source, &contract, &context, &mut ledger()?)?;
+    let restored = baseline.restore_reading(&normalized, &context, &mut ledger()?)?;
+    let selected =
+        baseline.select_restored_reading(&restored, &component, &context, &mut ledger()?)?;
+    let required = baseline
+        .symbols
+        .selection(selected.handle().key)
+        .ok_or("selected group")?
+        .group
+        .complete_extent;
+    assert!(required > source.group.complete_extent);
+
+    for (limit, success) in [(required, true), (required - 1, false)] {
+        let (mut heap, source, component, contract) =
+            fixture::selected_with_limits(crate::HeapLimits::default().with_group_extent(limit))?;
+        let normalized = heap.normalize_reading(&source, &contract, &context, &mut ledger()?)?;
+        let restored = heap.restore_reading(&normalized, &context, &mut ledger()?)?;
+        let bytes = heap.resource_bytes()?;
+        let slots = heap.symbols.table_capacities();
+        let descriptors = heap.descriptors.iter().count();
+        let outcome = heap.select_restored_reading(&restored, &component, &context, &mut ledger()?);
+        if success {
+            let selected = outcome?;
+            assert_eq!(
+                heap.symbols
+                    .selection(selected.handle().key)
+                    .ok_or("selected group")?
+                    .group
+                    .complete_extent,
+                required
+            );
+        } else {
+            assert!(matches!(
+                outcome,
+                Err(CoordinateError::Heap(HeapError::Capacity)
+                    | CoordinateError::Live(LiveBindingError::Heap(HeapError::Capacity)))
+            ));
+            assert_eq!(heap.resource_bytes()?, bytes);
+            assert_eq!(heap.symbols.table_capacities(), slots);
+            assert_eq!(heap.descriptors.iter().count(), descriptors);
+        }
+    }
+    Ok(())
+}
+
 /// Decode returned IEEE values independently and compare exact rational interval endpoints.
 fn check<P: Scalar>(
     value: &CoordinateReading<P>,

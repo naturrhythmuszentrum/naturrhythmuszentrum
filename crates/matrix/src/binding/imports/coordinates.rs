@@ -21,20 +21,21 @@ impl Heap {
         budget: &mut Budget,
     ) -> Result<ValueBinding<P>, CoordinateError> {
         let symbols = plan.symbols.clone();
+        let coverage = plan.origin.snapshot.coverage();
+        let mut group =
+            selection::provisional_group::<P>(plan, self.scope, self.limits.group_extent, budget)?;
         let mut prepared = self.prepare_symbol_bundle(
             &symbols,
             &channels[0],
             Some(&channels[1]),
             Some(&channels[2]),
-            plan.origin.snapshot.coverage(),
+            coverage,
         )?;
-        let group = selection::group(
-            plan,
+        selection::finish_group(
+            &mut group,
             tickets(self.scope, &prepared)?,
             companions(&prepared),
-            self.scope,
-            P::PRECISION,
-            budget,
+            self.limits.group_extent,
         )?;
         let key = prepared.bundle.value().key;
         self.symbols

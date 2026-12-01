@@ -10,19 +10,19 @@ use nrz_scalar::{ArithmeticContext, Scalar};
 #[test]
 fn lc_frequency_publication_boundaries() -> TestResult {
     let prepared = prepared()?;
-    boundaries::<f32>(&prepared, [918_744, 460_736])?;
-    boundaries::<f64>(&prepared, [918_976, 460_936])
+    boundaries::<f32>(&prepared, 3_852, [918_768, 460_760])?;
+    boundaries::<f64>(&prepared, 3_852, [919_000, 460_960])
 }
 
-fn boundaries<P: Scalar + 'static>(prepared: &Prepared, bytes: [u64; 2]) -> TestResult {
-    for (kind, required, prefix) in [(0, 3_844, 3_843), (1, bytes[0], 270), (2, bytes[1], 72)] {
-        assert_eq!(attempt::<P>(prepared, kind, required, 0)?, (true, 3_844));
+fn boundaries<P: Scalar + 'static>(prepared: &Prepared, work: u64, bytes: [u64; 2]) -> TestResult {
+    for (kind, required, prefix) in [(0, work, work - 1), (1, bytes[0], 278), (2, bytes[1], 72)] {
+        assert_eq!(attempt::<P>(prepared, kind, required, 0)?, (true, work));
         assert_eq!(
             attempt::<P>(prepared, kind, required - 1, 0)?,
             (false, prefix)
         );
     }
-    assert_eq!(attempt::<P>(prepared, 0, 3_844, 1)?, (false, 3_844));
+    assert_eq!(attempt::<P>(prepared, 0, work, 1)?, (false, work));
     Ok(())
 }
 

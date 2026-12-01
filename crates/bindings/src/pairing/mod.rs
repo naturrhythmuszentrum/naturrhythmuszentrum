@@ -71,6 +71,43 @@ pub struct PairingWitness {
 }
 
 impl PairingWitness {
+    /// Checked logical contribution of every retained pairing meaning and named reference.
+    #[must_use]
+    pub fn logical_extent(&self) -> Option<u64> {
+        let mut total = 2_u64.checked_add(self.target.logical_extent()?)?;
+        if let Some(other) = &self.other {
+            total = total.checked_add(other.logical_extent()?)?;
+        }
+        if let Some(reference) = &self.reference {
+            total = total
+                .checked_add(2)?
+                .checked_add(u64::try_from(reference.name().len()).ok()?)?
+                .checked_add(reference.descriptor().logical_extent()?)?;
+        }
+        match &self.entry {
+            Entry::Uncertainty { descriptor, .. } => {
+                total.checked_add(descriptor.logical_extent()?)
+            }
+            Entry::Sensitivity { dimension, measure } => {
+                for exponent in dimension.exponents() {
+                    let (numerator, denominator) = exponent.component_bits();
+                    total = total
+                        .checked_add(1)?
+                        .checked_add(numerator.div_ceil(8))?
+                        .checked_add(denominator.div_ceil(8))?;
+                }
+                let (numerator, denominator) = measure.offset().component_bits();
+                total = total
+                    .checked_add(2)?
+                    .checked_add(u64::try_from(measure.name().len()).ok()?)?
+                    .checked_add(measure.scale().structural_key_bytes())?
+                    .checked_add(numerator.div_ceil(8))?
+                    .checked_add(denominator.div_ceil(8))?;
+                Some(total)
+            }
+        }
+    }
+
     /// Formal interpretation; it is never inferred from equal dimensions.
     #[must_use]
     pub const fn kind(&self) -> PairingKind {

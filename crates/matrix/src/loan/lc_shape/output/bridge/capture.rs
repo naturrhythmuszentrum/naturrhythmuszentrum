@@ -66,6 +66,7 @@ impl Plan {
         charge(budget, heap.loans.debits.len())?;
         let slots = heap.loans.vacant_inventory::<2>(2)?;
         let capacity = add(slots[1], 1)?.max(heap.loans.debits.capacity());
+        heap.limits.check_inventory_records(capacity)?;
         let (growth, old) =
             crate::loan::lifecycle::admission::growth(&heap.loans.debits, capacity)?;
         let row_bytes = rows
@@ -413,4 +414,30 @@ pub(super) fn layout<P: Scalar>() {
     );
     assert_eq!(size_of::<ResourcePlan>(), 48);
     assert_eq!(size_of::<ResourcePolicy>(), 16);
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use super::*;
+
+    /// Two bridge debits refuse at one physical record and admit at two.
+    #[test]
+    fn bridge_inventory_limit_neighbours() -> Result<(), Box<dyn std::error::Error>> {
+        for (limit, success) in [(2, true), (1, false)] {
+            let heap = Heap::new(crate::HeapLimits::default().with_inventory_records(limit))?;
+            let before = heap.resource_bytes()?;
+            let mut budget = Budget::new(nrz_bindings::Limits::default())?;
+            let result = Plan::new(&heap, 1, 0, 0, 0, &mut budget);
+            if success {
+                assert!(result.is_ok());
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(LoanError::Heap(crate::HeapError::Capacity))
+                ));
+            }
+            assert_eq!(heap.resource_bytes()?, before);
+        }
+        Ok(())
+    }
 }

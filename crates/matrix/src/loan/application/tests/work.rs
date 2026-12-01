@@ -1,12 +1,56 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Literal fixed-metadata totals accompany the independently specified traversal counts.
 
-use super::{Fixture, TestResult, candidate, fixture, ready};
+use super::{Fixture, TestResult, candidate, fixture, fixture_with_heap_limits, ready};
 use crate::{
     ApplicationCancellation, ApplicationError, ApplicationPublication, ApplicationRequest,
     LoanError,
 };
 use nrz_bindings::Limits;
+
+/// A pointwise application reuses vacant source rows and reaches a 22-row backing.
+#[test]
+fn pointwise_admission_record_limit_neighbours() -> TestResult {
+    for (limit, success) in [(22, true), (21, false)] {
+        let Fixture {
+            mut heap,
+            mut account,
+            request,
+        } = fixture_with_heap_limits::<f64>(
+            3,
+            1,
+            1,
+            2,
+            false,
+            Limits::default(),
+            crate::HeapLimits::default().with_inventory_records(limit),
+        )?;
+        let ticket = request.input.ticket()?;
+        let before = heap.loans.debits.capacity();
+        match heap.request_pointwise_square(request, &mut account) {
+            ApplicationRequest::ApplicationReady(owner) => {
+                assert!(success);
+                assert_eq!(heap.loans.debits.capacity(), 22);
+                assert!(matches!(
+                    heap.cancel_application(owner, &mut account),
+                    ApplicationCancellation::ApplicationCancelled(_)
+                ));
+            }
+            ApplicationRequest::ApplicationRefused(
+                ApplicationError::Loan(LoanError::Heap(crate::HeapError::Capacity)),
+                request,
+            ) => {
+                assert!(!success);
+                assert_eq!(request.input.ticket()?, ticket);
+                assert_eq!(heap.loans.debits.capacity(), before);
+            }
+            other @ ApplicationRequest::ApplicationRefused(..) => {
+                return Err(format!("{other:?}").into());
+            }
+        }
+    }
+    Ok(())
+}
 
 /// Leave the literal boundary on the original account, retaining its nonzero prior usage.
 fn leave(account: &mut crate::ExecutionAccount, remaining: u64) -> TestResult {

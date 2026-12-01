@@ -679,6 +679,8 @@ fn pin_plan(heap: &Heap, budget: &mut nrz_bindings::Budget) -> Result<PinPlan, L
         .checked_add(1)
         .ok_or(LoanError::CountOverflow)?
         .max(heap.loans.debits.capacity());
+    heap.limits.check_inventory_records(pins)?;
+    heap.limits.check_inventory_records(debits)?;
     let (pin_growth, old_pins) = super::lifecycle::admission::growth(&heap.loans.pins, pins)?;
     let (debit_growth, old_debits) =
         super::lifecycle::admission::growth(&heap.loans.debits, debits)?;

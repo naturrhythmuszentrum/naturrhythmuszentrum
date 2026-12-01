@@ -55,6 +55,12 @@ struct Selection {
 }
 
 impl Inventory {
+    /// Read table backing directly in capacity-refusal tests.
+    #[cfg(test)]
+    pub(crate) const fn table_capacities(&self) -> (usize, usize) {
+        (self.entries.capacity(), self.selections.capacity())
+    }
+
     /// A selected reading belongs to this inventory and resolves through its allocation sponsor.
     pub(crate) fn selection(&self, key: Key) -> Option<&super::live::selected::SelectedReading> {
         self.selections

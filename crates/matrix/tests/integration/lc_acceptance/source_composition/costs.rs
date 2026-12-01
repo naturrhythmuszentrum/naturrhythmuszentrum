@@ -97,7 +97,7 @@ fn lc_source_composition_copy_import_boundaries() -> TestResult {
 /// The exact-copy import adds scratch accounting; native heap storage keeps its separate limits.
 fn import<P: Scalar + 'static>(fixture: &Fixture) -> TestResult {
     let regions = mapped::regions::<P>()?;
-    for (kind, required) in [(0, 170_620), (1, 2_000)] {
+    for (kind, required) in [(0, 170_621), (1, 2_000)] {
         for (available, prior, success) in [
             (required, 0, true),
             (required - 1, 0, false),
@@ -114,7 +114,7 @@ fn import<P: Scalar + 'static>(fixture: &Fixture) -> TestResult {
             );
             assert!(budget.usage().work >= prior);
             if success {
-                assert_eq!(budget.usage().work, 170_620 + prior);
+                assert_eq!(budget.usage().work, 170_621 + prior);
             } else {
                 mapped::import_with(fixture, &mut heap, &regions, &mut ledger()?)?;
             }

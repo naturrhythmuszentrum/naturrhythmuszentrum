@@ -62,26 +62,41 @@ impl Heap {
         provenance: Option<ImportProvenance>,
         budget: &mut Budget,
     ) -> Result<ReadingImport<P>, LiveBindingError> {
+        let entry = companions.len().checked_add(1).ok_or(HeapError::Capacity)?;
+        budget.work(
+            u64::try_from(entry).map_err(|_| HeapError::Capacity)?,
+            super::admission::AT,
+        )?;
+        let mut extent = super::extent::Measure::new(self.limits.group_extent);
+        extent.coverage(&coverage)?;
+        for companion in &companions {
+            extent.companion(companion)?;
+        }
+        for region in regions {
+            extent.add(1)?; // one pending ticket and its version-vector container
+            extent.count(region.extent.entries())?;
+        }
+        if let Some(provenance) = &provenance {
+            extent.result_definition(&provenance.definition)?;
+            for source in &provenance.sources {
+                extent.add(source.group.local_extent)?;
+            }
+        }
         super::companions::check(&coverage, &companions, regions, budget)?;
         let copies = super::admission::universe(&graph, &coverage, &companions, regions, budget)?;
-        let payloads = regions.iter().map(|region| region.values.as_slice());
-        let resources = self.legacy_plan::<P>(payloads.clone().map(<[P]>::len), None, &[], &[])?;
-        let permit = self.preflight_resources(
-            resources.bytes_only(),
-            crate::heap::resources::ResourcePolicy::compatibility(),
-        )?;
-        let plan = self.change_descriptors(regions.len(), None, &[], &permit)?;
-        let (schemas, indices) = schemas(self, regions)?;
-        let tickets = tickets::<P>(self.scope, plan.keys(), regions, &indices)?;
+        // Dependency extraction can enlarge the exact group. Measure it with tickets of the
+        // same shape before any heap-owned descriptor or schema backing is reserved.
+        let provisional = provisional_tickets::<P>(self.scope, regions)?;
         let retained = super::copies::bytes(copies.capacity())?;
         let mut group = budget.with_retained_payload(retained, super::admission::AT, |budget| {
             super::dependencies::prepare(
                 graph,
                 coverage,
                 companions,
-                tickets,
+                provisional,
                 policy,
                 (self.scope, P::PRECISION),
+                self.limits.group_extent,
                 budget,
             )
         })?;
@@ -95,6 +110,17 @@ impl Heap {
             mutable.result_definition = Some(provenance.definition);
             mutable.phasor_inputs = Some(provenance.coverage);
         }
+        super::extent::check_group(mutable, self.limits.group_extent)?;
+        let payloads = regions.iter().map(|region| region.values.as_slice());
+        let resources = self.legacy_plan::<P>(payloads.clone().map(<[P]>::len), None, &[], &[])?;
+        let permit = self.preflight_resources(
+            resources.bytes_only(),
+            crate::heap::resources::ResourcePolicy::compatibility(),
+        )?;
+        let plan = self.change_descriptors(regions.len(), None, &[], &permit)?;
+        let (schemas, indices) = schemas(self, regions)?;
+        mutable.tickets = tickets::<P>(self.scope, plan.keys(), regions, &indices)?;
+        super::extent::check_group(mutable, self.limits.group_extent)?;
         if regions.is_empty() {
             self.symbols.reserve_observer(self.limits.descriptors)?;
         }
@@ -122,6 +148,31 @@ impl Heap {
         group.publish();
         Ok(bindings)
     }
+}
+
+/// Shape-equivalent tickets allow complete extent measurement before heap-owned growth.
+fn provisional_tickets<P: Scalar>(
+    scope: u64,
+    regions: &[ReadingRegion<P>],
+) -> Result<Vec<RegionTicket>, HeapError> {
+    regions
+        .iter()
+        .map(|region| {
+            Ok(RegionTicket {
+                scope,
+                key: Key {
+                    slot: 0,
+                    generation: 0,
+                },
+                precision: P::PRECISION,
+                layout: Layout::contiguous(region.extent)?,
+                identity: ValueId(0),
+                generation: ValueVersion(1),
+                schema: 0,
+                versions: vec![1; region.extent.entries()],
+            })
+        })
+        .collect()
 }
 
 /// Capture numerical authority before the exact immutable plan is sealed.

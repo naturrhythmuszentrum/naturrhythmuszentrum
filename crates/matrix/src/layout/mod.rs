@@ -45,6 +45,19 @@ enum Map {
 }
 
 impl Layout {
+    /// Logical members traversed when this stored map is checked.
+    pub(crate) fn logical_extent(&self) -> Result<u64, HeapError> {
+        let members = match &self.map {
+            Map::Empty => 1,
+            Map::Affine(_) => 4,
+            Map::Gather(indices) => indices.len().checked_add(1).ok_or(HeapError::Capacity)?,
+        };
+        u64::try_from(members)
+            .map_err(|_| HeapError::Capacity)?
+            .checked_add(4)
+            .ok_or(HeapError::Capacity)
+    }
+
     /// Actual separately owned selection storage, excluding the inline layout header.
     pub(crate) const fn owned_bytes(&self) -> usize {
         match &self.map {

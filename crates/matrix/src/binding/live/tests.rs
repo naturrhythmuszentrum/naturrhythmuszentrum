@@ -7,12 +7,133 @@ use crate::binding::adapters::fixtures::{
 };
 use crate::{EntryTicket, Heap, HeapLimits};
 use nrz_bindings::{
-    Budget,
+    Budget, Limits,
     readings::{
         ReadingRelation, Representation, RepresentationDefinition,
         algebra::readings::{AffineMap, EntryIndex, SelectionSpec},
     },
 };
+
+/// Even an empty import pays its single entry before measuring a borrowed group.
+#[test]
+fn empty_import_entry_work_boundary() -> TestResult {
+    for (limit, success) in [(1, true), (0, false)] {
+        let (graph, _) = state()?;
+        let coverage = ReadingCoverage::new(Vec::new(), Vec::new(), Vec::new(), &mut ledger()?)?;
+        let mut heap = Heap::new(HeapLimits::default())?;
+        let before = heap.resource_bytes()?;
+        let mut budget = Budget::new(Limits {
+            work: limit,
+            ..Limits::default()
+        })?;
+        let outcome = heap.import_readings::<f64>(
+            graph,
+            coverage,
+            Vec::new(),
+            &[],
+            DependencyPolicy::WholeBase,
+            &mut budget,
+        );
+        assert_eq!(outcome.is_ok(), success);
+        assert_eq!(budget.usage().work, u64::from(success));
+        if !success {
+            assert_eq!(heap.resource_bytes()?, before);
+        }
+    }
+    Ok(())
+}
+
+/// Predeclaration spends one entry even when an empty candidate has no result readers.
+#[test]
+fn result_predeclaration_entry_work_boundary() -> TestResult {
+    for (limit, expected) in [(0, 0), (1, 1)] {
+        let mut heap = Heap::new(HeapLimits::default())?;
+        let source = heap.import_represented(
+            Extent::new(2, 1)?,
+            &nrz_bindings::Descriptor::ratio(),
+            &[1.0_f64, 2.0],
+        )?;
+        let shape = crate::solve_testing::shapes(2, 1)?[1].clone();
+        let limits = crate::ExecutionLimits::default();
+        let mut bound = crate::Binding::new(
+            crate::OperationDraft::copy(vec![shape]).check(limits)?,
+            vec![source.value()],
+            limits,
+        )
+        .validate(&mut heap)?;
+        let (graph, _) = state()?;
+        let coverage = ReadingCoverage::new(Vec::new(), Vec::new(), Vec::new(), &mut ledger()?)?;
+        let mut budget = Budget::new(Limits {
+            work: limit,
+            ..Limits::default()
+        })?;
+        assert!(
+            bound
+                .predeclare_result_readings(
+                    graph,
+                    coverage,
+                    DependencyPolicy::WholeBase,
+                    &mut budget
+                )
+                .is_err()
+        );
+        assert_eq!(budget.usage().work, expected);
+        assert!(bound.result_readings().is_empty());
+    }
+    Ok(())
+}
+
+/// A pending result family measures its complete group before any reader is attached.
+#[test]
+fn result_predeclaration_group_extent_neighbours() -> TestResult {
+    let required = predeclared_extent(HeapLimits::default(), true)?;
+    assert!(required > 0);
+    assert_eq!(
+        predeclared_extent(HeapLimits::default().with_group_extent(required), true)?,
+        required
+    );
+    predeclared_extent(HeapLimits::default().with_group_extent(required - 1), false)?;
+    Ok(())
+}
+
+fn predeclared_extent(limits: HeapLimits, success: bool) -> TestResult<u64> {
+    let mut heap = Heap::new(limits)?;
+    let source = heap.import_represented(
+        Extent::new(2, 1)?,
+        &nrz_bindings::Descriptor::ratio(),
+        &[1.0_f64, 2.0],
+    )?;
+    let shape = crate::solve_testing::shapes(2, 1)?[1].clone();
+    let execution = crate::ExecutionLimits::default();
+    let mut bound = crate::Binding::new(
+        crate::OperationDraft::copy(vec![shape]).check(execution)?,
+        vec![source.value()],
+        execution,
+    )
+    .validate(&mut heap)?;
+    let (graph, coverage) = result_plan()?;
+    let before = bound.heap.resource_bytes()?;
+    let result = bound.predeclare_result_readings(
+        graph,
+        coverage,
+        DependencyPolicy::Entries,
+        &mut ledger()?,
+    );
+    if success {
+        let readings = result?;
+        assert_eq!(readings.len(), 3);
+        verify_group_fields(readings[0].group.as_ref())?;
+        Ok(readings[0].group.complete_extent)
+    } else {
+        assert!(matches!(
+            result,
+            Err(LiveBindingError::Heap(HeapError::Capacity))
+        ));
+        assert!(bound.result_readings().is_empty());
+        assert_eq!(bound.heap.resource_bytes()?, before);
+        Ok(0)
+    }
+}
 
 /// Exact graph and complete read-only coverage fixture.
 type Plan = (Rc<Cas>, ReadingCoverage<usize>);
@@ -101,6 +222,171 @@ fn imported<P: Scalar + 'static>(policy: DependencyPolicy) -> TestResult<(Heap, 
         &mut ledger()?,
     )?;
     Ok((heap, imported))
+}
+
+/// A constructed heap enforces the completed group extent at its exact neighbour.
+#[test]
+fn live_group_extent_exact_and_one_below() -> TestResult {
+    let (_, admitted) = imported::<f64>(DependencyPolicy::WholeBase)?;
+    let required = admitted.bindings()[0].group.complete_extent;
+    assert!(required > 0);
+    for (limit, success) in [(required, true), (required - 1, false)] {
+        let (graph, coverage) = state()?;
+        let mut heap = Heap::new(HeapLimits::default().with_group_extent(limit))?;
+        let before = heap.resource_bytes()?;
+        let region = ReadingRegion {
+            extent: Extent::new(2, 1)?,
+            values: vec![1.0_f64; 2],
+        };
+        let outcome = heap.import_readings(
+            graph,
+            coverage,
+            Vec::new(),
+            &[region],
+            DependencyPolicy::WholeBase,
+            &mut ledger()?,
+        );
+        if success {
+            assert_eq!(outcome?.bindings()[0].group.complete_extent, required);
+        } else {
+            assert!(matches!(
+                outcome,
+                Err(LiveBindingError::Heap(HeapError::Capacity))
+            ));
+            assert_eq!(heap.resource_bytes()?, before);
+        }
+    }
+    Ok(())
+}
+
+/// Fine dependency records increase B independently of the same coverage and numerical region.
+#[test]
+fn live_group_extent_counts_nested_dependency_records() -> TestResult {
+    let (_, coarse) = imported::<f64>(DependencyPolicy::WholeBase)?;
+    let (_, fine) = imported::<f64>(DependencyPolicy::Entries)?;
+    let coarse_extent = coarse.bindings()[0].group.complete_extent;
+    let fine_extent = fine.bindings()[0].group.complete_extent;
+    assert!(fine_extent > coarse_extent);
+
+    let (graph, coverage) = state()?;
+    let mut heap = Heap::new(HeapLimits::default().with_group_extent(coarse_extent))?;
+    let region = ReadingRegion {
+        extent: Extent::new(2, 1)?,
+        values: vec![1.0_f64; 2],
+    };
+    assert!(matches!(
+        heap.import_readings(
+            graph,
+            coverage,
+            Vec::new(),
+            &[region],
+            DependencyPolicy::Entries,
+            &mut ledger()?,
+        ),
+        Err(LiveBindingError::Heap(HeapError::Capacity))
+    ));
+    Ok(())
+}
+
+/// Keep the test oracle field exhaustive as the sealed Group shape evolves.
+#[test]
+fn live_group_extent_exhaustive_field_oracle() -> TestResult {
+    let (_, imported) = imported::<f64>(DependencyPolicy::Entries)?;
+    verify_group_fields(imported.bindings()[0].group.as_ref())
+}
+
+/// Independently add each retained Group field so removing its production term fails.
+fn verify_group_fields(group: &Group) -> TestResult {
+    let Group {
+        extent_limit,
+        local_extent,
+        complete_extent,
+        scope,
+        precision,
+        graph,
+        coverage,
+        tickets,
+        states,
+        reads,
+        homogeneous,
+        proofs,
+        companions,
+        companion_reads,
+        copies,
+        native,
+        antecedents,
+        result_definition,
+        phasor_inputs,
+    } = group;
+    let identities = [
+        *scope,
+        *extent_limit,
+        u64::from(*precision == nrz_scalar::Precision::F64),
+    ];
+    assert!(identities.iter().all(|value| *value > 0));
+    assert!(Rc::strong_count(graph) > 0);
+    let mut measured = extent::Measure::new(*extent_limit);
+    measured.add(5)?; // owner, scope, precision, authority and installed policy
+    measured.coverage(coverage)?;
+    measured.add(1)?;
+    for ticket in tickets {
+        measured.add(7)?;
+        measured.add(ticket.layout.logical_extent()?)?;
+        measured.add(1)?;
+        measured.count(ticket.versions.len())?;
+    }
+    measured.add(1)?;
+    measured.count(states.len())?;
+    measured.add(1)?;
+    if let dependencies::ReadDependencies::Entries(values) = reads {
+        measured.add(1)?;
+        for inventory in values {
+            measured.dependency(inventory)?;
+        }
+    }
+    measured.add(1)?;
+    for symbols in homogeneous {
+        measured.add(1)?;
+        if let Some(symbols) = symbols {
+            measured.binding_symbols(symbols)?;
+        }
+    }
+    measured.add(1)?;
+    for proof in proofs {
+        measured.add(2)?;
+        measured.dependency(&proof.inventory)?;
+        measured.count(proof.readers.len())?;
+    }
+    measured.add(1)?;
+    for companion in companions {
+        measured.companion(companion)?;
+    }
+    measured.add(1)?;
+    for inventory in companion_reads {
+        measured.dependency(inventory)?;
+    }
+    measured.add(1)?;
+    measured.add(u64::try_from(copies.len())? * 18)?;
+    measured.add(1)?;
+    for companion in native {
+        measured.add(6)?;
+        measured.add(companion.layout.logical_extent()?)?;
+    }
+    measured.add(1)?;
+    measured.add(u64::try_from(antecedents.len())? * 2)?;
+    if let Some(definition) = result_definition {
+        measured.result_definition(definition)?;
+    }
+    if phasor_inputs.is_some() {
+        measured.add(3)?;
+    }
+    assert_eq!(*local_extent, measured.total());
+    let source_calls = antecedents
+        .iter()
+        .map(|source| source.group.local_extent)
+        .sum::<u64>();
+    assert_eq!(*complete_extent, *local_extent + source_calls);
+    Ok(())
 }
 
 /// Exact cached intersections invalidate the changed component and whole state, preserving its disjoint twin.

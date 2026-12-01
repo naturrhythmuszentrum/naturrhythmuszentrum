@@ -26,6 +26,13 @@ impl<P: Scalar + 'static, Q: Scalar + 'static> Bound<'_, P, Q> {
         if self.issued.get().is_some() || !self.reservations.planned.readings.is_empty() {
             return Err(HeapError::UnavailableSymbol.into());
         }
+        budget.work(1, super::admission::AT)?;
+        let mut extent = super::extent::Measure::new(self.heap.limits.group_extent);
+        extent.coverage(&coverage)?;
+        for output in &self.reservations.outputs {
+            extent.add(1)?;
+            extent.count(output.extent().entries())?;
+        }
         check_results(self, &coverage, budget)?;
         let tickets = result_tickets(self)?;
         let mut group = super::dependencies::prepare(
@@ -35,10 +42,16 @@ impl<P: Scalar + 'static, Q: Scalar + 'static> Bound<'_, P, Q> {
             tickets,
             policy,
             (self.heap.scope, Q::PRECISION),
+            self.heap.limits.group_extent,
             budget,
         )?;
-        Rc::get_mut(&mut group).ok_or(HeapError::Capacity)?.native = native_companions(self);
+        let mutable = Rc::get_mut(&mut group).ok_or(HeapError::Capacity)?;
+        mutable.native = native_companions(self);
+        super::extent::check_group(mutable, self.heap.limits.group_extent)?;
         let import = super::bindings::<Q>(&group);
+        if import.bindings.is_empty() {
+            return Ok(import.bindings);
+        }
         for bundle in &self.reservations.bundles {
             let cover = self
                 .reservations

@@ -1,13 +1,150 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Independent layout arithmetic pins original-account boundaries without calling the estimator.
 
-use super::{TestResult, fixture, granted};
+use super::{TestResult, fixture, fixture_with_heap_limits, granted};
 use crate::heap::{descriptors::DescriptorRecord, identity::Key};
 use crate::loan::registry::{Debit, Liveness, PinIndex, PinRecord};
 use crate::loan::{CancelOutcome, LoanError, LoanRequest};
 use crate::mask::storage::{LayoutRecord, MaskRecord, Native, Store};
 use nrz_bindings::Limits;
 use nrz_scalar::Scalar;
+
+/// A fresh heap admits eight debit positions and refuses the seventh-position ceiling.
+#[test]
+fn loan_debit_backing_respects_installed_record_limit() -> TestResult {
+    for (limit, success) in [(8, true), (7, false)] {
+        let (mut heap, mut account, declaration) = fixture_with_heap_limits::<f64>(
+            1,
+            1,
+            [false, false],
+            Limits::default(),
+            crate::HeapLimits::default().with_inventory_records(limit),
+        )?;
+        let symbols = declaration.symbols().clone();
+        let axis = declaration.axis;
+        match heap.request_loan(declaration, &mut account) {
+            LoanRequest::Granted(loan) => {
+                assert!(success);
+                assert_eq!(heap.loans.debits.capacity(), 8);
+                assert!(matches!(
+                    heap.cancel_loan(loan, &mut account),
+                    CancelOutcome::Cancelled(_)
+                ));
+                let next = crate::HostTileDeclaration::<f64>::check(
+                    symbols,
+                    axis,
+                    crate::Coverage::RepresentedInputs,
+                    &mut account,
+                )?;
+                let next = granted(heap.request_loan(next, &mut account))?;
+                assert_eq!(heap.loans.debits.capacity(), 8);
+                assert!(matches!(
+                    heap.cancel_loan(next, &mut account),
+                    CancelOutcome::Cancelled(_)
+                ));
+            }
+            LoanRequest::Refused(LoanError::Heap(crate::HeapError::Capacity)) => {
+                assert!(!success);
+                assert_eq!(heap.loans.debits.capacity(), 0);
+            }
+            other @ LoanRequest::Refused(_) => return Err(format!("{other:?}").into()),
+        }
+    }
+    Ok(())
+}
+
+/// Filled publication needs one more debit; retained readers eventually fill the remaining rows.
+#[test]
+fn loan_publication_and_reader_record_limits() -> TestResult {
+    for (limit, published) in [(8, false), (9, true)] {
+        let (mut heap, mut account, declaration) = fixture_with_heap_limits::<f64>(
+            1,
+            1,
+            [false, false],
+            Limits::default(),
+            crate::HeapLimits::default().with_inventory_records(limit),
+        )?;
+        let mut loan = granted(heap.request_loan(declaration, &mut account))?;
+        let ticket = loan.ticket();
+        loan.write_cell(crate::HostChannel::Center, 0, &[1.0], &mut account)?;
+        match heap.handback(loan, &mut account) {
+            crate::HandbackOutcome::Published(tile, _) => {
+                assert!(published);
+                assert_eq!(heap.loans.debits.capacity(), 9);
+                let mut reader_account =
+                    crate::ExecutionAccount::new(nrz_bindings::Budget::new(Limits::default())?)?;
+                let mut held = Vec::new();
+                let mut refused = false;
+                for _ in 0..=limit {
+                    match heap.acquire_pin::<f64>(ticket, &mut reader_account) {
+                        Ok(pin) => held.push(pin),
+                        Err(LoanError::Heap(crate::HeapError::Capacity)) => {
+                            refused = true;
+                            break;
+                        }
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+                assert!(!held.is_empty());
+                assert!(refused);
+                assert_eq!(heap.loans.debits.capacity(), 9);
+                assert!(heap.loans.pins.capacity() <= 9);
+                drop(held);
+                drop(tile);
+            }
+            crate::HandbackOutcome::Repair(LoanError::Heap(crate::HeapError::Capacity), loan) => {
+                assert!(!published);
+                assert_eq!(heap.loans.debits.capacity(), 8);
+                assert!(matches!(
+                    heap.cancel_loan(loan, &mut account),
+                    CancelOutcome::Cancelled(_)
+                ));
+            }
+            other => return Err(format!("{other:?}").into()),
+        }
+    }
+    Ok(())
+}
+
+/// A saturated weak-pin table checks its own R bound while debit backing still fits.
+#[test]
+fn reader_pin_record_limit_precedes_independent_debit_limit() -> TestResult {
+    let (mut heap, mut account, declaration) = fixture_with_heap_limits::<f64>(
+        1,
+        1,
+        [false, false],
+        Limits::default(),
+        crate::HeapLimits::default().with_inventory_records(10),
+    )?;
+    let mut loan = granted(heap.request_loan(declaration, &mut account))?;
+    let ticket = loan.ticket();
+    loan.write_cell(crate::HostChannel::Center, 0, &[1.0], &mut account)?;
+    let crate::HandbackOutcome::Published(_tile, _) = heap.handback(loan, &mut account) else {
+        return Err("published reader source".into());
+    };
+    assert_eq!(heap.loans.debits.capacity(), 9);
+    let mut pins = Vec::with_capacity(10);
+    pins.append(&mut heap.loans.pins);
+    for identity in pins.len()..10 {
+        pins.push(Some(PinIndex {
+            identity: u64::try_from(identity)?,
+            witness: None,
+            debit: (0, 0),
+        }));
+    }
+    heap.loans.pins = pins;
+    let before = heap.resource_bytes()?;
+    let mut reader_account =
+        crate::ExecutionAccount::new(nrz_bindings::Budget::new(Limits::default())?)?;
+    assert!(matches!(
+        heap.acquire_pin::<f64>(ticket, &mut reader_account),
+        Err(LoanError::Heap(crate::HeapError::Capacity))
+    ));
+    assert_eq!(heap.loans.pins.capacity(), 10);
+    assert_eq!(heap.loans.debits.capacity(), 9);
+    assert_eq!(heap.resource_bytes()?, before);
+    Ok(())
+}
 
 /// The independently laid-out occupied/vacant slot has one generation and one optional value.
 #[repr(C)]

@@ -147,6 +147,8 @@ impl Plan {
         charge(budget, heap.loans.pins.len())?;
         let pin_slot = heap.loans.vacant_pin();
         let pin_capacity = add(pin_slot, 1)?.max(heap.loans.pins.capacity());
+        heap.limits.check_inventory_records(debit_capacity)?;
+        heap.limits.check_inventory_records(pin_capacity)?;
         let headers = header_bytes::<P>();
         let identities = identities(debit_count, member.is_binary())?;
         let input_channels = request.input_channels()?;
