@@ -218,10 +218,7 @@ impl Cas {
             let reusable = self.memo_epoch != u64::MAX;
             let owned = std::sync::Arc::ptr_eq(&node.owner, &self.memo_owner);
             if current && reusable && owned {
-                budget.work(
-                    u64::from(size(self.retained_judgment_count(), AT)?.bit_width().max(1)),
-                    AT,
-                )?;
+                budget.work(1, AT)?;
                 self.constant_preparation(id, budget)?;
                 retained(self, self.state.judgment_bytes, budget)?;
                 return self.constant_preparation_index(&self.state, id, budget);

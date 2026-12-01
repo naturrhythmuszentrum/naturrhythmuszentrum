@@ -7,11 +7,130 @@ mod retained_graph;
 
 use crate::budget::{BudgetKind, Limits};
 use crate::decision_kernel::cache::retained;
-use crate::graph::Vertex;
+use crate::graph::{Edge, Vertex};
 use crate::lemma_cache::AnonymousLemmaCache;
 use crate::testing::common::TestResult;
 use crate::{Fault, FaultKind, Rational};
 use fixture::{Fixture, ledger};
+
+/// A checked citation pays for its selected key even after unrelated judgments accumulate.
+/// ´test:unit:constant-citation-selected-work´
+#[test]
+fn constant_citation_selected_work() -> TestResult {
+    for populated in [false, true] {
+        let mut fixture = Fixture::new()?;
+        fixture
+            .cas
+            .prepare_constant(&fixture.context, &fixture.one, &mut ledger()?)?;
+        if populated {
+            fixture.retain_graph(&mut ledger()?)?;
+        }
+        assert_eq!(
+            fixture.cas.retained_judgment_count(),
+            if populated { 4 } else { 1 }
+        );
+        let before = fixture.cas.counts();
+        for short in [false, true] {
+            let mut budget = crate::budget::Budget::new(Limits {
+                work: if short { 8 } else { 9 },
+                ..Limits::default()
+            })?;
+            budget.work(7, super::AT)?;
+            let result = fixture
+                .cas
+                .prepare_constant(&fixture.context, &fixture.one, &mut budget);
+            if short {
+                assert!(matches!(
+                    result.expect_err("one-below citation accepted").kind,
+                    FaultKind::Exhausted {
+                        budget: BudgetKind::Work,
+                        ..
+                    }
+                ));
+                assert_eq!(budget.usage().work, 8);
+            } else {
+                result?;
+                assert_eq!(budget.usage().work, 9);
+            }
+            assert_eq!(fixture.cas.counts(), before);
+        }
+    }
+    let mut cold_work = None;
+    for populated in [false, true] {
+        let mut fixture = Fixture::new()?;
+        fixture
+            .cas
+            .prepare_constant(&fixture.context, &fixture.one, &mut ledger()?)?;
+        if populated {
+            fixture.retain_graph(&mut ledger()?)?;
+        }
+        assert_eq!(
+            fixture.cas.retained_judgment_count(),
+            if populated { 4 } else { 1 }
+        );
+        let mut budget = ledger()?;
+        fixture
+            .cas
+            .prepare_constant(&fixture.context, &fixture.pi, &mut budget)?;
+        let measured = budget.usage().work;
+        assert_eq!(measured, 10_932);
+        if let Some(first) = cold_work {
+            assert_eq!(measured, first);
+        } else {
+            cold_work = Some(measured);
+        }
+    }
+    // First-kind insertion pays one Work; an existing-kind update pays two.
+    // This nonconforming cold difference is recorded for a separate tariff repair.
+    let mut empty = Fixture::new()?;
+    let mut budget = ledger()?;
+    empty
+        .cas
+        .prepare_constant(&empty.context, &empty.pi, &mut budget)?;
+    assert_eq!(budget.usage().work, 10_931);
+    Ok(())
+}
+
+/// A selected hit still authenticates its concrete checked-evidence edge.
+/// ´test:unit:constant-citation-authenticates-evidence´
+#[test]
+fn constant_citation_authenticates_evidence() -> TestResult {
+    let mut fixture = Fixture::new()?;
+    fixture
+        .cas
+        .prepare_constant(&fixture.context, &fixture.one, &mut ledger()?)?;
+    let citation = fixture
+        .cas
+        .state
+        .graph
+        .node_weights()
+        .find_map(|vertex| {
+            let Vertex::AnonymousLemma(node) = vertex else {
+                return None;
+            };
+            let super::AnonymousLemma::Constant(node) = node.as_ref() else {
+                return None;
+            };
+            Some(node.citation)
+        })
+        .ok_or("constant citation")?;
+    *fixture
+        .cas
+        .state
+        .graph
+        .edge_weight_mut(citation)
+        .ok_or("checked evidence edge")? = Edge::Coordinates;
+    let fault = fixture
+        .cas
+        .prepare_constant(&fixture.context, &fixture.one, &mut ledger()?)
+        .err()
+        .ok_or("wrong-kind citation accepted")?;
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(crate::InvalidCode::Reference)
+    );
+    Ok(())
+}
 
 /// Adding an opt-in boxed kind preserves the existing anonymous node size and pinned tariffs.
 /// ´test:unit:exact-cache-anonymous-lemma-168-bytes´
@@ -95,7 +214,7 @@ fn mixed_reservation(short: u64) -> TestResult {
     assert_eq!(cache.retained_bytes(), 5_672);
     let mut budget = crate::budget::Budget::new(Limits {
         staged_payload_bytes: 10_431 - short,
-        work: 12,
+        work: 10,
         ..Limits::default()
     })?;
     budget.work(7, super::AT)?;
@@ -112,7 +231,7 @@ fn mixed_reservation(short: u64) -> TestResult {
     });
     if short == 0 {
         result?;
-        assert_eq!(budget.usage().work, 12);
+        assert_eq!(budget.usage().work, 10);
     } else {
         assert!(matches!(
             result.err().ok_or("short aggregate accepted")?.kind,
@@ -231,7 +350,7 @@ fn retained_judgment_multiple_owners() -> TestResult {
         Ok(())
     })?;
     assert_eq!(budget.checked_records.bytes, 9_456);
-    assert_eq!(budget.usage().work, 10);
+    assert_eq!(budget.usage().work, 6);
     Ok(())
 }
 

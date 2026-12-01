@@ -311,7 +311,7 @@ LC closing requires coverage of every caller/private/discarded ledger and transi
 
 **Claim (LC Work charges independent of global state)** · `claim:nrz:lc-closing-work-independence`
 
-LC closing requires every Work charge paid by an LC request in the closing scope to satisfy (`rule:nrz:work-independent-of-global-state`). LC certifies Work figures, which cannot change when unrelated registrations change. Evidence is a trace of every charge those requests pay and, for each nonconforming charge, a reviewed replacement with old and new ledgers under (`rule:nrz:reviewed-figure-changes`). The policy catalog citation in (`cav:nrz:cas-policy-inventory-work`) has bounded request Work. Remaining LC-paid cases include warm admission per eviction victim and shared-ledger per-owner refresh in LC root construction; any other nonconforming charges found by the trace are included. The conformance work is recorded at (`step:nrz:backlog-work-global-state-conformance`).
+LC closing requires every Work charge paid by an LC request in the closing scope to satisfy (`rule:nrz:work-independent-of-global-state`). LC certifies Work figures, which cannot change when unrelated registrations change. Evidence is a trace of every charge those requests pay and, for each nonconforming charge, a reviewed replacement with old and new ledgers under (`rule:nrz:reviewed-figure-changes`). The policy catalog citation in (`cav:nrz:cas-policy-inventory-work`) has bounded request Work. Remaining LC-paid cases include warm admission per eviction victim; any other nonconforming charges found by the trace are included. The conformance work is recorded at (`step:nrz:backlog-work-global-state-conformance`).
 
 **Claim (Bounded LC Work effort)** · `claim:nrz:lc-closing-work-bounded`
 
