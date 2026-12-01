@@ -11,7 +11,7 @@ use nrz_matrix::{Binding, ExecutionLimits};
 /// ´test:integration:lc-native-reciprocal-cumulative-work-boundary´
 #[test]
 fn lc_native_reciprocal_cumulative_work_boundary() -> TestResult {
-    const REQUIRED: u64 = 5_410_262;
+    const REQUIRED: u64 = 5_415_866;
     for (work, prior, success) in [
         (REQUIRED, 0, true),
         (REQUIRED - 1, 0, false),

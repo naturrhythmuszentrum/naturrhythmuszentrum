@@ -60,8 +60,20 @@ impl ReciprocalJacobianCache {
         cas.context_header(key.definition().frame().context(), budget)?;
         budget.check(BudgetKind::StagedPayloadBytes, self.bytes, support::AT)?;
         budget.check(BudgetKind::OutputBytes, self.bytes, support::AT)?;
+        let lookup = key
+            .native
+            .as_bytes()
+            .len()
+            .checked_add(key.definition().reuse_key().as_bytes().len())
+            .and_then(|bytes| bytes.checked_add(key.definition().inputs().len()))
+            .and_then(|bytes| bytes.checked_add(1))
+            .ok_or(ReadingError::Shape)?;
+        budget.work(
+            u64::try_from(lookup).map_err(|_| ReadingError::Shape)?,
+            support::AT,
+        )?;
         for entry in &self.entries {
-            if entry.key().same(key, budget)? {
+            if entry.key().same(key) {
                 return Ok(entry.clone());
             }
         }

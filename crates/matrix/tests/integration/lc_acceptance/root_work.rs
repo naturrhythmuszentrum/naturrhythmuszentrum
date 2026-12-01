@@ -16,7 +16,7 @@ use std::rc::Rc;
 /// ´test:integration:lc-root-preparation-cumulative-work-boundary´
 #[test]
 fn lc_root_preparation_cumulative_work_boundary() -> TestResult {
-    const REQUIRED: u64 = 5_414_156;
+    const REQUIRED: u64 = 5_419_759;
     for (available, prior, success) in [
         (REQUIRED, 0, true),
         (REQUIRED - 1, 0, false),
@@ -49,7 +49,7 @@ fn preparation(budget: &mut Budget) -> TestResult {
     );
     let before = budget.usage().work;
     let cached = cache.get_or_derive(graph, &key, budget)?;
-    assert_eq!(budget.usage().work - before, 5_605);
+    assert_eq!(budget.usage().work - before, 5_604);
     assert!(std::ptr::eq(exact.native(), cached.native()));
     let contract =
         ReciprocalDerivativeContract::new(graph, exact, LiteralLimits::default(), budget)?;
@@ -148,7 +148,7 @@ pub(super) fn policy(kind: usize, available: u64, prior: u64) -> TestResult<Budg
 /// ´test:integration:lc-root-publication-cumulative-work-boundary´
 #[test]
 fn lc_root_publication_cumulative_work_boundary() -> TestResult {
-    const REQUIRED: u64 = 5_538_458;
+    const REQUIRED: u64 = 5_544_062;
     for (available, prior, success) in [
         (REQUIRED, 0, true),
         (REQUIRED - 1, 0, false),

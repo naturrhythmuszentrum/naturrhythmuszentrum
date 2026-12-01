@@ -478,7 +478,7 @@ fn product(cas: &mut Cas, left: &Handle, right: &Handle) -> TestResult<Handle> {
     Ok(cas.handle(id))
 }
 
-fn fixture(matrix: bool) -> TestResult<(Cas, SourceJacobian)> {
+pub(super) fn fixture(matrix: bool) -> TestResult<(Cas, SourceJacobian)> {
     let mut cas = Cas::new(limits())?;
     let header = declaration_header(&mut cas)?;
     let context = fixture_context(&mut cas, &header, matrix)?;

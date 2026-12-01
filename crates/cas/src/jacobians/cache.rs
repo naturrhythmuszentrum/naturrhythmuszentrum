@@ -71,11 +71,8 @@ impl SourceJacobianCache {
         cas.checked(&key.original, budget)?;
         budget.check(BudgetKind::StagedPayloadBytes, self.bytes, AT)?;
         budget.check(BudgetKind::OutputBytes, self.bytes, AT)?;
+        budget.work(size(key.bytes.len(), AT)?.saturating_add(1), AT)?;
         for (index, value) in self.entries.iter().enumerate() {
-            budget.work(
-                size(value.key.bytes.len().max(key.bytes.len()), AT)?.saturating_add(1),
-                AT,
-            )?;
             let local = cas.checked(&value.key.context, budget).is_ok();
             if local && value.key == *key {
                 return Ok(Some(index));
@@ -128,4 +125,55 @@ pub(super) fn payload(value: &SourceJacobian) -> Result<u64, Fault> {
         bytes = bytes.saturating_add(size(representation.bytes.len(), AT)?.saturating_mul(8));
     }
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::budget::Limits;
+    use crate::jacobians::metrics::fixture;
+    use crate::{FaultKind, Location};
+
+    /// The incoming key pays one lookup event across empty, hit and unrelated miss histories.
+    #[test]
+    fn source_jacobian_lookup_event_is_request_local() -> Result<(), Box<dyn std::error::Error>> {
+        let (cas, derivative) = fixture(false)?;
+        let key = derivative.key.clone();
+        let expected = size(key.bytes.len(), AT)? + 1;
+        let empty = SourceJacobianCache::new();
+        let mut empty_budget = Budget::new(Limits::default())?;
+        assert_eq!(empty.position(&cas, &key, &mut empty_budget)?, None);
+        assert_eq!(empty_budget.usage().work, expected);
+
+        let mut crowded = SourceJacobianCache::new();
+        crowded.entries.push(derivative.clone());
+        let mut hit_budget = Budget::new(Limits::default())?;
+        assert_eq!(crowded.position(&cas, &key, &mut hit_budget)?, Some(0));
+        assert_eq!(hit_budget.usage().work, expected);
+
+        let mut unrelated = derivative;
+        unrelated.key.bytes.push(0);
+        crowded.entries.clear();
+        crowded.entries.resize(32, unrelated);
+        let mut miss_budget = Budget::new(Limits::default())?;
+        assert_eq!(crowded.position(&cas, &key, &mut miss_budget)?, None);
+        assert_eq!(miss_budget.usage().work, expected);
+
+        let mut short = Budget::new(Limits {
+            work: expected,
+            ..Limits::default()
+        })?;
+        short.work(1, Location::new("prior Jacobian lookup"))?;
+        assert!(matches!(
+            crowded.position(&cas, &key, &mut short),
+            Err(Fault {
+                kind: FaultKind::Exhausted {
+                    budget: BudgetKind::Work,
+                    ..
+                },
+                ..
+            })
+        ));
+        Ok(())
+    }
 }

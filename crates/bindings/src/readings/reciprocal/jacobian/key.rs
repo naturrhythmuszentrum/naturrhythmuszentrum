@@ -97,47 +97,24 @@ impl ReciprocalJacobianKey {
     }
 
     /// Compare actual mathematical key bytes and physical identities, never stored proof payloads.
-    pub(crate) fn same(&self, other: &Self, budget: &mut Budget) -> Result<bool, ReadingError> {
-        let native = self
-            .native
-            .as_bytes()
-            .len()
-            .max(other.native.as_bytes().len());
-        let relation = self
-            .definition
-            .reuse_key()
-            .as_bytes()
-            .len()
-            .max(other.definition.reuse_key().as_bytes().len());
-        let count = native
-            .checked_add(relation)
-            .and_then(|value| value.checked_add(self.definition.inputs().len()))
-            .ok_or(ReadingError::Shape)?;
-        budget.work(
-            u64::try_from(count).map_err(|_| ReadingError::Shape)?,
-            support::AT,
-        )?;
+    pub(crate) fn same(&self, other: &Self) -> bool {
         if self.native != other.native
             || self.definition.inputs() != other.definition.inputs()
             || self.definition.reuse_key() != other.definition.reuse_key()
         {
-            return Ok(false);
+            return false;
         }
         let left = self.definition.frame().entries();
         let right = other.definition.frame().entries();
         if left.len() != right.len() {
-            return Ok(false);
+            return false;
         }
         for (first, second) in left.iter().zip(right) {
-            budget.work(1, support::AT)?;
-            if !first.shares_definition(second) {
-                budget.work(self.bytes.max(other.bytes), support::AT)?;
-                if first != second {
-                    return Ok(false);
-                }
+            if !first.shares_definition(second) && first != second {
+                return false;
             }
         }
-        Ok(true)
+        true
     }
 }
 
