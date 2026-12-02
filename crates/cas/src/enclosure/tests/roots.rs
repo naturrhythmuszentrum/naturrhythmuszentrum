@@ -464,9 +464,9 @@ fn enclosure_root_work_pins() -> TestResult {
             fourth_cold.work,
             fourth_warm.work
         ),
-        (1_696, 10_368, 63_748, 20_284, 90_476, 23_511)
+        (1_696, 10_368, 60_207, 16_237, 86_045, 18_526)
     );
-    for (fourth, cold, warm) in [(false, 63_748, 20_284), (true, 90_476, 23_511)] {
+    for (fourth, cold, warm) in [(false, 60_207, 16_237), (true, 86_045, 18_526)] {
         request_work_boundary(fourth, false, cold)?;
         request_work_boundary(fourth, true, warm)?;
     }

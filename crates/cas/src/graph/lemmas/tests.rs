@@ -13,6 +13,180 @@ use crate::testing::common::TestResult;
 use crate::{Fault, FaultKind, Rational};
 use fixture::{Fixture, ledger};
 
+/// Prefix probes pay their requested bytes once on empty and populated graphs.
+/// ´test:unit:retained-prefix-request-work´
+#[test]
+fn retained_prefix_request_work() -> TestResult {
+    let empty = crate::Cas::new(Limits::default())?;
+    let mut populated = Fixture::new()?;
+    populated.retain_graph(&mut ledger()?)?;
+    assert!(populated.cas.state.indices.len() > 1);
+    let key = [0xff_u8, 0xfe, 0xfd];
+    for cas in [&empty, &populated.cas] {
+        for expm1 in [false, true] {
+            let mut exact = crate::budget::Budget::new(Limits {
+                work: key.len() as u64 + 1,
+                ..Limits::default()
+            })?;
+            if expm1 {
+                assert!(cas.retained_expm1(&key, &mut exact)?.is_none());
+            } else {
+                assert!(cas.retained_enclosure(&key, &mut exact)?.is_none());
+            }
+            assert_eq!(exact.usage().work, key.len() as u64 + 1);
+            let mut short = crate::budget::Budget::new(Limits {
+                work: key.len() as u64,
+                ..Limits::default()
+            })?;
+            let failure = if expm1 {
+                cas.retained_expm1(&key, &mut short).map(|_| ())
+            } else {
+                cas.retained_enclosure(&key, &mut short).map(|_| ())
+            };
+            assert!(matches!(
+                failure,
+                Err(Fault {
+                    kind: FaultKind::Exhausted {
+                        budget: BudgetKind::Work,
+                        ..
+                    },
+                    ..
+                })
+            ));
+            assert_eq!(short.usage().work, 0);
+        }
+    }
+    Ok(())
+}
+
+/// A selected enclosure hit keeps its Work after unrelated graph vertices are admitted.
+/// ´test:unit:retained-enclosure-hit-request-work´
+#[test]
+fn retained_enclosure_hit_request_work() -> TestResult {
+    let mut fixture = Fixture::new()?;
+    fixture.retain_graph(&mut ledger()?)?;
+    let key = fixture
+        .cas
+        .state
+        .graph
+        .node_weights()
+        .find_map(|vertex| {
+            if let Vertex::AnonymousLemma(node) = vertex
+                && let super::AnonymousLemma::Enclosure(node) = node.as_ref()
+            {
+                Some(node.inventory.key.clone())
+            } else {
+                None
+            }
+        })
+        .ok_or("enclosure key")?;
+    let mut small = ledger()?;
+    assert!(fixture.cas.retained_enclosure(&key, &mut small)?.is_some());
+    let needed = small.usage().work;
+    assert_eq!(needed, 834);
+    let header = fixture
+        .cas
+        .context_header(&fixture.context, &mut ledger()?)?;
+    for numerator in 2..10 {
+        crate::testing::native::term(
+            &mut fixture.cas,
+            &header,
+            crate::model::Operator::Rational(Rational::from_ratio(numerator, 1, &mut ledger()?)?),
+            &[],
+        )?;
+    }
+    for work in [834, 833] {
+        let mut budget = crate::budget::Budget::new(Limits {
+            work,
+            ..Limits::default()
+        })?;
+        let result = fixture.cas.retained_enclosure(&key, &mut budget);
+        if work == needed {
+            assert!(result?.is_some());
+            assert_eq!(budget.usage().work, needed);
+        } else {
+            assert!(matches!(
+                result,
+                Err(Fault {
+                    kind: FaultKind::Exhausted {
+                        budget: BudgetKind::Work,
+                        ..
+                    },
+                    ..
+                })
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A prefix collision selects the first enclosure receipt before testing its namespace.
+/// ´test:unit:retained-enclosure-stale-first-selection´
+#[test]
+fn retained_enclosure_stale_first_selection() -> TestResult {
+    let mut fixture = Fixture::new()?;
+    fixture.retain_graph(&mut ledger()?)?;
+    let original_key = fixture
+        .cas
+        .state
+        .graph
+        .node_weights()
+        .find_map(|vertex| {
+            if let Vertex::AnonymousLemma(node) = vertex
+                && let super::AnonymousLemma::Enclosure(node) = node.as_ref()
+            {
+                Some(node.inventory.key.clone())
+            } else {
+                None
+            }
+        })
+        .ok_or("enclosure key")?;
+    let value = fixture
+        .cas
+        .retained_enclosure(&original_key, &mut ledger()?)?
+        .ok_or("enclosure receipt")?
+        .clone();
+    let prefix = [0xff, 0x31];
+    let first = [0xff, 0x31, 0x01];
+    let second = [0xff, 0x31, 0x02];
+    fixture
+        .cas
+        .retain_enclosure(first.to_vec(), value.clone(), &mut ledger()?)?;
+    let selected = fixture
+        .cas
+        .retained_enclosure(&prefix, &mut ledger()?)?
+        .ok_or("first enclosure")?;
+    let exact = fixture
+        .cas
+        .retained_enclosure(&first, &mut ledger()?)?
+        .ok_or("exact first enclosure")?;
+    assert!(std::ptr::eq(selected, exact));
+
+    fixture.cas.memo_epoch += 1;
+    fixture
+        .cas
+        .retain_enclosure(second.to_vec(), value, &mut ledger()?)?;
+    assert!(
+        fixture
+            .cas
+            .retained_enclosure(&second, &mut ledger()?)?
+            .is_some()
+    );
+    assert!(
+        fixture
+            .cas
+            .retained_enclosure(&prefix, &mut ledger()?)?
+            .is_none()
+    );
+    assert!(
+        fixture
+            .cas
+            .retained_enclosure(&first, &mut ledger()?)?
+            .is_none()
+    );
+    Ok(())
+}
+
 /// A checked citation pays for its selected key even after unrelated judgments accumulate.
 /// ´test:unit:constant-citation-selected-work´
 #[test]

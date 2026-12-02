@@ -379,13 +379,13 @@ fn enclosure_log_work_pins() -> TestResult {
     let key = service::retention_key(&prefix, certificate, &mut ledger()?)?;
     assert_eq!(
         (cold.work, warm.work, replay.work),
-        (630_597, 19_986, 330_443)
+        (627_892, 16_830, 330_443)
     );
     let (mut cold_store, cold_request) = log_case(2, 1)?;
     let short = cold_store.cas.enclose(
         &cold_request,
         log_policy(),
-        &mut limited(19_986)?,
+        &mut limited(16_830)?,
         &mut |_| false,
     )?;
     assert_eq!(short.outcome, EnclosureOutcome::Exhausted);
@@ -398,7 +398,7 @@ fn enclosure_log_work_pins() -> TestResult {
         ),
         (918, 5666, 17, 4)
     );
-    for (warm, pin) in [(false, 630_597), (true, 19_986)] {
+    for (warm, pin) in [(false, 627_892), (true, 16_830)] {
         for (available, passes) in [(pin, true), (pin - 1, false)] {
             let (mut f, request) = log_case(2, 1)?;
             if warm {

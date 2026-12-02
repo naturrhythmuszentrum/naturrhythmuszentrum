@@ -44,10 +44,7 @@ impl Cas {
         key: &[u8],
         budget: &mut Budget,
     ) -> Result<Option<&CheckedEnclosure>, Fault> {
-        budget.work(
-            size(key.len(), AT)?.saturating_mul(size(self.state.indices.len(), AT)?.max(1)),
-            AT,
-        )?;
+        budget.work(size(key.len(), AT)?.saturating_add(1), AT)?;
         let existing = self.state.indices.iter().find_map(|(id, index)| {
             if let Vertex::AnonymousLemma(node) = &self.state.graph[*index]
                 && let AnonymousLemma::Enclosure(node) = node.as_ref()

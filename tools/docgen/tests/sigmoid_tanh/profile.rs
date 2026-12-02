@@ -144,8 +144,8 @@ pub(super) fn reproduction_minimum() -> Limits {
         // + one scalar-key insertion (2) + one identity-index insertion (2)
         // + retained-kind count replacement (2) - displaced charges (0)
         // + three reached owner-registration visits.
-        // Exact 151_316_399_987 passes; 151_316_399_986 refuses.
-        work: 151_316_399_987,
+        // Exact 151_316_394_820 passes; 151_316_394_819 refuses.
+        work: 151_316_394_820,
         arithmetic_steps: 351_478,
         component_bits: 42_586,
         intermediate_bits: 42_639,
@@ -157,7 +157,7 @@ pub(super) fn reproduction_minimum() -> Limits {
 
 pub(super) fn reproduction_limits() -> Limits {
     Limits {
-        work: 302_632_799_974,
+        work: 302_632_789_640,
         arithmetic_steps: 702_956,
         component_bits: 85_172,
         intermediate_bits: 85_278,

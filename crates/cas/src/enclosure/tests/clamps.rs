@@ -468,9 +468,9 @@ fn enclosure_clamp_work_pins() -> TestResult {
     )?;
     assert_eq!(
         (cold.work, warm.work, replay.work),
-        (185_524, 33_775, 102_236)
+        (178_397, 25_856, 102_236)
     );
-    for (is_warm, pin) in [(false, 185_524), (true, 33_775)] {
+    for (is_warm, pin) in [(false, 178_397), (true, 25_856)] {
         for (available, passes) in [(pin, true), (pin - 1, false)] {
             let (mut store, request) = clamp_case(0, 0, true)?;
             if is_warm {

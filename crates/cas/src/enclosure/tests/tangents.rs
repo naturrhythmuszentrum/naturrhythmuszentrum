@@ -318,9 +318,9 @@ fn enclosure_tanh_work_pins() -> TestResult {
     )?;
     assert_eq!(
         (cold.work, warm.work, replay.work),
-        (874_575, 18_834, 466_844)
+        (871_870, 15_678, 466_844)
     );
-    for (is_warm, pin) in [(false, 874_575), (true, 18_834)] {
+    for (is_warm, pin) in [(false, 871_870), (true, 15_678)] {
         for (available, passes) in [(pin, true), (pin - 1, false)] {
             let (mut store, request) = tanh_case(1, 2)?;
             if is_warm {

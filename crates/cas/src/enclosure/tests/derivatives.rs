@@ -378,9 +378,9 @@ fn enclosure_derivative_work_pins() -> TestResult {
     )?;
     assert_eq!(
         (cold.work, warm.work, replay.work),
-        (133_352, 26_820, 75_553)
+        (128_474, 21_245, 75_553)
     );
-    for (is_warm, pin) in [(false, 133_352), (true, 26_820)] {
+    for (is_warm, pin) in [(false, 128_474), (true, 21_245)] {
         for (available, passes) in [(pin, true), (pin - 1, false)] {
             let (mut store, request) = derivative_case(false, 1, 1)?;
             if is_warm {

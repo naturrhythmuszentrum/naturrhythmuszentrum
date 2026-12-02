@@ -242,9 +242,9 @@ fn enclosure_exp_work_pins() -> TestResult {
     )?;
     assert_eq!(
         (cold.work, warm.work, replay.work),
-        (589_418, 18_834, 312_019)
+        (586_713, 15_678, 312_019)
     );
-    for (is_warm, pin) in [(false, 589_418), (true, 18_834)] {
+    for (is_warm, pin) in [(false, 586_713), (true, 15_678)] {
         for (available, passes) in [(pin, true), (pin - 1, false)] {
             let (mut store, request) = exp_case(1, 2)?;
             if is_warm {

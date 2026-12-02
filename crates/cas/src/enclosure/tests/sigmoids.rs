@@ -312,9 +312,9 @@ fn enclosure_sigmoid_work_pins() -> TestResult {
     )?;
     assert_eq!(
         (cold.work, warm.work, replay.work),
-        (678_464, 18_830, 366_672)
+        (675_759, 15_674, 366_672)
     );
-    for (is_warm, pin) in [(false, 678_464), (true, 18_830)] {
+    for (is_warm, pin) in [(false, 675_759), (true, 15_674)] {
         for (available, passes) in [(pin, true), (pin - 1, false)] {
             let (mut store, request) = sigmoid_case(1, 2)?;
             if is_warm {

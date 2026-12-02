@@ -422,9 +422,9 @@ fn enclosure_power_work_pins() -> TestResult {
     )?;
     assert_eq!(
         (cold.work, warm.work, replay.work),
-        (70_178, 20_324, 42_993)
+        (66_644, 16_285, 42_993)
     );
-    for (is_warm, pin) in [(false, 70_178), (true, 20_324)] {
+    for (is_warm, pin) in [(false, 66_644), (true, 16_285)] {
         for (available, passes) in [(pin, true), (pin - 1, false)] {
             let (mut store, request) = power_case(4, 1, 1, 2)?;
             if is_warm {

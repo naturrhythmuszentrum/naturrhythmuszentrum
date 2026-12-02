@@ -472,9 +472,9 @@ fn enclosure_cold_warm_work() -> TestResult {
         EnclosureOutcome::Exhausted
     );
     assert_eq!(f.cas.canonical_snapshot(&mut ledger()?)?, snapshot);
-    assert_eq!((cold.work, warm.work), (78_345, 20_260));
+    assert_eq!((cold.work, warm.work), (74_811, 16_221));
     let mut short = Budget::new(Limits {
-        work: 20_259,
+        work: 16_220,
         ..Limits::default()
     })?;
     assert_eq!(
@@ -485,7 +485,7 @@ fn enclosure_cold_warm_work() -> TestResult {
     );
     let (mut fresh, expected) = product_fixture()?;
     let mut exact = Budget::new(Limits {
-        work: 78_345,
+        work: 74_811,
         ..Limits::default()
     })?;
     assert_eq!(
@@ -497,7 +497,7 @@ fn enclosure_cold_warm_work() -> TestResult {
     );
     let (mut fresh, expected) = product_fixture()?;
     let mut short = Budget::new(Limits {
-        work: 78_340,
+        work: 74_810,
         ..Limits::default()
     })?;
     assert_eq!(
@@ -537,7 +537,7 @@ fn enclosure_enclosing_rollback() -> TestResult {
         .cas
         .enclose(&request, policy(), &mut ledger()?, &mut |_| false)?;
     assert_eq!(refreshed.outcome, EnclosureOutcome::Bound);
-    assert!(refreshed.work > 20_260);
+    assert!(refreshed.work > 16_221);
     assert_eq!(f.cas.canonical_snapshot(&mut ledger()?)?, snapshot);
     Ok(())
 }
@@ -642,7 +642,7 @@ fn enclosure_owner_revalidation() -> TestResult {
     let mut copy = f.cas.full_copy_for_test();
     let checked = copy.enclose(&request, p, &mut ledger()?, &mut |_| false)?;
     assert_eq!(checked.outcome, EnclosureOutcome::Bound);
-    assert!(checked.work > 20_260);
+    assert!(checked.work > 16_221);
     assert_eq!(copy.retained_judgment_count(), 1);
     Ok(())
 }

@@ -49,6 +49,52 @@ fn run(
     Ok((result, counts, budget.usage().work))
 }
 
+/// A stale first prefix match does not hide a later current prepared receipt.
+/// ´test:unit:prepared-expm1-stale-first-selection´
+#[test]
+fn prepared_expm1_stale_first_selection() -> TestResult {
+    let (mut f, request) = fixture()?;
+    let (result, _, _) = run(&mut f, &request, 2_000_000_000)?;
+    let Outcome::Ready(_) = result? else {
+        return Err("prepared receipt".into());
+    };
+    let (key, _, _) = f.cas.expm1_key_owners()?;
+    let key = key.upgrade().ok_or("retained key")?;
+    let value = f
+        .cas
+        .retained_expm1(&key, &mut ledger()?)?
+        .ok_or("retained prepared receipt")?
+        .clone();
+    let prefix = [0xff, 0x41];
+    let first = [0xff, 0x41, 0x01];
+    let second = [0xff, 0x41, 0x02];
+    f.cas
+        .retain_expm1(first.to_vec(), value.clone(), &mut ledger()?)?;
+    let selected = f
+        .cas
+        .retained_expm1(&prefix, &mut ledger()?)?
+        .ok_or("first prepared receipt")?;
+    let exact = f
+        .cas
+        .retained_expm1(&first, &mut ledger()?)?
+        .ok_or("exact first receipt")?;
+    assert!(std::ptr::eq(selected, exact));
+
+    f.cas.memo_epoch += 1;
+    f.cas.retain_expm1(second.to_vec(), value, &mut ledger()?)?;
+    let selected = f
+        .cas
+        .retained_expm1(&prefix, &mut ledger()?)?
+        .ok_or("current second prepared receipt")?;
+    let exact = f
+        .cas
+        .retained_expm1(&second, &mut ledger()?)?
+        .ok_or("exact second receipt")?;
+    assert!(std::ptr::eq(selected, exact));
+    assert!(f.cas.retained_expm1(&first, &mut ledger()?)?.is_none());
+    Ok(())
+}
+
 /// Shared guards protect default-parallel tests; all completed and refused Work reconciles.
 /// # Panics
 /// Panics only if observation changes a checked result, counters or Work attribution.
