@@ -178,12 +178,12 @@ fn mask_product_identity_and_overflow_refusals() -> TestResult {
     assert_mask(&heap, result, &[2, 3].into_iter().collect())
 }
 
-/// Three checks, three resident slots, one initialized word, six projected cells and
-/// one mask publication scan require fourteen Work units, derived from the inventory.
+/// Three checks, one prepaid inventory unit, one initialized word, six projected
+/// cells and one mask publication scan require twelve Work units.
 /// ´test:unit:mask-product-literal-work-boundary´
 #[test]
 fn mask_product_literal_work_boundary() -> TestResult {
-    for (work, succeeds) in [(13, false), (14, true)] {
+    for (work, succeeds) in [(11, false), (12, true)] {
         let mut heap = Heap::new(HeapLimits::default())?;
         let mut preparation = ledger()?;
         let outer = heap.create_cell_axis(2, &mut preparation)?;
@@ -201,7 +201,7 @@ fn mask_product_literal_work_boundary() -> TestResult {
             heap.expand_product_mask(product, CellFactor::Outer, source, target, &mut budget);
         assert_eq!(result.is_ok(), succeeds);
         if succeeds {
-            assert_eq!(budget.usage().work, 14);
+            assert_eq!(budget.usage().work, 12);
             assert_mask(&heap, result?, &[3, 4, 5].into_iter().collect())?;
         } else {
             assert!(matches!(result, Err(MaskError::Budget(_))));

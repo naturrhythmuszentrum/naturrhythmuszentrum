@@ -108,6 +108,105 @@ fn mask_cumulative_work_and_reservation_restoration() -> TestResult {
     Ok(())
 }
 
+/// Scoped storage inventory prepays one Work in empty and occupied heaps.
+/// ´test:unit:mask-storage-inventory-one-work´
+#[test]
+fn mask_storage_inventory_one_work() -> TestResult {
+    for occupied in [0, 4] {
+        let (mut heap, layout, _, mut preparation) = fixture(65)?;
+        for cell in 0..occupied {
+            heap.create_mask(layout, &[cell], &mut preparation)?;
+        }
+        let mut exact = Budget::new(Limits {
+            work: 1,
+            ..Limits::default()
+        })?;
+        heap.mask_storage_bytes(&mut exact)?;
+        assert_eq!(exact.usage().work, 1);
+        let mut below = Budget::new(Limits {
+            work: 0,
+            ..Limits::default()
+        })?;
+        let failure = heap
+            .mask_storage_bytes(&mut below)
+            .expect_err("inventory entry Work");
+        assert!(matches!(
+            failure,
+            MaskError::Budget(fault)
+                if matches!(fault.kind, FaultKind::Exhausted {
+                    budget: BudgetKind::Work,
+                    limit: 0,
+                    needed: 1,
+                    ..
+                })
+        ));
+    }
+    Ok(())
+}
+
+/// Each scheduled native scan has a request-fixed tariff across unrelated occupations.
+/// Old empty/occupied Work: [1,3,6,5,8,5,23] / [17,27,30,29,32,29,55].
+/// New whole-call Work: [1,3,4,3,8,3,20] for both occupations.
+/// ´test:unit:mask-scheduled-scan-work-twins´
+#[test]
+fn mask_scheduled_scan_work_twins() -> TestResult {
+    fn trace(occupied: usize) -> TestResult<[u64; 7]> {
+        let (mut heap, layout, correspondence, mut preparation) = fixture(65)?;
+        for cell in 0..occupied {
+            let axis = heap.create_cell_axis(65, &mut preparation)?;
+            let unrelated = heap.create_cell_layout(
+                axis,
+                crate::Layout::contiguous(crate::Extent::new(65, 3)?)?,
+                &mut preparation,
+            )?;
+            heap.create_mask(unrelated, &[cell], &mut preparation)?;
+        }
+        let mut work = [0; 7];
+        let mut budget = Budget::new(Limits::default())?;
+        heap.mask_storage_bytes(&mut budget)?;
+        work[0] = budget.usage().work;
+
+        let axis = heap.create_cell_axis(65, &mut preparation)?;
+        let mut budget = Budget::new(Limits::default())?;
+        let fresh = heap.create_cell_layout(
+            axis,
+            crate::Layout::contiguous(crate::Extent::new(65, 3)?)?,
+            &mut budget,
+        )?;
+        work[1] = budget.usage().work;
+
+        let mut budget = Budget::new(Limits::default())?;
+        let replaced = heap.replace_cell_layout(
+            fresh,
+            crate::Layout::contiguous(crate::Extent::new(65, 3)?)?,
+            &mut budget,
+        )?;
+        work[2] = budget.usage().work;
+
+        let mut budget = Budget::new(Limits::default())?;
+        heap.retire_cell_layout(replaced, &mut budget)?;
+        work[3] = budget.usage().work;
+
+        let mut budget = Budget::new(Limits::default())?;
+        let mask = heap.create_mask(layout, &[1, 64], &mut budget)?;
+        work[4] = budget.usage().work;
+        let mut budget = Budget::new(Limits::default())?;
+        heap.retire_mask(mask, &mut budget)?;
+        work[5] = budget.usage().work;
+
+        let branch = heap.create_mask(layout, &[1, 64], &mut preparation)?;
+        let mut compact_budget = Budget::new(Limits::default())?;
+        heap.compact_mask(correspondence, branch, 3, 2, &mut compact_budget)?;
+        work[6] = compact_budget.usage().work;
+        Ok(work)
+    }
+    let empty = trace(0)?;
+    let occupied = trace(8)?;
+    assert_eq!(empty, [1, 3, 4, 3, 8, 3, 20]);
+    assert_eq!(occupied, empty);
+    Ok(())
+}
+
 /// Retirement retains no new owner even when existing native backing exceeds the caller ceiling.
 /// ´test:unit:mask-retirement-allows-zero-output-bytes´
 #[test]

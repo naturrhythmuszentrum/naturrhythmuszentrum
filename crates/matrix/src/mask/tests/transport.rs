@@ -93,13 +93,13 @@ fn mask_component_transport_refusals() -> TestResult {
     Ok(())
 }
 
-/// Two authentication units, three resident slots, two initialized words, two copied
-/// words and one mask publication scan give ten Work units for the 65-cell fixture.
+/// Two authentication units, one prepaid inventory unit, two initialized words,
+/// two copied words and one mask publication scan give eight Work units.
 /// These counts are the declared inventory, not a measurement of the operation.
 /// ´test:unit:mask-component-transport-work-boundary´
 #[test]
 fn mask_component_transport_work_boundary() -> TestResult {
-    for (remaining, succeeds) in [(9, false), (10, true)] {
+    for (remaining, succeeds) in [(7, false), (8, true)] {
         let (mut heap, source, _, mut preparation) = fixture(65)?;
         let mask = heap.create_mask(source, &[1, 64], &mut preparation)?;
         let axis = heap.mask(mask, source)?.axis();
@@ -119,7 +119,7 @@ fn mask_component_transport_work_boundary() -> TestResult {
         assert_eq!(budget.limits(), &limits);
         assert_eq!(result.is_ok(), succeeds);
         if succeeds {
-            assert_eq!(budget.usage().work, 13);
+            assert_eq!(budget.usage().work, 11);
             assert_mask(&heap, result?, &[1, 64].into_iter().collect())?;
         } else {
             assert!(matches!(result, Err(MaskError::Budget(_))));

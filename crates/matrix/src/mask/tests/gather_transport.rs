@@ -84,12 +84,12 @@ fn mask_gather_transport_nested_and_stale() -> TestResult {
     Ok(())
 }
 
-/// Two checks, four resident slots, one initialized word, four target visits, seven
-/// ordered-map comparisons for [1,3], and two publication-scan slots total twenty.
+/// Two checks, one prepaid inventory unit, one initialized word, four target visits, seven
+/// ordered-map comparisons for [1,3], and one publication-scan unit total sixteen.
 /// ´test:unit:mask-gather-transport-literal-work-boundary´
 #[test]
 fn mask_gather_transport_literal_work_boundary() -> TestResult {
-    for (work, succeeds) in [(19, false), (20, true)] {
+    for (work, succeeds) in [(15, false), (16, true)] {
         let (mut heap, root, identity, mut preparation) = fixture(4)?;
         let source = heap.create_mask(root, &[1, 3], &mut preparation)?;
         let compact = heap.compact_mask(identity, source, 4, 2, &mut preparation)?;
@@ -101,7 +101,7 @@ fn mask_gather_transport_literal_work_boundary() -> TestResult {
         let result = heap.transport_gather_mask(compact, root, &mut budget);
         assert_eq!(result.is_ok(), succeeds);
         if succeeds {
-            assert_eq!(budget.usage().work, 20);
+            assert_eq!(budget.usage().work, 16);
             assert_mask(&heap, result?, &[1, 3].into_iter().collect())?;
         } else {
             assert!(matches!(result, Err(MaskError::Budget(_))));

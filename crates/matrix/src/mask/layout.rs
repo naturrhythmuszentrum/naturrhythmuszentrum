@@ -82,7 +82,7 @@ impl Heap {
             let reservation =
                 memory::Reservation::new(self, None, None, 0, [&[version.key], &[]], budget)?;
             reservation.run(budget, |budget| {
-                charge(budget, self.masks.layouts.scan_work())?;
+                charge(budget, 1)?;
                 let plan = self.masks.layouts.change_reserved(
                     0,
                     &[version.key],
@@ -138,7 +138,7 @@ impl Heap {
             } else {
                 None
             };
-            charge(budget, self.masks.layouts.scan_work())?;
+            charge(budget, 1)?;
             let plan = self
                 .masks
                 .layouts

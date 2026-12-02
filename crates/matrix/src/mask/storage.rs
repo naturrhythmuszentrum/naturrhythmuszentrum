@@ -63,10 +63,7 @@ impl Store {
 
     /// Account actual payload capacities, owner headers and retained table vacancies.
     pub(crate) fn owned_bytes(&self, budget: &mut Budget) -> Result<usize, MaskError> {
-        charge(
-            budget,
-            memory::add(self.layouts.scan_work(), self.masks.scan_work())?,
-        )?;
+        charge(budget, 1)?;
         self.inventory_bytes()
     }
 
@@ -142,7 +139,7 @@ impl Store {
         limit: usize,
         budget: &mut Budget,
     ) -> Result<MaskVersion, MaskError> {
-        charge(budget, self.masks.scan_work())?;
+        charge(budget, 1)?;
         let plan = self.masks.change_reserved(1, &[], limit)?;
         let key = *plan.keys().first().ok_or(HeapError::Capacity)?;
         let version = MaskVersion {
@@ -164,7 +161,8 @@ impl Heap {
     /// This scoped inventory includes word and gather capacities and owner metadata;
     /// numerical regions, caller-owned handles and allocator overhead are separate.
     /// # Errors
-    /// Refuses byte/count overflow and Work exhaustion during the bounded slot scan.
+    /// Prepays one Work before the bounded slot scan; refuses byte/count overflow
+    /// and Work exhaustion before reading the inventory.
     pub fn mask_storage_bytes(&self, budget: &mut Budget) -> Result<usize, MaskError> {
         budget.with_work_phase(super::FAMILY, "mask storage inventory", |budget| {
             self.masks.owned_bytes(budget)
@@ -252,7 +250,7 @@ impl Heap {
             let reservation =
                 memory::Reservation::new(self, None, None, 0, [&[], &[version.key]], budget)?;
             reservation.run(budget, |budget| {
-                charge(budget, self.masks.masks.scan_work())?;
+                charge(budget, 1)?;
                 let plan =
                     self.masks
                         .masks

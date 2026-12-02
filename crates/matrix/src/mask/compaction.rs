@@ -102,10 +102,7 @@ impl Heap {
         words: Vec<u64>,
         budget: &mut Budget,
     ) -> Result<MaskVersion, MaskError> {
-        charge(
-            budget,
-            memory::add(self.masks.layouts.scan_work(), self.masks.masks.scan_work())?,
-        )?;
+        charge(budget, 2)?;
         let layouts = self
             .masks
             .layouts

@@ -350,8 +350,8 @@ fn mask_transport_ledger_receipts() -> TestResult {
     crate::observer_dispatch::with_observer(subscriber, || -> TestResult {
         let mut budget = Budget::new(Limits::default())?;
         heap.transport_mask(source, target, &mut budget)?;
-        // Two authenticators, three occupied slots, two zeroes, two copies, one scan.
-        assert_eq!(budget.usage().work, 10);
+        // Two authenticators, one inventory unit, two zeroes, two copies, one scan.
+        assert_eq!(budget.usage().work, 8);
         Ok(())
     })?;
     drop(guard);
@@ -370,7 +370,7 @@ fn mask_transport_ledger_receipts() -> TestResult {
     assert_eq!(allocation.parent, Some(0));
     assert_eq!(root.fields.ledger, allocation.fields.ledger);
     assert_ne!(root.fields.ledger, 0);
-    assert_eq!(root.after - root.before, 10);
+    assert_eq!(root.after - root.before, 8);
     assert_eq!(allocation.after - allocation.before, 2);
     Ok(())
 }
