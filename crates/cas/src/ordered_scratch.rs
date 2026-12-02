@@ -33,6 +33,30 @@ impl Key for (LogicalId, bool) {
     }
 }
 
+impl Key for (LogicalId, LogicalId) {
+    fn comparison_work(&self) -> u64 {
+        4
+    }
+}
+
+impl Key for (LogicalId, LogicalId, u64) {
+    fn comparison_work(&self) -> u64 {
+        5
+    }
+}
+
+impl Key for (LogicalId, usize) {
+    fn comparison_work(&self) -> u64 {
+        3
+    }
+}
+
+impl Key for (LogicalId, u64) {
+    fn comparison_work(&self) -> u64 {
+        3
+    }
+}
+
 impl Key for petgraph::graph::NodeIndex<u32> {
     fn comparison_work(&self) -> u64 {
         1

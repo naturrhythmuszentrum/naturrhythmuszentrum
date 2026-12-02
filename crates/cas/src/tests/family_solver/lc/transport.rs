@@ -156,7 +156,7 @@ fn lc_scalar_base_transport_boundaries() -> TestResult {
             .expression(fixture.subject.logical_id(), true, &mut cumulative)
             .is_err()
     );
-    assert_eq!((work, bytes), (185, 576));
+    assert_eq!((work, bytes), (205, 576));
     Ok(())
 }
 

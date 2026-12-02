@@ -70,7 +70,7 @@ fn mapped(scale: i64) -> TestResult<(Fixture, RationalEnclosure)> {
 /// ´claim:cas:decision-kernel-mapped-family-receipt´
 #[test]
 fn decision_kernel_mapped_family_receipt() -> TestResult {
-    receipt(2, [10_234, 10_233])
+    receipt(2, [10_214, 10_213])
 }
 
 /// A negative scale reverses the exact endpoint images while preserving complete family coverage.
@@ -78,7 +78,7 @@ fn decision_kernel_mapped_family_receipt() -> TestResult {
 /// ´claim:cas:decision-kernel-mapped-family-negative-scale´
 #[test]
 fn decision_kernel_mapped_family_negative_scale() -> TestResult {
-    receipt(-2, [10_298, 10_297])
+    receipt(-2, [10_278, 10_277])
 }
 
 /// Independent unchanged-limit ledgers measure exact affine receipt ownership.

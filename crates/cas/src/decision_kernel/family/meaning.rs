@@ -2,9 +2,10 @@
 //! Original syntax, including every divisor and zero operand, must match the conditional trace.
 
 use super::super::model::{ScalarKernelCertificate, ScalarKernelLaw};
-use crate::budget::{Budget, BudgetKind};
-use crate::graph::{Cas, LogicalId, size};
+use crate::budget::Budget;
+use crate::graph::{Cas, LogicalId};
 use crate::model::{Branch, Operator};
+use crate::ordered_scratch::Visited;
 use crate::{ExactConstant, Fault, InvalidCode, Location, Rational};
 
 /// A correct interval for a different symbolic recipe cannot certify the original.
@@ -26,14 +27,19 @@ pub(super) fn check(
         .len()
         .checked_sub(1)
         .ok_or_else(invalid)?;
-    budget.work(32, AT)?;
-    budget.check(BudgetKind::StagedPayloadBytes, 32, AT)?;
-    let mut pending = vec![(cas.checked(&certificate.expression, budget)?, last)];
+    let mut pending = crate::ordered_scratch::seed_pending(
+        (cas.checked(&certificate.expression, budget)?, last),
+        budget,
+        AT,
+    )?;
+    let mut seen = Visited::<(LogicalId, usize)>::new(1);
     while let Some((original, index)) = pending.pop() {
         budget.work(3, AT)?;
-        let bytes = size(pending.len().saturating_add(3), AT)?.saturating_mul(32);
-        budget.check(BudgetKind::StagedPayloadBytes, bytes, AT)?;
-        pending.try_reserve(2).map_err(|_| Fault::allocation(AT))?;
+        if !seen.mark((original, index), &pending, budget, AT)? {
+            continue;
+        }
+        seen.reserve_pending(&mut pending, 2, budget, AT)?;
+        let bytes = seen.retained_bytes::<(LogicalId, usize)>(AT)?;
         budget.with_retained_payload(bytes, AT, |budget| {
             step(cas, certificate, original, index, &mut pending, budget)
         })?;

@@ -440,6 +440,145 @@ fn family_state_shared_diamond_expansions() -> TestResult {
     Ok(())
 }
 
+/// Right intersections share completed comparisons; paired lifts keep deeper paths.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn family_region_paired_shared_refusals() -> TestResult {
+    use crate::budget::BudgetKind;
+    use crate::domain_model::{AmbientDomain, RegionDraft, RegionExpr};
+    use crate::error::FaultKind;
+    let mut fixture = Fixture::new()?;
+    let ambient = admit(
+        &mut fixture.cas,
+        Draft::Region(RegionDraft {
+            header: reference(&fixture.header),
+            scope: Vec::new(),
+            ambient: AmbientDomain::Assignments,
+            expression: RegionExpr::Ambient,
+        }),
+    )?;
+    let mut shared = ambient.clone();
+    for _ in 0..15 {
+        shared = admit(
+            &mut fixture.cas,
+            Draft::Region(RegionDraft {
+                header: reference(&fixture.header),
+                scope: Vec::new(),
+                ambient: AmbientDomain::Assignments,
+                expression: RegionExpr::Meet(vec![reference(&shared), reference(&shared)]),
+            }),
+        )?;
+    }
+    let mut budget = Budget::new(Limits {
+        work: 10_000,
+        ..Limits::default()
+    })?;
+    assert!(crate::solving::family::region::subset(
+        &fixture.cas,
+        ambient.logical_id(),
+        shared.logical_id(),
+        &mut budget,
+    )?);
+    let mut budget = Budget::new(Limits {
+        work: 10_000,
+        ..Limits::default()
+    })?;
+    assert!(crate::solving::family::region::lifted(
+        &fixture.cas,
+        shared.logical_id(),
+        shared.logical_id(),
+        &mut budget,
+    )?);
+    let shared_nonleaf = admit(
+        &mut fixture.cas,
+        Draft::Region(RegionDraft {
+            header: reference(&fixture.header),
+            scope: Vec::new(),
+            ambient: AmbientDomain::Assignments,
+            expression: RegionExpr::Meet(vec![reference(&ambient)]),
+        }),
+    )?;
+    let long = admit(
+        &mut fixture.cas,
+        Draft::Region(RegionDraft {
+            header: reference(&fixture.header),
+            scope: Vec::new(),
+            ambient: AmbientDomain::Assignments,
+            expression: RegionExpr::Meet(vec![reference(&shared_nonleaf)]),
+        }),
+    )?;
+    let mixed = admit(
+        &mut fixture.cas,
+        Draft::Region(RegionDraft {
+            header: reference(&fixture.header),
+            scope: Vec::new(),
+            ambient: AmbientDomain::Assignments,
+            expression: RegionExpr::Meet(vec![reference(&long), reference(&shared_nonleaf)]),
+        }),
+    )?;
+    let mut budget = Budget::new(Limits {
+        depth: 3,
+        ..Limits::default()
+    })?;
+    let fault = crate::solving::family::region::lifted(
+        &fixture.cas,
+        mixed.logical_id(),
+        mixed.logical_id(),
+        &mut budget,
+    )
+    .expect_err("deeper paired path");
+    assert!(matches!(
+        fault.kind,
+        FaultKind::Exhausted {
+            budget: BudgetKind::Depth,
+            ..
+        }
+    ));
+    let real = fixture.real.clone();
+    let predicate = positive(&mut fixture, &real)?;
+    let target = admit(
+        &mut fixture.cas,
+        Draft::Region(RegionDraft {
+            header: reference(&fixture.header),
+            scope: Vec::new(),
+            ambient: AmbientDomain::Assignments,
+            expression: RegionExpr::GuardTrue {
+                base: reference(&ambient),
+                predicate: reference(&predicate),
+            },
+        }),
+    )?;
+    let mut budget = Budget::new(Limits {
+        depth: 3,
+        ..Limits::default()
+    })?;
+    let fault = crate::solving::family::region::subset(
+        &fixture.cas,
+        mixed.logical_id(),
+        target.logical_id(),
+        &mut budget,
+    )
+    .expect_err("deeper left-side subset path");
+    assert!(matches!(
+        fault.kind,
+        FaultKind::Exhausted {
+            budget: BudgetKind::Depth,
+            ..
+        }
+    ));
+    let mut budget = Budget::new(Limits {
+        depth: 4,
+        ..Limits::default()
+    })?;
+    assert!(!crate::solving::family::region::subset(
+        &fixture.cas,
+        mixed.logical_id(),
+        target.logical_id(),
+        &mut budget,
+    )?);
+    Ok(())
+}
+
 /// Conjugation fixes a placed Real operand locally, with no theorem outside the current stratum.
 /// ´test:crate:family-conjugation-retains-stratum´
 #[test]

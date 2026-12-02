@@ -78,9 +78,9 @@ fn lc_root_replay_exact_work_boundaries() -> TestResult {
     let bytes = &theorem.bytes;
     // Expected-judgment construction pays one Work before CAS replay begins.
     for (work, replay, accepted) in [
-        (1_414_716, 1_414_715, true),
-        (1_414_715, 1_414_715, false),
-        (1_414_716, 1_414_714, false),
+        (1_416_348, 1_416_347, true),
+        (1_416_347, 1_416_347, false),
+        (1_416_348, 1_416_346, false),
     ] {
         let (mut fixture, request) = original([1, 1], &mut ledger()?)?;
         let set = proposal(&mut fixture, &theorem)?;
@@ -107,13 +107,13 @@ fn lc_root_replay_exact_work_boundaries() -> TestResult {
 fn lc_root_replay_carries_requests_and_retries() -> TestResult {
     let theorem = proof()?;
     let bytes = &theorem.bytes;
-    for ceiling in [2_827_028, 2_827_027] {
+    for ceiling in [2_830_292, 2_830_291] {
         let (mut fixture, request) = original([1, 1], &mut ledger()?)?;
         let set = proposal(&mut fixture, &theorem)?;
         let problem = RootProblem::check(&mut fixture.cas, request, &mut ledger()?)?;
         let mut budget = Budget::new(Limits {
             work: ceiling,
-            replay_work: 1_414_715,
+            replay_work: 1_416_347,
             ..Limits::default()
         })?;
         budget.work(17, Location::new("earlier symbolic work"))?;
@@ -125,7 +125,7 @@ fn lc_root_replay_carries_requests_and_retries() -> TestResult {
             Location::new("retained earlier coverage"),
             |budget| RootCoverage::replay(&mut fixture.cas, &problem, set.clone(), bytes, budget),
         );
-        assert_eq!(second.is_ok(), ceiling == 2_827_028);
+        assert_eq!(second.is_ok(), ceiling == 2_830_292);
         if second.is_err() {
             exhausted(&second, &[BudgetKind::Work])?;
             let spent = budget.usage();
@@ -204,7 +204,7 @@ fn lc_root_coverage_refuses_missing_placement() -> TestResult {
 /// ´test:integration:stable-collection-bindings-generation-work-boundary´
 #[test]
 fn stable_collection_bindings_generation_work_boundary() -> TestResult {
-    let required = 800_484;
+    let required = 800_580;
     for short in [0, 1] {
         let (mut fixture, mut request) = original([1, 1], &mut ledger()?)?;
         request.limits.work = Some(required - short);

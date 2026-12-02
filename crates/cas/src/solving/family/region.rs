@@ -6,7 +6,7 @@ use crate::budget::{Budget, BudgetKind};
 use crate::domain_model::RegionExpr;
 use crate::error::Fault;
 use crate::graph::{Cas, Handle, LogicalId};
-use crate::ordered_scratch::Visited;
+use crate::ordered_scratch::{Map, Visited};
 use crate::proof_model::{CheckedApplication, Statement};
 
 /// Recognize only structural containment under the same coordinate interpretation.
@@ -16,52 +16,102 @@ pub(crate) fn subset(
     right: LogicalId,
     budget: &mut Budget,
 ) -> Result<bool, Fault> {
+    let mut completed = Map::<(LogicalId, LogicalId), bool>::new();
+    subset_with_memo(cas, left, right, &mut completed, budget)
+}
+
+/// Share completed pair judgments across right-hand intersection continuations.
+fn subset_with_memo(
+    cas: &Cas,
+    left: LogicalId,
+    right: LogicalId,
+    completed: &mut Map<(LogicalId, LogicalId), bool>,
+    budget: &mut Budget,
+) -> Result<bool, Fault> {
     crate::work_observation::observe!(budget, AT, {
-        let first = cas.state.region(left, budget)?;
-        let second = cas.state.region(right, budget)?;
+        if let Some(result) = completed.get(&(left, right), budget, AT)? {
+            return Ok(*result);
+        }
+        let first = budget.with_retained_payload(completed.reserved_bytes(AT)?, AT, |budget| {
+            cas.state.region(left, budget)
+        })?;
+        let second = budget.with_retained_payload(completed.reserved_bytes(AT)?, AT, |budget| {
+            cas.state.region(right, budget)
+        })?;
         if first.ambient != second.ambient
             || first.scope != second.scope
             || first.header != second.header
         {
+            completed.insert((left, right), false, budget, AT)?;
             return Ok(false);
         }
         if let RegionExpr::Meet(members) = &second.expression {
             for member in members {
-                if !subset(cas, left, *member, budget)? {
+                if !subset_with_memo(cas, left, *member, completed, budget)? {
+                    completed.insert((left, right), false, budget, AT)?;
                     return Ok(false);
                 }
             }
+            completed.insert((left, right), true, budget, AT)?;
             return Ok(true);
         }
-        let mut pending = vec![(left, 1_u64)];
+        let mut pending =
+            budget.with_retained_payload(completed.reserved_bytes(AT)?, AT, |ledger| {
+                crate::ordered_scratch::seed_pending((left, 1_u64), ledger, AT)
+            })?;
+        // A deeper route to the same pair must still reach its Depth refusal.
+        let mut seen = Visited::<(LogicalId, LogicalId, u64)>::new(1);
         while let Some((id, depth)) = pending.pop() {
             budget.work(1, AT)?;
             budget.check(BudgetKind::Depth, depth, AT)?;
-            let value = cas.state.region(id, budget)?;
+            let remaining = budget.limits().depth - depth;
+            if !budget.with_retained_payload(completed.reserved_bytes(AT)?, AT, |budget| {
+                seen.mark((id, right, remaining), &pending, budget, AT)
+            })? {
+                continue;
+            }
+            let retained = crate::solving::coefficients::storage::add(
+                completed.reserved_bytes(AT)?,
+                seen.retained_bytes::<(LogicalId, u64)>(AT)?,
+            )?;
+            let value = budget
+                .with_retained_payload(retained, AT, |budget| cas.state.region(id, budget))?;
             if id == right
                 || matches!(value.expression, RegionExpr::Empty)
                 || matches!(second.expression, RegionExpr::Ambient)
-                || lifted(cas, id, right, budget)?
+                || budget
+                    .with_retained_payload(retained, AT, |budget| lifted(cas, id, right, budget))?
             {
+                budget.with_retained_payload(
+                    seen.retained_bytes::<(LogicalId, u64)>(AT)?,
+                    AT,
+                    |budget| completed.insert((left, right), true, budget, AT),
+                )?;
                 return Ok(true);
             }
             match &value.expression {
                 RegionExpr::GuardTrue { base, .. }
                 | RegionExpr::GuardFalse { base, .. }
                 | RegionExpr::Difference { base, .. } => {
+                    budget.with_retained_payload(completed.reserved_bytes(AT)?, AT, |budget| {
+                        seen.reserve_pending(&mut pending, 1, budget, AT)
+                    })?;
                     pending.push((*base, depth.saturating_add(1)));
                 }
                 RegionExpr::Meet(parts) => {
-                    crate::solving::coefficients::storage::reserve(
-                        &mut pending,
-                        parts.len(),
-                        budget,
-                    )?;
+                    budget.with_retained_payload(completed.reserved_bytes(AT)?, AT, |budget| {
+                        seen.reserve_pending(&mut pending, parts.len(), budget, AT)
+                    })?;
                     pending.extend(parts.iter().map(|id| (*id, depth.saturating_add(1))));
                 }
                 _ => {}
             }
         }
+        budget.with_retained_payload(
+            seen.retained_bytes::<(LogicalId, u64)>(AT)?,
+            AT,
+            |budget| completed.insert((left, right), false, budget, AT),
+        )?;
         Ok(false)
     })
 }
@@ -100,12 +150,19 @@ pub(crate) fn lifted(
     budget: &mut Budget,
 ) -> Result<bool, Fault> {
     crate::work_observation::observe!(budget, AT, {
-        let mut pending = vec![(base, total, 1_u64)];
+        let mut pending = crate::ordered_scratch::seed_pending((base, total, 1_u64), budget, AT)?;
+        let mut seen = Visited::<(LogicalId, LogicalId, u64)>::new(1);
         while let Some((source, target, depth)) = pending.pop() {
             budget.work(1, AT)?;
             budget.check(BudgetKind::Depth, depth, AT)?;
-            let left = cas.state.region(source, budget)?;
-            let right = cas.state.region(target, budget)?;
+            if !seen.mark((source, target, depth), &pending, budget, AT)? {
+                continue;
+            }
+            let retained = seen.retained_bytes::<(LogicalId, LogicalId, u64)>(AT)?;
+            let left = budget
+                .with_retained_payload(retained, AT, |budget| cas.state.region(source, budget))?;
+            let right = budget
+                .with_retained_payload(retained, AT, |budget| cas.state.region(target, budget))?;
             if left.header != right.header || left.scope != right.scope {
                 return Ok(false);
             }
@@ -131,12 +188,15 @@ pub(crate) fn lifted(
                         base: b,
                         predicate: q,
                     },
-                ) if p == q => pending.push((*a, *b, depth.saturating_add(1))),
+                ) if p == q => {
+                    seen.reserve_pending(&mut pending, 1, budget, AT)?;
+                    pending.push((*a, *b, depth.saturating_add(1)));
+                }
                 (RegionExpr::Meet(a), RegionExpr::Meet(b))
                 | (RegionExpr::Union(a), RegionExpr::Union(b))
                     if a.len() == b.len() =>
                 {
-                    crate::solving::coefficients::storage::reserve(&mut pending, a.len(), budget)?;
+                    seen.reserve_pending(&mut pending, a.len(), budget, AT)?;
                     pending.extend(
                         a.iter()
                             .zip(b)
@@ -153,6 +213,7 @@ pub(crate) fn lifted(
                         excluded: q,
                     },
                 ) => {
+                    seen.reserve_pending(&mut pending, 2, budget, AT)?;
                     pending.extend([
                         (*a, *b, depth.saturating_add(1)),
                         (*p, *q, depth.saturating_add(1)),
