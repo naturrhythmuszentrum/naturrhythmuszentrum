@@ -201,17 +201,17 @@ fn kernel_physical_family_lifecycle() -> TestResult {
     assert_eq!(heap.provenance_usage(), heap_before);
     assert_eq!(setup.usage().work, 89_790);
     assert_eq!(captured - 17, 2952);
-    assert_eq!(traced - captured, 313_058);
-    assert_eq!(selected - traced, 330_247);
+    assert_eq!(traced - captured, 313_132);
+    assert_eq!(selected - traced, 330_248);
     assert_eq!(prepared_work - selected, 5371);
     assert_eq!(publication - prepared_work, 193);
     assert_eq!(current - publication, 191);
     assert_eq!(budget.usage().work - current, 35);
-    assert_eq!(budget.usage().work, 652_064);
-    assert_eq!(setup.usage().work + budget.usage().work - 17, 741_837);
+    assert_eq!(budget.usage().work, 652_139);
+    assert_eq!(setup.usage().work + budget.usage().work - 17, 741_912);
     assert_eq!(retained, 8672);
     assert_eq!(exported, 2487);
     assert_eq!(bytes.len(), 2487);
-    assert_eq!(replayed, 484_445);
+    assert_eq!(replayed, 484_519);
     Ok(())
 }

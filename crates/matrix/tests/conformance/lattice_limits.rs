@@ -96,7 +96,7 @@ fn exhausted(error: &LiveDecisionError, expected: BudgetKind) -> TestResult {
 /// ´claim:matrix:lattice-enclosure-work-boundaries´
 #[test]
 fn lattice_enclosure_work_boundaries() -> TestResult {
-    for (kind, limits) in [(0, [42_113, 42_112]), (1, [21_343, 21_342])] {
+    for (kind, limits) in [(0, [42_114, 42_113]), (1, [21_343, 21_342])] {
         let ready = Ready::new(kind)?;
         let graph = ready.selected.cas()?.counts();
         let records = ready.heap.provenance_usage();

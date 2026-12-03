@@ -116,10 +116,9 @@ impl Cas {
         key: &[u8],
         budget: &mut Budget,
     ) -> Result<Option<Arc<Vec<ExactConstant>>>, Fault> {
-        let count = size(self.state.scalar_judgments.len(), AT)?;
         let length = size(key.len(), AT)?;
         let floor = length
-            .checked_mul(u64::from(count.bit_width()))
+            .checked_add(1)
             .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
         let Some(id) = self.state.scalar_judgments.get(key, floor, budget, AT)? else {
             return Ok(None);

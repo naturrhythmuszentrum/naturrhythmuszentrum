@@ -83,7 +83,7 @@ pub(super) fn candidate(
 /// ´claim:matrix:lattice-live-costs´
 #[test]
 fn lattice_live_costs() -> TestResult {
-    for (kind, work_limits) in [(0, [66_037, 66_036]), (1, [30_791, 30_790])] {
+    for (kind, work_limits) in [(0, [66_108, 66_107]), (1, [30_791, 30_790])] {
         for (position, work) in work_limits.into_iter().enumerate() {
             lifecycle(kind, work, position == 0)?;
         }
@@ -143,7 +143,7 @@ fn lifecycle(kind: u8, work: u64, accepted: bool) -> TestResult {
         assert_eq!(budget.usage().work - current, 34);
     }
     assert_eq!(budget.usage().work, work);
-    assert_eq!(preparation - 17, if kind == 0 { 65_331 } else { 29_765 });
+    assert_eq!(preparation - 17, if kind == 0 { 65_402 } else { 29_765 });
     assert_eq!(publication - preparation, if kind == 0 { 225 } else { 289 });
     assert_eq!(current - publication, if kind == 0 { 429 } else { 685 });
     assert_eq!(heap.provenance_usage(), before);

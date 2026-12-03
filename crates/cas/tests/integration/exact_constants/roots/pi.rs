@@ -146,11 +146,9 @@ fn constant_square_root_pi_enclosures() -> TestResult {
 }
 
 /// Literal Pi-root costs include N/N−1 refusals, prior Work and a spent monotone ledger.
-/// Direct Pi admission: unchanged operation Work 59,574 +14 retained counts +6 kind entries
-/// +19 identity entries +26 admissions -7 unjournaled inverses = 59,632. Two-Pi admission: unchanged operation Work
-/// 81,440 +20 +6 +22 +32 -10 unjournaled inverses = 81,510. The enclosures add one kind entry
-/// and 3 checked-record entries: 89,711 +69 -8 +2 owner visits = 89,774 and 119,183 +84
-/// -11 +2 owner visits = 119,258. Old/new lookup floors are equal.
+/// Direct and two-Pi admission cost 59,638 and 81,516 Work. Their enclosures cost
+/// 89,852 and 119,336 Work, each including one cold 70-byte Machin retained probe
+/// that now pays 71 Work. The separate warm citations pay one additional Work.
 /// ´test:integration:constant-square-root-pi-costs´
 /// ´claim:cas:constant-square-root-pi-costs´
 #[test]
@@ -160,14 +158,14 @@ fn constant_square_root_pi_costs() -> TestResult {
             false,
             Costs {
                 admission: 59_638,
-                enclosure: 89_781,
+                enclosure: 89_852,
             },
         ),
         (
             true,
             Costs {
                 admission: 81_516,
-                enclosure: 119_265,
+                enclosure: 119_336,
             },
         ),
     ];
@@ -257,7 +255,7 @@ fn constant_square_root_pi_original_square() -> TestResult {
 /// ´claim:cas:constant-square-root-pi-warm-costs´
 #[test]
 fn constant_square_root_pi_warm_costs() -> TestResult {
-    for (product, work) in [(false, 72_347), (true, 101_831)] {
+    for (product, work) in [(false, 72_348), (true, 101_832)] {
         let (mut cas, contract) = enclosure(product)?;
         cas.check_rational_enclosure(&contract, &mut ledger()?)?;
         let mut warm = ledger()?;

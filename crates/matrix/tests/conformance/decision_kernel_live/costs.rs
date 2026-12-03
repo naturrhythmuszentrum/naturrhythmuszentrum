@@ -88,14 +88,14 @@ fn exhausted(fault: &Fault, limit: u64, expected: u64) {
 /// ´claim:matrix:kernel-live-trace-work-boundary´
 #[test]
 fn kernel_live_trace_work_boundary() -> TestResult {
-    for work in [394_161, 394_160] {
+    for work in [394_235, 394_234] {
         let mut source = Fixture::new()?;
         let graph = source.source.frame.cas.counts();
         let heap = source.heap.provenance_usage();
         let mut budget = allowance(work)?;
         let limits = budget.limits().clone();
         let result = source.trace(&mut budget);
-        if work == 394_161 {
+        if work == 394_235 {
             let trace = result?;
             super::records(&trace)?;
             assert_eq!(trace.retained_payload_bytes(), 8320);
@@ -104,12 +104,12 @@ fn kernel_live_trace_work_boundary() -> TestResult {
             let Err(LiveDecisionError::Algebra(fault)) = result else {
                 panic!("trace owner must exhaust before receipt copy");
             };
-            exhausted(&fault, work, 394_161);
+            exhausted(&fault, work, 394_235);
             assert_eq!(fault.location, Location::new("checked scalar records"));
-            assert_eq!(budget.usage().work, 394_159);
+            assert_eq!(budget.usage().work, 394_233);
         }
         assert_eq!(budget.limits(), &limits);
-        if work == 394_161 {
+        if work == 394_235 {
             assert_eq!(
                 source.source.frame.cas.counts().vertices,
                 graph.vertices + 2
@@ -132,7 +132,7 @@ fn kernel_live_trace_work_boundary() -> TestResult {
 /// ´claim:matrix:kernel-live-selection-work-boundary´
 #[test]
 fn kernel_live_selection_work_boundary() -> TestResult {
-    for work in [255_334, 255_333] {
+    for work in [255_335, 255_334] {
         let mut source = Fixture::new()?;
         let trace = source.trace(&mut ledger()?)?;
         let before = source.source.frame.cas.counts();
@@ -148,7 +148,7 @@ fn kernel_live_selection_work_boundary() -> TestResult {
             &source.source.steps,
             &mut budget,
         );
-        if work == 255_334 {
+        if work == 255_335 {
             let witness = result?;
             citations(&source.source.frame.cas, &witness)?;
             assert_eq!(budget.usage().work, work);
@@ -156,7 +156,7 @@ fn kernel_live_selection_work_boundary() -> TestResult {
             let Err(fault) = result else {
                 panic!("scalar selection must refuse below its full Work boundary");
             };
-            exhausted(&fault, work, 255_334);
+            exhausted(&fault, work, 255_335);
             assert_eq!(source.source.frame.cas.counts(), before);
             assert!(budget.usage().work >= 17);
         }
@@ -228,13 +228,13 @@ fn kernel_live_wire_work_boundaries() -> TestResult {
     };
     exhausted(&fault, 1916, 1917);
     assert_eq!(graph.counts(), before);
-    for work in [478_874, 478_873] {
+    for work in [478_948, 478_947] {
         let mut receiver = Cas::new(Limits::default())?;
         let before = receiver.counts();
         let mut budget = allowance(work)?;
         let limits = budget.limits().clone();
         let result = receiver.inspect(&bytes, &mut budget);
-        if work == 478_874 {
+        if work == 478_948 {
             let witness = result?;
             citations(&receiver, &witness)?;
             assert_eq!(budget.usage().work, work);
@@ -243,7 +243,7 @@ fn kernel_live_wire_work_boundaries() -> TestResult {
             let Err(fault) = result else {
                 panic!("fresh scalar replay must exhaust below its full Work boundary");
             };
-            exhausted(&fault, work, 478_874);
+            exhausted(&fault, work, 478_948);
             assert_eq!(receiver.counts(), before);
         }
         assert_eq!(budget.limits(), &limits);
@@ -364,13 +364,13 @@ fn kernel_live_trace_cost_components() -> TestResult {
     ExactConstant::from_expression(&source.source.frame.cas, &contract.target, &mut original)?;
     let mut semantic = ledger()?;
     meaning(&certificate.records, &mut semantic)?;
-    assert_eq!(complete.usage().work, 106_159);
+    assert_eq!(complete.usage().work, 106_160);
     assert_eq!(receipt.retained_bytes(), 4672);
     assert_eq!(machin, 18_019);
     assert_eq!(endpoints.usage().work, 57_674);
     assert_eq!(original.usage().work, 27_937);
     assert_eq!(semantic.usage().work, 112_735);
-    let citation = 73;
+    let citation = 74;
     let mathematical = citation + endpoints.usage().work + original.usage().work;
     assert_eq!(complete.usage().work - mathematical, 20_475);
     Ok(())

@@ -267,7 +267,7 @@ Propose the exact-reuse specialization of (`proposal:nrz:reuse-native-work`) and
 
 **Open Question (Global retained-index maintenance Work)** · `open:nrz:cas-global-index-search-work`
 
-The receiving store does not charge new comparison Work for searching a global retained index, including searches before edits and inverse searches on rollback. It also does not charge shifts on insertion or removal, relocation on growth, or inverse shifts on rollback. These machine costs can vary with unrelated entries, while Work must satisfy (`rule:nrz:work-independent-of-global-state`). The scalar/Machin implementation's old floor `L=q*b(n)` depends on map size and is nonconforming under (`rule:nrz:work-independent-of-global-state`), (`rule:nrz:cas-backend-work`). The local entry costs and value replacement remain charged. This open question concerns a conforming scoped search and maintenance tariff, including replacement of that size-dependent allowance.
+The receiving store does not charge new comparison Work for searching a global retained index, including searches before edits and inverse searches on rollback. It also does not charge shifts on insertion or removal, relocation on growth, or inverse shifts on rollback. These machine costs can vary with unrelated entries, while Work must satisfy (`rule:nrz:work-independent-of-global-state`). Scalar and Machin retained probes now pay `L=q+1`, including an empty index; their former `q*b(n)` floor depended on unrelated records. The local entry costs and value replacement remain charged. This open question concerns any future scoped search and maintenance tariff on its own merits.
 
 A locality control compares the same blind-solving operation with and without unrelated retained objects under the unchanged 100,000-Work allowance. Global insertion movement can consume that allowance merely because the shared index contains more unrelated entries. With comparison and movement debits withdrawn, the same operation remains within the allowance under (`rule:nrz:work-independent-of-global-state`). This is not a new Work allowance. The open item (`open:nrz:cas-global-index-search-work`) may later define a scoped maintenance tariff on its merits.
 
@@ -298,7 +298,8 @@ Rollback restores logical occupancy, not automatically physical capacity. Spare 
 |Structural/source probe, q=4, n=3, two comparisons|5|5 = L|N=5 admits; N−1 refuses before search. Comparisons carry no new Work.|
 |Same probe with midpoint equality|5|5 = L|The q+1 lookup floor is independent of search depth.|
 |Empty structural probe, q=4|5|5 = L|Preserved floor with no comparison.|
-|Scalar/Machin probe, q=4, n=3, two comparisons|8 = 4*2|8 = L|Existing count-dependent floor is nonconforming under (`rule:nrz:work-independent-of-global-state`) and awaits reviewed replacement.|
+|Scalar/Machin probe, q=4, n=3, two comparisons|8 = 4*2|5 = q+1|Complete-key search retains its identity check without a resident-count debit.|
+|Scalar/Machin empty probe, q=4|0|5 = q+1|An empty lookup still pays the same local floor.|
 |Previously uncharged LogicalId probe, n=3, two comparisons|0|0 = L|The global index's search comparisons remain open.|
 |Parent child-visit plus absent-map probe, n=3, two comparisons|1|1 = 1+0|Existing child visit remains; temporary uniqueness scratch is separate.|
 |Parent insertion p=0, n=3, target covers 4; lookup excluded|0 separately charged maintenance|2 = 1+1|One forward entry and one prepaid inverse entry; shifts carry no Work.|

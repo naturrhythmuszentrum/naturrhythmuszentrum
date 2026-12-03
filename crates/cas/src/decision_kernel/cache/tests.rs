@@ -290,7 +290,7 @@ fn scalar_record_cache_storage_boundaries() -> TestResult {
     Ok(())
 }
 
-/// One retained inventory pays exactly its complete 104-byte comparison at N and refuses at N−1.
+/// One retained inventory pays its 104-byte key plus one probe unit at N and refuses at N−1.
 /// ´test:unit:scalar-record-cache-lookup-work´
 /// ´claim:cas:scalar-record-cache-lookup-work´
 #[test]
@@ -298,16 +298,16 @@ fn scalar_record_cache_lookup_work() -> TestResult {
     let (mut cas, contract) = fixture()?;
     cas.check_rational_enclosure(&contract, &mut ledger()?)?;
     let key = inventory(&cas)?.key.clone();
-    for work in [121, 120] {
+    for work in [122, 121] {
         let mut budget = Budget::new(Limits {
             work,
             ..Limits::default()
         })?;
         budget.work(17, AT)?;
         let result = lookup(&cas, &key, &mut budget);
-        if work == 121 {
+        if work == 122 {
             assert!(result?.is_some());
-            assert_eq!(budget.usage().work, 121);
+            assert_eq!(budget.usage().work, 122);
         } else {
             let Err(fault) = result else {
                 panic!("complete key comparison must refuse one below its Work charge");
@@ -316,13 +316,78 @@ fn scalar_record_cache_lookup_work() -> TestResult {
                 fault.kind,
                 FaultKind::Exhausted {
                     budget: BudgetKind::Work,
-                    limit: 120,
-                    needed: 121,
+                    limit: 121,
+                    needed: 122,
                     ..
                 }
             ));
             assert_eq!(budget.usage().work, 17);
         }
+    }
+    Ok(())
+}
+
+/// A selected full key has the same lookup Work with zero or many unrelated judgments.
+/// ´test:unit:scalar-record-cache-local-lookup´
+#[test]
+fn scalar_record_cache_local_lookup() -> TestResult {
+    let (mut cas, contract) = fixture()?;
+    let EnclosureOrigin::ScalarKernel(certificate) = &contract.origin else {
+        return Err("scalar fixture".into());
+    };
+    let key = key(&cas, certificate, &mut ledger()?)?;
+    let mut missing = key.clone();
+    *missing.last_mut().ok_or("nonempty scalar key")? ^= 1;
+    let allowance = u64::try_from(key.len())? + 1 + 17;
+    for (candidate, hit) in [(&key, false), (&missing, false)] {
+        for work in [allowance, allowance - 1] {
+            let mut budget = Budget::new(Limits {
+                work,
+                ..Limits::default()
+            })?;
+            budget.work(17, AT)?;
+            let result = lookup(&cas, candidate, &mut budget);
+            if work == allowance {
+                assert_eq!(result?.is_some(), hit);
+                assert_eq!(budget.usage().work, allowance);
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(Fault {
+                        kind: FaultKind::Exhausted {
+                            budget: BudgetKind::Work,
+                            ..
+                        },
+                        ..
+                    })
+                ));
+                assert_eq!(budget.usage().work, 17);
+            }
+        }
+    }
+    cas.check_rational_enclosure(&contract, &mut ledger()?)?;
+    let original = contract.clone();
+    for (lower, upper) in [(1, 4), (1, 3), (3, 8), (2, 5)] {
+        let mut other = original.clone();
+        let EnclosureOrigin::ScalarKernel(certificate) = &mut other.origin else {
+            return Err("scalar fixture".into());
+        };
+        certificate.records[0].lower = Rational::from_ratio(lower, upper, &mut ledger()?)?;
+        certificate.records[0].upper = Rational::from_ratio(1, 2, &mut ledger()?)?;
+        cas.check_rational_enclosure(&other, &mut ledger()?)?;
+    }
+    assert!(cas.state.scalar_judgments.len() >= 4);
+    for candidate in [&key, &missing] {
+        let mut budget = Budget::new(Limits {
+            work: allowance,
+            ..Limits::default()
+        })?;
+        budget.work(17, AT)?;
+        assert_eq!(
+            lookup(&cas, candidate, &mut budget)?.is_some(),
+            candidate == &key
+        );
+        assert_eq!(budget.usage().work, allowance);
     }
     Ok(())
 }

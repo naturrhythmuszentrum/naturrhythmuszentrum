@@ -38,18 +38,19 @@ fn lookup(
     budget: &mut Budget,
 ) -> Result<Option<u64>, Fault> {
     let bytes = certificate.key_bytes(budget)?;
-    if cas.state.pi_judgments.current(cas) {
-        let count = size(cas.state.pi_judgments.len(), AT)?;
-        let floor = bytes.saturating_mul(u64::from(count.bit_width()));
-        if let Some((id, key)) = cas.state.pi_judgments.entry(certificate, floor, budget)?
-            && let Some(bytes) = cas.pi_judgment(id, budget)?
-        {
-            let inventory = cas.pi_inventory(id, budget)?;
-            if !Arc::ptr_eq(key, &inventory.certificate) {
-                return Err(Fault::invalid(crate::error::InvalidCode::Reference, AT));
-            }
-            return Ok(Some(bytes));
+    let floor = bytes
+        .checked_add(1)
+        .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
+    budget.work(floor, AT)?;
+    if cas.state.pi_judgments.current(cas)
+        && let Some((id, key)) = cas.state.pi_judgments.entry(certificate, 0, budget)?
+        && let Some(bytes) = cas.pi_judgment(id, budget)?
+    {
+        let inventory = cas.pi_inventory(id, budget)?;
+        if !Arc::ptr_eq(key, &inventory.certificate) {
+            return Err(Fault::invalid(crate::error::InvalidCode::Reference, AT));
         }
+        return Ok(Some(bytes));
     }
     let cache = records(cas)?;
     let count = cache

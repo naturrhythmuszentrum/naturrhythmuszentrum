@@ -345,12 +345,9 @@ struct Costs {
 }
 
 /// Exact root admission and certified enclosures preserve literal costs and atomic Work refusals.
-/// Rational admission: unchanged operation Work 57,657 +12 retained-kind counts +6 first-kind
-/// entries +18 identity entries +24 vertex admissions -6 unjournaled inverses = 57,711. Its enclosure
-/// adds a further retained-kind entry and 3 checked-record entries: 82,954 +64
-/// -7 unjournaled inverses +2 owner visits = 83,013. LC admission/enclosure: 31,324/33,668 +12 counts +3 kind
-/// entries +12 identity entries +18 admissions -6 unjournaled inverses = 31,363/33,707. In each
-/// operation the prior graph lookup floor equals the new retained-map floor.
+/// Direct rational admission costs 57,717 Work. Its 83,091-Work enclosure includes
+/// one cold 70-byte Machin retained probe that now pays 71 Work. LC admission and
+/// enclosure remain 31,366/33,710 Work; they do not cite that Machin record.
 /// ´test:integration:constant-square-root-costs´
 /// ´claim:cas:constant-square-root-costs´
 #[test]
@@ -360,7 +357,7 @@ fn constant_square_root_costs() -> TestResult {
             enclosure as fn() -> TestResult<(Cas, RationalEnclosure)>,
             Costs {
                 admission: 57_717,
-                enclosure: 83_020,
+                enclosure: 83_091,
             },
         ),
         (
@@ -397,7 +394,7 @@ fn constant_square_root_breakdown() -> TestResult {
     assert_eq!(checked.retained_bytes(), 680);
     let validation = budget.usage().work - checked.retained_bytes();
     assert_eq!(validation, 17_499);
-    assert_eq!(83_020 - 57_717 - validation, 7_804);
+    assert_eq!(83_091 - 57_717 - validation, 7_875);
     Ok(())
 }
 
@@ -581,9 +578,9 @@ fn constant_square_root_warm_cost() -> TestResult {
     cas.check_rational_enclosure(&contract, &mut ledger()?)?;
     let mut warm = ledger()?;
     cas.check_rational_enclosure(&contract, &mut warm)?;
-    assert_eq!(warm.usage().work, 65_586);
+    assert_eq!(warm.usage().work, 65_587);
     pin(
         |budget| cas.check_rational_enclosure(&contract, budget),
-        65_586,
+        65_587,
     )
 }

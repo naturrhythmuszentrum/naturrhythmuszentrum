@@ -100,7 +100,7 @@ fn decision_pi_membership_costs() -> TestResult {
     receiver.inspect(&bytes, &mut replay)?;
     assert_eq!(
         (work, replay.usage().work, bytes.len()),
-        (382_357, 609_358, 3_073)
+        (382_428, 609_429, 3_073)
     );
     Ok(())
 }
@@ -159,7 +159,7 @@ fn resource_attempt(replay: bool, amount: u64, prior: u64, accepted: bool) -> Te
 /// ´test:integration:decision-pi-membership-resources´
 #[test]
 fn decision_pi_membership_resources() -> TestResult {
-    for (replay, work) in [(false, 382_357), (true, 609_358)] {
+    for (replay, work) in [(false, 382_428), (true, 609_429)] {
         resource_attempt(replay, work, 0, true)?;
         resource_attempt(replay, work - 1, 0, false)?;
         resource_attempt(replay, work, 1, false)?;
