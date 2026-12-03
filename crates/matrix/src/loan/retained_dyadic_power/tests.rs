@@ -7,6 +7,7 @@
 //! | [`retained_dyadic_power_inventory`] | matrix | Charged inventory distinguishes unique header, checked evidence, key buffers and each use. |
 //! | [`retained_dyadic_power_resources`] | matrix | Construction and further uses preserve cumulative accounting and complete admission. |
 //! | [`retained_dyadic_power_lifetime`] | matrix | Separately funded uses keep the same graph alive through release and heap death. |
+//! | [`retained_dyadic_power_preparation_spans`] | matrix | Bindings, lookup and construction phases carry the shared ledger, exact Work snapshots and causal parentage without changing results. |
 //! | [`retained_dyadic_power_observation`] | matrix | Native reuse neither prepares another authority nor spends exact Work. |
 
 mod bytes;
@@ -1447,6 +1448,221 @@ fn scan_work_boundaries() -> TestResult {
     Ok(())
 }
 
+/// Observe cold construction and warm lookup under the member's lowering interval.
+/// # Panics
+/// Panics only if observation changes a result, refusal or Work receipt, or a phase is missing, misplaced or misattributed.
+/// ´test:unit:retained-dyadic-power-preparation-spans´
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one focused control compares cold, warm and refused observation"
+)]
+fn retained_dyadic_power_preparation_spans() -> TestResult {
+    let (
+        _plain_cold_heap,
+        plain_cold_account,
+        plain_cold,
+        _plain_warm_heap,
+        plain_warm_account,
+        plain_warm,
+    ) = crate::observer_dispatch::with_observer(
+        tracing::subscriber::NoSubscriber::new(),
+        || -> TestResult<_> {
+            let (cold_heap, cold_account, cold) = fixture::prepare()?;
+            let mut warm_heap = crate::Heap::new(HeapLimits::default())?;
+            let mut warm_account = crate::ExecutionAccount::new(Budget::new(fixture::limits())?)?;
+            let warm = fixture::prepare_on(&mut warm_heap, &mut warm_account, true)?;
+            Ok((cold_heap, cold_account, cold, warm_heap, warm_account, warm))
+        },
+    )?;
+
+    let observer = observation::OwnerObserver::default();
+    let (observed_cold_work, observed_cold_proof, observed_warm_work, observed_warm_proof) =
+        crate::observer_dispatch::with_observer(observer.clone(), || -> TestResult<_> {
+            tracing::callsite::rebuild_interest_cache();
+            let (_cold_heap, cold_account, cold) = fixture::prepare()?;
+            let mut heap = crate::Heap::new(HeapLimits::default())?;
+            let mut warm_account = crate::ExecutionAccount::new(Budget::new(fixture::limits())?)?;
+            let warm = fixture::prepare_on(&mut heap, &mut warm_account, true)?;
+            Ok((
+                cold_account.usage().work,
+                cold.authority()?.proof_bytes().to_vec(),
+                warm_account.usage().work,
+                warm.authority()?.proof_bytes().to_vec(),
+            ))
+        })?;
+    assert_eq!(observed_cold_work, plain_cold_account.usage().work);
+    assert_eq!(observed_cold_proof, plain_cold.authority()?.proof_bytes());
+    assert_eq!(observed_warm_work, plain_warm_account.usage().work);
+    assert_eq!(observed_warm_proof, plain_warm.authority()?.proof_bytes());
+
+    let lowers: Vec<_> = observer
+        .spans("nrz.lower")
+        .into_iter()
+        .filter(|id| observer.field(*id, "proof_bytes").is_some())
+        .collect();
+    assert_eq!(lowers.len(), 2);
+    for (index, lower) in lowers.into_iter().enumerate() {
+        let bindings: Vec<_> = observer
+            .spans("nrz.work.phase")
+            .into_iter()
+            .filter(|id| {
+                observer.parent(*id) == Some(lower)
+                    && observer.field(*id, "family").as_deref() == Some("\"dyadic-power\"")
+                    && observer.field(*id, "operation").as_deref() == Some("\"nrz.prepare\"")
+            })
+            .collect();
+        assert_eq!(bindings.len(), 1);
+        let binding = bindings[0];
+        let lookups: Vec<_> = observer
+            .spans("nrz.work.phase")
+            .into_iter()
+            .filter(|id| {
+                observer.has_ancestor(*id, binding)
+                    && observer.field(*id, "family").as_deref() == Some("\"enclosure\"")
+                    && observer.field(*id, "operation").as_deref() == Some("\"nrz.lookup\"")
+            })
+            .collect();
+        assert_eq!(lookups.len(), 1);
+        assert_eq!(
+            observer.field(lookups[0], "outcome").as_deref(),
+            Some("\"completed\"")
+        );
+        let constructions: Vec<_> = observer
+            .spans("nrz.work.phase")
+            .into_iter()
+            .filter(|id| {
+                observer.has_ancestor(*id, binding)
+                    && observer.field(*id, "family").as_deref() == Some("\"enclosure\"")
+                    && observer.field(*id, "operation").as_deref() == Some("\"nrz.prepare\"")
+            })
+            .collect();
+        assert_eq!(constructions.len(), usize::from(index == 0));
+        for construction in &constructions {
+            assert_eq!(observer.parent(*construction), observer.parent(lookups[0]));
+            assert!(!observer.has_ancestor(*construction, lookups[0]));
+            assert_eq!(
+                observer.field(*construction, "outcome").as_deref(),
+                Some("\"completed\"")
+            );
+        }
+        let owner = observer
+            .owner_spans()
+            .into_iter()
+            .find(|id| observer.has_ancestor(lower, *id))
+            .ok_or("retained owner span")?;
+        let receipt: u64 = observer
+            .field(owner, "bindings_work")
+            .ok_or("bindings receipt")?
+            .parse()?;
+        let binding_work = observer.field_values(binding, "work");
+        assert!(binding_work.len() >= 2);
+        assert_eq!(
+            binding_work
+                .last()
+                .ok_or("bindings exit Work")?
+                .parse::<u64>()?
+                - binding_work[0].parse::<u64>()?,
+            receipt
+        );
+        let ledger = observer.field(binding, "ledger").ok_or("bindings ledger")?;
+        for phase in std::iter::once(binding).chain(lookups).chain(constructions) {
+            assert_eq!(
+                observer.field(phase, "owner").as_deref(),
+                Some("\"nrz-cas\"")
+            );
+            assert_eq!(observer.field(phase, "revision").as_deref(), Some("1"));
+            assert_eq!(observer.field(phase, "ledger"), Some(ledger.clone()));
+            let work = observer.field_values(phase, "work");
+            assert!(work.len() >= 2);
+            assert!(work[0].parse::<u64>()? <= work.last().ok_or("exit Work")?.parse()?);
+        }
+    }
+
+    let refused = |observer: Option<observation::OwnerObserver>| -> TestResult<_> {
+        let (mut cas, target, context) = fixture::original(1, 2)?;
+        let mut budget = Budget::new(fixture::limits())?;
+        let mut receipt = 0;
+        let mut run = || {
+            nrz_bindings::DyadicPowerPreparation::prepare(
+                &mut cas,
+                &target,
+                &context,
+                [2.0, 1.0],
+                fixture::policy(),
+                &mut budget,
+                &mut |_| false,
+                &mut receipt,
+            )
+        };
+        let error = if let Some(observer) = observer {
+            crate::observer_dispatch::with_observer(observer, run)
+        } else {
+            run()
+        }
+        .expect_err("reversed domain refuses");
+        Ok((std::mem::discriminant(&error), budget.usage().work, receipt))
+    };
+    assert_eq!(refused(None)?, refused(Some(observer.clone()))?);
+    let refused_span = *observer
+        .spans("nrz.work.phase")
+        .iter()
+        .rfind(|id| {
+            observer.field(**id, "family").as_deref() == Some("\"dyadic-power\"")
+                && observer.field(**id, "operation").as_deref() == Some("\"nrz.prepare\"")
+        })
+        .ok_or("refused bindings span")?;
+    assert_eq!(
+        observer.field(refused_span, "outcome").as_deref(),
+        Some("\"refused\"")
+    );
+
+    let cas_observer = observation::OwnerObserver::default();
+    let cas_refused = |observer: Option<observation::OwnerObserver>| -> TestResult<_> {
+        let (mut cas, target, context) = fixture::original(1, 2)?;
+        let mut budget = Budget::new(nrz_bindings::Limits {
+            work: 60_000,
+            ..fixture::limits()
+        })?;
+        let mut receipt = 0;
+        let mut run = || {
+            nrz_bindings::DyadicPowerPreparation::prepare(
+                &mut cas,
+                &target,
+                &context,
+                [1.0, 2.0],
+                fixture::policy(),
+                &mut budget,
+                &mut |_| false,
+                &mut receipt,
+            )
+        };
+        let error = if let Some(observer) = observer {
+            crate::observer_dispatch::with_observer(observer, run)
+        } else {
+            run()
+        }
+        .expect_err("bounded enclosure refuses");
+        Ok((std::mem::discriminant(&error), budget.usage().work, receipt))
+    };
+    assert_eq!(cas_refused(None)?, cas_refused(Some(cas_observer.clone()))?);
+    let cas_refusals: Vec<_> = cas_observer
+        .spans("nrz.work.phase")
+        .into_iter()
+        .filter(|id| {
+            cas_observer.field(*id, "family").as_deref() == Some("\"enclosure\"")
+                && cas_observer.field(*id, "outcome").as_deref() == Some("\"refused\"")
+        })
+        .collect();
+    cas_refusals.first().ok_or("refused enclosure phase")?;
+    assert!(
+        cas_refusals
+            .into_iter()
+            .all(|id| cas_observer.field(id, "reason").is_some())
+    );
+    Ok(())
+}
+
 /// Native reuse borrows the captured program and performs no new exact preparation.
 /// # Panics
 /// Panics only if repeated native calls change exact account usage or owner identity.
@@ -1465,7 +1681,7 @@ fn retained_dyadic_power_observation() -> TestResult {
         let (mut heap, mut account, law) = fixture::prepare()?;
         let cold_total = account.usage().work;
         assert_eq!(cold_total, 122_664);
-        let cold_span = observer.spans("nrz.prepare")[0];
+        let cold_span = observer.owner_spans()[0];
         assert_eq!(
             observer.field(cold_span, "result").as_deref(),
             Some("\"accepted\"")
@@ -1550,7 +1766,7 @@ fn retained_dyadic_power_observation() -> TestResult {
         assert_eq!(warm.authority()?.retained_bytes(), 2549);
         assert_eq!(warm_account.usage().work, 158_564);
         let warm_delta = warm_account.usage().work - seed_total;
-        let warm_span = *observer.spans("nrz.prepare").last().ok_or("warm span")?;
+        let warm_span = *observer.owner_spans().last().ok_or("warm span")?;
         assert_eq!(
             observer.field(warm_span, "result").as_deref(),
             Some("\"accepted\"")
@@ -1597,7 +1813,7 @@ fn retained_dyadic_power_observation() -> TestResult {
             ))
         ));
         returned.expression(&target, &mut Budget::new(fixture::limits())?)?;
-        let refused_span = *observer.spans("nrz.prepare").last().ok_or("refused span")?;
+        let refused_span = *observer.owner_spans().last().ok_or("refused span")?;
         assert_eq!(
             observer.field(refused_span, "result").as_deref(),
             Some("\"preparation-refused\"")
@@ -1660,7 +1876,7 @@ fn retained_dyadic_power_observation() -> TestResult {
         returned.expression(&target, &mut Budget::new(fixture::limits())?)?;
         assert_eq!(Injection::attempts(), 1);
         assert!(failed_heap.loans.debits.iter().all(Option::is_none));
-        let failed_span = *observer.spans("nrz.prepare").last().ok_or("failed span")?;
+        let failed_span = *observer.owner_spans().last().ok_or("failed span")?;
         assert_eq!(
             observer.field(failed_span, "result").as_deref(),
             Some("\"ownership-refused\"")
@@ -1689,11 +1905,11 @@ fn retained_dyadic_power_observation() -> TestResult {
         drop(injection);
         Ok(())
     })?;
-    assert_eq!(observer.spans("nrz.prepare").len(), 4);
+    assert_eq!(observer.owner_spans().len(), 4);
     assert_eq!(observer.spans("nrz.retain").len(), 1);
     assert_eq!(observer.spans("nrz.release").len(), 1);
     assert_eq!(observer.spans("nrz.kernel").len(), 3);
-    for id in observer.spans("nrz.prepare").into_iter().take(2) {
+    for id in observer.owner_spans().into_iter().take(2) {
         assert_eq!(
             observer.field(id, "result").as_deref(),
             Some("\"accepted\"")

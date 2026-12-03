@@ -16,6 +16,10 @@ pub(in crate::loan) struct OwnerObserver {
     next: Arc<AtomicU64>,
     /// Assigned span names.
     names: Arc<Mutex<BTreeMap<u64, String>>>,
+    /// Causal parent assigned when each span opens.
+    parents: Arc<Mutex<BTreeMap<u64, Option<u64>>>>,
+    /// Entered spans for contextual parentage.
+    active: Arc<Mutex<Vec<u64>>>,
     /// All visited field records.
     fields: Arc<Mutex<Vec<(u64, String, String)>>>,
     /// Count of exact Work events under this subscriber.
@@ -59,9 +63,24 @@ impl tracing::Subscriber for OwnerObserver {
 
     /// Assign one identity and visit each span's initial fields.
     /// # Panics
-    /// Panics only if this local test's name lock is poisoned.
+    /// Panics only if this local test's stack, parent, name or field lock is poisoned.
     fn new_span(&self, span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
+        let parent = span.parent().map(tracing::span::Id::into_u64).or_else(|| {
+            span.is_contextual()
+                .then(|| {
+                    self.active
+                        .lock()
+                        .expect("observer stack lock")
+                        .last()
+                        .copied()
+                })
+                .flatten()
+        });
+        self.parents
+            .lock()
+            .expect("observer parent lock")
+            .insert(id, parent);
         self.names
             .lock()
             .expect("observer name lock")
@@ -91,14 +110,57 @@ impl tracing::Subscriber for OwnerObserver {
         }
     }
 
-    /// Span entry is not needed to inspect recorded fields.
-    fn enter(&self, _: &tracing::span::Id) {}
+    /// Retain the contextual stack for child parentage.
+    /// # Panics
+    /// Panics only if this local test's stack lock is poisoned.
+    fn enter(&self, span: &tracing::span::Id) {
+        self.active
+            .lock()
+            .expect("observer stack lock")
+            .push(span.into_u64());
+    }
 
-    /// Span exit is not needed to inspect recorded fields.
-    fn exit(&self, _: &tracing::span::Id) {}
+    /// Close the last contextual span.
+    /// # Panics
+    /// Panics only if this local test's stack lock is poisoned or spans close out of order.
+    fn exit(&self, span: &tracing::span::Id) {
+        let popped = self.active.lock().expect("observer stack lock").pop();
+        assert_eq!(popped, Some(span.into_u64()));
+    }
 }
 
 impl OwnerObserver {
+    /// Identify the retained-owner preparation spans by their existing receipt field.
+    pub(in crate::loan) fn owner_spans(&self) -> Vec<u64> {
+        self.spans("nrz.prepare")
+            .into_iter()
+            .filter(|id| self.field(*id, "bindings_work").is_some())
+            .collect()
+    }
+
+    /// Return the causal parent of one span.
+    /// # Panics
+    /// Panics only if this local test's parent lock is poisoned.
+    pub(in crate::loan) fn parent(&self, id: u64) -> Option<u64> {
+        self.parents
+            .lock()
+            .expect("observer parent lock")
+            .get(&id)
+            .copied()
+            .flatten()
+    }
+
+    /// Check causal ancestry across finer spans inside an observed phase.
+    pub(in crate::loan) fn has_ancestor(&self, mut id: u64, ancestor: u64) -> bool {
+        while let Some(parent) = self.parent(id) {
+            if parent == ancestor {
+                return true;
+            }
+            id = parent;
+        }
+        false
+    }
+
     /// Count exact Work events observed so far.
     pub(super) fn work_events(&self) -> u64 {
         self.work.load(Ordering::Relaxed)
@@ -128,5 +190,18 @@ impl OwnerObserver {
             .rev()
             .find(|(span, key, _)| *span == id && key == name)
             .map(|(_, _, value)| value.clone())
+    }
+
+    /// Return all snapshots of a field in recording order.
+    /// # Panics
+    /// Panics only if this local test's field lock is poisoned.
+    pub(in crate::loan) fn field_values(&self, id: u64, name: &str) -> Vec<String> {
+        self.fields
+            .lock()
+            .expect("observer field lock")
+            .iter()
+            .filter(|(span, key, _)| *span == id && key == name)
+            .map(|(_, _, value)| value.clone())
+            .collect()
     }
 }
