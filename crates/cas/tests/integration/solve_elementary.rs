@@ -522,10 +522,9 @@ fn positive_cofactor_work_boundary() -> TestResult {
         .cas
         .check_proof(&baseline.base.context, &baseline.steps, &mut measured)?;
     let required = measured.usage().work;
-    // Remaining operation Work 299,481 after the listed event increments;
-    // +20 retained-kind replacements +2 first-kind entries
-    // +24 identity-index insertions +24 admissions = 299,551.
-    assert_eq!(required, 299_553);
+    // The former 299,553 Work adds seven first Sign computations, each with a
+    // three-unit identity lookup and a three-unit memo insertion: +42.
+    assert_eq!(required, 299_595);
     for cap in [
         required,
         required.checked_sub(1).ok_or("empty positive ledger")?,
