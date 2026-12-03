@@ -880,10 +880,12 @@ fn residual_complete_owned_payload() -> TestResult {
                 }
                 Ok((result, budget.usage().work))
             };
+            // Mode zero reaches 15 first keys, mode one 18 and mode two 24;
+            // each adds four Work for lookup and four for insertion.
             let (ceiling, needed, success_work, failure_work) = [
-                (122_578, 24_731, 459_662, 320_015),
-                (109_048, 23_015, 647_640, 506_383),
-                (110_434, 23_569, 847_611, 505_563),
+                (122_578, 24_731, 459_782, 320_135),
+                (109_048, 23_015, 647_784, 506_527),
+                (110_434, 23_569, 847_803, 505_755),
             ][mode];
             let (failure, work) = attempt(ceiling - 1)?;
             let fault = failure.expect_err("production owns every premise through publication");
@@ -1034,13 +1036,14 @@ fn residual_supplied_row_prepayment() -> TestResult {
                 })?,
             )
             .expect_err("row scan must be prepaid");
+        // The large supplied-row refusal reaches one first schedule key.
         assert_eq!(
             fault.kind,
             FaultKind::Exhausted {
                 reason: crate::error::Exhaustion::Limit,
                 budget: BudgetKind::Work,
                 limit: 100_000,
-                needed: 1_048_579,
+                needed: 1_048_587,
             }
         );
         assert_eq!(before, f.cas.canonical_snapshot(&mut default_budget()?)?);
@@ -1094,13 +1097,14 @@ fn supplied_inventory_replay(
             receiver.cas.inspect(&bytes, &mut budget).map(|_| ())
         };
         let fault = result.expect_err("large supplied wire inventory");
+        // Inspect reaches two first keys; paired replay reaches four.
         assert_eq!(
             fault.kind,
             FaultKind::Exhausted {
                 reason: crate::error::Exhaustion::Limit,
                 budget: BudgetKind::Work,
                 limit: 100_000,
-                needed: if paired { 16_871_020 } else { 16_870_710 },
+                needed: if paired { 16_871_052 } else { 16_870_726 },
             }
         );
         assert_eq!(
@@ -1128,10 +1132,11 @@ fn residual_constructor_inventory_prepayment() -> TestResult {
                 coefficients: vec![crate::number::Rational::zero()],
             })
             .collect();
+        // Two first schedule visits add 2 * (4 + 4) = 16 Work before inventory scans.
         for (empty_last, work, needed) in [
-            (true, 100_000, 524_546),
-            (false, 100_000, 524_546),
-            (false, 600_000, 1_048_834),
+            (true, 100_000, 524_562),
+            (false, 100_000, 524_562),
+            (false, 600_000, 1_048_850),
         ] {
             rows.last_mut().ok_or("last row")?.coefficients = if empty_last {
                 Vec::new()

@@ -8,6 +8,7 @@ use crate::error::Fault;
 use crate::graph::{Cas, Handle, LogicalId, Vertex, size};
 use crate::model::{AtomicSort, Field, Operator, PredicateKind, Sort};
 use crate::number::Rational;
+use crate::ordered_scratch::Map;
 use crate::proof_model::{ApplicationDraft, CheckedApplication, ScopedConditions, Statement};
 use crate::solving::{CoordinateRole, SolveDraft};
 
@@ -71,9 +72,27 @@ impl Frame<'_> {
         depth: u64,
         budget: &mut Budget,
     ) -> Result<(u32, u64), Fault> {
+        let mut completed = Map::<(LogicalId, u64), (u32, u64)>::new();
+        self.schedule_memo(id, depth, &mut completed, budget)
+    }
+
+    /// Cache complete subtree counts at the same remaining depth in this fixed frame.
+    fn schedule_memo(
+        &self,
+        id: LogicalId,
+        depth: u64,
+        completed: &mut Map<(LogicalId, u64), (u32, u64)>,
+        budget: &mut Budget,
+    ) -> Result<(u32, u64), Fault> {
         budget.work(1, AT)?;
         budget.check(BudgetKind::Depth, depth, AT)?;
-        let value = self.expression(id, budget)?;
+        let remaining = budget.limits().depth - depth;
+        if let Some(value) = completed.get(&(id, remaining), budget, AT)? {
+            return Ok(*value);
+        }
+        let value = budget.with_retained_payload(completed.reserved_bytes(AT)?, AT, |budget| {
+            self.expression(id, budget)
+        })?;
         let mut derivative = 0;
         let mut rows = 1_u64;
         match &value.operator {
@@ -86,15 +105,25 @@ impl Frame<'_> {
                 budget.check(BudgetKind::IntegerExponent, q, AT)?;
                 rows = rows.checked_add(q).ok_or_else(invalid)?;
             }
-            Operator::Derivative(_) => derivative = self.derivative(id, budget)?,
+            Operator::Derivative(_) => {
+                derivative =
+                    budget.with_retained_payload(completed.reserved_bytes(AT)?, AT, |budget| {
+                        self.derivative(id, budget)
+                    })?;
+            }
             _ => return Err(unsupported()),
         }
         for child in &value.operands {
-            let (r, count) =
-                self.schedule(*child, depth.checked_add(1).ok_or_else(invalid)?, budget)?;
+            let (r, count) = self.schedule_memo(
+                *child,
+                depth.checked_add(1).ok_or_else(invalid)?,
+                completed,
+                budget,
+            )?;
             derivative = derivative.max(r);
             rows = rows.checked_add(count).ok_or_else(invalid)?;
         }
+        completed.insert((id, remaining), (derivative, rows), budget, AT)?;
         Ok((derivative, rows))
     }
 }
@@ -579,4 +608,87 @@ pub(super) fn check(
     let mut conditions = ScopedConditions::default();
     crate::statement::merge(cas, &mut conditions, &premise.conditions, budget)?;
     Ok(conditions)
+}
+
+#[cfg(test)]
+mod memo_tests {
+    use super::{ResidualSubject, preflight};
+    use crate::budget::{Budget, BudgetKind, Limits};
+    use crate::error::{Exhaustion, FaultKind};
+    use crate::model::Operator;
+    use crate::number::Rational;
+    use crate::testing::common::TestResult;
+    use crate::testing::series_residual::Fixture;
+
+    /// Shared occurrences, including dead-power children, retain their expanded row count.
+    #[test]
+    fn residual_shared_schedule_rows_and_refusals() -> TestResult {
+        let mut f = Fixture::new(&["0"], "0", false, false)?;
+        let output = f.object(&[Rational::zero()])?;
+        let subject = ResidualSubject::Compose {
+            left: output.clone(),
+            right: output.clone(),
+            output,
+            order: 1,
+            default_order: true,
+        };
+        let mut shared = f.x.clone();
+        for _ in 0..14 {
+            shared = f.node(Operator::Add, &[shared.clone(), shared])?;
+        }
+        for (root, entries) in [
+            (shared.clone(), 32_767),
+            (f.node(Operator::IntegerPower(0), &[shared])?, 32_768),
+        ] {
+            let limits = Limits {
+                work: 10_000,
+                jet_entries: entries,
+                ..Limits::default()
+            };
+            assert_eq!(
+                preflight(
+                    &f.cas,
+                    &subject,
+                    &root,
+                    &f.y,
+                    &mut Budget::new(limits.clone())?
+                )?
+                .2,
+                entries
+            );
+            let mut budget = Budget::new(Limits {
+                jet_entries: entries - 1,
+                ..limits
+            })?;
+            let fault = preflight(&f.cas, &subject, &root, &f.y, &mut budget)
+                .expect_err("one below expanded row count");
+            assert!(matches!(
+                fault.kind,
+                FaultKind::Exhausted {
+                    reason: Exhaustion::Limit,
+                    budget: BudgetKind::JetEntries,
+                    ..
+                }
+            ));
+        }
+        // The first route completes this nonleaf at depth two. The second
+        // reaches it at depth three, where its child must refuse at four.
+        let shared_nonleaf = f.node(Operator::Neg, &[f.x.clone()])?;
+        let deeper = f.node(Operator::Neg, std::slice::from_ref(&shared_nonleaf))?;
+        let mixed = f.node(Operator::Add, &[shared_nonleaf, deeper])?;
+        let mut budget = Budget::new(Limits {
+            depth: 3,
+            ..Limits::default()
+        })?;
+        let fault = preflight(&f.cas, &subject, &mixed, &f.y, &mut budget)
+            .expect_err("deeper shared occurrence");
+        assert!(matches!(
+            fault.kind,
+            FaultKind::Exhausted {
+                budget: BudgetKind::Depth,
+                ..
+            }
+        ));
+        Ok(())
+    }
 }
