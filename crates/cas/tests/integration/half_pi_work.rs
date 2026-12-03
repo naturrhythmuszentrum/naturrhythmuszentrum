@@ -35,8 +35,8 @@ const COSTS: [(Operation, bool, [u64; 18], [u64; 18]); 4] = [
             66_877, 87, 17, 2, 17_971, 8_276, 735, 0, 66_877, 17, 36, 17, 36, 3, 1, 20, 0, 0,
         ],
         [
-            66_815, 66_702, 35_100, 17_626, 61_662, 35_700, 263, 0, 66_815, 35_700, 35_700, 35_700,
-            35_700, 275, 18_022, 550, 0, 0,
+            66_815, 65_898, 35_234, 17_760, 61_796, 35_834, 397, 0, 66_815, 35_834, 35_834, 35_834,
+            35_834, 409, 18_156, 684, 0, 0,
         ],
     ),
     // Replay, warm: positive prefixes retain prior successful charges; zero prefixes are initial preflights.
@@ -47,8 +47,8 @@ const COSTS: [(Operation, bool, [u64; 18], [u64; 18]); 4] = [
             66_841, 87, 17, 2, 18_099, 210, 735, 0, 66_841, 16, 2, 17, 36, 3, 1, 20, 0, 0,
         ],
         [
-            66_779, 66_666, 35_076, 17_626, 61_626, 35_430, 263, 0, 66_779, 618, 10_996, 8_982,
-            8_982, 275, 18_022, 550, 0, 0,
+            66_779, 65_862, 35_210, 17_760, 61_760, 35_564, 397, 0, 66_779, 752, 11_130, 9_116,
+            9_116, 409, 18_156, 684, 0, 0,
         ],
     ),
 ];
@@ -74,8 +74,8 @@ type BitRow = (Operation, bool, u64, [u64; 2], [u64; 2]);
 
 /// Bit refusals retain the literal successful prefix for each independently measured row.
 const BITS: [BitRow; 2] = [
-    (Operation::Replay, false, 66_877, [65, 66], [1, 33_985]),
-    (Operation::Replay, true, 66_841, [65, 66], [1, 33_961]),
+    (Operation::Replay, false, 66_877, [65, 66], [21, 34_119]),
+    (Operation::Replay, true, 66_841, [65, 66], [21, 34_095]),
 ];
 
 /// Concrete integer components and exact arithmetic refuse before oversized allocation.

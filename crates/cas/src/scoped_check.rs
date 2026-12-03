@@ -359,20 +359,28 @@ pub(crate) fn check_application(
     })
 }
 
+/// Bound the caller's complete borrowed judgment before any validation walk.
+fn expected_judgment_length(expected: &Judgment, budget: &mut Budget) -> Result<u64, Fault> {
+    let _phase = crate::work_observation::Scope::phase("overhead.judgment-comparison");
+    crate::work_observation::observe!(budget, AT, {
+        let mut out = crate::encoding::Encoder::new(budget, AT);
+        crate::statement::judgment(expected, &mut out)?;
+        size(out.finish().len(), AT)
+    })
+}
+
 /// Exact local handles prove identity directly; unequal local views retain portable comparison.
 fn local_judgment_equal(
     expected: &Judgment,
     actual: &Judgment,
+    expected_length: u64,
     budget: &mut Budget,
 ) -> Result<bool, Fault> {
     let _phase = crate::work_observation::Scope::phase("overhead.judgment-comparison");
     crate::work_observation::observe!(budget, AT, {
-        let length = {
-            let mut out = crate::encoding::Encoder::new(budget, AT);
-            crate::statement::judgment(expected, &mut out)?;
-            size(out.finish().len(), AT)?
-        };
-        budget.work(length, AT)?;
+        budget.check(BudgetKind::PayloadBytes, expected_length, AT)?;
+        budget.check(BudgetKind::StagedPayloadBytes, expected_length, AT)?;
+        budget.work(expected_length, AT)?;
         Ok(expected == actual)
     })
 }
@@ -573,10 +581,11 @@ impl Cas {
         crate::wire_decode::magic(bytes)?;
         self.proof_limits(budget, |cas, budget| {
             crate::proof_check::replay_budget(budget, |budget| {
+                let expected_length = expected_judgment_length(expected, budget)?;
                 crate::proof_view::validate_judgment(cas, expected, budget)?;
                 cas.transaction(budget, |candidate, budget| {
                     let witness = crate::wire_decode::inspect(candidate, bytes, budget)?;
-                    if local_judgment_equal(expected, &witness.judgment, budget)? {
+                    if local_judgment_equal(expected, &witness.judgment, expected_length, budget)? {
                         return Ok(witness);
                     }
                     let expected = crate::wire_build::judgment_key(candidate, expected, budget)?;
@@ -693,4 +702,157 @@ fn check_source_step(
         application.premises = ids;
         cas.publish_scoped(application, budget)
     })
+}
+
+#[cfg(test)]
+mod expected_preflight_tests {
+    use super::{expected_judgment_length, local_judgment_equal};
+    use crate::budget::{Budget, BudgetKind, Limits};
+    use crate::domain_model::{HeaderDraft, Layer};
+    use crate::error::{Fault, FaultKind};
+    use crate::graph::Cas;
+    use crate::model::Environment;
+    use crate::proof_model::{GuardedObligation, Judgment, Statement};
+    use crate::syntax::Draft;
+    use crate::testing::common::TestResult;
+
+    #[test]
+    fn repeated_expected_members_and_guards_are_bounded_before_validation() -> Result<(), Fault> {
+        let mut cas = Cas::new(Limits::default())?;
+        let handle = cas
+            .admit(
+                &[Draft::Header(HeaderDraft::Core(Environment::default()))],
+                &mut Budget::new(Limits::default())?,
+            )?
+            .remove(0);
+        let guard = GuardedObligation {
+            home: handle.clone(),
+            scope: Vec::new(),
+            layer: Layer::Logic,
+            space: None,
+            region: handle.clone(),
+            predicate: handle.clone(),
+        };
+        let expected = Judgment {
+            context: handle.clone(),
+            layer: Layer::Logic,
+            space: None,
+            statement: Statement::Cover {
+                domain: handle.clone(),
+                members: vec![handle; 256],
+            },
+            residuals: vec![guard; 256],
+        };
+        let length = expected_judgment_length(&expected, &mut Budget::new(Limits::default())?)?;
+        let limits = Limits {
+            payload_bytes: length - 1,
+            ..Limits::default()
+        };
+        let mut below = Budget::new(limits)?;
+        assert!(matches!(
+            expected_judgment_length(&expected, &mut below),
+            Err(Fault {
+                kind: FaultKind::Exhausted {
+                    budget: BudgetKind::PayloadBytes,
+                    ..
+                },
+                ..
+            })
+        ));
+        let mut exact = Budget::new(Limits {
+            payload_bytes: length,
+            ..Limits::default()
+        })?;
+        let measured = expected_judgment_length(&expected, &mut exact)?;
+        assert_eq!(measured, length);
+        assert_eq!(exact.usage().work, length);
+        let steps = exact.usage().arithmetic_steps;
+        assert!(local_judgment_equal(
+            &expected, &expected, measured, &mut exact
+        )?);
+        assert_eq!(exact.usage().arithmetic_steps, steps);
+        assert_eq!(exact.usage().work, length * 2);
+
+        // Magic passes, but the incomplete witness and invalid roles do not:
+        // a one-below expected payload must refuse first inside replay.
+        let mut replay_below = Budget::new(Limits {
+            payload_bytes: length - 1,
+            ..Limits::default()
+        })?;
+        assert!(matches!(
+            cas.replay(crate::wire::MAGIC, &expected, &mut replay_below),
+            Err(Fault {
+                kind: FaultKind::Exhausted {
+                    budget: BudgetKind::PayloadBytes,
+                    ..
+                },
+                ..
+            })
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn replay_runs_expected_preflight_before_other_payload() -> TestResult {
+        use crate::proof_model::{ApplicationDraft, Certificate, DomainContract};
+        use crate::rule::Primitive;
+
+        let mut fixture = crate::testing::native::Fixture::new()?;
+        let step = ApplicationDraft {
+            rule: Primitive::Reflexivity,
+            context: fixture.context.clone(),
+            conclusion: Statement::Equality {
+                left: fixture.x.clone(),
+                right: fixture.x.clone(),
+                domain: fixture.domain.clone(),
+                domain_contract: DomainContract::DefinedAndEqual,
+            },
+            premises: Vec::new(),
+            substitutions: Vec::new(),
+            certificate: Certificate::None,
+        };
+        let witness = fixture.cas.check_proof(
+            &fixture.context,
+            &[step],
+            &mut crate::testing::native::fresh_budget()?,
+        )?;
+        let bytes = fixture
+            .cas
+            .export_witness(&witness, &mut Budget::new(Limits::default())?)?;
+        let expected = witness.judgment();
+        let length = expected_judgment_length(expected, &mut Budget::new(Limits::default())?)?;
+        fixture
+            .cas
+            .replay(&bytes, expected, &mut Budget::new(Limits::default())?)?;
+        let mut exact = Budget::new(Limits {
+            payload_bytes: length,
+            ..Limits::default()
+        })?;
+        let later = fixture
+            .cas
+            .replay(&bytes, expected, &mut exact)
+            .expect_err("exact expected bound must reach the later structural-key limit");
+        assert_eq!(later.location.operation, "structural key");
+        assert!(exact.usage().work >= length);
+        let mut below = Budget::new(Limits {
+            payload_bytes: length - 1,
+            ..Limits::default()
+        })?;
+        let early = fixture
+            .cas
+            .replay(&bytes, expected, &mut below)
+            .expect_err("one-below expected bound must refuse at preflight");
+        assert!(matches!(
+            &early,
+            Fault {
+                kind: FaultKind::Exhausted {
+                    budget: BudgetKind::PayloadBytes,
+                    ..
+                },
+                ..
+            }
+        ));
+        assert_eq!(early.location.operation, super::AT.operation);
+        Ok(())
+    }
 }

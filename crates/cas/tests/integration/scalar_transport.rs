@@ -23,27 +23,27 @@ fn scalar_transport_replay_nonwork_boundaries() -> TestResult {
             1,
             104_832,
             [
-                (StagedPayloadBytes, 24_435, 98_533),
-                (Depth, 3, 58_146),
-                (ConditionSteps, 65, 104_542),
+                (StagedPayloadBytes, 24_435, 98_643),
+                (Depth, 3, 58_256),
+                (ConditionSteps, 65, 104_652),
             ],
         ),
         (
             2,
             140_640,
             [
-                (StagedPayloadBytes, 32_227, 130_866),
-                (Depth, 4, 80_505),
-                (ConditionSteps, 102, 140_350),
+                (StagedPayloadBytes, 32_227, 130_976),
+                (Depth, 4, 80_615),
+                (ConditionSteps, 102, 140_460),
             ],
         ),
         (
             3,
             179_076,
             [
-                (StagedPayloadBytes, 40_019, 165_048),
-                (Depth, 5, 104_713),
-                (ConditionSteps, 149, 178_786),
+                (StagedPayloadBytes, 40_019, 165_158),
+                (Depth, 5, 104_823),
+                (ConditionSteps, 149, 178_896),
             ],
         ),
     ] {
