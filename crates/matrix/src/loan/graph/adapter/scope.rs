@@ -154,8 +154,8 @@ fn validate(
 
 /// A scope is retained until its owner drops; no generation or historical membership is reused.
 fn vacancy(backing: &Backing, budget: &mut Budget) -> Result<usize, Error> {
+    charge(budget, 1)?; // One bounded scope-vacancy lookup event.
     for (index, scope) in backing.scopes.iter().enumerate() {
-        charge(budget, 1)?; // M bounded scope descriptor inspection.
         if scope.generation == 0 {
             return Ok(index);
         }

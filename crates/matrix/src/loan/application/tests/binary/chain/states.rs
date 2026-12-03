@@ -37,7 +37,7 @@ fn chain_late_shell_unwind_releases_input_before_witness() -> TestResult {
         );
         assert_eq!(
             account.usage().work - before,
-            if reciprocal { 233 } else { 193 }
+            if reciprocal { 133 } else { 112 }
         );
         assert_eq!(fault::scalars(), 0);
         assert_eq!(source.strong_count(), 0);
@@ -254,14 +254,14 @@ fn chain_account_transition_admission_and_publication_work() -> TestResult {
         let owner = ready(admit(&mut heap, request, function, &mut account))?;
         assert_eq!(
             account.usage().work - before,
-            if reciprocal { 447 } else { 377 }
+            if reciprocal { 271 } else { 250 }
         );
         let owner = candidate(owner, &mut account)?;
         let before = account.usage().work;
         let _tile = published(heap.publish_application(owner, &mut account))?;
         assert_eq!(
             account.usage().work - before,
-            if reciprocal { 249 } else { 209 }
+            if reciprocal { 147 } else { 126 }
         );
     }
     Ok(())

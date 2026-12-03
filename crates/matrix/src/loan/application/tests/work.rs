@@ -61,23 +61,23 @@ fn leave(account: &mut crate::ExecutionAccount, remaining: u64) -> TestResult {
     Ok(())
 }
 /// Fresh host geometry has h descriptor/group rows, one layout, two masks and 3*h+6 debits.
-/// Request/current checks and planning scans: 16*h+49, plus the structural 2*L prefix.
+/// Request/current checks and bounded planning events: 4*h+31, plus the structural 2*L prefix.
 /// Cleanup: 19+11*I allocations, 26 records, h+13 non-pin edges, 27 cancellation steps.
 /// Preparation: 26 records, h+13 edges, one initial pin creation and h+3 slot visits.
-/// Thus fixed admission is 19*h+177+11*I; explicit loops are 5*L+3*t+(h+7)q+C.
+/// Thus fixed admission is 6*h+159+11*I; explicit loops are 5*L+3*t+(h+7)q+C.
 /// ´test:unit:pointwise-admission-literal-work-neighbours-with-prior-usage´
 #[test]
 fn pointwise_admission_literal_work_neighbours_with_prior_usage() -> TestResult {
     for (cells, components, channels, required) in [
-        (3, 1, 1, 236),
-        (3, 1, 2, 256),
-        (3, 1, 3, 276),
-        (0, 1, 3, 234),
-        (1, 1, 3, 264),
-        (63, 1, 3, 636),
-        (64, 1, 3, 642),
-        (65, 1, 3, 661),
-        (65, 3, 3, 1317),
+        (3, 1, 1, 205),
+        (3, 1, 2, 212),
+        (3, 1, 3, 219),
+        (0, 1, 3, 177),
+        (1, 1, 3, 207),
+        (63, 1, 3, 579),
+        (64, 1, 3, 585),
+        (65, 1, 3, 604),
+        (65, 3, 3, 1260),
     ] {
         for spare in [false, true] {
             for succeeds in [false, true] {
@@ -112,7 +112,7 @@ fn pointwise_admission_literal_work_neighbours_with_prior_usage() -> TestResult 
                         assert_eq!(crate::loan::fault::Injection::attempts(), 0);
                         assert_eq!(
                             account.usage().work - before,
-                            u64::try_from(16 * channels + 49 + 2 * cells * components)?
+                            u64::try_from(4 * channels + 31 + 2 * cells * components)?
                         );
                     }
                     ApplicationRequest::ApplicationRefused(
@@ -129,7 +129,6 @@ fn pointwise_admission_literal_work_neighbours_with_prior_usage() -> TestResult 
     }
     Ok(())
 }
-
 /// Change only physical capacity; keep all prior source and vacancy counts fixed.
 fn spare_admission_backings(heap: &mut crate::Heap, channels: usize) -> TestResult {
     drop(
@@ -144,13 +143,13 @@ fn spare_admission_backings(heap: &mut crate::Heap, channels: usize) -> TestResu
     heap.loans.pins.try_reserve_exact(1)?;
     Ok(())
 }
-/// Publication authenticates 25 owner facts; inventory visits 2*h+47 rows; shell cleanup costs 5.
-/// Current source costs 3*h+12, evidence 1, shells 4 and prepared records 9: fixed 5*h+103.
+/// Publication authenticates 25 owner facts; one common inventory event and shell cleanup cost 5.
+/// Current source costs 3*h+12, evidence 1, shells 4 and prepared records 9: fixed 3*h+57.
 /// The independent loops are 3*L+7*q+1+C+3*kz, including normalization at zero capacity.
 /// ´test:unit:pointwise-publication-literal-work-neighbours-and-repeated-attempts´
 #[test]
 fn pointwise_publication_literal_work_neighbours_and_repeated_attempts() -> TestResult {
-    for (cells, channels, required) in [(3, 1, 137), (3, 2, 142), (3, 3, 147), (0, 3, 119)] {
+    for (cells, channels, required) in [(3, 1, 89), (3, 2, 92), (3, 3, 95), (0, 3, 67)] {
         for succeeds in [false, true] {
             let Fixture {
                 mut heap,

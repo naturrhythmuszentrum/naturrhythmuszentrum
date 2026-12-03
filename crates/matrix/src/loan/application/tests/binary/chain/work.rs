@@ -4,12 +4,12 @@
 use super::{TestResult, candidate, product, published, request};
 use crate::Elementwise;
 
-/// Admission is fixed 345/415 plus 5L+3t+10q+C; zero capacity removes eleven allocations.
-/// Evaluation is 1+2(1+b)+2q+19C; publication is fixed 178/218 plus 3L+7q+1+C+3C.
+/// Admission is fixed 219/240 plus 5L+3t+10q+C; zero capacity removes eleven allocations.
+/// Evaluation is 1+2(1+b)+2q+19C; publication is fixed 97/118 plus 3L+7q+1+C+3C.
 /// ´test:unit:chain-canonical-work-inventories´
 #[test]
 fn chain_canonical_work_inventories() -> TestResult {
-    for (cells, admissions) in [(0, [334, 404]), (1, [364, 434]), (3, [376, 446])] {
+    for (cells, admissions) in [(0, [208, 229]), (1, [238, 259]), (3, [250, 271])] {
         let (mut heap, mut account, mut tile, _) = product(cells, 1)?;
         for (index, function) in [Elementwise::SquareRoot, Elementwise::Reciprocal]
             .into_iter()
@@ -26,16 +26,15 @@ fn chain_canonical_work_inventories() -> TestResult {
             assert_eq!(account.usage().work - before, admissions[index]);
             let before = account.usage().work;
             let owner = candidate(owner, &mut account)?;
-            let words = u64::from(cells != 0);
             assert_eq!(
                 account.usage().work - before,
-                [5, 3][index] + 2 * words + 19 * u64::try_from(cells)?
+                [5, 3][index] + 2 * u64::from(cells != 0) + 19 * u64::try_from(cells)?
             );
             let before = account.usage().work;
             (tile, _) = published(heap.publish_application(owner, &mut account))?;
             assert_eq!(
                 account.usage().work - before,
-                [178, 218][index] + 7 * u64::try_from(cells)? + 7 * words + 1
+                [97, 118][index] + 7 * u64::try_from(cells)? + 7 * u64::from(cells != 0) + 1
             );
         }
     }

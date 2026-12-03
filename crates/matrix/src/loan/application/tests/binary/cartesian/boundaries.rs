@@ -78,7 +78,7 @@ fn loan_cartesian_binary_admission_boundary() -> TestResult {
 /// The identical boundary is required in both native formats.
 fn loan_cartesian_binary_admission_boundary_format<P: nrz_scalar::Scalar + 'static>() -> TestResult
 {
-    for (rows, required) in [([3, 2], 494), ([35, 2], 1787)] {
+    for (rows, required) in [([3, 2], 391), ([35, 2], 1684)] {
         admission_boundary::<P>(rows, required)?;
     }
     Ok(())

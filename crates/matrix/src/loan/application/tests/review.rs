@@ -5,9 +5,9 @@ use crate::{ApplicationError, ApplicationPublication, LoanError};
 use nrz_bindings::Limits;
 use nrz_scalar::Scalar;
 
-/// C=65, k=1, h=3: fixed 118 plus 195+14+1+65, then three validations per selected cell.
+/// C=65, k=1, h=3: fixed 66 plus 195+14+1+65, then three validations per selected cell.
 fn visits<P: Scalar + 'static>() -> TestResult {
-    for (selection, required) in [(0, 393), (1, 522)] {
+    for (selection, required) in [(0, 341), (1, 470)] {
         for succeeds in [false, true] {
             let mut setup = fixture::<P>(65, 1, 3, selection, false, Limits::default())?;
             let owner = candidate(

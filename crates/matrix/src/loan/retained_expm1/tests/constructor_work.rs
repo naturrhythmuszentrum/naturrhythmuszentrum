@@ -111,7 +111,7 @@ fn retained_law_public_constructor_work_boundaries() -> TestResult {
         let lowering = inventory + arithmetic(&authority)?;
         // Both graph scopes register or refresh once, including a cold owner.
         let registration = 2;
-        let shells = 1 + 3 + 2 * 2 + 2;
+        let shells = 1 + 2 + 3 + 2 * 2 + 2;
         let work = preparation.usage().work + lowering + registration + shells;
         for short in [0, 1] {
             constructor_boundary(warm, short, degree, work, &exemplar)?;

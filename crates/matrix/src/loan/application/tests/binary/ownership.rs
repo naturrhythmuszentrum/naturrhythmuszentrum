@@ -86,7 +86,7 @@ fn prefix_case(prefix: usize, unwind: bool) -> TestResult {
         drop(request);
     }
     assert_eq!(Injection::attempts(), prefix + 1);
-    assert_eq!(setup.account.usage().work - work, 394);
+    assert_eq!(setup.account.usage().work - work, 295);
     let retained = [1, 2, 3, 5, 7, 9]
         .into_iter()
         .filter(|boundary| prefix >= *boundary)

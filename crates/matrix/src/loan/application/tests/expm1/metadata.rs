@@ -28,19 +28,19 @@ const CHARGES: [u64; 24] = [
     4,
     4,
     1,
-    9,
-    9,
+    7,
     1,
-    21,
-    (36 + 1 + 32 + 21 + 27) + (32 + 22 + 4) + 5 * (3 + 1 + 1) + 5 + 3 + 1,
+    1,
+    1,
+    (36 + 1 + 32 + 21 + 27) + (32 + 22 + 3) + 5 * (3 + 1 + 1) + 5 + 3 + 1,
     6,
 ];
 
 /// No failed metadata prefix can spend a partial prepayment, allocate or consume the original request.
 #[test]
 fn prepared_every_admission_metadata_work_prefix() -> TestResult {
-    assert_eq!(CHARGES.iter().sum::<u64>(), 289);
-    for available in 0..289 {
+    assert_eq!(CHARGES.iter().sum::<u64>(), 258);
+    for available in 0..258 {
         let Fixture {
             mut heap,
             mut account,

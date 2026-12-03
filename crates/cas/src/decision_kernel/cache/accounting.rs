@@ -93,6 +93,16 @@ impl Budget {
         at: Location,
     ) -> Result<(), Fault> {
         self.work(1, at)?;
+        self.refresh_judgment_reservation_prepaid(owner, bytes, at)
+    }
+
+    /// The owning overlap scope has already paid for this visit.
+    pub(crate) fn refresh_judgment_reservation_prepaid(
+        &mut self,
+        owner: &Arc<()>,
+        bytes: u64,
+        at: Location,
+    ) -> Result<(), Fault> {
         if let Some((key, old)) = self.checked_records.registration(owner) {
             self.check(
                 BudgetKind::StagedPayloadBytes,

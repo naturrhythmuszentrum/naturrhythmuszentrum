@@ -294,7 +294,7 @@ fn loan_pins_protect_native_owners_and_last_use() -> TestResult {
     let before = heap.loans.elements()?;
     let usage = account.usage().work;
     let pin = heap.retain_pin(tile.pin(), &mut account)?;
-    assert_eq!(account.usage().work - usage, 55);
+    assert_eq!(account.usage().work - usage, 28);
     assert_eq!(heap.loans.elements()?, before);
     let native = receipt
         .filled(HostChannel::Center)
@@ -360,8 +360,8 @@ fn loan_abandonment_reconciliation_and_delivery() -> TestResult {
 /// ´test:unit:loan-literal-work-boundary-and-prepaid-cancellation´
 #[test]
 fn loan_literal_work_boundary_and_prepaid_cancellation() -> TestResult {
-    // One scalar, two flag words, one channel: declaration 1; admission 75; prior usage 3.
-    for (limit, succeeds) in [(79, true), (78, false)] {
+    // One scalar, two flag words, one channel: declaration 1; admission 88; prior usage 3.
+    for (limit, succeeds) in [(92, true), (91, false)] {
         let (mut heap, mut account, declaration) = fixture::<f64>(
             1,
             1,
@@ -375,7 +375,7 @@ fn loan_literal_work_boundary_and_prepaid_cancellation() -> TestResult {
         match request {
             LoanRequest::Granted(mut loan) => {
                 assert!(succeeds);
-                assert_eq!(account.usage().work, 79);
+                assert_eq!(account.usage().work, 92);
                 assert!(
                     loan.write_cell(HostChannel::Center, 0, &[8.0], &mut account)
                         .is_err()

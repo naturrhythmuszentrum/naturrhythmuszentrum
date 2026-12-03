@@ -42,11 +42,14 @@ impl Source for Law<'_> {
     }
 }
 
-/// H1 + four(A1+N1) + three comparisons(visit2+A1) =18.
-/// Two copies: H1 + eight visits2 + comparisons3+6+4+6+9 =45;
-/// the repeated captured comparison includes its existing owning predicate's one Work visit.
+/// One discovery, one source and four supplied positions cost six Work.
+/// Two copies cost ten at entry; their physical identity comparisons are prepaid.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one history fixture shares its retained owner"
+)]
 pub(super) fn exact() -> TestResult {
-    for (copies, needed) in [(1, 18), (2, 45)] {
+    for (copies, needed) in [(1, 6), (2, 10)] {
         for short in [false, true] {
             let Setup {
                 mut heap,
@@ -83,7 +86,10 @@ pub(super) fn exact() -> TestResult {
                 heap: &empty,
             }
             .inspect(&mut account);
-            assert_eq!(account.usage().work - before, needed - u64::from(short));
+            assert_eq!(
+                account.usage().work - before,
+                if short { 0 } else { needed }
+            );
             if short {
                 assert!(matches!(result, Err(Error::Native(LoanError::Budget(_)))));
             } else {
@@ -99,21 +105,74 @@ pub(super) fn exact() -> TestResult {
             }
         }
     }
+    let Setup {
+        mut heap,
+        mut account,
+        inventory,
+        axes,
+        registry,
+        radian,
+    } = setup::<f64>(Limits::default(), [2, 3, 2])?;
+    let (mut owner, _) = fixture::admit(
+        &inventory,
+        &axes,
+        &registry,
+        &radian,
+        &mut heap,
+        &mut account,
+    )?;
+    for position in 0..5 {
+        fixture::publish_input(&mut owner, position, &mut heap, &mut account)?;
+    }
+    pending::prepared(&mut owner, &mut heap, &mut account)?;
+    let correspondence = owner.backing.nodes[10]
+        .native
+        .as_ref()
+        .and_then(super::super::native::Native::retained_correspondence)
+        .ok_or("prepared law")?;
+    let source = Law(correspondence, 1);
+    let mut sparse = Heap::new(HeapLimits::default())?;
+    let mut prior_overlap = None;
+    for holes in [0, 16] {
+        sparse.loans.debits.resize_with(holes, || None);
+        let before = account.usage().work;
+        let report = Scope {
+            current: Some(&source),
+            prior: &[],
+            heap: &sparse,
+        }
+        .inspect(&mut account)?;
+        assert_eq!(account.usage().work - before, 6);
+        assert_eq!(report.owners, 3);
+        let before = account.usage().work;
+        let (reserved, overlap) = Scope {
+            current: Some(&source),
+            prior: &[],
+            heap: &sparse,
+        }
+        .reservation(&mut account)?;
+        assert_eq!(account.usage().work - before, 6);
+        assert_eq!(reserved, report);
+        if let Some(previous) = prior_overlap {
+            assert_eq!(overlap, previous);
+        }
+        prior_overlap = Some(overlap);
+    }
     Ok(())
 }
 
-/// Gate H2 + M5 + P2 =9; an empty native heap adds no inventory visits.
+/// Gate H2 + M5 + P2 + one common inventory event =10.
 pub(super) fn gate() -> TestResult {
     for short in [false, true] {
         let mut heap = Heap::new(HeapLimits::default())?;
         let mut account = ExecutionAccount::new(Budget::new(Limits::default())?)?;
         let gate = Rc::new(Gate::new(&account));
-        remaining(&mut account, 9 - u64::from(short))?;
+        remaining(&mut account, 10 - u64::from(short))?;
         let before = account.usage().work;
         let result =
             gate::run(&gate, (0, 0), &mut heap, &mut account, |_, _| ()).map_err(Error::from);
         gate.observe(&result);
-        assert_eq!(account.usage().work - before, if short { 0 } else { 9 });
+        assert_eq!(account.usage().work - before, if short { 9 } else { 10 });
         assert_eq!(gate.stopped(), short);
         assert!(heap.graph_gate.is_none());
         if short {
@@ -125,10 +184,10 @@ pub(super) fn gate() -> TestResult {
     Ok(())
 }
 
-/// An empty graph's report pays nativeH1, graphH1+O(H1+H1), deliveryH1 and exact(H1+A1)=7.
-/// A duplicate borrow adds graphA1 and exactA1, without another owner or payload.
+/// An empty graph's report pays native four, graph three, delivery one and exact two =10.
+/// A duplicate borrow adds graph one and exact one, without another owner or payload.
 pub(super) fn snapshot() -> TestResult {
-    for (copies, needed, prefix) in [(1, 7, 5), (2, 9, 6)] {
+    for (copies, needed, prefix) in [(1, 10, 8), (2, 12, 9)] {
         for short in [false, true] {
             let Setup {
                 heap,

@@ -47,7 +47,8 @@ impl Registry {
             .iter()
             .fold(false, |present, trace| trace.has_payload() | present)
     }
-    /// Every visited weak row, including expired rows, belongs to common inventory Work.
+    /// Full weak-row extent for diagnostic controls, including expired rows.
+    #[cfg(test)]
     pub(crate) const fn scan_work(&self) -> usize {
         self.traces.len() + self.entries.len() + self.active_shares
     }

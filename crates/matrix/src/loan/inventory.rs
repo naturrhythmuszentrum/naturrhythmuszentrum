@@ -59,7 +59,6 @@ impl Heap {
                     result.retained_law = Some(law.owner_identity()?);
                 }
                 for entry in &self.loans.debits {
-                    charge(budget, 1)?;
                     if let Some(debit) = entry
                         && debit.owner == super::registry::DebitOwner::Bundle(ticket.identity)
                     {

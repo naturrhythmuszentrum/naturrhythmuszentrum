@@ -8,10 +8,10 @@ use crate::{
     ApplicationRequest, Elementwise, LoanError,
 };
 
-/// Canonical W=334/364/376 and 404/434/446; a separately acquired pin adds exactly one scan.
+/// Canonical W=208/238/250 and 229/259/271; a separately acquired pin keeps the same inventory charge.
 #[test]
 fn chain_admission_work_real_neighbours() -> TestResult {
-    for (cells, canonical) in [(0, [334, 404]), (1, [364, 434]), (3, [376, 446])] {
+    for (cells, canonical) in [(0, [208, 229]), (1, [238, 259]), (3, [250, 271])] {
         for reciprocal in [false, true] {
             for separate in [false, true] {
                 for short in [false, true] {
@@ -19,7 +19,7 @@ fn chain_admission_work_real_neighbours() -> TestResult {
                         cells,
                         reciprocal,
                         separate,
-                        canonical[usize::from(reciprocal)] + u64::from(separate),
+                        canonical[usize::from(reciprocal)],
                         short,
                     )?;
                 }
@@ -171,7 +171,7 @@ fn chain_evaluation_work_neighbours_preserve_ready() -> TestResult {
     Ok(())
 }
 
-/// First late-shell failure spends P; a second attempt independently needs P=207/247 at three cells.
+/// First late-shell failure spends P; a second attempt independently needs P=126/147 at three cells.
 #[test]
 fn chain_repeated_publication_work_neighbours_never_reevaluate() -> TestResult {
     for reciprocal in [false, true] {
@@ -258,7 +258,7 @@ fn publication_case(reciprocal: bool, short: bool) -> TestResult {
     let request = request(&mut heap, tile.into_pin(), function, 2, &mut account)?;
     let owner = ready(admit(&mut heap, request, function, &mut account))?;
     let owner = candidate(owner, &mut account)?;
-    let required = if reciprocal { 247 } else { 207 };
+    let required = if reciprocal { 147 } else { 126 };
     leave(&mut account, 2 * required - u64::from(short))?;
     crate::loan::fault::reset_scalars();
     let injection = crate::loan::fault::Injection::after(0);
@@ -290,11 +290,11 @@ fn publication_case(reciprocal: bool, short: bool) -> TestResult {
     Ok(())
 }
 
-/// The separate account adds two debit visits to fixed publication 178/218.
-/// Adding 3L+7q+1+C+3C gives 181/221 at C=0 and 195/235 at C=1, with k=1.
+/// The separate account keeps the fixed publication tariff of 97/118.
+/// Adding 3L+7q+1+C+3C gives 98/119 at C=0 and 112/133 at C=1, with k=1.
 #[test]
 fn chain_separate_account_publication_work_neighbours() -> TestResult {
-    for (cells, required) in [(0, [181, 221]), (1, [195, 235])] {
+    for (cells, required) in [(0, [98, 119]), (1, [112, 133])] {
         for reciprocal in [false, true] {
             for short in [false, true] {
                 separate_publication(cells, reciprocal, required[usize::from(reciprocal)], short)?;

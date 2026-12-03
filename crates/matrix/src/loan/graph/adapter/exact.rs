@@ -8,11 +8,11 @@ use super::{
     owner::{Borrowed, Owner},
 };
 use crate::loan::{
-    charge, graph::walk::Error, lc_shape::output::bridge::retained_overlap::Observation,
+    graph::walk::Error, lc_shape::output::bridge::retained_overlap::Observation,
     registry::AllocationKind,
 };
 use crate::{ExecutionAccount, Heap, LoanError};
-use nrz_bindings::{AdmissionError, LcOmegaCorrespondence};
+use nrz_bindings::{AdmissionError, LcOmegaCorrespondence, PrepaidCorrespondenceOverlap};
 use nrz_scalar::Scalar;
 use std::rc::Rc;
 
@@ -62,6 +62,12 @@ impl Report {
 /// Map the precise owning-layer refusal without replacing original Work exhaustion.
 fn failure(error: AdmissionError) -> Error {
     Error::Adapter(Failure::Preparation(error.into()))
+}
+
+impl From<nrz_bindings::readings::algebra::Fault> for Error {
+    fn from(value: nrz_bindings::readings::algebra::Fault) -> Self {
+        Self::Native(LoanError::Budget(value))
+    }
 }
 
 /// A native law has a captured child, correspondence child and disjoint outer control block.
@@ -152,40 +158,38 @@ impl Scope<'_> {
         Ok(total)
     }
 
-    /// Every examined source header and native weak edge is funded before observation.
+    /// The scope entry has prepaid requested positions and bounded native discovery.
     fn visit(
         &self,
         mut position: usize,
-        account: &mut nrz_bindings::Budget,
-        inspect: &mut dyn FnMut(Observation<'_>, &mut nrz_bindings::Budget) -> Result<(), Error>,
+        overlap: &mut PrepaidCorrespondenceOverlap<'_, '_>,
+        inspect: &mut dyn FnMut(
+            Observation<'_>,
+            &mut PrepaidCorrespondenceOverlap<'_, '_>,
+        ) -> Result<(), Error>,
     ) -> Result<(), Error> {
         for source in self
             .current
             .into_iter()
             .chain(self.prior.iter().map(|owner| owner.exact))
         {
-            charge(account, 1)?; // A supplied original graph source.
             let slots = source.slots()?;
             if position < slots {
-                charge(account, 1)?; // N fixed phase/contract record.
                 return source
                     .observation(position)?
-                    .map_or(Ok(()), |value| inspect(value, account));
+                    .map_or(Ok(()), |value| inspect(value, overlap));
             }
             position -= slots;
         }
-        charge(account, 1)?; // I actual native debit position, including vacancies.
         let Some(Some(debit)) = self.heap.loans.debits.get(position / 4) else {
             return Ok(());
         };
-        if let AllocationKind::LcBundle(weak) = &debit.kind {
-            charge(account, 2)?; // P prepay this attempted temporary weak upgrade and its release.
-            if let Some(bundle) = weak.upgrade()
-                && let Some(value) = bundle.retained_correspondence()
-                && let Some(value) = law(value, position % 4)?
-            {
-                inspect(value, account)?;
-            }
+        if let AllocationKind::LcBundle(weak) = &debit.kind
+            && let Some(bundle) = weak.upgrade()
+            && let Some(value) = bundle.retained_correspondence()
+            && let Some(value) = law(value, position % 4)?
+        {
+            inspect(value, overlap)?;
         }
         Ok(())
     }
@@ -218,34 +222,53 @@ impl Scope<'_> {
         reserve: bool,
     ) -> Result<(Report, u64), Error> {
         let _span = tracing::trace_span!("nrz.graph.exact_scope").entered();
-        charge(account, 1 + self.prior.len())?; // H snapshot plus A supplied extents.
         let slots = self.slots()?;
-        let mut report = Report::default();
-        let mut overlap = 0_u64;
-        for index in 0..slots {
-            self.visit(index, account, &mut |value, account| {
-                let mut repeated = false;
-                for previous in 0..index {
-                    self.visit(previous, account, &mut |other, account| {
-                        charge(account, 1)?; // A allocation comparison.
-                        repeated = value.same_allocation(&other, account).map_err(failure)?;
+        let source_count = usize::from(self.current.is_some()) + self.prior.len();
+        let mut positions = 0_usize;
+        for source in self
+            .current
+            .into_iter()
+            .chain(self.prior.iter().map(|owner| owner.exact))
+        {
+            positions = positions
+                .checked_add(source.slots()?)
+                .ok_or(LoanError::CountOverflow)?;
+        }
+        LcOmegaCorrespondence::with_prepaid_overlap(
+            account,
+            source_count,
+            positions,
+            slots,
+            |paid| {
+                let mut report = Report::default();
+                let mut overlap = 0_u64;
+                for index in 0..slots {
+                    self.visit(index, paid, &mut |value, paid| {
+                        let mut repeated = false;
+                        for previous in 0..index {
+                            self.visit(previous, paid, &mut |other, paid| {
+                                repeated = value.same_allocation_prepaid(&other, paid);
+                                Ok(())
+                            })?;
+                            if repeated {
+                                break;
+                            }
+                        }
+                        if !repeated {
+                            report.include(&value)?;
+                            if reserve {
+                                overlap = overlap
+                                    .checked_add(
+                                        value.persistent_overlap_prepaid(paid).map_err(failure)?,
+                                    )
+                                    .ok_or(LoanError::ByteOverflow)?;
+                            }
+                        }
                         Ok(())
                     })?;
-                    if repeated {
-                        break;
-                    }
                 }
-                if !repeated {
-                    report.include(&value)?;
-                    if reserve {
-                        overlap = overlap
-                            .checked_add(value.persistent_overlap(account).map_err(failure)?)
-                            .ok_or(LoanError::ByteOverflow)?;
-                    }
-                }
-                Ok(())
-            })?;
-        }
-        Ok((report, overlap))
+                Ok((report, overlap))
+            },
+        )
     }
 }

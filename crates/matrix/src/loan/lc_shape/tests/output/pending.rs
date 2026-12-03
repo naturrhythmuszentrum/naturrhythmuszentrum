@@ -173,7 +173,7 @@ pub(super) fn work<P: Scalar + 'static>() -> TestResult {
                 assert_eq!(s.heap.masks.layouts.scan_work(), 16);
                 assert_eq!(s.heap.masks.masks.scan_work(), 11);
                 assert_eq!(s.heap.loans.debits.len(), 84);
-                let planning = 35 + 30 + 16 + 11 + 84 + 16 + 11 + 2 * 84;
+                let planning = 35 + 5;
                 let payload = if cells == 0 { 0 } else { 22 };
                 let words = u64::from(cells != 0);
                 let exact =
@@ -245,9 +245,9 @@ fn pending_admission_backing_work() -> TestResult {
                 s.heap.loans.groups.try_reserve_exact(256)?;
                 s.heap.loans.debits.try_reserve_exact(256)?;
             }
-            // Planning 371; the 12-cell, five-channel bulk is 668, including ten
+            // Planning 40; the 12-cell, five-channel bulk is 668, including ten
             // Work for the five possible replacement cleanup obligations.
-            let exact = 1_039_u64;
+            let exact = 708_u64;
             let remaining = exact - u64::from(short);
             let consume = s.account.limits().work - s.account.usage().work - remaining;
             s.account.ledger.work(consume, crate::loan::AT)?;
@@ -258,7 +258,7 @@ fn pending_admission_backing_work() -> TestResult {
                     .expect_err("one below pending admission")
                     .into_parts();
                 assert!(matches!(error, LoanError::Budget(_)));
-                assert_eq!(s.account.usage().work - before, 371);
+                assert_eq!(s.account.usage().work - before, 40);
                 drop(prepared);
             } else {
                 let mut owner = result.map_err(|failure| failure.into_parts().1)?;
@@ -433,14 +433,7 @@ pub(super) fn bytes<P: Scalar + 'static>() -> TestResult {
 
 /// Fixed and scan prepayments retain only the completed prefix on the original ledger.
 pub(super) fn planning<P: Scalar + 'static>() -> TestResult {
-    for (remaining, spent) in [
-        (8, 0),
-        (149, 9),
-        (152, 150),
-        (155, 153),
-        (350, 156),
-        (370, 351),
-    ] {
+    for (remaining, spent) in [(8, 0), (12, 9), (15, 13), (18, 16), (19, 19), (39, 20)] {
         let mut s = setup::<P>(Limits::default(), [2, 3, 2])?;
         let output = LcOmegaOutput::declare(
             &s.inventory,
@@ -518,7 +511,7 @@ pub(super) fn refusals<P: Scalar + 'static>() -> TestResult {
         .expect_err("stale adoption")
         .into_parts();
     assert!(matches!(error, LoanError::WrongLoan));
-    assert_eq!(s.account.usage().work - before, 1_039);
+    assert_eq!(s.account.usage().work - before, 708);
     assert_eq!(std::rc::Rc::as_ptr(&prepared.receipt.closure), closure);
     assert_eq!(prepared.receipt.header.slot, usize::MAX);
     assert_eq!(crate::loan::fault::Injection::attempts(), 0);

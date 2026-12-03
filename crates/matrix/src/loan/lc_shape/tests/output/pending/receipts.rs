@@ -164,7 +164,7 @@ pub(super) fn check<P: Scalar + 'static>() -> TestResult {
             .prepare(&mut s.heap, &tiles, &s.registry, &mut s.account)
             .map_err(|f| f.into_parts().1)?;
         let selected = demand(&mut s.heap, &s.axes, &[], &mut s.account)?;
-        let consume = s.account.limits().work - s.account.usage().work - 1_039 + u64::from(short);
+        let consume = s.account.limits().work - s.account.usage().work - 708 + u64::from(short);
         s.account.ledger.work(consume, crate::loan::AT)?;
         let before = s.account.usage().work;
         let receipts = Arc::new(Mutex::new(Vec::new()));
@@ -201,7 +201,7 @@ pub(super) fn check<P: Scalar + 'static>() -> TestResult {
         assert_eq!(first.work.first(), Some(&before));
         assert_eq!(
             first.work.last(),
-            Some(&(before + if short { 371 } else { 1_039 }))
+            Some(&(before + if short { 40 } else { 708 }))
         );
         if !short {
             let retirement = receipts
@@ -214,7 +214,7 @@ pub(super) fn check<P: Scalar + 'static>() -> TestResult {
             assert_eq!(last.operation, "LC pending cancellation");
             assert_eq!(last.outcome, "completed");
             assert_eq!(last.ledger, first.ledger);
-            assert!(last.work.iter().all(|work| *work == before + 1_039));
+            assert!(last.work.iter().all(|work| *work == before + 708));
         }
         drop(receipts);
     }

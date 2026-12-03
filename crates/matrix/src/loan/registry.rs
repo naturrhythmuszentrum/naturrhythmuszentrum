@@ -469,10 +469,6 @@ impl Registry {
             pending: 0,
         }
     }
-    /// Elements and bytes each enumerate every debit slot, including vacancies.
-    pub(crate) const fn debit_work(&self) -> usize {
-        self.debits.len() * 2
-    }
     /// Every out debit counts in unrelated legacy admission.
     pub(crate) fn elements(&self) -> Result<[usize; 2], crate::HeapError> {
         let mut elements = [0_usize; 2];

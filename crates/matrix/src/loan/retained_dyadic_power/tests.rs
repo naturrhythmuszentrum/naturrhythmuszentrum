@@ -33,9 +33,9 @@ fn retained_dyadic_power_additional_use_backing_work() -> TestResult {
             if spare {
                 heap.loans.debits.try_reserve_exact(1)?;
             }
-            // Four authentication units, one vacancy and two inventory visits per
-            // existing debit, then the fixed six-unit use/cleanup allowance.
-            let required = u64::try_from(4 + 3 * rows + 6)?;
+            // Four authentication units, one vacancy and one common inventory
+            // event, then the fixed six-unit use/cleanup allowance.
+            let required = 4 + 2 + 6;
             let spend = account.limits().work - account.usage().work - required + u64::from(short);
             account.ledger.work(spend, crate::loan::AT)?;
             let before = account.usage().work;
@@ -476,9 +476,9 @@ fn retained_dyadic_power_resources() -> TestResult {
         assert_eq!(
             [constructor_work, inspected_work, account.usage().work],
             if warm {
-                [158_562, 158_568, 158_584]
+                [158_564, 158_568, 158_580]
             } else {
-                [122_662, 122_668, 122_684]
+                [122_664, 122_668, 122_680]
             }
         );
         assert!(account.usage().work > inspected_work);
@@ -493,7 +493,7 @@ fn retained_dyadic_power_resources() -> TestResult {
             h + expected_e + keys + 2 * u + heap.loans.debits.capacity() * row
         );
     }
-    for (warm, exact) in [(false, 122_662), (true, 158_562)] {
+    for (warm, exact) in [(false, 122_664), (true, 158_564)] {
         for short in [0, 1] {
             let mut heap = crate::Heap::new(HeapLimits::default())?;
             let mut account = crate::ExecutionAccount::new(Budget::new(nrz_bindings::Limits {
@@ -1428,12 +1428,12 @@ fn scan_work_boundaries() -> TestResult {
         assert_eq!(heap.loans.pins.len(), 0);
         assert_eq!(heap.loans.debits.len(), 2);
         let debit_slots = heap.loans.debits.len();
-        assert_eq!(heap.resource_work()?, 2 * debit_slots);
+        assert_eq!(heap.resource_work()?, 1);
         let reconciliation = 2 * 2;
         let vacant_reclaim = heap.loans.groups.len();
         assert_eq!(vacant_reclaim, 0);
-        let inventory = 2 * debit_slots + debit_slots;
-        assert_eq!(inventory, 6);
+        let inventory = 1 + debit_slots;
+        assert_eq!(inventory, 3);
         let needed = u64::try_from(reconciliation + vacant_reclaim + inventory)?;
         let remaining = needed - short;
         let prior = account.limits().work - account.usage().work - remaining;
@@ -1474,7 +1474,7 @@ fn retained_dyadic_power_observation() -> TestResult {
         tracing::callsite::rebuild_interest_cache();
         let (mut heap, mut account, law) = fixture::prepare()?;
         let cold_total = account.usage().work;
-        assert_eq!(cold_total, 122_662);
+        assert_eq!(cold_total, 122_664);
         let cold_span = observer.spans("nrz.prepare")[0];
         assert_eq!(
             observer.field(cold_span, "result").as_deref(),
@@ -1558,7 +1558,7 @@ fn retained_dyadic_power_observation() -> TestResult {
         assert_eq!(seed_budget.usage().work - seed_total, repeated_work);
         let warm = fixture::prepare_on(&mut warm_heap, &mut warm_account, true)?;
         assert_eq!(warm.authority()?.retained_bytes(), 2549);
-        assert_eq!(warm_account.usage().work, 158_562);
+        assert_eq!(warm_account.usage().work, 158_564);
         let warm_delta = warm_account.usage().work - seed_total;
         let warm_span = *observer.spans("nrz.prepare").last().ok_or("warm span")?;
         assert_eq!(

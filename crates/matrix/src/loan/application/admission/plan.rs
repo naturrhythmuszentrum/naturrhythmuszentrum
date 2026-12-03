@@ -81,22 +81,10 @@ pub(super) struct Plan {
     replacement_allowance: usize,
 }
 /// Prepay repeated immutable vacancy scans before reserving any destination identity.
-fn prepay_slot_scans(heap: &Heap, budget: &mut nrz_bindings::Budget) -> Result<(), LoanError> {
+fn prepay_slot_scans(budget: &mut nrz_bindings::Budget) -> Result<(), LoanError> {
     // Planning inspects descriptor vacancies three times and native vacancies twice;
     // the final occupation scans are prepaid with preparation below.
-    charge(
-        budget,
-        heap.descriptors
-            .slots
-            .scan_work()
-            .checked_mul(3)
-            .and_then(|work| {
-                work.checked_add(
-                    (heap.masks.layouts.scan_work() + heap.masks.masks.scan_work()) * 2,
-                )
-            })
-            .ok_or(LoanError::CountOverflow)?,
-    )?;
+    charge(budget, 7)?;
     Ok(())
 }
 
@@ -113,7 +101,7 @@ impl Plan {
     ) -> Result<Self, LoanError> {
         let declaration = &request.destination;
         charge(budget, 1)?;
-        prepay_slot_scans(heap, budget)?;
+        prepay_slot_scans(budget)?;
         let present = declaration.present();
         let channels = present.into_iter().filter(|present| *present).count();
         let length = declaration.extent.entries();
@@ -137,7 +125,7 @@ impl Plan {
         };
         let constants = super::super::affine::reserve(heap, prelude, budget)?;
         let debit_count = member.debits() + constants.iter().flatten().count();
-        charge(budget, heap.loans.debits.len())?;
+        charge(budget, 1)?;
         let debit_slots = heap.loans.vacant_inventory::<23>(debit_count)?;
         let group_capacity = heap
             .descriptors
@@ -146,7 +134,7 @@ impl Plan {
             .max(heap.loans.groups.capacity());
         let debit_capacity =
             add(debit_slots[debit_count - 1], 1)?.max(heap.loans.debits.capacity());
-        charge(budget, heap.loans.pins.len())?;
+        charge(budget, 1)?;
         let pin_slot = heap.loans.vacant_pin();
         let pin_capacity = add(pin_slot, 1)?.max(heap.loans.pins.capacity());
         heap.limits.check_inventory_records(debit_capacity)?;
@@ -274,10 +262,7 @@ impl Plan {
             add(mask_work, request.destination.capacity())?,
         )?;
         let initialization = add(initialization, usize::from(self.attachment_bytes != 0))?;
-        let slots = add(
-            heap.descriptors.slots.scan_work(),
-            add(heap.masks.layouts.scan_work(), heap.masks.masks.scan_work())?,
-        )?;
+        let slots = 3;
         let preparation = add(self.cleanup.records, add(self.cleanup.edges + 1, slots)?)?;
         charge(
             budget,

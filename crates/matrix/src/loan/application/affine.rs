@@ -23,7 +23,6 @@ pub(in crate::loan) fn reserve(
         for (index, owner) in prelude.owners().into_iter().enumerate() {
             let mut present = false;
             for debit in &heap.loans.debits {
-                charge(budget, 1)?;
                 if let Some(debit) = debit
                     && let AllocationKind::Constant(witness) = &debit.kind
                     && witness.ptr_eq(&owner.witness)

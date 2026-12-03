@@ -17,7 +17,7 @@ use super::{
     Cas, Edge, EdgeIndex, LogicalId, State, StoredKey, Undo, Vertex, VertexKind, size,
     storage_check,
 };
-use crate::budget::{Budget, BudgetKind};
+use crate::budget::{Budget, BudgetKind, PrepaidOverlap};
 use crate::error::{Fault, InvalidCode, Location};
 use crate::exact_constant::{ExactConstant, PreparedConstant};
 use crate::graph::Handle;
@@ -161,6 +161,38 @@ impl Cas {
         self.judgment_reservation(judgments, budget, at)?;
         let bytes = self.counts().payload_bytes.saturating_sub(judgments);
         budget.with_retained_payload(bytes, at, operation)
+    }
+
+    /// The native overlap scope has already paid for this owner visit.
+    /// All byte checks and the persistent registration remain unchanged.
+    /// # Errors
+    /// Preserves registration and payload failures on the supplied ledger.
+    #[doc(hidden)]
+    #[track_caller]
+    pub fn with_retained_graph_prepaid<T, E>(
+        &self,
+        overlap: &mut PrepaidOverlap<'_>,
+        operation: impl FnOnce(&mut Budget) -> Result<T, E>,
+    ) -> Result<T, E>
+    where
+        E: From<Fault>,
+    {
+        let at = Location::new("retained graph");
+        if !std::panic::Location::caller()
+            .file()
+            .ends_with("crates/bindings/src/lc_omega/correspondence/mod.rs")
+        {
+            return Err(Fault::invalid(InvalidCode::Reference, at).into());
+        }
+        let judgments = self.retained_judgment_bytes();
+        let pending = self
+            .receipt_records
+            .lock()
+            .map_err(|_| Fault::invalid(InvalidCode::Reference, at))?
+            .pending_bytes();
+        overlap.refresh(&self.memo_owner, judgments.saturating_add(pending), at)?;
+        let bytes = self.counts().payload_bytes.saturating_sub(judgments);
+        overlap.budget().with_retained_payload(bytes, at, operation)
     }
 
     /// Number of retained anonymous judgment nodes, including older namespace evidence.

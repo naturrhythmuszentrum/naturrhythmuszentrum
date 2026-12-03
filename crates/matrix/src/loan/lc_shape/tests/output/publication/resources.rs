@@ -14,9 +14,9 @@ pub(in crate::loan::lc_shape::tests::output) fn reader_work<P: Scalar + 'static>
         (1, 161, 1),
         (2, 6, 0),
         (3, 1, 0),
-        (4, 479, 469),
-        (5, 482, 472),
-        (6, 479, 469),
+        (4, 170, 160),
+        (5, 170, 160),
+        (6, 170, 160),
     ] {
         for short in [0, 1] {
             let mut s = setup::<P>(Limits::default(), [2, 3, 2])?;

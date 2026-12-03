@@ -68,10 +68,6 @@ pub(super) struct Plan {
 }
 impl Plan {
     /// Authenticate inventory and prepay every acquisition/failure prefix on the original ledger.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one atomic plan keeps all capacity checks together"
-    )]
     pub(super) fn new<P: Scalar + 'static>(
         heap: &Heap,
         declaration: &HostTileDeclaration<P>,
@@ -84,19 +80,7 @@ impl Plan {
         }
         // Planning inspects descriptor vacancies three times and native vacancies twice;
         // the final occupation scans are prepaid with preparation below.
-        charge(
-            budget,
-            heap.descriptors
-                .slots
-                .scan_work()
-                .checked_mul(3)
-                .and_then(|work| {
-                    work.checked_add(
-                        (heap.masks.layouts.scan_work() + heap.masks.masks.scan_work()) * 2,
-                    )
-                })
-                .ok_or(LoanError::CountOverflow)?,
-        )?;
+        charge(budget, 7)?;
         let present = declaration.present();
         let channels = present.into_iter().filter(|present| *present).count();
         let length = layout.region_entries();
@@ -109,7 +93,7 @@ impl Plan {
             rounded: slab_bytes::<P>(length)?,
         };
         let debit_count = add(channels.checked_mul(3).ok_or(LoanError::CountOverflow)?, 5)?;
-        charge(budget, heap.loans.debits.len())?;
+        charge(budget, 1)?;
         let debit_slots = heap.loans.vacant_debits(debit_count)?;
         let group_capacity = heap
             .descriptors
@@ -118,7 +102,7 @@ impl Plan {
             .max(heap.loans.groups.capacity());
         let debit_capacity =
             add(debit_slots[debit_count - 1], 1)?.max(heap.loans.debits.capacity());
-        charge(budget, heap.loans.pins.len())?;
+        charge(budget, 1)?;
         let pin_slot = heap.loans.vacant_pin();
         let pin_capacity = add(pin_slot, 1)?.max(heap.loans.pins.capacity());
         heap.limits.check_inventory_records(debit_capacity)?;
@@ -178,10 +162,7 @@ impl Plan {
         let initialization = channels
             .checked_mul(add(length, add(plan.component_words, plan.cell_words)?)?)
             .ok_or(LoanError::CountOverflow)?;
-        let slots = add(
-            heap.descriptors.slots.scan_work(),
-            add(heap.masks.layouts.scan_work(), heap.masks.masks.scan_work())?,
-        )?;
+        let slots = 3;
         let preparation = add(plan.cleanup.records, add(plan.cleanup.edges + 1, slots)?)?;
         charge(
             budget,

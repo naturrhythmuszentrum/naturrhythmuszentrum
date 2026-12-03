@@ -10,11 +10,11 @@ use nrz_bindings::{
 };
 use std::rc::Rc;
 
-/// C=3, k=h=1 has 16*h+49+2*L=71 metadata visits before the final 165-step prepayment.
-/// Every cut through those visits and N-1 of the complete 236-step admission returns the same request.
+/// C=3, k=h=1 has 4*h+31+2*L=41 metadata visits before the final 164-step prepayment.
+/// Every cut through those visits and N-1 of the complete 205-step admission returns the same request.
 #[test]
 fn square_root_every_metadata_work_prefix_preserves_request_without_allocation() -> TestResult {
-    for remaining in (0..=71).chain(std::iter::once(235)) {
+    for remaining in (0..=41).chain(std::iter::once(204)) {
         let mut setup = fixture::<f64>(3, 1, 1, 2, false, Limits::default())?;
         let ticket = setup.request.input.ticket()?;
         let pin = Rc::as_ptr(&setup.request.input.record);
@@ -36,7 +36,7 @@ fn square_root_every_metadata_work_prefix_preserves_request_without_allocation()
         // Request/current checks, six structural visits, axis/attachment checks, planning scans,
         // common inventory and the complete cleanup/initialization/preparation prepayment.
         let charges = [
-            1, 1, 1, 1, 6, 2, 1, 3, 1, 1, 1, 1, 1, 1, 4, 4, 1, 9, 9, 1, 21, 165,
+            1, 1, 1, 1, 6, 2, 1, 3, 1, 1, 1, 1, 1, 1, 4, 4, 1, 7, 1, 1, 1, 164,
         ];
         let mut spent = 0;
         let needed = charges

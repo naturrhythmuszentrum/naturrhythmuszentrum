@@ -189,6 +189,11 @@ impl LcOmegaDeclarationToken {
         })
     }
 
+    /// Physical declaration identity for an already prepaid native overlap comparison.
+    pub(crate) fn same_allocation_prepaid(&self, expected: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &expected.0)
+    }
+
     /// Compare independently held indexed originals without exporting retained symbols.
     /// The caller retains its existing baseline; this method reserves the owner increment.
     /// # Errors

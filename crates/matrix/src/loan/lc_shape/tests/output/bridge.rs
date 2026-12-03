@@ -466,10 +466,10 @@ fn capture_work<P: Scalar + 'static>() -> TestResult {
         assert_eq!(s.heap.masks.masks.planned_len(0)?, 11);
         assert_eq!(s.heap.storage.scan_work(), 0);
         assert_eq!(s.heap.executions.scan_work(), 0);
-        let planning = 3 * debit_slots + 15 + 11;
+        let planning = 1_u64 + 1;
         // Nine publication vacancies admit both closure roles without replacement.
-        let bulk = 14 * 5 + 20;
-        let exact = (3 + planning + bulk) as u64;
+        let bulk = 14_u64 * 5 + 20;
+        let exact = 3 + planning + bulk;
         let remaining = exact - u64::from(short);
         let spend = s.account.limits().work - s.account.usage().work - remaining;
         s.account.ledger.work(spend, crate::loan::AT)?;
@@ -481,7 +481,7 @@ fn capture_work<P: Scalar + 'static>() -> TestResult {
                 result,
                 Err(crate::LcShapeError::Loan(LoanError::Budget(_)))
             ));
-            assert_eq!(s.account.usage().work - before, (3 + planning) as u64);
+            assert_eq!(s.account.usage().work - before, 3 + planning);
             assert_eq!(crate::loan::fault::Injection::attempts(), 0);
             assert_eq!(s.heap.loans.debits.len(), debit_slots);
         } else {
@@ -897,20 +897,13 @@ fn work_cases(growing: bool, replay: bool) -> (u64, u64, [(u64, u64); 9]) {
     // Current host18 plus mapped current_record22 per original, separate from final reader3.
     let current = 5 * (18 + 22);
     let slots = if growing { 89 } else { 84 };
-    let resource = 2 * slots + if growing { 16 + 11 } else { 15 + 11 };
-    let planning = slots + resource;
+    let slot_work = 1;
+    let resource = 1;
+    let planning = slot_work + resource;
     let join = planning + 33 * 5 + 31 + current + 2;
-    assert_eq!(join, if growing { 692 } else { 676 });
+    assert_eq!(join, 400);
     let exact = 1_017 + binding + join;
-    assert_eq!(
-        exact,
-        match (growing, replay) {
-            (false, false) => 325_517,
-            (false, true) => 346_309,
-            (true, false) => 325_533,
-            (true, true) => 346_325,
-        }
-    );
+    assert_eq!(exact, if replay { 346_033 } else { 325_241 });
     let constructed = 2 + 1_017 + binding;
     let native = 1_017 + binding + 305;
     // Ceiling and completed prefix: cheap prepayment, token, CAS, sealed auth,
@@ -921,8 +914,11 @@ fn work_cases(growing: bool, replay: bool) -> (u64, u64, [(u64, u64); 9]) {
         (constructed - 1, constructed - 2),
         (constructed + 2, constructed + 2),
         (constructed + 43 + 44, constructed + 43),
-        (native + 3 + slots - 1, native + 3),
-        (native + 3 + slots + resource - 1, native + 3 + slots),
+        (native + 3 + slot_work - 1, native + 3),
+        (
+            native + 3 + slot_work + resource - 1,
+            native + 3 + slot_work,
+        ),
         (exact - 1, exact - 90),
         (exact, exact),
     ];
@@ -1036,7 +1032,7 @@ fn revision_refusal<P: Scalar + 'static>() -> TestResult {
     ));
     assert_eq!(
         s.account.usage().work - before,
-        oracle::token_work() + oracle::work(false) + 305 + 3 + 84
+        oracle::token_work() + oracle::work(false) + 305 + 3 + 1
     );
     assert_eq!(s.heap.loans.debits.len(), 84);
     assert_eq!(crate::loan::fault::Injection::attempts(), 0);

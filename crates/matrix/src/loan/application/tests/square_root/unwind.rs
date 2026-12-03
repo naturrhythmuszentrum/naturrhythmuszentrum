@@ -33,8 +33,8 @@ fn square_root_late_publication_shell_unwind() -> TestResult {
     assert!(result.is_err());
     assert_eq!(fault::Injection::attempts(), 1);
     assert_eq!(fault::scalars(), 0);
-    // Fixed 118 plus 3*L+7*q+1+C+3*k*z = 15 visits.
-    assert_eq!(setup.account.usage().work - before, 133);
+    // Fixed 66 plus 3*L+7*q+1+C+3*k*z = 15 visits.
+    assert_eq!(setup.account.usage().work - before, 81);
     assert_eq!(
         fault::numerical_releases(),
         [released[0] + 3, released[1] + 3, released[2] + 192]

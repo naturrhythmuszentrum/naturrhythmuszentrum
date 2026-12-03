@@ -9,4 +9,6 @@
 //!
 //! `Limits` names every storage, depth, bit, work and future algorithm ceiling; `LimitsOverride` resolves optional request changes. A `Budget` is an explicit monotone ledger. Every active limit, including work and replay work, is the componentwise minimum of the requested/default allowance and the permanent store ceiling; a request cannot raise that ceiling. Transactions roll back failed graph edits. Conservative estimates may refuse before the nominal vertex or bit cap is reached. Allocator failure is returned where the underlying API offers fallible reservation; environmental allocator abort behavior has the limitation stated in `docs/design/cas-design.md`.
 
+#[doc(hidden)]
+pub use crate::budget::PrepaidOverlap;
 pub use crate::budget::{Budget, BudgetKind, BudgetUsage, Limits, LimitsOverride};

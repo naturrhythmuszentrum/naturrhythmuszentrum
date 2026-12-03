@@ -10,17 +10,17 @@ use crate::{
     BinaryApplicationRequest, ExecutionLimits, LoanError,
 };
 
-/// Fixed `15*h_left+21*h_right+233+11*I` and loops `6*L+3*t+(h+7)*q+C`.
+/// Fixed `8*h_left+8*h_right+194+11*I` and loops `6*L+3*t+(h+7)*q+C`.
 #[test]
 fn binary_admission_literal_work_neighbours() -> TestResult {
     for (cells, components, roles, required) in [
-        (3, 1, [1, 1], 313),
-        (3, 1, [2, 1], 329),
-        (3, 1, [1, 2], 335),
-        (3, 1, [3, 3], 389),
-        (0, 1, [1, 1], 269),
-        (1, 1, [1, 1], 299),
-        (65, 3, [1, 1], 1545),
+        (3, 1, [1, 1], 254),
+        (3, 1, [2, 1], 263),
+        (3, 1, [1, 2], 263),
+        (3, 1, [3, 3], 290),
+        (0, 1, [1, 1], 210),
+        (1, 1, [1, 1], 240),
+        (65, 3, [1, 1], 1486),
     ] {
         for short in [false, true] {
             let mut setup = fixture(
@@ -58,10 +58,9 @@ fn binary_admission_literal_work_neighbours() -> TestResult {
                     assert_eq!([request.left.ticket()?, request.right.ticket()?], tickets);
                     assert_eq!(fault::Injection::attempts(), 0);
                     let total_roles = roles[0] + roles[1];
-                    let debits = roles[0] + 3 * roles[1] + 10;
                     assert_eq!(
                         setup.account.usage().work - before,
-                        u64::try_from(7 * total_roles + 57 + 3 * debits + 3 * cells * components)?
+                        u64::try_from(4 * total_roles + 50 + 3 * cells * components)?
                     );
                 }
                 other @ BinaryApplicationRequest::ApplicationRefused(..) => {
@@ -73,10 +72,11 @@ fn binary_admission_literal_work_neighbours() -> TestResult {
     }
     Ok(())
 }
-/// `C=3,k=h_left=h_right=1` has 122 metadata visits and a complete 191-step prepayment.
+
+/// `C=3,k=h_left=h_right=1` has 67 metadata visits and a complete 187-step prepayment.
 #[test]
 fn binary_every_admission_work_prefix_preserves_both_pins() -> TestResult {
-    for remaining in (0..=122).chain(std::iter::once(312)) {
+    for remaining in (0..=67).chain(std::iter::once(253)) {
         let mut setup = fixture(
             3,
             1,
@@ -200,14 +200,14 @@ fn binary_evaluation_literal_work_and_unchanged_ready_neighbours() -> TestResult
     }
     Ok(())
 }
-/// Publication fixed 5*h+129 and loops 3L+7q+1+C+3kz; retries cannot rerun the kernel.
+/// Publication fixed 3*h+69 and loops 3L+7q+1+C+3kz; retries cannot rerun the kernel.
 #[test]
 fn binary_publication_literal_work_and_repair_neighbours() -> TestResult {
     for (cells, roles, required) in [
-        (3, [1, 1], 168),
-        (3, [2, 1], 173),
-        (3, [3, 3], 188),
-        (0, [1, 1], 140),
+        (3, [1, 1], 106),
+        (3, [2, 1], 109),
+        (3, [3, 3], 118),
+        (0, [1, 1], 78),
     ] {
         for short in [false, true] {
             let mut setup = fixture(

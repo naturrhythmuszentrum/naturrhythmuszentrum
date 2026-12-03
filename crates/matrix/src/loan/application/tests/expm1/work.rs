@@ -24,9 +24,9 @@ fn admission(cells: usize, components: usize) -> usize {
     let allocations = 19 + 17 * usize::from(cells != 0) + 1;
     let records = 3 + 23 + 6;
     let edges = 3 + 3 + 1 + 7 + 7;
-    let checks = 3 + 24 + 1 + (3 + 2 * 3) + 9 + 1 + (1 + 2 + 2 * 9);
+    let checks = 3 + 24 + 1 + 7 + 1 + 1 + 1;
     let cleanup = allocations + records + edges + (15 + 4 * 3);
-    let prepare = records + edges + 1 + (1 + 1 + 2);
+    let prepare = records + edges + 1 + 3;
     checks + cleanup + prepare + 6 + 1 + 2 * length + 5 * (length + t + q) + 5 * q + cells
 }
 /// Five roles, common normalization and outcome gating precede the five selected reading checks.
@@ -34,7 +34,7 @@ fn publication(cells: usize, components: usize, completed: usize) -> usize {
     let q = cells.div_ceil(64);
     let length = cells * components;
     let authentication = 25 + 6 + 1 + 3;
-    let inventory = 2 + 3 + 2 * 30;
+    let inventory = 1;
     let source = 3 + (1 + 5) + (1 + 1) + 1 + 3;
     authentication
         + inventory

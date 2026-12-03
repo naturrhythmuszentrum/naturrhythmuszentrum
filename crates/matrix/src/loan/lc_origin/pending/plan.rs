@@ -77,13 +77,7 @@ impl Plan {
             .capacity();
         let word_count = words(cells);
         let slab = slab_bytes::<P>(cells)?;
-        charge(
-            budget,
-            heap.descriptors.slots.scan_work()
-                + heap.masks.layouts.scan_work()
-                + heap.masks.masks.scan_work()
-                + heap.loans.debits.len(),
-        )?;
+        charge(budget, 4)?;
         let slots = heap.loans.vacant_inventory::<17>(17)?;
         charge(budget, 3)?; // Three table-capacity boundary checks.
         let descriptor_keys = heap

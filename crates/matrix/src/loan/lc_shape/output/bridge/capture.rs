@@ -63,7 +63,7 @@ impl Plan {
             crate::heap::identity::identity()?,
             crate::heap::identity::identity()?,
         ];
-        charge(budget, heap.loans.debits.len())?;
+        charge(budget, 1)?;
         let slots = heap.loans.vacant_inventory::<2>(2)?;
         let capacity = add(slots[1], 1)?.max(heap.loans.debits.capacity());
         heap.limits.check_inventory_records(capacity)?;

@@ -74,7 +74,7 @@ pub(super) fn acquire<P: Scalar + 'static>(
     }
     super::readers::capture::<P>(s)?;
     authenticate(heap, source)?;
-    charge(budget, heap.loans.debits.len())?;
+    charge(budget, 1)?;
     let [slot] = heap.loans.vacant_inventory::<1>(1)?;
     let capacity = slot
         .checked_add(1)

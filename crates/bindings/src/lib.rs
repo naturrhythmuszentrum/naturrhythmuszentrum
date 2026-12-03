@@ -57,6 +57,8 @@ pub use lc_containment::{
 };
 mod lc_omega;
 mod lc_relation;
+#[doc(hidden)]
+pub use lc_omega::PrepaidCorrespondenceOverlap;
 pub use lc_omega::{
     LcOmegaCorrespondence, LcOmegaDeclarationRequest, LcOmegaDeclarationToken, LcOmegaOriginals,
     LcOmegaOriginalsRequest,

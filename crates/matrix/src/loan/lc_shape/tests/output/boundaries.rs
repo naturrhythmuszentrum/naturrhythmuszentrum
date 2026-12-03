@@ -17,7 +17,7 @@ fn loan_lc_output_work_boundaries() -> TestResult {
     work::<f64>()
 }
 fn work<P: Scalar + 'static>() -> TestResult {
-    for remaining in [171, 172] {
+    for remaining in [176, 177] {
         let mut s = setup::<P>(Limits::default(), [2, 3, 2])?;
         let schema = LcOmegaOutput::declare(
             &s.inventory,
@@ -29,17 +29,17 @@ fn work<P: Scalar + 'static>() -> TestResult {
         s.account.ledger.work(spend, crate::loan::AT)?;
         let before = s.account.usage().work;
         crate::loan::fault::reset_reads();
-        let injection = (remaining == 171).then(|| crate::loan::fault::Injection::after(0));
+        let injection = (remaining == 176).then(|| crate::loan::fault::Injection::after(0));
         let result = schema.reserve(&mut s.heap, &s.axes, demand, &mut s.account);
-        if remaining == 172 {
+        if remaining == 177 {
             let mut pending = result?;
-            assert_eq!(s.account.usage().work - before, 172);
+            assert_eq!(s.account.usage().work - before, 177);
             let ticket = pending.ticket()?;
             assert_eq!(pending.cancel(&mut s.heap, &mut s.account)?.ticket, ticket);
-            assert_eq!(s.account.usage().work - before, 172);
+            assert_eq!(s.account.usage().work - before, 177);
         } else {
             assert!(matches!(result, Err(LoanError::Budget(_))));
-            assert_eq!(s.account.usage().work - before, 23);
+            assert_eq!(s.account.usage().work - before, 27);
             assert_eq!(crate::loan::fault::Injection::attempts(), 0);
         }
         assert_eq!(crate::loan::fault::reads(), 0);

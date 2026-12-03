@@ -2,8 +2,10 @@
 //! Borrowed known-owner partitions, never another reservation or a backend inventory.
 #[cfg(test)]
 use super::{LcOmegaCandidate, LcShapeError};
+#[cfg(test)]
+use nrz_bindings::Budget;
 use nrz_bindings::{
-    AdmissionError, Budget, LcOmegaCorrespondence, LcOmegaDeclarationToken,
+    AdmissionError, LcOmegaCorrespondence, LcOmegaDeclarationToken, PrepaidCorrespondenceOverlap,
     readings::algebra::enclosure::lc_root::Certificate,
 };
 
@@ -119,22 +121,52 @@ impl<'a> Observation<'a> {
         }
     }
 
-    /// Only the owning correspondence can identify payload already reserved by this ledger.
-    pub(in crate::loan) fn persistent_overlap(
+    /// The graph adapter has prepaid this bounded discovery visit.
+    pub(in crate::loan) fn persistent_overlap_prepaid(
         &self,
-        budget: &mut Budget,
+        overlap: &mut PrepaidCorrespondenceOverlap<'_, '_>,
     ) -> Result<u64, AdmissionError> {
         match self.owner {
             Owner::Correspondence(value) => {
-                Ok(value.retained_bytes() - value.staged_retained_bytes(budget)?)
+                Ok(value.retained_bytes() - value.staged_retained_bytes_prepaid(overlap)?)
             }
             _ => Ok(0),
         }
     }
 
-    /// Existing token comparison keeps its one-visit charge and propagates exhaustion.
-    /// Other comparisons are fixed owning-layer identity observations. This never
-    /// identifies carriers by address, clones owners or reserves their payload again.
+    /// The scope prepayment covers these exact physical identity comparisons.
+    /// Carrier addresses and equal byte content never substitute for owner identity.
+    pub(in crate::loan) fn same_allocation_prepaid(
+        &self,
+        other: &Self,
+        overlap: &mut PrepaidCorrespondenceOverlap<'_, '_>,
+    ) -> bool {
+        match (&self.owner, &other.owner) {
+            (Owner::Token(left), Owner::Token(right)) => overlap.same_declaration(left, right),
+            (Owner::Captured(left), Owner::Captured(right)) => {
+                left.shares_declaration_prepaid(right, overlap)
+            }
+            (Owner::Captured(value), Owner::Token(token))
+            | (Owner::Token(token), Owner::Captured(value)) => {
+                value.captures_declaration_prepaid(token, overlap)
+            }
+            (Owner::Correspondence(left), Owner::Correspondence(right)) => {
+                left.shares_allocation(right)
+            }
+            (Owner::Native(left), Owner::Native(right)) => std::rc::Rc::ptr_eq(left, right),
+            (Owner::Certificate(left), Owner::Certificate(right)) => {
+                // Empty certificates have no buffer identity. Their observed inline
+                // header still belongs to one borrowed original record, not every alias.
+                left.shares_allocation(right)
+                    || (left.retained_bytes() == size_of::<Certificate>() as u64
+                        && std::ptr::eq(*left, *right))
+            }
+            _ => false,
+        }
+    }
+
+    /// Keep the ordinary charged identity control distinct from the prepaid scan.
+    #[cfg(test)]
     pub(in crate::loan) fn same_allocation(
         &self,
         other: &Self,
@@ -157,13 +189,10 @@ impl<'a> Observation<'a> {
                 Ok(left.shares_allocation(right))
             }
             (Owner::Native(left), Owner::Native(right)) => Ok(std::rc::Rc::ptr_eq(left, right)),
-            (Owner::Certificate(left), Owner::Certificate(right)) => {
-                // Empty certificates have no buffer identity. Their observed inline
-                // header still belongs to one borrowed original record, not every alias.
-                Ok(left.shares_allocation(right)
-                    || (left.retained_bytes() == size_of::<Certificate>() as u64
-                        && std::ptr::eq(*left, *right)))
-            }
+            (Owner::Certificate(left), Owner::Certificate(right)) => Ok(left
+                .shares_allocation(right)
+                || (left.retained_bytes() == size_of::<Certificate>() as u64
+                    && std::ptr::eq(*left, *right))),
             _ => Ok(false),
         }
     }

@@ -4,6 +4,8 @@
 mod correspondence;
 mod owner;
 pub use correspondence::LcOmegaCorrespondence;
+#[doc(hidden)]
+pub use correspondence::PrepaidCorrespondenceOverlap;
 pub use owner::{LcOmegaDeclarationRequest, LcOmegaDeclarationToken};
 
 use crate::readings::EntryMeaning;

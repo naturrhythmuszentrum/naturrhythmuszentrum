@@ -245,7 +245,7 @@ fn shared_work<P: Scalar + 'static>(
     bytes: usize,
 ) -> TestResult {
     use nrz_bindings::{Budget, Limits};
-    for available in [56, 57] {
+    for available in [4, 5] {
         let mut budget = Budget::new(Limits {
             work: available,
             ..Limits::default()
@@ -254,7 +254,7 @@ fn shared_work<P: Scalar + 'static>(
         let injection = crate::loan::fault::Injection::after(0);
         let result =
             crate::loan::application::affine::reserve(heap, Some(&prelude.erase()), &mut budget);
-        if available == 57 {
+        if available == 5 {
             let owners = result?;
             assert_eq!(owners.iter().flatten().count(), 1);
             assert_eq!(
@@ -268,7 +268,7 @@ fn shared_work<P: Scalar + 'static>(
         } else {
             assert!(result.is_err());
         }
-        assert_eq!(budget.usage().work, available);
+        assert_eq!(budget.usage().work, if available == 5 { 5 } else { 2 });
         assert_eq!(
             [
                 crate::loan::fault::reads(),

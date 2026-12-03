@@ -11,7 +11,7 @@ use crate::{AdmissionError, LcOmegaDeclarationToken};
 use nrz_cas::{
     Cas, Location,
     enclosure::{lc_root, lc_source_substitution},
-    limits::{Budget, BudgetKind},
+    limits::{Budget, BudgetKind, PrepaidOverlap},
 };
 use std::{fmt, rc::Rc};
 
@@ -21,6 +21,33 @@ const AT: Location = Location::new("LC omega correspondence");
 const RECEIVING_RC_CONTROL_BYTES: u64 = 16;
 /// Preserve structured CAS refusals through the bindings boundary.
 type Result<T> = std::result::Result<T, AdmissionError>;
+
+/// A borrowed, paid native overlap scope. Its token cannot be cloned or moved
+/// to another ledger, and only correspondence refreshes use its prepaid visit.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct PrepaidCorrespondenceOverlap<'a, 'b> {
+    /// CAS token tied to the ledger that funded the overlap visits.
+    token: &'a mut PrepaidOverlap<'b>,
+}
+
+impl PrepaidCorrespondenceOverlap<'_, '_> {
+    /// Borrow the original ledger for ordinary charged comparisons.
+    #[doc(hidden)]
+    pub const fn budget(&mut self) -> &mut Budget {
+        self.token.budget()
+    }
+
+    /// Compare a declaration allocation already covered by source-position prepayment.
+    #[doc(hidden)]
+    pub fn same_declaration(
+        &mut self,
+        left: &LcOmegaDeclarationToken,
+        right: &LcOmegaDeclarationToken,
+    ) -> bool {
+        left.same_allocation_prepaid(right)
+    }
+}
 
 /// Sealed conditional LC family, retaining its exact original declaration.
 ///
@@ -240,6 +267,26 @@ impl LcOmegaCorrespondence {
         self.captures_declaration(&other.declaration, budget)
     }
 
+    /// Compare a captured declaration in a paid native overlap scope.
+    #[doc(hidden)]
+    pub fn captures_declaration_prepaid(
+        &self,
+        token: &LcOmegaDeclarationToken,
+        overlap: &mut PrepaidCorrespondenceOverlap<'_, '_>,
+    ) -> bool {
+        overlap.same_declaration(&self.declaration, token)
+    }
+
+    /// Compare two captured declarations in the same paid scope.
+    #[doc(hidden)]
+    pub fn shares_declaration_prepaid(
+        &self,
+        other: &Self,
+        overlap: &mut PrepaidCorrespondenceOverlap<'_, '_>,
+    ) -> bool {
+        self.captures_declaration_prepaid(&other.declaration, overlap)
+    }
+
     /// Additional staged allowance for this immutable correspondence on this ledger.
     /// Existing checked-record registrations remain enforced by their owning CAS scope.
     /// This reports a reservation increment, not capacity or a replacement for the
@@ -260,6 +307,57 @@ impl LcOmegaCorrespondence {
             .ok_or(AdmissionError::ResourceLimit)
     }
 
+    /// Run one native overlap scan after prepaying its requested positions.
+    /// # Errors
+    /// Preserves the Work refusal before any registration.
+    #[doc(hidden)]
+    #[track_caller]
+    pub fn with_prepaid_overlap<T, E>(
+        budget: &mut Budget,
+        source_count: usize,
+        positions: usize,
+        slots: usize,
+        operation: impl FnOnce(&mut PrepaidCorrespondenceOverlap<'_, '_>) -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E>
+    where
+        E: From<nrz_cas::Fault>,
+    {
+        if !std::panic::Location::caller()
+            .file()
+            .ends_with("crates/matrix/src/loan/graph/adapter/exact.rs")
+        {
+            return Err(nrz_cas::Fault::invalid(
+                nrz_cas::InvalidCode::Reference,
+                Location::new("native correspondence overlap"),
+            )
+            .into());
+        }
+        prepaid_overlap_scope(budget, source_count, positions, slots, operation)
+    }
+
+    /// Preserve graph registration and byte checks within the paid overlap scope.
+    /// # Errors
+    /// Preserves typed registration and payload refusal.
+    #[doc(hidden)]
+    pub fn staged_retained_bytes_prepaid(
+        &self,
+        overlap: &mut PrepaidCorrespondenceOverlap<'_, '_>,
+    ) -> Result<u64> {
+        let before = overlap.budget().limits().staged_payload_bytes;
+        let graph = self
+            .cas
+            .with_retained_graph_prepaid(overlap.token, |budget| {
+                before
+                    .checked_sub(budget.limits().staged_payload_bytes)
+                    .ok_or(AdmissionError::ResourceLimit)
+            })?;
+        (size_of::<Self>() as u64)
+            .checked_add(accounting::STORE)
+            .and_then(|bytes| bytes.checked_add(RECEIVING_RC_CONTROL_BYTES))
+            .and_then(|bytes| bytes.checked_add(graph))
+            .ok_or(AdmissionError::ResourceLimit)
+    }
+
     /// New retained correspondence residence, excluding existing original owners.
     #[must_use]
     pub fn retained_bytes(&self) -> u64 {
@@ -268,6 +366,22 @@ impl LcOmegaCorrespondence {
             + RECEIVING_RC_CONTROL_BYTES
             + self.cas.counts().payload_bytes
     }
+}
+
+/// Stop caller-location forwarding after checking the exact matrix entry.
+fn prepaid_overlap_scope<T, E>(
+    budget: &mut Budget,
+    source_count: usize,
+    positions: usize,
+    slots: usize,
+    operation: impl FnOnce(&mut PrepaidCorrespondenceOverlap<'_, '_>) -> std::result::Result<T, E>,
+) -> std::result::Result<T, E>
+where
+    E: From<nrz_cas::Fault>,
+{
+    budget.with_prepaid_overlap(source_count, positions, slots, |token| {
+        operation(&mut PrepaidCorrespondenceOverlap { token })
+    })
 }
 
 /// Close the owner scope before sharing; sharing reserves that same increment internally.

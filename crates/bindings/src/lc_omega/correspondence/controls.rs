@@ -2,6 +2,28 @@
 //! Private sealing controls exercise failures unavailable through the public constructor.
 use super::*;
 
+#[test]
+fn prepaid_overlap_rejects_an_outside_entry_without_spending() -> Result<()> {
+    let mut budget = Budget::new(nrz_cas::limits::Limits::default())?;
+    let error = LcOmegaCorrespondence::with_prepaid_overlap::<(), AdmissionError>(
+        &mut budget,
+        0,
+        0,
+        0,
+        |_| Ok(()),
+    )
+    .expect_err("prepaid overlap must refuse");
+    assert!(matches!(
+        error,
+        AdmissionError::Algebra(nrz_cas::Fault {
+            kind: nrz_cas::FaultKind::Invalid(nrz_cas::InvalidCode::Reference),
+            ..
+        })
+    ));
+    assert_eq!(budget.usage().work, 0);
+    Ok(())
+}
+
 /// Bind a source map only to the original sealed declaration and all its conditions.
 pub(in crate::lc_omega) fn source_map(
     declaration: &LcOmegaDeclarationToken,

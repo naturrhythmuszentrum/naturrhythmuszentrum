@@ -141,8 +141,8 @@ fn admission_prefixes() -> TestResult {
         assert_eq!(heap.loans.elements()?, before);
         assert_eq!(heap.loans.pending, 0);
         assert_eq!(crate::loan::fault::Injection::attempts(), prefix + 1);
-        // Fixed admission 245 plus loops 20+3+10+2: all preparation is prepaid.
-        assert_eq!(account.usage().work - work, 280);
+        // Fixed admission 188 plus loops 20+3+10+2: all preparation is prepaid.
+        assert_eq!(account.usage().work - work, 223);
         super::super::prefixes::check(&heap, prefix, bytes)?;
         drop(injection);
         // A complete retry uses the same request and its original single edge.

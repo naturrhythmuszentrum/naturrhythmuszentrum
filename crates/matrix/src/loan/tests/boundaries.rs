@@ -241,7 +241,7 @@ fn work_boundaries<P: Scalar + 'static>() -> TestResult {
             // Prior 3; declaration h; authentication 1; fresh allocations 18+3h;
             // records 4h+9 twice; non-pin edges h+3 twice; cancellation auth 4h+9, terminal/drop 2;
             // initial pin creation 1; scalar and packed-word initialization h(L+q+r).
-            let required = 58
+            let required = 71
                 + 15 * channels
                 + channels
                     * (3 * usize::from(cells != 0)
@@ -310,11 +310,11 @@ fn loan_work_boundaries_all_representations() -> TestResult {
 /// Filled validation, flag derivation and record preparation have a literal complete-return boundary.
 fn handback_work<P: Scalar + 'static>() -> TestResult {
     for channels in 1..=3 {
-        // Admission with prior usage: 58+21h; writes h; return authentication 4h+9;
-        // debit search 3h+5; inventory 6h+12; cleanup 7; zero word 1;
+        // Admission with prior usage: 71+21h; writes h; return authentication 4h+9;
+        // debit search 1; inventory 1; cleanup 7; zero word 1;
         // completion 2h; intersection h+1; normalization 1; payload h;
         // declaration/layout/private-shell revalidation h+5; publication records h+6.
-        let required = 105 + 41 * channels;
+        let required = 103 + 32 * channels;
         for spare in [false, true] {
             for (limit, success) in [(required, true), (required - 1, false)] {
                 let (mut heap, mut account, declaration) = fixture::<P>(
@@ -554,7 +554,7 @@ fn loan_reclaim_pass_work_boundaries() -> TestResult {
 #[test]
 fn loan_pin_work_boundary_preserves_original_edge() -> TestResult {
     for spare in [false, true] {
-        for (remaining, success) in [(55_u64, true), (54, false)] {
+        for (remaining, success) in [(28_u64, true), (27, false)] {
             let (mut heap, mut account, declaration) =
                 fixture::<f64>(1, 1, [false, false], Limits::default())?;
             let loan = granted(heap.request_loan(declaration, &mut account))?;
@@ -572,12 +572,12 @@ fn loan_pin_work_boundary_preserves_original_edge() -> TestResult {
             let result = heap.retain_pin(tile.pin(), &mut account);
             if success {
                 let pin = result?;
-                assert_eq!(account.usage().work - before, 55);
+                assert_eq!(account.usage().work - before, 28);
                 assert!(heap.release_pin(pin, &mut account).is_ok());
-                assert_eq!(account.usage().work - before, 55);
+                assert_eq!(account.usage().work - before, 28);
             } else {
                 assert!(matches!(result, Err(LoanError::Budget(_))));
-                assert_eq!(account.usage().work - before, 45);
+                assert_eq!(account.usage().work - before, 18);
             }
             drop(tile);
             let mut scanner =
@@ -703,11 +703,11 @@ fn mapped_bytes<P: Scalar + 'static>() -> TestResult {
 }
 
 /// Three channels initialize 161 physical scalars, three logical-flag words and two cell words.
-/// Fixed host preparation is 58+15h+3h, hence 610 Work units, including fixture preparation.
+/// Fixed host preparation is 71+15h+3h, hence 623 Work units, including fixture preparation.
 /// ´test:unit:loan-dense-layout-literal-work-boundary´
 #[test]
 fn loan_dense_layout_literal_work_boundary() -> TestResult {
-    for (work, success) in [(610, true), (609, false)] {
+    for (work, success) in [(623, true), (622, false)] {
         let (mut heap, mut account, declaration) = fixture::<f64>(
             65,
             2,
@@ -721,7 +721,7 @@ fn loan_dense_layout_literal_work_boundary() -> TestResult {
         let request = heap.request_loan_with_layout(declaration, layout, &mut account);
         if success {
             let loan = granted(request)?;
-            assert_eq!(account.usage().work, 610);
+            assert_eq!(account.usage().work, 623);
             assert!(matches!(
                 heap.cancel_loan(loan, &mut account),
                 CancelOutcome::Cancelled(_)

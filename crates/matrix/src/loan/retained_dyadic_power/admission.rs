@@ -53,7 +53,7 @@ impl Plan {
         budget: &mut Budget,
     ) -> Result<Self, LoanError> {
         let count = 1 + usize::from(evidence_and_keys.is_some());
-        charge(budget, heap.loans.debits.len())?;
+        charge(budget, 1)?;
         let slots = heap.loans.vacant_inventory::<2>(count)?;
         let capacity = add(slots[count - 1], 1)?.max(heap.loans.debits.capacity());
         heap.limits.check_inventory_records(capacity)?;

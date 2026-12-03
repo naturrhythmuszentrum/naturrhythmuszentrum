@@ -167,7 +167,7 @@ fn prepare<P: Scalar + 'static>(
         rc_bytes::<MaskRecord>(),
         word_count.checked_mul(8).ok_or(LoanError::ByteOverflow)?,
     )?;
-    charge(budget, heap.loans.debits.len())?;
+    charge(budget, 1)?;
     let debit_slot = heap.loans.vacant_debits(1)?[0];
     let debit_capacity = add(debit_slot, 1)?.max(heap.loans.debits.capacity());
     heap.limits.check_inventory_records(debit_capacity)?;

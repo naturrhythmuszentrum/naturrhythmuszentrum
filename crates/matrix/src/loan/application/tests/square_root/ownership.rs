@@ -25,7 +25,7 @@ fn square_root_all_preparation_unwinds_release_exact_acquired_prefix() -> TestRe
         }));
         assert!(result.is_err());
         assert_eq!(Injection::attempts(), prefix + 1);
-        assert_eq!(setup.account.usage().work - before, 280);
+        assert_eq!(setup.account.usage().work - before, 223);
         super::super::prefixes::check(&setup.heap, prefix, bytes)?;
         let slabs = [10, 13, 16]
             .into_iter()

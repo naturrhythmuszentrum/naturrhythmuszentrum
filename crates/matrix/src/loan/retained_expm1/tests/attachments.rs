@@ -356,23 +356,23 @@ fn retained_law_current_attachment_repeated_work() -> TestResult {
         attach(&mut heap, &mut loan, moved, &mut original)?;
         let (tile, receipt) = publish(&mut heap, loan, &mut original)?;
         assert_eq!([heap.loans.debits.len(), heap.loans.pins.len()], [11, 1]);
-        // Ticket authentication 2 + current owner 15; pin preparation visits 1+11+24
+        // Ticket authentication 2 + current owner 15; pin preparation visits 1+1+1
         // slots and prepays 10 possible acquisitions/releases. Each current reader is 3+15+3.
         let mut budget = Budget::new(Limits {
-            work: 7 + 63 + 2 * 21 - short,
+            work: 7 + 30 + 2 * 21 - short,
             ..fixture::limits()
         })?;
         budget.work(7, crate::loan::AT)?;
         let mut account = ExecutionAccount::new(budget)?;
         let pin = heap.acquire_pin::<f64>(receipt.ticket(), &mut account)?;
-        assert_eq!(account.usage().work, 70);
+        assert_eq!(account.usage().work, 37);
         let borrowed = PublishedTile { pin };
         borrowed.reader(&heap, &mut account)?;
-        assert_eq!(account.usage().work, 91);
+        assert_eq!(account.usage().work, 58);
         let result = borrowed.reader(&heap, &mut account);
         if short == 0 {
             result?;
-            assert_eq!(account.usage().work, 112);
+            assert_eq!(account.usage().work, 79);
         } else {
             assert!(matches!(result, Err(LoanError::Budget(_))));
         }

@@ -93,15 +93,14 @@ impl ResourcePermit {
 }
 
 impl Heap {
-    /// Exact slot visits performed by the common element and byte inventory.
-    pub(crate) fn resource_work(&self) -> Result<usize, HeapError> {
-        add(
-            add(self.storage.scan_work(), self.masks.layouts.scan_work())?,
-            add(
-                self.masks.masks.scan_work(),
-                add(self.loans.debit_work(), self.executions.scan_work())?,
-            )?,
-        )
+    /// One bounded common element and byte inventory event.
+    #[expect(
+        clippy::unused_self,
+        clippy::unnecessary_wraps,
+        reason = "preserve the fallible heap inventory event interface"
+    )]
+    pub(crate) const fn resource_work(&self) -> Result<usize, HeapError> {
+        Ok(1)
     }
     /// Admit a descriptor-only route before its one table changes.
     pub(crate) fn prepare_descriptors(

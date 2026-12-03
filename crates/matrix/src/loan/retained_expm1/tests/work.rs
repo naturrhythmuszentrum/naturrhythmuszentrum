@@ -12,14 +12,15 @@ use nrz_bindings::{
 /// Existing Work tariff location for explicit caller consumption.
 const AT: Location = Location::new("retained law Work boundary fixture");
 
-/// Isolated shell admission pays one authentication, three allocations, four record steps and two edges.
-/// This ten-step control excludes preparation, lowering and retained-graph registration Work;
+/// Isolated shell admission pays one authentication, two bounded inventory events,
+/// three allocations, four record steps and two edges.
+/// This twelve-step control excludes preparation, lowering and retained-graph registration Work;
 /// it is not the complete-constructor Work boundary.
 #[test]
 fn retained_law_isolated_shell_work_boundary() -> TestResult {
     for short in [0, 1] {
         let mut budget = Budget::new(Limits {
-            work: 17 - short,
+            work: 19 - short,
             ..fixture::limits()
         })?;
         budget.work(7, AT)?;
@@ -28,7 +29,7 @@ fn retained_law_isolated_shell_work_boundary() -> TestResult {
         let result = admission::shells(&mut heap, 17, 0, &mut budget, fixture::seal());
         if short == 0 {
             drop(result?);
-            assert_eq!(budget.usage().work, 17);
+            assert_eq!(budget.usage().work, 19);
             assert_eq!(crate::loan::fault::Injection::attempts(), 3);
         } else {
             let LoanError::Budget(fault) = result.err().ok_or("managed Work refusal")? else {
@@ -39,11 +40,11 @@ fn retained_law_isolated_shell_work_boundary() -> TestResult {
                 FaultKind::Exhausted {
                     reason: Exhaustion::Limit,
                     budget: BudgetKind::Work,
-                    limit: 16,
-                    needed: 17
+                    limit: 18,
+                    needed: 19
                 }
             );
-            assert_eq!(budget.usage().work, 8);
+            assert_eq!(budget.usage().work, 10);
             assert_eq!(crate::loan::fault::Injection::attempts(), 0);
         }
         drop(injection);
@@ -54,10 +55,10 @@ fn retained_law_isolated_shell_work_boundary() -> TestResult {
 #[test]
 fn retained_law_additional_use_work_boundaries() -> TestResult {
     for spare in [false, true] {
-        // Four authentication steps; one vacancy and two resource visits per debit slot.
+        // Four authentication steps; one vacancy and one common inventory event.
         let rows = 2 + u64::from(spare);
         let authentication = 1 + 1 + 2;
-        let visits = rows + 2 * rows;
+        let visits = 2;
         // One use allocation, one possible replacement, two records and two edges.
         let cleanup = 1 + 1 + 2 + 2;
         let work = authentication + visits + cleanup;
@@ -134,12 +135,12 @@ fn retained_law_additional_use_work_boundaries() -> TestResult {
     }
     Ok(())
 }
-/// Inventory visits every debit slot, including a reconciled vacancy beside multiple live uses.
+/// Inventory visits every debit slot after a fixed owner-entry charge.
 #[test]
 fn retained_law_inventory_work_boundaries() -> TestResult {
     for several in [false, true] {
         let rows = 2 + 2 * u64::from(several);
-        let work = (1 + 1 + 2) + rows;
+        let work = 1 + 1 + 2;
         for short in [0, 1] {
             let mut heap = Heap::new(HeapLimits::default())?;
             let mut account = fixture::account()?;
@@ -175,7 +176,10 @@ fn retained_law_inventory_work_boundaries() -> TestResult {
                     prior + work,
                 )?;
             }
-            assert_eq!(account.usage().work, prior + work - short);
+            assert_eq!(
+                account.usage().work,
+                if short == 0 { prior + work } else { prior }
+            );
             assert_eq!(crate::loan::fault::Injection::attempts(), 0);
             assert_eq!((heap.resource_bytes()?, heap.loans.revision), before);
             assert_eq!(Binding::of(&law)?, binding);
@@ -263,8 +267,8 @@ fn retained_law_residence_work_boundary() -> TestResult {
     let mut heap = Heap::new(HeapLimits::default())?;
     let mut original = fixture::account()?;
     let law = fixture::prepare(&mut heap, &mut original)?;
-    // Two reconciliation slots, then four resource visits and two occupied-predicate visits.
-    for available in [7, 8] {
+    // Two reconciliation slots, then one inventory event and two occupied-predicate visits.
+    for available in [4, 5] {
         let mut budget = Budget::new(Limits {
             work: 7 + available,
             ..fixture::limits()
@@ -272,7 +276,7 @@ fn retained_law_residence_work_boundary() -> TestResult {
         budget.work(7, AT)?;
         let mut scanner = crate::ExecutionAccount::new(budget)?;
         let result = heap.residence(&mut scanner, 2)?;
-        if available == 8 {
+        if available == 5 {
             assert!(matches!(
                 result,
                 Residence::Pending {
@@ -280,7 +284,7 @@ fn retained_law_residence_work_boundary() -> TestResult {
                     bytes: Some(_)
                 }
             ));
-            assert_eq!(scanner.usage().work, 15);
+            assert_eq!(scanner.usage().work, 12);
         } else {
             assert!(matches!(
                 result,

@@ -697,10 +697,10 @@ fn dyadic_admission_work(cells: usize, components: usize) -> usize {
     // The final two terms are the dyadic use check and its twice-funded validation.
     let retained_use = crate::loan::retained_dyadic_power::Attachment::WORK;
     // contract.rs::check and admission/plan.rs::new charge source, loan and slot checks.
-    let checks = 3 + 24 + 1 + (3 + 2 * 3) + 1 + (1 + 2 + 2 * 9) + retained_use + 2 * retained_use;
+    let checks = 3 + 16 + 1 + 7 + 1 + 1 + retained_use + 2 * retained_use;
     // admission/plan.rs::prepay charges acquired-prefix cleanup and preparation.
     let cleanup = allocations + records + edges + (15 + 4 * 3);
-    let preparation = records + edges + 1 + (1 + 1 + 2);
+    let preparation = records + edges + 1 + 3;
     // admission/plan.rs::prepay charges role, mask and attachment initialization.
     checks
         + cleanup
@@ -795,12 +795,12 @@ fn dyadic_application_resources() -> TestResult {
     // The dyadic plan funds its own use check and validation under
     // ``rule:nrz:matrix-loans-dyadic-application-policy``; native evaluation is later.
     for (cells, components, expected_work) in [
-        (0, 1, 233_u64),
-        (1, 1, 273),
-        (7, 1, 321),
-        (8, 1, 329),
-        (9, 1, 337),
-        (65, 3, 1720),
+        (0, 1, 202_u64),
+        (1, 1, 242),
+        (7, 1, 290),
+        (8, 1, 298),
+        (9, 1, 306),
+        (65, 3, 1689),
     ] {
         let selected = if cells == 0 { Vec::new() } else { vec![0] };
         let Fixture {
@@ -1538,7 +1538,7 @@ fn dyadic_application_lifecycle() -> TestResult {
     let first = law_on(&mut heap, &mut account)?;
     let before = account.usage().work;
     let second = heap.retain_retained_dyadic_power(&first, &mut account)?;
-    assert_eq!(account.usage().work - before, 16);
+    assert_eq!(account.usage().work - before, 12);
     assert_ne!(Binding::of(&first)?, Binding::of(&second)?);
     assert!(std::ptr::eq(first.authority()?, second.authority()?));
     heap.release_retained_dyadic_power(first, &mut account)

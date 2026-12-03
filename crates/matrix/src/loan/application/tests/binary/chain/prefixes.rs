@@ -61,7 +61,7 @@ fn preparation(reciprocal: bool, unwind: bool, site: usize) -> TestResult {
     }
     assert_eq!(
         account.usage().work - before,
-        if reciprocal { 446 } else { 376 }
+        if reciprocal { 271 } else { 250 }
     );
     assert_eq!(Injection::attempts(), site + 1);
     assert_eq!(source.strong_count(), 0);

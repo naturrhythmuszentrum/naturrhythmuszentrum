@@ -667,13 +667,13 @@ struct PinPlan {
 /// Plan all table scans and simultaneous bytes before constructing any new pin allocation.
 fn pin_plan(heap: &Heap, budget: &mut nrz_bindings::Budget) -> Result<PinPlan, LoanError> {
     let revision = heap.loans.next_revision()?;
-    charge(budget, heap.loans.pins.len())?;
+    charge(budget, 1)?;
     let pin_slot = heap.loans.vacant_pin();
     let pins = pin_slot
         .checked_add(1)
         .ok_or(LoanError::CountOverflow)?
         .max(heap.loans.pins.capacity());
-    charge(budget, heap.loans.debits.len())?;
+    charge(budget, 1)?;
     let debit_slot = heap.loans.vacant_debits(1)?[0];
     let debits = debit_slot
         .checked_add(1)

@@ -106,10 +106,7 @@ fn native(heap: &Heap, account: &mut ExecutionAccount) -> Result<Native, LoanErr
         .with_work_phase("matrix.graph", "native residence partition", |budget| {
             charge(budget, heap.resource_work()?)?;
             let total = heap.resource_bytes()?;
-            charge(
-                budget,
-                add(1, add(heap.storage.scan_work(), heap.loans.debits.len())?)?,
-            )?;
+            charge(budget, 3)?;
             let (managed, detached, constants) = heap.loans.graph_partition()?;
             let legacy = heap.storage.elements();
             let numerical_bytes = add(detached, heap.storage.numerical_bytes()?)?;

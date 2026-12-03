@@ -51,7 +51,6 @@ impl Heap {
                     ..RetainedExpm1Inventory::default()
                 };
                 for entry in &self.loans.debits {
-                    charge(budget, 1)?;
                     if let Some(debit) = entry
                         && debit.owner == DebitOwner::Prepared(owner.identity)
                     {

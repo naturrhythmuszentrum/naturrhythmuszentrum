@@ -1081,7 +1081,82 @@ impl Drop for WorkPhaseGuard<'_> {
     }
 }
 
+/// A paid, single-ledger scope for native correspondence overlap visits.
+/// Only the owning callback can hold this capability; its allowance cannot be reset.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct PrepaidOverlap<'a> {
+    /// Ledger that funded this scan's bounded correspondence visits.
+    budget: &'a mut Budget,
+    /// Total visit allowance derived from the requested slot count.
+    allowance: usize,
+    /// Unspent visit allowance, consumed once for each refreshed owner.
+    remaining: usize,
+}
+
+impl PrepaidOverlap<'_> {
+    /// Borrow the paid ledger for ordinary, still charged work in the scan.
+    pub const fn budget(&mut self) -> &mut Budget {
+        self.budget
+    }
+
+    /// Refresh one observed correspondence without a second Work visit.
+    pub(crate) fn refresh(
+        &mut self,
+        owner: &std::sync::Arc<()>,
+        bytes: u64,
+        at: Location,
+    ) -> Result<(), Fault> {
+        self.remaining = self.remaining.checked_sub(1).ok_or_else(|| {
+            let limit = u64::try_from(self.allowance).unwrap_or(u64::MAX - 1);
+            Fault::exhausted(
+                BudgetKind::Work,
+                limit,
+                limit.saturating_add(1),
+                Location::new("native correspondence overlap visit allowance"),
+            )
+        })?;
+        self.budget
+            .refresh_judgment_reservation_prepaid(owner, bytes, at)
+    }
+}
+
 impl Budget {
+    /// Prepay requested source positions and one bounded discovery event before scanning.
+    /// The callback cannot move the overlap capability to another ledger or retain it.
+    /// # Errors
+    /// Preserves the Work refusal before any registration or observation.
+    #[doc(hidden)]
+    #[track_caller]
+    pub fn with_prepaid_overlap<T, E>(
+        &mut self,
+        source_count: usize,
+        positions: usize,
+        slots: usize,
+        operation: impl FnOnce(&mut PrepaidOverlap<'_>) -> Result<T, E>,
+    ) -> Result<T, E>
+    where
+        E: From<Fault>,
+    {
+        let at = Location::new("native correspondence overlap");
+        let caller = std::panic::Location::caller().file();
+        if !caller.ends_with("crates/bindings/src/lc_omega/correspondence/mod.rs")
+            || positions > slots
+            || !slots.is_multiple_of(4)
+        {
+            return Err(Fault::invalid(InvalidCode::Reference, at).into());
+        }
+        let work = 1_u64
+            .saturating_add(u64::try_from(source_count).unwrap_or(u64::MAX))
+            .saturating_add(u64::try_from(positions).unwrap_or(u64::MAX));
+        self.work(work, at)?;
+        operation(&mut PrepaidOverlap {
+            budget: self,
+            allowance: slots / 4,
+            remaining: slots / 4,
+        })
+    }
+
     /// Start a checked ledger.
     ///
     /// # Errors
@@ -1555,9 +1630,48 @@ impl Drop for Budget {
 #[cfg(test)]
 mod phase_tests {
     use super::{Budget, BudgetKind, Limits};
-    use crate::error::{Fault, InvalidCode, Location};
+    use crate::error::{Exhaustion, Fault, FaultKind, InvalidCode, Location};
 
     const AT: Location = Location::new("work phase test");
+
+    #[test]
+    fn prepaid_overlap_rejects_an_outside_entry_without_spending() -> Result<(), Fault> {
+        let mut budget = Budget::new(Limits::default())?;
+        let error = budget
+            .with_prepaid_overlap::<(), Fault>(0, 0, 0, |_| Ok(()))
+            .expect_err("prepaid overlap must refuse");
+        assert_eq!(error.kind, FaultKind::Invalid(InvalidCode::Reference));
+        assert_eq!(budget.usage().work, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn prepaid_overlap_exhaustion_returns_a_fault() -> Result<(), Fault> {
+        let mut budget = Budget::new(Limits::default())?;
+        let mut overlap = super::PrepaidOverlap {
+            budget: &mut budget,
+            allowance: 1,
+            remaining: 0,
+        };
+        let error = overlap
+            .refresh(&std::sync::Arc::new(()), 0, AT)
+            .expect_err("prepaid overlap must refuse");
+        assert_eq!(
+            error.kind,
+            FaultKind::Exhausted {
+                reason: Exhaustion::Limit,
+                budget: BudgetKind::Work,
+                limit: 1,
+                needed: 2,
+            }
+        );
+        assert_eq!(
+            error.location,
+            Location::new("native correspondence overlap visit allowance")
+        );
+        assert_eq!(budget.usage().work, 0);
+        Ok(())
+    }
 
     #[test]
     fn phase_pays_once_and_preserves_resources() -> Result<(), Fault> {

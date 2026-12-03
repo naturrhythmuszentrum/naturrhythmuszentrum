@@ -44,7 +44,7 @@ fn square_root_scan_and_residence_work_neighbors() -> TestResult {
                     ));
                 }
                 let required = u64::try_from(
-                    [2 * channels + 28, 4 * channels + 33, 7 * channels + 107][phase],
+                    [2 * channels + 28, 4 * channels + 33, 5 * channels + 61][phase],
                 )?;
                 let remaining = required - u64::from(short);
                 setup.account.ledger.work(

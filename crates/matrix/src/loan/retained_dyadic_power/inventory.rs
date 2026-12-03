@@ -55,7 +55,6 @@ impl Heap {
                     ..RetainedDyadicPowerInventory::default()
                 };
                 for entry in &self.loans.debits {
-                    charge(budget, 1)?;
                     if let Some(debit) = entry
                         && debit.owner == DebitOwner::Dyadic(owner.identity)
                     {
