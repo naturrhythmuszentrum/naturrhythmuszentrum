@@ -2,10 +2,11 @@
 //! Original LC impedance blocks feed the predeclared consumers without a surrogate scalar import.
 
 use super::{TestResult, contains, enclosure, fixture, ledger, scalar};
+use nrz_bindings::readings::algebra::{FaultKind, limits::BudgetKind};
 use nrz_bindings::{AxisPhaseImpedance, AxisPhaseOutcome, Budget};
 use nrz_matrix::{
-    AxisPhasePlan, Heap, HeapLimits, LiveDecisionError, PhasorError, PreparedAxisPhase,
-    PublishedAxisPhase,
+    AxisPhasePlan, Binding, DecisionSnapshotError, ExecutionLimits, Extent, Heap, HeapLimits,
+    LiveDecisionError, PhasorError, PreparedAxisPhase, PublishedAxisPhase,
 };
 use nrz_scalar::{ArithmeticContext, LiteralLimits, Scalar};
 
@@ -101,6 +102,71 @@ impl<P: Scalar + 'static> BlockCase<P> {
             .heap
             .publish_axis_phase(self.prepare(lower, upper, budget)?, budget)?)
     }
+}
+
+/// Phasor capture prepays the same selected copies across unrelated retained provenance.
+/// ´test:integration:lc-axis-phase-phasor-provenance-locality´
+#[test]
+fn lc_axis_phase_phasor_provenance_locality() -> TestResult {
+    let mut baseline = None;
+    let mut usages = Vec::new();
+    for unrelated in [0, 8] {
+        let mut case = BlockCase::<f64>::new(1000, -75, "0.25", true)?;
+        for _ in 0..unrelated {
+            let source = case.physical.heap.import_represented(
+                Extent::new(1, 1)?,
+                &nrz_bindings::Descriptor::ratio(),
+                &[2.0_f64],
+            )?;
+            let bound = Binding::new(
+                crate::binding_testing::operation(1, 1)?,
+                vec![source.value()],
+                ExecutionLimits::default(),
+            )
+            .validate(&mut case.physical.heap)?;
+            let candidate = bound.evaluate(bound.normalized_inputs()?)?;
+            bound.publish(candidate)?;
+        }
+        usages.push(case.physical.heap.provenance_usage());
+        let mut budget = ledger()?;
+        case.physical.heap.freeze_phasor_axis_phase_input(
+            &case.declaration,
+            &case.operand,
+            &mut budget,
+        )?;
+        let exact = budget.usage().work;
+        if let Some(expected) = baseline {
+            assert_eq!(exact, expected);
+        } else {
+            baseline = Some(exact);
+        }
+        for (limit, accepted) in [(exact, true), (39524, false)] {
+            let mut budget = Budget::new(nrz_bindings::Limits {
+                work: limit,
+                ..nrz_bindings::Limits::default()
+            })?;
+            let result = case.physical.heap.freeze_phasor_axis_phase_input(
+                &case.declaration,
+                &case.operand,
+                &mut budget,
+            );
+            assert_eq!(result.is_ok(), accepted);
+            if accepted {
+                assert_eq!(budget.usage().work, exact);
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(DecisionSnapshotError::Phasor(phasor_error))
+                        if matches!(&*phasor_error, PhasorError::Exact(fault)
+                            if matches!(fault.kind, FaultKind::Exhausted { budget: BudgetKind::Work, .. }))
+                ));
+            }
+        }
+    }
+    assert_eq!(usages[1].work() - usages[0].work(), 8 * 3);
+    assert_eq!(usages[1].records() - usages[0].records(), 8 * 2);
+    assert_eq!(baseline, Some(39525));
+    Ok(())
 }
 
 /// Both stored reactance copies keep their actual rounding errors in both scalar formats.

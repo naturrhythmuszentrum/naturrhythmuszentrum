@@ -141,15 +141,9 @@ impl Heap {
     }
 }
 
-/// Charge the fixed native capture schedule plus conservative complete provenance scans.
-fn charge_scan(heap: &Heap, budget: &mut Budget) -> Result<(), DecisionSnapshotError> {
-    let usage = heap.provenance_usage();
-    let traversal = count(usage.work())?
-        .checked_add(count(usage.records())?)
-        .and_then(|value| value.checked_add(1))
-        .and_then(|value| value.checked_mul(32))
-        .ok_or(HeapError::Capacity)?;
-    budget.work(traversal, AT)?;
+/// Prepay the bounded provenance accessor schedule for one selected operand.
+fn charge_scan(budget: &mut Budget) -> Result<(), DecisionSnapshotError> {
+    budget.work(32, AT)?;
     Ok(())
 }
 
@@ -209,7 +203,7 @@ fn capture_operand<P: Scalar + 'static>(
     binding: &ValueBinding<P>,
     budget: &mut Budget,
 ) -> Result<DecisionInputSnapshot<P>, DecisionSnapshotError> {
-    charge_scan(heap, budget)?;
+    charge_scan(budget)?;
     heap.refuse_joint_operation(binding.handle())
         .map_err(|cause| DecisionSnapshotError::Capture(Box::new(cause)))?;
     let value = heap.value_by_symbol(binding.symbol(), binding)?;
@@ -254,7 +248,7 @@ pub(super) fn check<P: Scalar + 'static>(
         return Err(HeapError::ForeignHandle.into());
     }
     for operand in operands {
-        charge_scan(heap, budget)?;
+        charge_scan(budget)?;
         heap.refuse_joint_operation(operand.input.handle())
             .map_err(|cause| DecisionSnapshotError::Capture(Box::new(cause)))?;
         operand.dependency.validate(heap)?;

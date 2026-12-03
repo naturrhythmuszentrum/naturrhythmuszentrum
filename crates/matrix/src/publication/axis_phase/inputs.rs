@@ -140,7 +140,7 @@ impl Heap {
         declaration
             .authenticate(operand.whole().adapter().representation(), budget)
             .map_err(|cause| DecisionSnapshotError::Association(Box::new(cause)))?;
-        charge_phasor_scan(self, operand, budget)?;
+        charge_phasor_scan(operand, budget)?;
         let (coordinates, coverage) = operand
             .axis_coordinates(self, budget)
             .map_err(|cause| DecisionSnapshotError::Phasor(Box::new(cause)))?;
@@ -167,7 +167,7 @@ impl Heap {
     ) -> Result<(), DecisionSnapshotError> {
         decision_inputs::check(self, frozen.scope, &frozen.operands, budget)?;
         if let Some(source) = &frozen.phasor {
-            charge_phasor_scan(self, &source.operand, budget)?;
+            charge_phasor_scan(&source.operand, budget)?;
             for copy in std::iter::once(source.operand.whole()).chain(source.operand.copies()) {
                 self.validate_reading(copy)
                     .map_err(|cause| DecisionSnapshotError::Phasor(Box::new(cause.into())))?;
@@ -177,19 +177,12 @@ impl Heap {
     }
 }
 
-/// Prepay native provenance and every immutable general-reading comparison/entry scan.
+/// Prepay bounded provenance accessors and immutable general-reading scans.
 fn charge_phasor_scan<P: Scalar>(
-    heap: &Heap,
     operand: &PhasorOperand<P>,
     budget: &mut Budget,
 ) -> Result<(), DecisionSnapshotError> {
-    let usage = heap.provenance_usage();
-    let scans = count(usage.work())?
-        .checked_add(count(usage.records())?)
-        .and_then(|work| work.checked_add(1))
-        .and_then(|work| work.checked_mul(160))
-        .ok_or(HeapError::Capacity)?;
-    budget.work(scans, AT)?;
+    budget.work(160, AT)?;
     let group = &operand.whole().group;
     for group in std::iter::once(group).chain(group.antecedents.iter().map(|source| &source.group))
     {

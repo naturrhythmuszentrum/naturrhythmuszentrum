@@ -8,12 +8,16 @@ use nrz_bindings::{
     Descriptor, Dimension, Evidence, ExponentPolicy, IntegerDecisionCase, IntegerDecisionSpec,
     Kind, Measure, Observable, Registry, Role, Scale,
     readings::algebra::{
-        ExactConstant, Rational,
+        ExactConstant, FaultKind, Rational,
+        limits::BudgetKind,
         proof::{Certificate, Statement},
         syntax::Constant,
     },
 };
-use nrz_matrix::{Coverage, DecisionSnapshotError, Heap, HeapError, HeapLimits, ValueBinding};
+use nrz_matrix::{
+    Binding, Coverage, DecisionSnapshotError, ExecutionLimits, Extent, Heap, HeapError, HeapLimits,
+    ValueBinding,
+};
 use std::rc::Rc;
 
 /// Exact duration and original full-period map, retained by one physical decision owner.
@@ -158,6 +162,61 @@ fn decision_frozen_inputs_costs() -> TestResult {
     assert_eq!(capture, 2952);
     assert_eq!(budget.usage().work - capture, 65);
     assert_eq!(frozen.retained_payload_bytes(), 2880);
+    Ok(())
+}
+
+/// Unrelated retained provenance cannot change the cost of the same input capture.
+/// ´test:integration:decision-frozen-inputs-provenance-locality´
+#[test]
+fn decision_frozen_inputs_provenance_locality() -> TestResult {
+    let association = association()?;
+    let mut baseline = None;
+    let mut usages = Vec::new();
+    for unrelated in [0, 8] {
+        let mut heap = Heap::new(HeapLimits::default())?;
+        let bindings = inputs(&mut heap, &association)?;
+        for _ in 0..unrelated {
+            let source =
+                heap.import_represented(Extent::new(1, 1)?, &Descriptor::ratio(), &[2.0_f64])?;
+            let bound = Binding::new(
+                crate::binding_testing::operation(1, 1)?,
+                vec![source.value()],
+                ExecutionLimits::default(),
+            )
+            .validate(&mut heap)?;
+            let candidate = bound.evaluate(bound.normalized_inputs()?)?;
+            bound.publish(candidate)?;
+        }
+        usages.push(heap.provenance_usage());
+        let mut budget = ledger()?;
+        heap.freeze_decision_inputs(&association, &bindings, &mut budget)?;
+        let exact = budget.usage().work;
+        if let Some(expected) = baseline {
+            assert_eq!(exact, expected);
+        } else {
+            baseline = Some(exact);
+        }
+        for (limit, accepted) in [(exact, true), (2951, false)] {
+            let mut budget = nrz_bindings::Budget::new(nrz_bindings::Limits {
+                work: limit,
+                ..nrz_bindings::Limits::default()
+            })?;
+            let result = heap.freeze_decision_inputs(&association, &bindings, &mut budget);
+            assert_eq!(result.is_ok(), accepted);
+            if accepted {
+                assert_eq!(budget.usage().work, exact);
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(DecisionSnapshotError::Resources(fault))
+                        if matches!(fault.kind, FaultKind::Exhausted { budget: BudgetKind::Work, .. })
+                ));
+            }
+        }
+    }
+    assert_eq!(usages[1].work() - usages[0].work(), 8 * 3);
+    assert_eq!(usages[1].records() - usages[0].records(), 8 * 2);
+    assert_eq!(baseline, Some(2952));
     Ok(())
 }
 
