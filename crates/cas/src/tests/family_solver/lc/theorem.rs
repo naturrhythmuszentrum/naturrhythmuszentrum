@@ -62,7 +62,7 @@ fn lc_original_root_factor_theorem_replays() -> TestResult {
     super::replay::fresh(&source.cas, &answer.set, &bytes, &mut checking)?;
     assert_eq!(
         (usage, checking.usage(), bytes.len()),
-        (generation(800_580, 3_350, 4), replay(), 6_140)
+        (generation(800_628, 3_350, 4), replay(), 6_140)
     );
     Ok(())
 }
@@ -107,7 +107,7 @@ fn lc_root_theorem_separate_ledgers() -> TestResult {
             rules
         ),
         (
-            generation(266_460, 3_346, 2),
+            generation(266_508, 3_346, 2),
             BudgetUsage {
                 work: 1_081_550,
                 arithmetic_steps: 15_737,

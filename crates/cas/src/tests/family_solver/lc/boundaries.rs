@@ -32,7 +32,7 @@ fn checked(result: TestResult, used: u64, required: u64, short: u64) -> TestResu
 /// ´test:crate:stable-collection-lc-request-work-boundaries´
 #[test]
 fn request_work_boundaries() -> TestResult {
-    for (signs, required) in [([1, 1], 800_580), ([0, 1], 444_184), ([1, 0], 441_770)] {
+    for (signs, required) in [([1, 1], 800_628), ([0, 1], 444_184), ([1, 0], 441_770)] {
         for short in [0, 1] {
             let (mut source, mut request) = super::fixture::request(signs, true)?;
             request.limits.work = Some(required - short);
@@ -84,6 +84,45 @@ fn identity_work_boundaries() -> TestResult {
             373_659,
             short,
         )?;
+    }
+    Ok(())
+}
+
+/// The copied region's memo events belong to the generation ledger.
+#[test]
+fn identity_generation_work_boundary() -> TestResult {
+    for short in [0, 1] {
+        let (mut source, request) = super::fixture::request([1, 1], true)?;
+        let claim = super::expected::identity(&mut source, &request)?;
+        let mut generation = capped(102_107 - short)?;
+        let result =
+            super::identity::prove(&mut source, &claim, &mut generation, &mut super::ledger()?);
+        checked(result.map(|_| ()), generation.usage().work, 102_107, short)?;
+    }
+    Ok(())
+}
+
+/// The direct producer's proposal ledger includes six copied-region completions.
+#[test]
+fn producer_generation_work_boundary() -> TestResult {
+    for short in [0, 1] {
+        let (mut source, request) = super::fixture::request([1, 1], true)?;
+        let mut generation = capped(266_508 - short)?;
+        let result = crate::solving::solve_search::produce(
+            &mut source.cas,
+            &request,
+            &mut crate::solving::radicals::route::Audit::default(),
+            &mut generation,
+            &mut super::ledger()?,
+        );
+        let result: TestResult = match result {
+            Ok(produced) => produced.fault.map_or(Ok(()), |fault| Err(fault.into())),
+            Err(crate::solving::coefficients::model::CoefficientFailure::Fault(fault)) => {
+                Err(fault.into())
+            }
+            Err(other) => Err(other.into()),
+        };
+        checked(result, generation.usage().work, 266_508, short)?;
     }
     Ok(())
 }
