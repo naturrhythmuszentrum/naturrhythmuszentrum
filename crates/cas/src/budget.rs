@@ -1054,6 +1054,8 @@ pub struct Budget {
     limits: Limits,
     /// Monotone measured consumption.
     usage: BudgetUsage,
+    /// A complete owner has paid for Work on this ledger.
+    work_phase: bool,
     /// Independently reconstructed exact partitions shared by this ledger only.
     pub(crate) region_partitions: crate::region_cache::Cache,
     /// Canonical typed records shared by this request, with complete immutable graph dependencies.
@@ -1062,6 +1064,21 @@ pub struct Budget {
     pub(crate) reading_proofs: crate::reading_memo::Cache,
     /// Store-owned checked certificate records remain reserved after their citing operation.
     pub(crate) checked_records: crate::decision_kernel::cache::Accounting,
+}
+
+/// Restores the ledger's previous phase mode on every exit path.
+#[allow(dead_code)] // No production owner calls this guard yet.
+struct WorkPhaseGuard<'a> {
+    /// Ledger borrowed for the complete operation.
+    budget: &'a mut Budget,
+    /// Mode to restore on Drop.
+    previous: bool,
+}
+
+impl Drop for WorkPhaseGuard<'_> {
+    fn drop(&mut self) {
+        self.budget.work_phase = self.previous;
+    }
 }
 
 impl Budget {
@@ -1075,6 +1092,7 @@ impl Budget {
             observation: crate::work_observation::Identity::default(),
             limits,
             usage: BudgetUsage::default(),
+            work_phase: false,
             region_partitions: crate::region_cache::Cache::default(),
             witness_records: crate::wire_memo::Cache::default(),
             reading_proofs: crate::reading_memo::Cache::default(),
@@ -1200,6 +1218,9 @@ impl Budget {
     /// # Errors
     /// Returns exhaustion if the measured size exceeds the named ceiling.
     pub const fn check(&self, kind: BudgetKind, needed: u64, at: Location) -> Result<(), Fault> {
+        if matches!(kind, BudgetKind::Work) && self.work_phase {
+            return Ok(());
+        }
         let limit = self.limits.get(kind);
         let needed = if matches!(kind, BudgetKind::StagedPayloadBytes) {
             let Some(retained) = self.staged_retained_bytes() else {
@@ -1223,6 +1244,14 @@ impl Budget {
     /// # Errors
     /// Returns exhaustion before exceeding the work ceiling.
     pub fn work(&mut self, amount: u64, at: Location) -> Result<(), Fault> {
+        if self.work_phase {
+            return Ok(());
+        }
+        self.pay_work(amount, at)
+    }
+
+    /// Charge the complete owner's entry before suppressing internal tariffs.
+    fn pay_work(&mut self, amount: u64, at: Location) -> Result<(), Fault> {
         let next =
             self.usage.work.checked_add(amount).ok_or_else(|| {
                 Fault::exhausted(BudgetKind::Work, self.limits.work, u64::MAX, at)
@@ -1230,6 +1259,29 @@ impl Budget {
         self.check(BudgetKind::Work, next, at)?;
         self.usage.work = next;
         Ok(())
+    }
+
+    /// Own a prepaid Work phase through return, error, and unwinding.
+    #[allow(dead_code)] // No production owner calls this entry yet.
+    pub(crate) fn with_prepaid_work<T, E>(
+        &mut self,
+        amount: u64,
+        at: Location,
+        operation: impl FnOnce(&mut Self) -> Result<T, E>,
+    ) -> Result<T, E>
+    where
+        E: From<Fault>,
+    {
+        if !self.work_phase {
+            self.pay_work(amount, at)?;
+        }
+        let previous = self.work_phase;
+        let guard = WorkPhaseGuard {
+            budget: self,
+            previous,
+        };
+        guard.budget.work_phase = true;
+        operation(&mut *guard.budget)
     }
 
     /// Charge a solving operation or observe an attempted peak using its fixed counting rule.
@@ -1420,5 +1472,95 @@ pub(crate) const ALL_KINDS: [BudgetKind; 71] = [
 impl Drop for Budget {
     fn drop(&mut self) {
         crate::work_observation::ledger(self, "closed");
+    }
+}
+
+#[cfg(test)]
+mod phase_tests {
+    use super::{Budget, BudgetKind, Limits};
+    use crate::error::{Fault, InvalidCode, Location};
+
+    const AT: Location = Location::new("work phase test");
+
+    #[test]
+    fn phase_pays_once_and_preserves_resources() -> Result<(), Fault> {
+        let limits = Limits {
+            work: 3,
+            arithmetic_steps: 1,
+            ..Limits::default()
+        };
+        let mut budget = Budget::new(limits)?;
+        budget.with_prepaid_work(2, AT, |budget| {
+            budget.work(u64::MAX, AT)?;
+            budget.check(BudgetKind::Work, u64::MAX, AT)?;
+            budget.with_prepaid_work(u64::MAX, AT, |budget| budget.arithmetic(100, AT))?;
+            assert!(budget.arithmetic(100, AT).is_err());
+            Ok::<_, Fault>(())
+        })?;
+        assert_eq!(budget.usage().work, 2);
+        assert_eq!(budget.usage().arithmetic_steps, 1);
+        budget.work(1, AT)?;
+        assert!(budget.work(1, AT).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn phase_restores_on_error_and_unwind() -> Result<(), Fault> {
+        let mut budget = Budget::new(Limits::default())?;
+        let failure = budget.with_prepaid_work(1, AT, |_budget| {
+            Err::<(), _>(Fault::invalid(InvalidCode::Policy, AT))
+        });
+        assert!(failure.is_err());
+        budget.work(1, AT)?;
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            drop(
+                budget.with_prepaid_work(1, AT, |_budget| -> Result<(), Fault> {
+                    panic!("phase unwind")
+                }),
+            );
+        }));
+        assert!(panic.is_err());
+        budget.work(1, AT)?;
+        assert_eq!(budget.usage().work, 4);
+        Ok(())
+    }
+
+    #[test]
+    fn failed_entry_does_not_enable_phase() -> Result<(), Fault> {
+        let limits = Limits {
+            work: 1,
+            ..Limits::default()
+        };
+        let mut budget = Budget::new(limits)?;
+        let mut called = false;
+        let result = budget.with_prepaid_work(2, AT, |_budget| {
+            called = true;
+            Ok::<_, Fault>(())
+        });
+        assert!(result.is_err());
+        assert!(!called);
+        assert_eq!(budget.usage().work, 0);
+        budget.work(1, AT)?;
+        Ok(())
+    }
+
+    #[test]
+    fn limit_restoration_inside_phase_preserves_mode() -> Result<(), Fault> {
+        let limits = Limits {
+            work: 2,
+            ..Limits::default()
+        };
+        let mut budget = Budget::new(limits)?;
+        budget.with_prepaid_work(1, AT, |budget| {
+            let previous = budget.reserve_enclosure_checking(1);
+            budget.restore_limits(previous);
+            assert!(budget.work_phase);
+            budget.work(u64::MAX, AT)?;
+            Ok::<_, Fault>(())
+        })?;
+        assert_eq!(budget.usage().work, 1);
+        budget.work(1, AT)?;
+        assert!(budget.work(1, AT).is_err());
+        Ok(())
     }
 }

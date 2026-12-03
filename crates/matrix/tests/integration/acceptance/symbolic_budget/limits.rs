@@ -43,7 +43,7 @@ fn full_ladder_symbolic_work_has_explicit_boundary() -> ResultOf {
     let Outcome::Exhausted { replay_usage, .. } = outcome.as_ref() else {
         return Err("expected replay exhaustion".into());
     };
-    // The final proof-admission charge is eight Work after 1,909,465 consumed.
+    // The final proof-admission charge is eight Work after 1,909,472 consumed.
     assert_eq!(replay_usage.work, 1_909_472);
     let replay_fault = refusal(replay_error, baseline.replay - 1)?;
     assert_eq!(replay_fault.location.operation, "proof admission");
