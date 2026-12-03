@@ -63,6 +63,8 @@ pub(super) struct Plan {
     pub(super) revision: u64,
     /// Prepaid full-prefix cleanup inventory.
     pub(super) cleanup: CleanupReceipt,
+    /// Possible index replacements prepaid independently of actual acquisitions.
+    replacement_allowance: usize,
 }
 impl Plan {
     /// Authenticate inventory and prepay every acquisition/failure prefix on the original ledger.
@@ -128,6 +130,13 @@ impl Plan {
             rc_bytes::<BundleOwner>(),
             rc_bytes::<PinRecord>(),
         ];
+        let replacements =
+            usize::from(heap.descriptors.slots.growth_bytes_reserved(channels)?.0 != 0)
+                + usize::from(heap.masks.layouts.growth_bytes_reserved(1)?.0 != 0)
+                + usize::from(heap.masks.masks.growth_bytes_reserved(1)?.0 != 0)
+                + usize::from(group_capacity > heap.loans.groups.capacity())
+                + usize::from(debit_capacity > heap.loans.debits.capacity())
+                + usize::from(pin_capacity > heap.loans.pins.capacity());
         let cleanup = CleanupReceipt {
             identity: crate::heap::identity::identity()?,
             allocations: channels
@@ -135,12 +144,7 @@ impl Plan {
                     + usize::from(geometry.component_words != 0)
                     + usize::from(geometry.cell_words != 0))
                 + 12
-                + usize::from(heap.descriptors.slots.growth_bytes_reserved(channels)?.0 != 0)
-                + usize::from(heap.masks.layouts.growth_bytes_reserved(1)?.0 != 0)
-                + usize::from(heap.masks.masks.growth_bytes_reserved(1)?.0 != 0)
-                + usize::from(group_capacity > heap.loans.groups.capacity())
-                + usize::from(debit_capacity > heap.loans.debits.capacity())
-                + usize::from(pin_capacity > heap.loans.pins.capacity()),
+                + replacements,
             records: channels + debit_count + 4,
             edges: channels + 3,
         };
@@ -160,12 +164,16 @@ impl Plan {
             pin_capacity,
             revision: heap.loans.admission_revision()?,
             cleanup,
+            replacement_allowance: 6 - replacements,
         };
         charge(budget, heap.resource_work()?)?;
         plan.preflight::<P>(heap, budget)?;
         let cleanup_work = add(
             add(plan.cleanup.allocations, plan.cleanup.records)?,
-            add(plan.cleanup.edges, 11 + 4 * channels)?,
+            add(
+                plan.cleanup.edges,
+                11 + 4 * channels + plan.replacement_allowance,
+            )?,
         )?;
         let initialization = channels
             .checked_mul(add(length, add(plan.component_words, plan.cell_words)?)?)

@@ -7,14 +7,16 @@ use nrz_bindings::Limits;
 /// Each boundary consumes the original ledger after successful publication.
 pub(in crate::loan::lc_shape::tests::output) fn reader_work<P: Scalar + 'static>() -> TestResult {
     terminal_work::<P>()?;
-    // modes: historical borrow, current borrow, selected load, outcome query, growing use, spare use.
+    // modes: historical borrow, current borrow, selected load, outcome query,
+    // growing use, reconciled-slot spare use, same-inventory spare-backing use.
     for (mode, exact, prefix) in [
         (0, 155, 1),
         (1, 161, 1),
         (2, 6, 0),
         (3, 1, 0),
         (4, 479, 469),
-        (5, 480, 472),
+        (5, 482, 472),
+        (6, 479, 469),
     ] {
         for short in [0, 1] {
             let mut s = setup::<P>(Limits::default(), [2, 3, 2])?;
@@ -51,6 +53,8 @@ pub(in crate::loan::lc_shape::tests::output) fn reader_work<P: Scalar + 'static>
                 .map_err(|f| f.error)?;
             if mode == 5 {
                 spare(&result, &mut s.heap, &mut s.account)?;
+            } else if mode == 6 {
+                s.heap.loans.debits.try_reserve_exact(1)?;
             }
             let reader = result.historical_reader(&mut s.account)?;
             let consume = s.account.limits().work - s.account.usage().work - exact + short;
@@ -67,7 +71,7 @@ pub(in crate::loan::lc_shape::tests::output) fn reader_work<P: Scalar + 'static>
                     .view(LcOutcomeKind::Filled)
                     .contains(0, &mut s.account)
                     .map(|_| ()),
-                4 | 5 => result.retain(&mut s.heap, &mut s.account).map(drop),
+                4..=6 => result.retain(&mut s.heap, &mut s.account).map(drop),
                 _ => return Err("unknown reader mode".into()),
             };
             assert_eq!(
@@ -91,6 +95,13 @@ pub(in crate::loan::lc_shape::tests::output) fn reader_work<P: Scalar + 'static>
         }
     }
     Ok(())
+}
+
+/// A pre-reserved debit backing changes neither the additional-use tariff nor its refusal.
+#[test]
+fn lc_use_publication_backing_work() -> TestResult {
+    reader_work::<f32>()?;
+    reader_work::<f64>()
 }
 /// One released use leaves existing debit capacity available; no limits or live identities are edited.
 fn spare<P: Scalar + 'static>(

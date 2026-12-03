@@ -134,7 +134,7 @@ impl Plan {
             records: 23,
             edges: 25,
         };
-        charge(budget, bulk::<N>(cells, word_count, replacements)?)?;
+        charge(budget, bulk::<N>(cells, word_count)?)?;
         Ok(Self {
             descriptor_keys: Some(descriptor_keys),
             layout_keys: Some(layout_keys),
@@ -203,12 +203,8 @@ fn resources<P: Scalar + 'static, const N: usize>(
 }
 
 /// Enumerated variable initialization and fixed admission/cleanup event inventory.
-fn bulk<const N: usize>(
-    cells: usize,
-    word_count: usize,
-    replacements: usize,
-) -> Result<usize, LoanError> {
-    let fixed = 17 + 2 + 56 + 61 + 2 * replacements;
+fn bulk<const N: usize>(cells: usize, word_count: usize) -> Result<usize, LoanError> {
+    let fixed = 17 + 2 + 56 + 61 + 2 * 5;
     let bulk = add(
         add(
             cells.checked_mul(4).ok_or(LoanError::CountOverflow)?,
@@ -225,7 +221,7 @@ fn bulk<const N: usize>(
 /// Direct zero-capacity branch evidence where the existing homogeneous copy route cannot enter.
 #[cfg(test)]
 pub(super) fn zero_work() -> Result<(), LoanError> {
-    let work = bulk::<5>(0, 0, 5)?;
+    let work = bulk::<5>(0, 0)?;
     assert_eq!(work, 591);
     for short in [false, true] {
         let mut budget = Budget::new(nrz_bindings::Limits::default())?;
@@ -237,6 +233,13 @@ pub(super) fn zero_work() -> Result<(), LoanError> {
         assert_eq!(budget.usage().work - before, if short { 0 } else { 591 });
     }
     Ok(())
+}
+
+/// A pending request prepays five possible replacements at the zero-payload boundary.
+#[cfg(test)]
+#[test]
+fn pending_bulk_work_independent_of_growth() -> Result<(), LoanError> {
+    zero_work()
 }
 
 /// Independent zero payload-byte branch, without claiming a reachable zero source transport.

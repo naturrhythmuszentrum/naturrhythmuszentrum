@@ -77,6 +77,8 @@ pub(super) struct Plan {
     pub(super) revision: u64,
     /// Prepaid full-prefix cleanup inventory.
     pub(super) cleanup: CleanupReceipt,
+    /// Possible index replacements prepaid independently of actual acquisitions.
+    replacement_allowance: usize,
 }
 /// Prepay repeated immutable vacancy scans before reserving any destination identity.
 fn prepay_slot_scans(heap: &Heap, budget: &mut nrz_bindings::Budget) -> Result<(), LoanError> {
@@ -152,6 +154,8 @@ impl Plan {
         let headers = header_bytes::<P>();
         let identities = identities(debit_count, member.is_binary())?;
         let input_channels = request.input_channels()?;
+        let replacements =
+            geometry.replacements(heap, group_capacity, debit_capacity, pin_capacity)?;
         let cleanup = CleanupReceipt {
             identity: identities[0],
             allocations: (channels + 2 * usize::from(member.is_prepared()))
@@ -163,7 +167,7 @@ impl Plan {
                 + usize::from(geometry.cell_words != 0)
                 + usize::from(declaration.capacity() != 0)
                 + usize::from(attachment_bytes != 0)
-                + geometry.replacements(heap, group_capacity, debit_capacity, pin_capacity)?,
+                + replacements,
             records: channels + debit_count + 6,
             // Destination symbol handles and common owners; input declaration handles,
             // three operation handles, three exclusion witnesses and the one-cell extent.
@@ -212,6 +216,7 @@ impl Plan {
             pin_capacity,
             revision: heap.loans.admission_revision()?,
             cleanup,
+            replacement_allowance: 6 - replacements,
         };
         plan.prepay::<P>(heap, request, budget)?;
         Ok(plan)
@@ -230,7 +235,9 @@ impl Plan {
             add(self.cleanup.allocations, self.cleanup.records)?,
             add(
                 self.cleanup.edges,
-                15 + 4 * self.channels + usize::from(self.side_bytes != 0),
+                15 + 4 * self.channels
+                    + usize::from(self.side_bytes != 0)
+                    + self.replacement_allowance,
             )?,
         )?;
         let initialization = self

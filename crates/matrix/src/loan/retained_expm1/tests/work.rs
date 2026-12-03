@@ -58,8 +58,8 @@ fn retained_law_additional_use_work_boundaries() -> TestResult {
         let rows = 2 + u64::from(spare);
         let authentication = 1 + 1 + 2;
         let visits = rows + 2 * rows;
-        // One use allocation, an optional table replacement, two record and two edge steps.
-        let cleanup = 1 + u64::from(!spare) + 2 + 2;
+        // One use allocation, one possible replacement, two records and two edges.
+        let cleanup = 1 + 1 + 2 + 2;
         let work = authentication + visits + cleanup;
         for short in [0, 1] {
             let mut heap = Heap::new(HeapLimits::default())?;

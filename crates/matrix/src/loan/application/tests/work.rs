@@ -79,45 +79,69 @@ fn pointwise_admission_literal_work_neighbours_with_prior_usage() -> TestResult 
         (65, 1, 3, 661),
         (65, 3, 3, 1317),
     ] {
-        for succeeds in [false, true] {
-            let Fixture {
-                mut heap,
-                mut account,
-                request,
-            } = fixture::<f64>(cells, components, channels, 2, false, Limits::default())?;
-            let ticket = request.input.ticket()?;
-            leave(&mut account, required - u64::from(!succeeds))?;
-            let before = account.usage().work;
-            let injection =
-                crate::loan::fault::Injection::after(if succeeds { usize::MAX } else { 0 });
-            match heap.request_pointwise_square(request, &mut account) {
-                ApplicationRequest::ApplicationReady(owner) => {
-                    assert!(succeeds);
-                    assert_eq!(account.usage().work - before, required);
-                    assert!(matches!(
-                        heap.cancel_application(owner, &mut account),
-                        ApplicationCancellation::ApplicationCancelled(_)
-                    ));
-                }
-                ApplicationRequest::ApplicationRefused(
-                    ApplicationError::Loan(LoanError::Budget(_)),
+        for spare in [false, true] {
+            for succeeds in [false, true] {
+                let Fixture {
+                    mut heap,
+                    mut account,
                     request,
-                ) => {
-                    assert!(!succeeds);
-                    assert_eq!(request.input.ticket()?, ticket);
-                    assert_eq!(crate::loan::fault::Injection::attempts(), 0);
-                    assert_eq!(
-                        account.usage().work - before,
-                        u64::try_from(16 * channels + 49 + 2 * cells * components)?
-                    );
+                } = fixture::<f64>(cells, components, channels, 2, false, Limits::default())?;
+                if spare {
+                    spare_admission_backings(&mut heap, channels)?;
                 }
-                other @ ApplicationRequest::ApplicationRefused(..) => {
-                    return Err(format!("{other:?}").into());
+                let ticket = request.input.ticket()?;
+                leave(&mut account, required - u64::from(!succeeds))?;
+                let before = account.usage().work;
+                let injection =
+                    crate::loan::fault::Injection::after(if succeeds { usize::MAX } else { 0 });
+                match heap.request_pointwise_square(request, &mut account) {
+                    ApplicationRequest::ApplicationReady(owner) => {
+                        assert!(succeeds);
+                        assert_eq!(account.usage().work - before, required);
+                        assert!(matches!(
+                            heap.cancel_application(owner, &mut account),
+                            ApplicationCancellation::ApplicationCancelled(_)
+                        ));
+                    }
+                    ApplicationRequest::ApplicationRefused(
+                        ApplicationError::Loan(LoanError::Budget(_)),
+                        request,
+                    ) => {
+                        assert!(!succeeds);
+                        assert_eq!(request.input.ticket()?, ticket);
+                        assert_eq!(crate::loan::fault::Injection::attempts(), 0);
+                        assert_eq!(
+                            account.usage().work - before,
+                            u64::try_from(16 * channels + 49 + 2 * cells * components)?
+                        );
+                    }
+                    ApplicationRequest::ApplicationRefused(
+                        ApplicationError::Loan(LoanError::AllocationRefused),
+                        _,
+                    ) => panic!("Work refusal reached allocation"),
+                    other @ ApplicationRequest::ApplicationRefused(..) => {
+                        return Err(format!("{other:?}").into());
+                    }
                 }
+                drop(injection);
             }
-            drop(injection);
         }
     }
+    Ok(())
+}
+
+/// Change only physical capacity; keep all prior source and vacancy counts fixed.
+fn spare_admission_backings(heap: &mut crate::Heap, channels: usize) -> TestResult {
+    drop(
+        heap.descriptors
+            .slots
+            .prepare(channels, heap.limits.descriptors)?,
+    );
+    drop(heap.masks.layouts.prepare(1, heap.limits.descriptors)?);
+    drop(heap.masks.masks.prepare(1, heap.limits.descriptors)?);
+    heap.loans.groups.try_reserve_exact(channels)?;
+    heap.loans.debits.try_reserve_exact(64)?;
+    heap.loans.pins.try_reserve_exact(1)?;
     Ok(())
 }
 /// Publication authenticates 25 owner facts; inventory visits 2*h+47 rows; shell cleanup costs 5.

@@ -248,35 +248,55 @@ fn work_boundaries<P: Scalar + 'static>() -> TestResult {
                         + entries
                         + entries.div_ceil(64)
                         + cells.div_ceil(64));
-            for (limit, success) in [(required, true), (required - 1, false)] {
-                let (mut heap, mut account, declaration) = fixture::<P>(
-                    cells,
-                    2,
-                    [channels > 1, channels > 2],
-                    Limits {
-                        work: u64::try_from(limit)?,
-                        ..Limits::default()
-                    },
-                )?;
-                let request = heap.request_loan(declaration, &mut account);
-                if success {
-                    let loan = granted(request)?;
-                    assert_eq!(account.usage().work, u64::try_from(required)?);
-                    assert!(matches!(
-                        heap.cancel_loan(loan, &mut account),
-                        CancelOutcome::Cancelled(_)
-                    ));
-                    assert_eq!(account.usage().work, u64::try_from(required)?);
-                } else {
-                    assert!(matches!(
-                        request,
-                        LoanRequest::Refused(LoanError::Budget(_))
-                    ));
-                    assert_eq!(heap.loans.elements()?, [0, 0]);
+            for spare in [false, true] {
+                for (limit, success) in [(required, true), (required - 1, false)] {
+                    let (mut heap, mut account, declaration) = fixture::<P>(
+                        cells,
+                        2,
+                        [channels > 1, channels > 2],
+                        Limits {
+                            work: u64::try_from(limit)?,
+                            ..Limits::default()
+                        },
+                    )?;
+                    if spare {
+                        spare_admission_backings(&mut heap, channels)?;
+                    }
+                    let request = heap.request_loan(declaration, &mut account);
+                    if success {
+                        let loan = granted(request)?;
+                        assert_eq!(account.usage().work, u64::try_from(required)?);
+                        assert!(matches!(
+                            heap.cancel_loan(loan, &mut account),
+                            CancelOutcome::Cancelled(_)
+                        ));
+                        assert_eq!(account.usage().work, u64::try_from(required)?);
+                    } else {
+                        assert!(matches!(
+                            request,
+                            LoanRequest::Refused(LoanError::Budget(_))
+                        ));
+                        assert_eq!(heap.loans.elements()?, [0, 0]);
+                    }
                 }
             }
         }
     }
+    Ok(())
+}
+
+/// Reserve physical capacity without changing any occupied or vacant slot count.
+fn spare_admission_backings(heap: &mut crate::Heap, channels: usize) -> TestResult {
+    drop(
+        heap.descriptors
+            .slots
+            .prepare(channels, heap.limits.descriptors)?,
+    );
+    drop(heap.masks.layouts.prepare(1, heap.limits.descriptors)?);
+    drop(heap.masks.masks.prepare(1, heap.limits.descriptors)?);
+    heap.loans.groups.try_reserve_exact(channels)?;
+    heap.loans.debits.try_reserve_exact(3 * channels + 5)?;
+    heap.loans.pins.try_reserve_exact(1)?;
     Ok(())
 }
 /// Exact Work with prior cumulative usage admits N and refuses N minus one without a producer.
@@ -295,41 +315,47 @@ fn handback_work<P: Scalar + 'static>() -> TestResult {
         // completion 2h; intersection h+1; normalization 1; payload h;
         // declaration/layout/private-shell revalidation h+5; publication records h+6.
         let required = 105 + 41 * channels;
-        for (limit, success) in [(required, true), (required - 1, false)] {
-            let (mut heap, mut account, declaration) = fixture::<P>(
-                1,
-                1,
-                [channels > 1, channels > 2],
-                Limits {
-                    work: u64::try_from(limit)?,
-                    ..Limits::default()
-                },
-            )?;
-            let mut loan = granted(heap.request_loan(declaration, &mut account))?;
-            for channel in crate::loan::HostChannel::ALL.into_iter().take(channels) {
-                loan.write_cell(channel, 0, &[P::ONE], &mut account)?;
-            }
-            let outcome = heap.handback(loan, &mut account);
-            match outcome {
-                crate::HandbackOutcome::Published(tile, _) => {
-                    assert!(success);
-                    assert_eq!(account.usage().work, u64::try_from(required)?);
-                    drop(tile);
+        for spare in [false, true] {
+            for (limit, success) in [(required, true), (required - 1, false)] {
+                let (mut heap, mut account, declaration) = fixture::<P>(
+                    1,
+                    1,
+                    [channels > 1, channels > 2],
+                    Limits {
+                        work: u64::try_from(limit)?,
+                        ..Limits::default()
+                    },
+                )?;
+                let mut loan = granted(heap.request_loan(declaration, &mut account))?;
+                for channel in crate::loan::HostChannel::ALL.into_iter().take(channels) {
+                    loan.write_cell(channel, 0, &[P::ONE], &mut account)?;
                 }
-                crate::HandbackOutcome::Repair(LoanError::Budget(_), loan) => {
-                    assert!(!success);
-                    let before = account.usage().work;
-                    assert!(matches!(
-                        heap.cancel_loan(loan, &mut account),
-                        CancelOutcome::Cancelled(_)
-                    ));
-                    assert_eq!(account.usage().work, before);
+                assert_eq!(heap.loans.debits.capacity(), heap.loans.debits.len());
+                if spare {
+                    heap.loans.debits.try_reserve_exact(1)?;
                 }
-                other => return Err(format!("{other:?}").into()),
+                let outcome = heap.handback(loan, &mut account);
+                match outcome {
+                    crate::HandbackOutcome::Published(tile, _) => {
+                        assert!(success);
+                        assert_eq!(account.usage().work, u64::try_from(required)?);
+                        drop(tile);
+                    }
+                    crate::HandbackOutcome::Repair(LoanError::Budget(_), loan) => {
+                        assert!(!success);
+                        let before = account.usage().work;
+                        assert!(matches!(
+                            heap.cancel_loan(loan, &mut account),
+                            CancelOutcome::Cancelled(_)
+                        ));
+                        assert_eq!(account.usage().work, before);
+                    }
+                    other => return Err(format!("{other:?}").into()),
+                }
+                let mut scanner =
+                    crate::ExecutionAccount::new(nrz_bindings::Budget::new(Limits::default())?)?;
+                super::empty(&mut heap, &mut scanner)?;
             }
-            let mut scanner =
-                crate::ExecutionAccount::new(nrz_bindings::Budget::new(Limits::default())?)?;
-            super::empty(&mut heap, &mut scanner)?;
         }
     }
     Ok(())
@@ -527,31 +553,37 @@ fn loan_reclaim_pass_work_boundaries() -> TestResult {
 /// ´test:unit:loan-pin-work-boundary-preserves-original-edge´
 #[test]
 fn loan_pin_work_boundary_preserves_original_edge() -> TestResult {
-    for (remaining, success) in [(54_u64, true), (53, false)] {
-        let (mut heap, mut account, declaration) =
-            fixture::<f64>(1, 1, [false, false], Limits::default())?;
-        let loan = granted(heap.request_loan(declaration, &mut account))?;
-        let tile = match heap.handback(loan, &mut account) {
-            crate::HandbackOutcome::Published(tile, _) => tile,
-            other => return Err(format!("{other:?}").into()),
-        };
-        let spend = account.limits().work - account.usage().work - remaining;
-        account.ledger.work(spend, crate::loan::AT)?;
-        let before = account.usage().work;
-        let result = heap.retain_pin(tile.pin(), &mut account);
-        if success {
-            let pin = result?;
-            assert_eq!(account.usage().work - before, 54);
-            assert!(heap.release_pin(pin, &mut account).is_ok());
-            assert_eq!(account.usage().work - before, 54);
-        } else {
-            assert!(matches!(result, Err(LoanError::Budget(_))));
-            assert_eq!(account.usage().work - before, 45);
+    for spare in [false, true] {
+        for (remaining, success) in [(55_u64, true), (54, false)] {
+            let (mut heap, mut account, declaration) =
+                fixture::<f64>(1, 1, [false, false], Limits::default())?;
+            let loan = granted(heap.request_loan(declaration, &mut account))?;
+            let tile = match heap.handback(loan, &mut account) {
+                crate::HandbackOutcome::Published(tile, _) => tile,
+                other => return Err(format!("{other:?}").into()),
+            };
+            if spare {
+                heap.loans.pins.try_reserve_exact(1)?;
+                heap.loans.debits.try_reserve_exact(1)?;
+            }
+            let spend = account.limits().work - account.usage().work - remaining;
+            account.ledger.work(spend, crate::loan::AT)?;
+            let before = account.usage().work;
+            let result = heap.retain_pin(tile.pin(), &mut account);
+            if success {
+                let pin = result?;
+                assert_eq!(account.usage().work - before, 55);
+                assert!(heap.release_pin(pin, &mut account).is_ok());
+                assert_eq!(account.usage().work - before, 55);
+            } else {
+                assert!(matches!(result, Err(LoanError::Budget(_))));
+                assert_eq!(account.usage().work - before, 45);
+            }
+            drop(tile);
+            let mut scanner =
+                crate::ExecutionAccount::new(nrz_bindings::Budget::new(Limits::default())?)?;
+            super::empty(&mut heap, &mut scanner)?;
         }
-        drop(tile);
-        let mut scanner =
-            crate::ExecutionAccount::new(nrz_bindings::Budget::new(Limits::default())?)?;
-        super::empty(&mut heap, &mut scanner)?;
     }
     Ok(())
 }

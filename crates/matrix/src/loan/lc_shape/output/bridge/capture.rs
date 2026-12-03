@@ -116,7 +116,7 @@ impl Plan {
             .ok_or(LoanError::CountOverflow)?;
         let allocations = 3 + usize::from(growth != 0);
         let records = 2;
-        charge(budget, 2 * (allocations + records + edges))?;
+        charge(budget, 2 * (4 + records + edges))?;
         Ok(Self {
             slots,
             keys,

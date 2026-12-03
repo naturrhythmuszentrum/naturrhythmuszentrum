@@ -103,7 +103,7 @@ pub(super) fn acquire<P: Scalar + 'static>(
     let receipt = key;
     let issued = std::num::NonZeroU64::new(key).ok_or(LoanError::WrongLoan)?;
     let replacements = usize::from(growth != 0);
-    charge(budget, 8 + 2 * replacements)?;
+    charge(budget, 8 + 2)?;
     permit.storage(heap.storage.epoch())?;
     let mut guard = Preparation::new(CleanupReceipt {
         identity: receipt,

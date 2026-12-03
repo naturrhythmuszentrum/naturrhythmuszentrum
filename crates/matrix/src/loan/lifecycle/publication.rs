@@ -184,9 +184,9 @@ fn prepare<P: Scalar + 'static>(
     if permit.scope != heap.scope {
         return Err(LoanError::ForeignOwner);
     }
-    // Each attempt prepays its own exact acquired prefix, including retained replacement capacity.
+    // Prepay the possible debit replacement; track only acquired capacity for cleanup.
     let allocations = 1 + usize::from(word_count != 0) + usize::from(tables != 0);
-    charge(budget, allocations + 4)?;
+    charge(budget, allocations + 4 + usize::from(tables == 0))?;
     let mut guard =
         crate::loan::preparation::Preparation::new(crate::loan::registry::CleanupReceipt {
             identity: identity.receipt,

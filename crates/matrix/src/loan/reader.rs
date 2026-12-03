@@ -586,7 +586,7 @@ impl Heap {
                     allocations,
                 } = pin_plan(self, budget)?;
                 let bytes = rc_bytes::<PinRecord>();
-                charge(budget, 7 + allocations)?;
+                charge(budget, 10)?;
                 let mut guard =
                     super::preparation::Preparation::new(super::registry::CleanupReceipt {
                         identity: identity.receipt,

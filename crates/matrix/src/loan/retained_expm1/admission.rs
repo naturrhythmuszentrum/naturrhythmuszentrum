@@ -87,7 +87,10 @@ impl Plan {
         // Each prepared record, installed edge and eventual wrapper/edge release is paid once.
         charge(
             budget,
-            cleanup.allocations + 2 * cleanup.records + 2 * cleanup.edges,
+            cleanup.allocations
+                + usize::from(growth == 0)
+                + 2 * cleanup.records
+                + 2 * cleanup.edges,
         )?;
         Ok(Self {
             slots,

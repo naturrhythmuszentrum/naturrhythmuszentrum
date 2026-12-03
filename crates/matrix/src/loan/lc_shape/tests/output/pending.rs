@@ -202,6 +202,74 @@ pub(super) fn work<P: Scalar + 'static>() -> TestResult {
     Ok(())
 }
 
+/// A pending admission pays the same five possible replacements with full or spare backing.
+/// The exact and one-below caller ceilings include its complete planning and bulk charge.
+/// ´test:unit:lc-pending-admission-backing-work´
+#[test]
+fn pending_admission_backing_work() -> TestResult {
+    for spare in [false, true] {
+        for short in [false, true] {
+            let mut s = setup::<f64>(Limits::default(), [2, 3, 2])?;
+            let output = LcOmegaOutput::declare(
+                &s.inventory,
+                request(&s.registry, &s.radian),
+                &mut s.account,
+            )?;
+            let members = super::super::inventory::readers::publish(
+                &s.inventory,
+                &s.axes,
+                &mut s.heap,
+                &mut s.account,
+                0,
+                0,
+            )?;
+            let prepared = output
+                .prepare(
+                    &mut s.heap,
+                    &members.references(),
+                    &s.registry,
+                    &mut s.account,
+                )
+                .map_err(|failure| failure.into_parts().1)?;
+            let selected = demand(&mut s.heap, &s.axes, &[], &mut s.account)?;
+            assert_eq!(s.heap.loans.debits.len(), 84);
+            if spare {
+                drop(
+                    s.heap
+                        .descriptors
+                        .slots
+                        .prepare(3, s.heap.limits.descriptors)?,
+                );
+                drop(s.heap.masks.layouts.prepare(1, s.heap.limits.descriptors)?);
+                drop(s.heap.masks.masks.prepare(1, s.heap.limits.descriptors)?);
+                s.heap.loans.groups.try_reserve_exact(256)?;
+                s.heap.loans.debits.try_reserve_exact(256)?;
+            }
+            // Planning 371; the 12-cell, five-channel bulk is 668, including ten
+            // Work for the five possible replacement cleanup obligations.
+            let exact = 1_039_u64;
+            let remaining = exact - u64::from(short);
+            let consume = s.account.limits().work - s.account.usage().work - remaining;
+            s.account.ledger.work(consume, crate::loan::AT)?;
+            let before = s.account.usage().work;
+            let result = prepared.admit(&mut s.heap, selected, &mut s.account);
+            if short {
+                let (prepared, error) = result
+                    .expect_err("one below pending admission")
+                    .into_parts();
+                assert!(matches!(error, LoanError::Budget(_)));
+                assert_eq!(s.account.usage().work - before, 371);
+                drop(prepared);
+            } else {
+                let mut owner = result.map_err(|failure| failure.into_parts().1)?;
+                assert_eq!(s.account.usage().work - before, exact);
+                owner.cancel(&mut s.heap, &mut s.account)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Every actual allocation boundary preserves the original prepared facade on refusal.
 pub(super) fn prefixes<P: Scalar + 'static>() -> TestResult {
     for small in [false, true] {

@@ -294,7 +294,7 @@ fn loan_pins_protect_native_owners_and_last_use() -> TestResult {
     let before = heap.loans.elements()?;
     let usage = account.usage().work;
     let pin = heap.retain_pin(tile.pin(), &mut account)?;
-    assert_eq!(account.usage().work - usage, 54);
+    assert_eq!(account.usage().work - usage, 55);
     assert_eq!(heap.loans.elements()?, before);
     let native = receipt
         .filled(HostChannel::Center)

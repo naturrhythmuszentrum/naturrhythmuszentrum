@@ -21,6 +21,54 @@ use std::cmp::Ordering;
 /// Test failures retain their concrete source or numerical cause.
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
+/// A further use pays for one possible debit backing with either physical capacity.
+#[test]
+fn retained_dyadic_power_additional_use_backing_work() -> TestResult {
+    use nrz_bindings::readings::algebra::{Exhaustion, FaultKind, limits::BudgetKind};
+    for spare in [false, true] {
+        for short in [false, true] {
+            let (mut heap, mut account, law) = fixture::prepare()?;
+            let rows = heap.loans.debits.len();
+            assert_eq!(heap.loans.debits.capacity(), rows);
+            if spare {
+                heap.loans.debits.try_reserve_exact(1)?;
+            }
+            // Four authentication units, one vacancy and two inventory visits per
+            // existing debit, then the fixed six-unit use/cleanup allowance.
+            let required = u64::try_from(4 + 3 * rows + 6)?;
+            let spend = account.limits().work - account.usage().work - required + u64::from(short);
+            account.ledger.work(spend, crate::loan::AT)?;
+            let before = account.usage().work;
+            let result = heap.retain_retained_dyadic_power(&law, &mut account);
+            if short {
+                let crate::LoanError::Budget(fault) = result.expect_err("one below use Work")
+                else {
+                    return Err("typed Work refusal".into());
+                };
+                assert_eq!(
+                    fault.kind,
+                    FaultKind::Exhausted {
+                        reason: Exhaustion::Limit,
+                        budget: BudgetKind::Work,
+                        limit: account.limits().work,
+                        needed: account.limits().work + 1,
+                    }
+                );
+                assert_eq!(account.usage().work - before, required - 6);
+            } else {
+                let extra = result?;
+                assert_eq!(account.usage().work - before, required);
+                heap.release_retained_dyadic_power(extra, &mut account)
+                    .map_err(|(error, _)| error)?;
+                assert_eq!(account.usage().work - before, required);
+            }
+            heap.release_retained_dyadic_power(law, &mut account)
+                .map_err(|(error, _)| error)?;
+        }
+    }
+    Ok(())
+}
+
 /// Decode one finite positive binary64 endpoint as an exact rational for golden comparison.
 fn represented(value: f64, budget: &mut Budget) -> TestResult<Rational> {
     let bits = value.to_bits();

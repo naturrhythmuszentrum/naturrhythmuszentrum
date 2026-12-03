@@ -468,8 +468,7 @@ fn capture_work<P: Scalar + 'static>() -> TestResult {
         assert_eq!(s.heap.executions.scan_work(), 0);
         let planning = 3 * debit_slots + 15 + 11;
         // Nine publication vacancies admit both closure roles without replacement.
-        let growth = 0;
-        let bulk = 14 * 5 + 18 + 2 * growth;
+        let bulk = 14 * 5 + 20;
         let exact = (3 + planning + bulk) as u64;
         let remaining = exact - u64::from(short);
         let spend = s.account.limits().work - s.account.usage().work - remaining;
@@ -492,6 +491,55 @@ fn capture_work<P: Scalar + 'static>() -> TestResult {
         }
         drop(injection);
     }
+    Ok(())
+}
+
+/// A pre-reserved debit backing changes only actual allocation, not bridge Work.
+#[test]
+fn lc_bridge_capture_backing_work() -> TestResult {
+    let mut work = [0; 2];
+    for (index, spare) in [false, true].into_iter().enumerate() {
+        let mut s = setup::<f64>(Limits::default(), [2, 3, 2])?;
+        let output = LcOmegaOutput::declare(
+            &s.inventory,
+            request(&s.registry, &s.radian),
+            &mut s.account,
+        )?;
+        let members = super::super::inventory::readers::publish(
+            &s.inventory,
+            &s.axes,
+            &mut s.heap,
+            &mut s.account,
+            1,
+            0,
+        )?;
+        let extra = extra_loan(
+            &mut s.heap,
+            s.inventory.input(0).ok_or("first role")?,
+            &s.axes,
+            &mut s.account,
+        )?;
+        assert!(s.heap.loans.debits.capacity() < s.heap.loans.debits.len() + 2);
+        if spare {
+            s.heap.loans.debits.try_reserve_exact(2)?;
+        }
+        let before = s.account.usage().work;
+        let prepared = output
+            .prepare(
+                &mut s.heap,
+                &members.references(),
+                &s.registry,
+                &mut s.account,
+            )
+            .map_err(|failure| failure.into_parts().1)?;
+        work[index] = s.account.usage().work - before;
+        drop(prepared);
+        assert!(matches!(
+            s.heap.cancel_loan(extra, &mut s.account),
+            crate::CancelOutcome::Cancelled(_)
+        ));
+    }
+    assert_eq!(work[0], work[1]);
     Ok(())
 }
 
@@ -851,14 +899,14 @@ fn work_cases(growing: bool, replay: bool) -> (u64, u64, [(u64, u64); 9]) {
     let slots = if growing { 89 } else { 84 };
     let resource = 2 * slots + if growing { 16 + 11 } else { 15 + 11 };
     let planning = slots + resource;
-    let join = planning + 33 * 5 + 31 + current + 2 * u64::from(growing);
-    assert_eq!(join, if growing { 692 } else { 674 });
+    let join = planning + 33 * 5 + 31 + current + 2;
+    assert_eq!(join, if growing { 692 } else { 676 });
     let exact = 1_017 + binding + join;
     assert_eq!(
         exact,
         match (growing, replay) {
-            (false, false) => 325_515,
-            (false, true) => 346_307,
+            (false, false) => 325_517,
+            (false, true) => 346_309,
             (true, false) => 325_533,
             (true, true) => 346_325,
         }
@@ -875,7 +923,7 @@ fn work_cases(growing: bool, replay: bool) -> (u64, u64, [(u64, u64); 9]) {
         (constructed + 43 + 44, constructed + 43),
         (native + 3 + slots - 1, native + 3),
         (native + 3 + slots + resource - 1, native + 3 + slots),
-        (exact - 1, exact - 88 - 2 * u64::from(growing)),
+        (exact - 1, exact - 90),
         (exact, exact),
     ];
     (slots, exact, cases)
