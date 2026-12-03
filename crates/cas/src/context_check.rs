@@ -393,6 +393,6 @@ pub(crate) fn close(
     }
     crate::statement::merge(cas, &mut result, &construction.conditions, budget)?;
     crate::statement::canonical_hypotheses(cas, &mut result.hypotheses, budget)?;
-    budget.condition(size(result.hypotheses.len(), AT)?, AT)?;
+    budget.condition_lazy(|| size(result.hypotheses.len(), AT), AT)?;
     Ok(result)
 }

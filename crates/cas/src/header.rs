@@ -103,15 +103,16 @@ impl Cas {
             .checked_mul(size(std::mem::size_of::<Option<LogicalId>>(), AT)?)
             .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
         budget.check(BudgetKind::StagedPayloadBytes, bytes, AT)?;
-        let unit = budget
-            .limits()
-            .name_bytes
-            .checked_add(2)
-            .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
-        budget.work(
-            count
-                .checked_mul(unit)
-                .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?,
+        let name_bytes = budget.limits().name_bytes;
+        budget.work_lazy(
+            || {
+                let unit = name_bytes
+                    .checked_add(2)
+                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
+                count
+                    .checked_mul(unit)
+                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+            },
             AT,
         )?;
         let mut slots = Vec::new();
@@ -392,11 +393,14 @@ pub(crate) fn declaration_index(
     at: Location,
 ) -> Result<Option<usize>, Fault> {
     crate::work_observation::observe!(budget, at, {
-        let bytes = u64::try_from(key.len()).map_err(|_| Fault::capacity(BudgetKind::Work, at))?;
-        budget.work(
-            bytes
-                .checked_add(1)
-                .ok_or_else(|| Fault::capacity(BudgetKind::Work, at))?,
+        budget.work_lazy(
+            || {
+                let bytes =
+                    u64::try_from(key.len()).map_err(|_| Fault::capacity(BudgetKind::Work, at))?;
+                bytes
+                    .checked_add(1)
+                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, at))
+            },
             at,
         )?;
         let mut lower = 0;
@@ -427,16 +431,17 @@ pub(crate) fn sort_declarations(
             u64::from((count - 1).bit_width())
         };
         let count_u64 = size(count, at)?;
-        let unit = budget
-            .limits()
-            .name_bytes
-            .checked_add(1)
-            .ok_or_else(|| Fault::capacity(BudgetKind::Work, at))?;
-        let work = levels
-            .checked_mul(unit)
-            .and_then(|value| value.checked_add(12))
-            .and_then(|value| value.checked_mul(count_u64))
-            .ok_or_else(|| Fault::capacity(BudgetKind::Work, at))?;
+        let name_bytes = budget.limits().name_bytes;
+        let work = budget.work_tariff(|| {
+            let unit = name_bytes
+                .checked_add(1)
+                .ok_or_else(|| Fault::capacity(BudgetKind::Work, at))?;
+            levels
+                .checked_mul(unit)
+                .and_then(|value| value.checked_add(12))
+                .and_then(|value| value.checked_mul(count_u64))
+                .ok_or_else(|| Fault::capacity(BudgetKind::Work, at))
+        })?;
         let bytes = count_u64
             .checked_mul(size(2 * std::mem::size_of::<usize>(), at)?)
             .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, at))?;

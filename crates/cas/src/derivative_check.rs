@@ -222,11 +222,14 @@ fn jacobian(
     let mut unique = BTreeSet::new();
     for key in variables {
         variable(state, context, key, budget)?;
-        budget.work(
-            size(unique.len(), AT)?
-                .checked_add(1)
-                .and_then(|n| n.checked_mul(budget.limits().name_bytes))
-                .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?,
+        let name_bytes = budget.limits().name_bytes;
+        budget.work_lazy(
+            || {
+                size(unique.len(), AT)?
+                    .checked_add(1)
+                    .and_then(|n| n.checked_mul(name_bytes))
+                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+            },
             AT,
         )?;
         if !unique.insert(key) {
@@ -235,10 +238,12 @@ fn jacobian(
     }
     for (row, input) in input.operands.iter().enumerate() {
         for (column, key) in variables.iter().enumerate() {
-            budget.work(
-                size(key.len(), AT)?
-                    .checked_add(1)
-                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?,
+            budget.work_lazy(
+                || {
+                    size(key.len(), AT)?
+                        .checked_add(1)
+                        .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+                },
                 AT,
             )?;
             let position = row

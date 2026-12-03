@@ -112,9 +112,11 @@ impl Cas {
         key.push(6);
         key.extend_from_slice(wire);
         let key: Arc<[u8]> = key.into();
-        let floor = size(key.len(), AT)?
-            .checked_add(1)
-            .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
+        let floor = budget.work_tariff(|| {
+            size(key.len(), AT)?
+                .checked_add(1)
+                .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+        })?;
         let existing = budget.with_work_phase("lc-root", "lookup", |budget| {
             self.state.intern.get(key.as_ref(), floor, budget, AT)
         })?;

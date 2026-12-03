@@ -270,10 +270,12 @@ pub(crate) fn dijkstra(
                 .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?,
             AT,
         )?;
-        budget.work(
-            count
-                .checked_mul(32)
-                .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?,
+        budget.work_lazy(
+            || {
+                count
+                    .checked_mul(32)
+                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+            },
             AT,
         )?;
         if settled.contains(&endpoint) || distances.get(&endpoint) != Some(&cost) {

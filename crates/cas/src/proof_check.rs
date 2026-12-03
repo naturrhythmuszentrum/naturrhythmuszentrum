@@ -91,10 +91,12 @@ fn preflight(
     let mut reached = BTreeSet::new();
     let mut pending = vec![final_index];
     while let Some(index) = pending.pop() {
-        budget.work(
-            size(reached.len(), AT)?
-                .checked_add(1)
-                .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?,
+        budget.work_lazy(
+            || {
+                size(reached.len(), AT)?
+                    .checked_add(1)
+                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+            },
             AT,
         )?;
         if !reached.insert(index) {

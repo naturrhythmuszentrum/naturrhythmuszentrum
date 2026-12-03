@@ -17,7 +17,7 @@ fn begin(budget: &mut Budget, at: Location) -> Result<(), Fault> {
 /// A clone after the complete operation has reserved its bounds and retained bytes.
 fn copy(value: &Rational, budget: &mut Budget, at: Location) -> Result<Rational, Fault> {
     let size = Size::of(value, budget, at)?;
-    budget.arithmetic(cost(size.bits(), at)?, at)?;
+    budget.arithmetic_lazy(|| cost(size.bits(), at), at)?;
     Ok(value.clone())
 }
 
@@ -104,7 +104,7 @@ impl Gaussian {
     ) -> Result<Self, Fault> {
         let at = Location::new("Gaussian components");
         begin(budget, at)?;
-        let mut plan = Plan::default();
+        let mut plan = Plan::new(budget);
         plan.copy(Size::of(real, budget, at)?, at)?;
         plan.copy(Size::of(imaginary, budget, at)?, at)?;
         plan.reserve(budget, at)?;
@@ -131,12 +131,12 @@ impl Gaussian {
         let at = Location::new("Gaussian constant");
         begin(budget, at)?;
         budget.check(BudgetKind::ComponentBits, 1, at)?;
-        let mut plan = Plan::default();
+        let mut plan = Plan::new(budget);
         plan.copy(Size::constant(nonzero), at)?;
         plan.copy(Size::constant(false), at)?;
         plan.reserve(budget, at)?;
-        budget.arithmetic(cost(1, at)?, at)?;
-        budget.arithmetic(cost(1, at)?, at)?;
+        budget.arithmetic_lazy(|| cost(1, at), at)?;
+        budget.arithmetic_lazy(|| cost(1, at), at)?;
         Ok(Self {
             value: Complex {
                 re: if nonzero {
@@ -176,7 +176,7 @@ impl Gaussian {
     fn signed_copy(&self, negate_real: bool, budget: &mut Budget) -> Result<Self, Fault> {
         let at = Location::new("Gaussian signed copy");
         begin(budget, at)?;
-        let mut plan = Plan::default();
+        let mut plan = Plan::new(budget);
         for size in self.sizes(budget, at)? {
             plan.copy(size, at)?;
         }
@@ -221,7 +221,7 @@ impl Gaussian {
         } else {
             &self.value.re
         };
-        let mut plan = Plan::default();
+        let mut plan = Plan::new(budget);
         plan.copy(Size::of(component, budget, at)?, at)?;
         plan.reserve(budget, at)?;
         copy(component, budget, at)
@@ -241,7 +241,7 @@ impl Gaussian {
     fn sum(&self, other: &Self, subtract: bool, budget: &mut Budget) -> Result<Self, Fault> {
         let at = Location::new("Gaussian sum");
         begin(budget, at)?;
-        let mut plan = Plan::default();
+        let mut plan = Plan::new(budget);
         let operation = if subtract { Scalar::Sub } else { Scalar::Add };
         let [real, imaginary] = self.sizes(budget, at)?;
         let [other_real, other_imaginary] = other.sizes(budget, at)?;
@@ -265,7 +265,7 @@ impl Gaussian {
     pub(crate) fn mul(&self, other: &Self, budget: &mut Budget) -> Result<Self, Fault> {
         let at = Location::new("Gaussian product");
         begin(budget, at)?;
-        let mut plan = Plan::default();
+        let mut plan = Plan::new(budget);
         product_plan(
             &mut plan,
             self.sizes(budget, at)?,
@@ -280,7 +280,7 @@ impl Gaussian {
     pub(crate) fn norm(&self, budget: &mut Budget) -> Result<Rational, Fault> {
         let at = Location::new("Gaussian norm");
         begin(budget, at)?;
-        let mut plan = Plan::default();
+        let mut plan = Plan::new(budget);
         norm_plan(&mut plan, self.sizes(budget, at)?, at)?;
         plan.reserve(budget, at)?;
         norm_value(self, budget)
@@ -291,7 +291,7 @@ impl Gaussian {
         let at = Location::new("Gaussian inverse");
         begin(budget, at)?;
         self.nonzero(budget, at)?;
-        let mut plan = Plan::default();
+        let mut plan = Plan::new(budget);
         inverse_plan(&mut plan, self.sizes(budget, at)?, at)?;
         plan.reserve(budget, at)?;
         inverse_value(self, budget)
@@ -302,7 +302,7 @@ impl Gaussian {
         let at = Location::new("Gaussian division");
         begin(budget, at)?;
         other.nonzero(budget, at)?;
-        let mut plan = Plan::default();
+        let mut plan = Plan::new(budget);
         let inverse = inverse_plan(&mut plan, other.sizes(budget, at)?, at)?;
         product_plan(&mut plan, self.sizes(budget, at)?, inverse, at)?;
         plan.reserve(budget, at)?;
@@ -315,13 +315,13 @@ impl Gaussian {
         begin(budget, at)?;
         let [real, imaginary] = self.sizes(budget, at)?;
         let [other_real, other_imaginary] = other.sizes(budget, at)?;
-        let mut plan = Plan::default();
+        let mut plan = Plan::new(budget);
         for size in [real, imaginary, other_real, other_imaginary] {
             plan.copy(size, at)?;
         }
         plan.reserve(budget, at)?;
         for size in [real, imaginary, other_real, other_imaginary] {
-            budget.arithmetic(cost(size.bits(), at)?, at)?;
+            budget.arithmetic_lazy(|| cost(size.bits(), at), at)?;
         }
         Ok(self.value.re == other.value.re && self.value.im == other.value.im)
     }
@@ -336,12 +336,12 @@ impl Gaussian {
     /// Charge the complete scan before inspecting either numerator.
     fn zero_value(&self, budget: &mut Budget, at: Location) -> Result<bool, Fault> {
         let [real, imaginary] = self.sizes(budget, at)?;
-        let mut plan = Plan::default();
+        let mut plan = Plan::new(budget);
         plan.copy(real, at)?;
         plan.copy(imaginary, at)?;
         plan.reserve(budget, at)?;
-        budget.arithmetic(cost(real.bits(), at)?, at)?;
-        budget.arithmetic(cost(imaginary.bits(), at)?, at)?;
+        budget.arithmetic_lazy(|| cost(real.bits(), at), at)?;
+        budget.arithmetic_lazy(|| cost(imaginary.bits(), at), at)?;
         Ok(self.value.re.is_zero() && self.value.im.is_zero())
     }
 

@@ -54,8 +54,10 @@ pub(crate) enum Scalar {
 }
 
 /// Conservative envelope; the caller still measures every scalar operation.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Plan {
+    /// An active complete owner has already paid for Work.
+    work_costs: bool,
     /// Primitive arithmetic calls, following the existing `Budget::arithmetic` unit.
     steps: u64,
     /// Limb work, including retained copies.
@@ -66,6 +68,19 @@ pub(crate) struct Plan {
     intermediate: u64,
     /// Conservative sum of scratch envelopes, larger than their simultaneous peak.
     bytes: u64,
+}
+
+impl Default for Plan {
+    fn default() -> Self {
+        Self {
+            work_costs: true,
+            steps: 0,
+            work: 0,
+            gcd: 0,
+            intermediate: 0,
+            bytes: 0,
+        }
+    }
 }
 
 /// Checked arithmetic on a resource prediction.
@@ -91,6 +106,14 @@ pub(crate) fn cost(bits: u64, at: Location) -> Result<u64, Fault> {
 }
 
 impl Plan {
+    /// Capture the current mode for this synchronous plan and its reservation.
+    pub(crate) fn new(budget: &Budget) -> Self {
+        Self {
+            work_costs: !budget.work_prepaid(),
+            ..Self::default()
+        }
+    }
+
     /// Reserve an owned integer magnitude, including limb rounding and retained bytes.
     pub(crate) fn magnitude_copy(&mut self, bits: u64, at: Location) -> Result<(), Fault> {
         self.copy(
@@ -105,7 +128,9 @@ impl Plan {
     /// Account for copies and scans, including full limbs and result storage.
     pub(crate) fn copy(&mut self, size: Size, at: Location) -> Result<(), Fault> {
         self.steps = add(self.steps, 1, BudgetKind::ArithmeticSteps, at)?;
-        self.work = add(self.work, cost(size.bits(), at)?, BudgetKind::Work, at)?;
+        if self.work_costs {
+            self.work = add(self.work, cost(size.bits(), at)?, BudgetKind::Work, at)?;
+        }
         self.storage(size.bits(), at)
     }
 
@@ -179,8 +204,10 @@ impl Plan {
         let scaled = mul(input, 8, BudgetKind::ArithmeticSteps, at)?;
         let calls = add(scaled, 32, BudgetKind::ArithmeticSteps, at)?;
         self.steps = add(self.steps, calls, BudgetKind::ArithmeticSteps, at)?;
-        let work = mul(calls, cost(scratch, at)?, BudgetKind::Work, at)?;
-        self.work = add(self.work, work, BudgetKind::Work, at)?;
+        if self.work_costs {
+            let work = mul(calls, cost(scratch, at)?, BudgetKind::Work, at)?;
+            self.work = add(self.work, work, BudgetKind::Work, at)?;
+        }
         let remainders = add(scaled, 3, BudgetKind::GcdSteps, at)?;
         self.gcd = add(self.gcd, remainders, BudgetKind::GcdSteps, at)?;
         self.storage(scratch, at)
@@ -209,12 +236,14 @@ impl Plan {
             add(usage.gcd_steps, self.gcd, BudgetKind::GcdSteps, at)?,
             at,
         )?;
-        let work = add(self.work, u64::from(self.gcd != 0), BudgetKind::Work, at)?;
-        budget.check(
-            BudgetKind::Work,
-            add(usage.work, work, BudgetKind::Work, at)?,
-            at,
-        )?;
+        if self.work_costs {
+            let work = add(self.work, u64::from(self.gcd != 0), BudgetKind::Work, at)?;
+            budget.check(
+                BudgetKind::Work,
+                add(usage.work, work, BudgetKind::Work, at)?,
+                at,
+            )?;
+        }
         if self.gcd != 0 {
             budget.solving(BudgetKind::GcdSteps, self.gcd, at)?;
         }
@@ -225,7 +254,7 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::{Plan, Scalar, Size, cost};
-    use crate::budget::BudgetKind;
+    use crate::budget::{Budget, BudgetKind, Limits};
     use crate::error::{Fault, Location};
 
     /// Machine-capacity overflow is caught in stack-only predictions before allocation.
@@ -249,5 +278,27 @@ mod tests {
         assert_eq!(plan.steps, 0);
         assert_eq!(plan.work, 0);
         assert_eq!(plan.gcd, 0);
+    }
+
+    #[test]
+    fn prepaid_plan_skips_work_overflow_but_keeps_storage() -> Result<(), Fault> {
+        let at = Location::new("prepaid numeric plan");
+        let mut budget = Budget::new(Limits::default())?;
+        budget.with_prepaid_work(1, at, |budget| {
+            let mut plan = Plan::new(budget);
+            assert_eq!(
+                plan.copy(
+                    Size {
+                        numerator: u64::MAX,
+                        denominator: 1
+                    },
+                    at
+                ),
+                Err(Fault::capacity(BudgetKind::StagedPayloadBytes, at))
+            );
+            let mut plan = Plan::new(budget);
+            plan.copy(Size::constant(true), at)?;
+            plan.reserve(budget, at)
+        })
     }
 }

@@ -246,10 +246,14 @@ impl Workspace {
             cas.state.graph.edges(index).count(),
             budget,
         )?;
-        let work = payload
-            .checked_mul(2)
-            .ok_or_else(|| Fault::capacity(BudgetKind::Work, at))?;
-        budget.work(work, at)
+        budget.work_lazy(
+            || {
+                payload
+                    .checked_mul(2)
+                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, at))
+            },
+            at,
+        )
     }
 }
 

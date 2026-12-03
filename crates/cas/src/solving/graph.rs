@@ -1808,10 +1808,12 @@ fn check_polynomial(
         )?;
         let mut previous = None;
         for term in &value.terms {
-            budget.work(
-                size(term.exponents.len(), AT)?
-                    .checked_add(1)
-                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?,
+            budget.work_lazy(
+                || {
+                    size(term.exponents.len(), AT)?
+                        .checked_add(1)
+                        .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+                },
                 AT,
             )?;
             if term.exponents.len() != value.variables.len()
@@ -2525,10 +2527,12 @@ fn canonicalize(value: &mut SolveDraft<Handle>, budget: &mut Budget) -> Result<(
             _ => return Ok(()),
         };
         let count = size(members.len(), AT)?;
-        budget.work(
-            count
-                .checked_mul(count)
-                .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?,
+        budget.work_lazy(
+            || {
+                count
+                    .checked_mul(count)
+                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+            },
             AT,
         )?;
         members.sort_unstable_by_key(Handle::logical_id);

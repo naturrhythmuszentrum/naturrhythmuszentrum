@@ -272,12 +272,18 @@ fn multiply_monomials(
     let mut exponents = BTreeMap::new();
     let mut degree = 0_u64;
     for (atom, exponent) in left.iter().chain(right) {
-        let key_bytes = roots::comparison_bytes(atom, budget)?;
-        let work = size(exponents.len(), AT)?
-            .checked_add(1)
-            .and_then(|n| n.checked_mul(key_bytes))
-            .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
-        budget.work(work, AT)?;
+        if !budget.work_prepaid() {
+            let key_bytes = roots::comparison_bytes(atom, budget)?;
+            budget.work_lazy(
+                || {
+                    size(exponents.len(), AT)?
+                        .checked_add(1)
+                        .and_then(|n| n.checked_mul(key_bytes))
+                        .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+                },
+                AT,
+            )?;
+        }
         let previous: u64 = exponents.get(atom).copied().unwrap_or(0);
         let combined = previous
             .checked_add(*exponent)
@@ -364,10 +370,12 @@ fn convert_mode(
     let mut pending = vec![(root, false)];
     let mut retained = 0_u64;
     while let Some((id, expanded)) = pending.pop() {
-        budget.work(
-            size(values.len(), AT)?
-                .checked_add(1)
-                .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?,
+        budget.work_lazy(
+            || {
+                size(values.len(), AT)?
+                    .checked_add(1)
+                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+            },
             AT,
         )?;
         if values.contains_key(&id) {
@@ -646,13 +654,17 @@ fn cancel_monomial(value: &mut Fraction, budget: &mut Budget) -> Result<(), Faul
         .chain(value.denominator.terms.keys())
     {
         for (atom, exponent) in &mut common {
-            let key_bytes = roots::comparison_bytes(atom, budget)?;
-            budget.work(
-                size(term.len(), AT)?
-                    .checked_mul(key_bytes)
-                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?,
-                AT,
-            )?;
+            if !budget.work_prepaid() {
+                let key_bytes = roots::comparison_bytes(atom, budget)?;
+                budget.work_lazy(
+                    || {
+                        size(term.len(), AT)?
+                            .checked_mul(key_bytes)
+                            .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+                    },
+                    AT,
+                )?;
+            }
             *exponent = (*exponent).min(
                 term.iter()
                     .find_map(|(key, power)| (key == &*atom).then_some(*power))
@@ -671,13 +683,17 @@ fn cancel_monomial(value: &mut Fraction, budget: &mut Budget) -> Result<(), Faul
                 .try_reserve_exact(term.len())
                 .map_err(|_| Fault::allocation(AT))?;
             for (atom, exponent) in term {
-                let key_bytes = roots::comparison_bytes(atom, budget)?;
-                budget.work(
-                    size(common.len(), AT)?
-                        .checked_mul(key_bytes)
-                        .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?,
-                    AT,
-                )?;
+                if !budget.work_prepaid() {
+                    let key_bytes = roots::comparison_bytes(atom, budget)?;
+                    budget.work_lazy(
+                        || {
+                            size(common.len(), AT)?
+                                .checked_mul(key_bytes)
+                                .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+                        },
+                        AT,
+                    )?;
+                }
                 let divisor = common
                     .iter()
                     .find_map(|(key, power)| (key == atom).then_some(*power))

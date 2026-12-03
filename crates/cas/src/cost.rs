@@ -272,9 +272,11 @@ impl Cas {
             return Err(Fault::invalid(InvalidCode::Policy, AT));
         }
         let key_bytes = size(policy.key.len(), AT)?;
-        let old_floor = key_bytes
-            .checked_add(1)
-            .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
+        let old_floor = budget.work_tariff(|| {
+            key_bytes
+                .checked_add(1)
+                .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+        })?;
         let identity = (policy.key.clone(), policy.version);
         let position = match self.state.policies.find(&identity, old_floor, budget, AT)? {
             Ok(position) => {

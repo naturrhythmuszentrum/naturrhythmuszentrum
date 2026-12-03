@@ -95,10 +95,14 @@ fn structural_key(
 /// Lookup and copying consume work and remain subject to all active storage ceilings.
 fn lookup(key: &[u8], budget: &mut Budget) -> Result<Option<RegionCertificate>, Fault> {
     budget.check(BudgetKind::StagedPayloadBytes, 0, AT)?;
-    let work = size(key.len(), AT)?
-        .checked_add(512)
-        .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
-    budget.work(work, AT)?;
+    budget.work_lazy(
+        || {
+            size(key.len(), AT)?
+                .checked_add(512)
+                .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+        },
+        AT,
+    )?;
     let found = budget
         .region_partitions
         .entries
@@ -138,10 +142,14 @@ fn retain(key: Vec<u8>, value: &RegionCertificate, budget: &mut Budget) -> Resul
         bytes.checked_mul(2).ok_or_else(invalid)?,
         AT,
     )?;
-    let work = 1024_u64
-        .checked_add(bytes)
-        .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
-    budget.work(work, AT)?;
+    budget.work_lazy(
+        || {
+            1024_u64
+                .checked_add(bytes)
+                .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+        },
+        AT,
+    )?;
     let retained = budget
         .region_partitions
         .bytes

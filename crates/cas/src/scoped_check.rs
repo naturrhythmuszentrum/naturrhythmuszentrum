@@ -410,10 +410,12 @@ impl Cas {
         let mut objects = crate::statement::objects(&application.judgment.statement);
         if matches!(&application.judgment.statement, Statement::Cover { .. }) {
             let count = size(objects.len(), AT)?;
-            budget.work(
-                count
-                    .checked_mul(count)
-                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?,
+            budget.work_lazy(
+                || {
+                    count
+                        .checked_mul(count)
+                        .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+                },
                 AT,
             )?;
             // Set roles use the same local identity order as admitted region constructors.

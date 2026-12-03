@@ -488,7 +488,7 @@ fn fold(formula: Formula, previous: &[Formula], budget: &mut Budget) -> Result<F
     };
     let result = match &formula {
         Formula::And(values) => {
-            budget.condition(size(values.len(), AT)?, AT)?;
+            budget.condition_lazy(|| size(values.len(), AT), AT)?;
             if values.iter().any(|id| constant(id) == Some(false)) {
                 Some(false)
             } else if values.iter().all(|id| constant(id) == Some(true)) {
@@ -498,7 +498,7 @@ fn fold(formula: Formula, previous: &[Formula], budget: &mut Budget) -> Result<F
             }
         }
         Formula::Or(values) => {
-            budget.condition(size(values.len(), AT)?, AT)?;
+            budget.condition_lazy(|| size(values.len(), AT), AT)?;
             if values.iter().any(|id| constant(id) == Some(true)) {
                 Some(true)
             } else if values.iter().all(|id| constant(id) == Some(false)) {
@@ -591,7 +591,7 @@ fn dependencies(
         }
     }
     budget.check(BudgetKind::ConditionAtoms, size(result.len(), AT)?, AT)?;
-    budget.condition(size(result.len(), AT)?, AT)?;
+    budget.condition_lazy(|| size(result.len(), AT), AT)?;
     Ok(result)
 }
 

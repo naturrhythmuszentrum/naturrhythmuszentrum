@@ -181,9 +181,11 @@ fn workspace(
         }
     }
     if matches!(operation, SeriesOperation::Reciprocal { .. }) {
-        let scope_work = metadata
-            .checked_mul(u64::from(order) + 1)
-            .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
+        let scope_work = budget.work_tariff(|| {
+            metadata
+                .checked_mul(u64::from(order) + 1)
+                .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+        })?;
         let bytes = super::reciprocal::workspace(order, budget)?
             .checked_add(
                 metadata

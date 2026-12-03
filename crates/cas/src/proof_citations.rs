@@ -284,10 +284,12 @@ fn closure(
         }
     }
     let count = size(visited.len(), AT)?;
-    budget.work(
-        count
-            .checked_mul(count)
-            .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?,
+    budget.work_lazy(
+        || {
+            count
+                .checked_mul(count)
+                .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+        },
         AT,
     )?;
     visited.sort_unstable();

@@ -177,9 +177,11 @@ pub(crate) fn draft_payload(drafts: &[Draft], budget: &mut Budget) -> Result<Dra
         } else {
             amount
         };
-        work = work
-            .checked_add(amount)
-            .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
+        if !budget.work_prepaid() {
+            work = work
+                .checked_add(amount)
+                .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
+        }
         let retained = if let Draft::Header(crate::domain_model::HeaderDraft::Frozen(value)) = draft
         {
             // Preserve the prior complete-header containment without charging a skipped copy.
@@ -356,13 +358,16 @@ pub(crate) fn environment(value: &Environment, budget: &mut Budget) -> Result<En
         let mut out = Encoder::new(budget, AT);
         encoding::environment(value, &mut out)?;
         let encoded = out.finish();
-        budget.work(size(encoded.len(), AT)?, AT)?;
+        budget.work_lazy(|| size(encoded.len(), AT), AT)?;
         let mut canonical = value.clone();
         crate::header::sort_declarations(&mut canonical.declarations, budget, AT)?;
-        budget.work(
-            count
-                .checked_mul(budget.limits().name_bytes)
-                .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?,
+        let name_bytes = budget.limits().name_bytes;
+        budget.work_lazy(
+            || {
+                count
+                    .checked_mul(name_bytes)
+                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+            },
             AT,
         )?;
         let mut previous = None;
@@ -486,15 +491,19 @@ pub(crate) fn expression(
         encoding::binding(draft.binding.as_ref(), &mut scope_key)?;
         encoding::sort(&draft.sort, &mut scope_key)?;
         let comparison_bytes = size(scope_key.finish().len(), AT)?;
-        let charge = comparison_bytes
-            .checked_mul(
-                size(operands.len(), AT)?
-                    .checked_add(1)
-                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?,
-            )
-            .and_then(|n| n.checked_mul(8))
-            .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
-        budget.work(charge, AT)?;
+        budget.work_lazy(
+            || {
+                comparison_bytes
+                    .checked_mul(
+                        size(operands.len(), AT)?
+                            .checked_add(1)
+                            .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?,
+                    )
+                    .and_then(|n| n.checked_mul(8))
+                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+            },
+            AT,
+        )?;
         let mut children = Vec::new();
         children
             .try_reserve_exact(operands.len())
@@ -612,10 +621,12 @@ fn root_polynomial(
     let mut pending = vec![root];
     let mut visited = BTreeSet::new();
     while let Some(id) = pending.pop() {
-        budget.work(
-            size(visited.len(), AT)?
-                .checked_add(1)
-                .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?,
+        budget.work_lazy(
+            || {
+                size(visited.len(), AT)?
+                    .checked_add(1)
+                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+            },
             AT,
         )?;
         if !visited.insert(id) {

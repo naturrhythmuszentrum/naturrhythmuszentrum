@@ -135,10 +135,12 @@ impl Conditions {
             let mut visited = BTreeSet::new();
             let mut pending = vec![root];
             while let Some(id) = pending.pop() {
-                budget.condition(
-                    size(visited.len(), AT)?
-                        .checked_add(1)
-                        .ok_or_else(|| Fault::capacity(BudgetKind::ConditionSteps, AT))?,
+                budget.condition_lazy(
+                    || {
+                        size(visited.len(), AT)?
+                            .checked_add(1)
+                            .ok_or_else(|| Fault::capacity(BudgetKind::ConditionSteps, AT))
+                    },
                     AT,
                 )?;
                 if !visited.insert(id) {
@@ -364,10 +366,12 @@ fn nonzero(
     let mut retained = 0_u64;
     let mut pending = vec![(root, false)];
     while let Some((id, expanded)) = pending.pop() {
-        budget.condition(
-            size(facts.len(), AT)?
-                .checked_add(1)
-                .ok_or_else(|| Fault::capacity(BudgetKind::ConditionSteps, AT))?,
+        budget.condition_lazy(
+            || {
+                size(facts.len(), AT)?
+                    .checked_add(1)
+                    .ok_or_else(|| Fault::capacity(BudgetKind::ConditionSteps, AT))
+            },
             AT,
         )?;
         if facts.contains_key(&id) {
@@ -450,10 +454,12 @@ fn numerical_value(
     if let Operator::Rational(value) = operator {
         value.check(budget, AT)?;
         let (numerator, denominator) = value.component_bits();
-        budget.work(
-            numerator
-                .checked_add(denominator)
-                .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?,
+        budget.work_lazy(
+            || {
+                numerator
+                    .checked_add(denominator)
+                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+            },
             AT,
         )?;
         return Ok(Some(value.clone()));

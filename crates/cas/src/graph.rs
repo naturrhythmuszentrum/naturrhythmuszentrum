@@ -1119,9 +1119,11 @@ impl State {
         budget: &mut Budget,
     ) -> Result<Option<LogicalId>, Fault> {
         let at = Location::new("interning lookup");
-        let floor = size(key.len(), at)?
-            .checked_add(1)
-            .ok_or_else(|| Fault::capacity(BudgetKind::Work, at))?;
+        let floor = budget.work_tariff(|| {
+            size(key.len(), at)?
+                .checked_add(1)
+                .ok_or_else(|| Fault::capacity(BudgetKind::Work, at))
+        })?;
         Ok(self.intern.get(key, floor, budget, at)?.copied())
     }
 
@@ -1848,9 +1850,11 @@ impl Cas {
         budget: &mut Budget,
     ) -> Result<LogicalId, Fault> {
         let at = Location::new("source admission");
-        let comparison = size(key.len(), at)?
-            .checked_add(1)
-            .ok_or_else(|| Fault::capacity(BudgetKind::Work, at))?;
+        let comparison = budget.work_tariff(|| {
+            size(key.len(), at)?
+                .checked_add(1)
+                .ok_or_else(|| Fault::capacity(BudgetKind::Work, at))
+        })?;
         let source_position = match state.sources.find(key, comparison, budget, at)? {
             Ok(position) => {
                 let id = *state
@@ -2149,9 +2153,11 @@ impl Cas {
         let interned = !matches!(kind, VertexKind::Occurrence | VertexKind::Binder);
         let intern_position = if interned {
             let lookup_at = Location::new("interning lookup");
-            let floor = size(key.len(), lookup_at)?
-                .checked_add(1)
-                .ok_or_else(|| Fault::capacity(BudgetKind::Work, lookup_at))?;
+            let floor = budget.work_tariff(|| {
+                size(key.len(), lookup_at)?
+                    .checked_add(1)
+                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, lookup_at))
+            })?;
             match state.intern.find_key(&key, floor, budget, lookup_at)? {
                 Ok(position) => {
                     return state

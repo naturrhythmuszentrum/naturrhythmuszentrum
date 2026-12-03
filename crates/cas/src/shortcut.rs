@@ -32,8 +32,8 @@ impl Cas {
             let proof = cas.checked(&witness.proof, budget)?;
             let desired = crate::wire::claim_key(cas, expected, budget)?;
             let actual = crate::wire::claim_key(cas, &witness.claim, budget)?;
-            budget.work(
-                u64::try_from(desired.len()).map_err(|_| Fault::capacity(BudgetKind::Work, at))?,
+            budget.work_lazy(
+                || u64::try_from(desired.len()).map_err(|_| Fault::capacity(BudgetKind::Work, at)),
                 at,
             )?;
             if actual != desired {

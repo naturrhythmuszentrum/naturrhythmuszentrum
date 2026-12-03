@@ -130,10 +130,12 @@ impl Cas {
             RegionExpr::Meet(items) | RegionExpr::Union(items) => {
                 let mut members = self.resolve_all(state, items, locals, budget)?;
                 let count = size(members.len(), AT)?;
-                budget.work(
-                    count
-                        .checked_mul(count)
-                        .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?,
+                budget.work_lazy(
+                    || {
+                        count
+                            .checked_mul(count)
+                            .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+                    },
                     AT,
                 )?;
                 members.sort_unstable();
@@ -450,10 +452,12 @@ impl Cas {
         let at = Location::new("native case admission");
         crate::work_observation::observe!(budget, at, {
             let mut arms = self.resolve_all(state, &draft.arms, locals, budget)?;
-            budget.work(
-                size(arms.len(), at)?
-                    .checked_mul(size(arms.len(), at)?)
-                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, at))?,
+            budget.work_lazy(
+                || {
+                    size(arms.len(), at)?
+                        .checked_mul(size(arms.len(), at)?)
+                        .ok_or_else(|| Fault::capacity(BudgetKind::Work, at))
+                },
                 at,
             )?;
             arms.sort_unstable();

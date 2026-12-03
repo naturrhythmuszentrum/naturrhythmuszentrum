@@ -156,7 +156,7 @@ impl Cas {
                 .map_err(|_| Fault::allocation(AT))?;
             let mut names = BTreeSet::new();
             for draft in drafts {
-                budget.condition(size(draft.key.len(), AT)?, AT)?;
+                budget.condition_lazy(|| size(draft.key.len(), AT), AT)?;
                 if draft.key.is_empty() || !names.insert(draft.key.clone()) {
                     return Err(Fault::invalid(InvalidCode::Context, AT));
                 }

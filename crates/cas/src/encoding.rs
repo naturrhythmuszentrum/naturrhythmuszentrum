@@ -83,8 +83,8 @@ impl<'a> Encoder<'a> {
             encoder
                 .budget
                 .check(BudgetKind::StagedPayloadBytes, size, at)?;
-            encoder.budget.work(
-                u64::try_from(bytes.len()).map_err(|_| Fault::capacity(BudgetKind::Work, at))?,
+            encoder.budget.work_lazy(
+                || u64::try_from(bytes.len()).map_err(|_| Fault::capacity(BudgetKind::Work, at)),
                 at,
             )?;
             encoder

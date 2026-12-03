@@ -23,7 +23,7 @@ fn begin(bits: u64, order: u32, budget: &mut Budget, at: Location) -> Result<(),
     budget.check(BudgetKind::IntegerExponent, u64::from(order), at)?;
     budget.check(BudgetKind::ComponentBits, bits, at)?;
     budget.check(BudgetKind::IntermediateBits, bits, at)?;
-    budget.arithmetic(cost(bits, at)?, at)
+    budget.arithmetic_lazy(|| cost(bits, at), at)
 }
 
 /// Check all binary-search trials, exact powers, copies and final verification.
@@ -56,13 +56,15 @@ fn reserve_resources(bits: u64, calls: u64, budget: &Budget, at: Location) -> Re
         at,
     )?;
     budget.check(BudgetKind::ArithmeticSteps, steps, at)?;
-    let limb_work = mul(calls, cost(bits, at)?, BudgetKind::Work, at)?;
-    let work = add(limb_work, SEED_WORK, BudgetKind::Work, at)?;
-    budget.check(
-        BudgetKind::Work,
-        add(usage.work, work, BudgetKind::Work, at)?,
-        at,
-    )?;
+    if !budget.work_prepaid() {
+        let limb_work = mul(calls, cost(bits, at)?, BudgetKind::Work, at)?;
+        let work = add(limb_work, SEED_WORK, BudgetKind::Work, at)?;
+        budget.check(
+            BudgetKind::Work,
+            add(usage.work, work, BudgetKind::Work, at)?,
+            at,
+        )?;
+    }
     let limbs = add(bits, 63, BudgetKind::StagedPayloadBytes, at)? / 64;
     let buffers = mul(limbs, 128, BudgetKind::StagedPayloadBytes, at)?;
     let bytes = add(buffers, 256, BudgetKind::StagedPayloadBytes, at)?;
@@ -80,7 +82,7 @@ fn product(
 ) -> Result<BigUint, Fault> {
     let predicted = add(left.bits(), right.bits(), BudgetKind::IntermediateBits, at)?;
     budget.check(BudgetKind::IntermediateBits, predicted, at)?;
-    budget.arithmetic(cost(bound, at)?, at)?;
+    budget.arithmetic_lazy(|| cost(bound, at), at)?;
     let value = left * right;
     budget.check(BudgetKind::IntermediateBits, value.bits(), at)?;
     Ok(value)
@@ -94,7 +96,7 @@ fn power(
     budget: &mut Budget,
     at: Location,
 ) -> Result<BigUint, Fault> {
-    budget.arithmetic(cost(bound, at)?, at)?;
+    budget.arithmetic_lazy(|| cost(bound, at), at)?;
     let mut factor = base.clone();
     let mut result = BigUint::one();
     let mut remaining = order;
@@ -136,7 +138,7 @@ fn seed(
     )?;
     let shift =
         usize::try_from(dropped).map_err(|_| Fault::capacity(BudgetKind::IntermediateBits, at))?;
-    budget.arithmetic(cost(bound, at)?, at)?;
+    budget.arithmetic_lazy(|| cost(bound, at), at)?;
     let prefix = (value >> shift).iter_u64_digits().next().unwrap_or(0);
     let candidate = Roots::nth_root(&prefix, order);
     let next = candidate
@@ -144,7 +146,7 @@ fn seed(
         .ok_or_else(|| Fault::capacity(BudgetKind::IntermediateBits, at))?;
     let scale = usize::try_from(dropped / u64::from(order))
         .map_err(|_| Fault::capacity(BudgetKind::IntermediateBits, at))?;
-    budget.arithmetic(cost(bound, at)?, at)?;
+    budget.arithmetic_lazy(|| cost(bound, at), at)?;
     Ok((
         BigUint::from(candidate) << scale,
         BigUint::from(next) << scale,
@@ -167,14 +169,14 @@ fn refine(
         at,
     )?;
     for _ in 0..trials {
-        budget.arithmetic(cost(bound, at)?, at)?;
+        budget.arithmetic_lazy(|| cost(bound, at), at)?;
         if &high - &low <= BigUint::one() {
             return Ok(low);
         }
-        budget.arithmetic(cost(bound, at)?, at)?;
+        budget.arithmetic_lazy(|| cost(bound, at), at)?;
         let middle = (&low + &high) >> 1_usize;
         let raised = power(&middle, order, bound, budget, at)?;
-        budget.arithmetic(cost(bound, at)?, at)?;
+        budget.arithmetic_lazy(|| cost(bound, at), at)?;
         if raised <= *value {
             low = middle;
         } else {
@@ -192,10 +194,10 @@ fn magnitude_root(
     at: Location,
 ) -> Result<Option<BigUint>, Fault> {
     if order == 1 || value.bits() <= 1 {
-        let mut plan = Plan::default();
+        let mut plan = Plan::new(budget);
         plan.magnitude_copy(value.bits(), at)?;
         plan.reserve(budget, at)?;
-        budget.arithmetic(cost(value.bits(), at)?, at)?;
+        budget.arithmetic_lazy(|| cost(value.bits(), at), at)?;
         return Ok(Some(value.clone()));
     }
     // For a magnitude above one, `2^order >= 2^bits > value` excludes every root.
@@ -205,7 +207,7 @@ fn magnitude_root(
     let bound = reserve(value.bits(), order, budget, at)?;
     let candidate = refine(value, order, bound, budget, at)?;
     let verified = power(&candidate, order, bound, budget, at)?;
-    budget.arithmetic(cost(bound, at)?, at)?;
+    budget.arithmetic_lazy(|| cost(bound, at), at)?;
     Ok((verified == *value).then_some(candidate))
 }
 
@@ -244,7 +246,7 @@ fn magnitude(
     let digits = bytes
         .get(4..end)
         .ok_or_else(|| Fault::invalid(InvalidCode::Encoding, at))?;
-    budget.arithmetic(cost(bits, at)?, at)?;
+    budget.arithmetic_lazy(|| cost(bits, at), at)?;
     let result = BigUint::from_bytes_le(digits);
     *bytes = bytes
         .get(end..)
@@ -258,7 +260,7 @@ fn components(
     budget: &mut Budget,
     at: Location,
 ) -> Result<(BigUint, BigUint), Fault> {
-    let mut plan = Plan::default();
+    let mut plan = Plan::new(budget);
     let size = Size::of(value, budget, at)?;
     // Encoding, decoding and both retained components fit inside this envelope.
     for _ in 0..4 {
@@ -288,10 +290,10 @@ pub(crate) fn rational_root(
         return Ok(None);
     }
     if order == 1 {
-        let mut plan = Plan::default();
+        let mut plan = Plan::new(budget);
         plan.copy(Size::of(value, budget, at)?, at)?;
         plan.reserve(budget, at)?;
-        budget.arithmetic(cost(numerator_bits.max(denominator_bits), at)?, at)?;
+        budget.arithmetic_lazy(|| cost(numerator_bits.max(denominator_bits), at), at)?;
         return Ok(Some(value.clone()));
     }
     let (numerator, denominator) = components(value, budget, at)?;
@@ -301,7 +303,7 @@ pub(crate) fn rational_root(
     let Some(root_denominator) = magnitude_root(&denominator, order, budget, at)? else {
         return Ok(None);
     };
-    let mut plan = Plan::default();
+    let mut plan = Plan::new(budget);
     plan.scalar(
         Scalar::Mul,
         Size::of(value, budget, at)?,

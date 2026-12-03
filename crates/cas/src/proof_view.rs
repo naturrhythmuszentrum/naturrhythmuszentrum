@@ -449,10 +449,12 @@ fn prepay_scoped_copy(value: &CheckedApplication, budget: &mut Budget) -> Result
             .and_then(|n| n.checked_add(retained))
             .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
         budget.check(BudgetKind::StagedPayloadBytes, total, AT)?;
-        budget.work(
-            bytes
-                .checked_add(retained)
-                .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?,
+        budget.work_lazy(
+            || {
+                bytes
+                    .checked_add(retained)
+                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+            },
             AT,
         )?;
         Ok(total)
@@ -675,7 +677,7 @@ pub(crate) fn measure(
         if let Statement::Cover { members, .. } = &value.conclusion {
             let mut unique = std::collections::BTreeSet::new();
             for member in members {
-                budget.condition(size(members.len(), AT)?, AT)?;
+                budget.condition_lazy(|| size(members.len(), AT), AT)?;
                 if !unique.insert(cas.checked(member, budget)?) {
                     return Err(Fault::invalid(InvalidCode::Rule, AT));
                 }
@@ -833,7 +835,7 @@ pub(crate) fn scalar_application(
             conditions.qualified.insert((introducing, reference.slot));
         }
     }
-    budget.condition(size(conditions.requirements.len(), AT)?, AT)?;
+    budget.condition_lazy(|| size(conditions.requirements.len(), AT), AT)?;
     Ok(crate::scalar_model::CheckedStep {
         primitive: value.rule,
         relation: claim.relation,

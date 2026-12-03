@@ -138,12 +138,16 @@ pub(crate) fn canonical(
                     .checked_add(bytes)
                     .ok_or_else(|| Fault::capacity(BudgetKind::PayloadBytes, at))?;
                 budget.check(BudgetKind::PayloadBytes, total_bytes, at)?;
-                let work = size(all.len(), at)?
-                    .checked_add(1)
-                    .and_then(|count| count.checked_mul(bytes))
-                    .and_then(|amount| amount.checked_mul(8))
-                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, at))?;
-                budget.condition(work, at)?;
+                budget.condition_lazy(
+                    || {
+                        size(all.len(), at)?
+                            .checked_add(1)
+                            .and_then(|count| count.checked_mul(bytes))
+                            .and_then(|amount| amount.checked_mul(8))
+                            .ok_or_else(|| Fault::capacity(BudgetKind::Work, at))
+                    },
+                    at,
+                )?;
                 if all.get(&key).is_some_and(|previous| *previous != negative) {
                     return Err(Fault::invalid(InvalidCode::Context, at));
                 }

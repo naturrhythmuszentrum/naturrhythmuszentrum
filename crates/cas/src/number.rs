@@ -57,14 +57,18 @@ fn limbs(bits: u64, at: Location) -> Result<u64, Fault> {
 /// Prepay `C(B) = 8(L(B) + 1)^2` at the largest operand/intermediate bound.
 /// This also covers linear scans and both copied magnitudes' retained bytes.
 fn charge(a: u64, b: u64, budget: &mut Budget, at: Location) -> Result<(), Fault> {
-    let extent = limbs(a.max(b), at)?
-        .checked_add(1)
-        .ok_or_else(|| Fault::capacity(BudgetKind::Work, at))?;
-    let amount = extent
-        .checked_mul(extent)
-        .and_then(|n| n.checked_mul(8))
-        .ok_or_else(|| Fault::capacity(BudgetKind::Work, at))?;
-    budget.arithmetic(amount, at)
+    budget.arithmetic_lazy(
+        || {
+            let extent = limbs(a.max(b), at)?
+                .checked_add(1)
+                .ok_or_else(|| Fault::capacity(BudgetKind::Work, at))?;
+            extent
+                .checked_mul(extent)
+                .and_then(|n| n.checked_mul(8))
+                .ok_or_else(|| Fault::capacity(BudgetKind::Work, at))
+        },
+        at,
+    )
 }
 
 /// Multiply only after an intermediate-size and operation-work preflight.

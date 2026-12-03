@@ -104,11 +104,13 @@ pub(crate) fn snapshot(
         });
     }
     let count = size(result.len(), AT)?;
-    budget.work(
-        count
-            .checked_mul(count)
-            .and_then(|n| n.checked_mul(64))
-            .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?,
+    budget.work_lazy(
+        || {
+            count
+                .checked_mul(count)
+                .and_then(|n| n.checked_mul(64))
+                .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+        },
         AT,
     )?;
     result.sort_by_key(|value| {

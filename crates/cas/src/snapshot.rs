@@ -120,11 +120,13 @@ impl Cas {
             at,
         )?;
         let count = size(self.state.graph.edge_count(), at)?;
-        budget.work(
-            count
-                .checked_mul(count)
-                .and_then(|n| n.checked_mul(8))
-                .ok_or_else(|| Fault::capacity(BudgetKind::Work, at))?,
+        budget.work_lazy(
+            || {
+                count
+                    .checked_mul(count)
+                    .and_then(|n| n.checked_mul(8))
+                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, at))
+            },
             at,
         )?;
         let mut physical = BTreeMap::new();

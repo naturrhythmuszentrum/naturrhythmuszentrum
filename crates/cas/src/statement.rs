@@ -103,10 +103,12 @@ pub(crate) fn union(
             .checked_add(bytes)
             .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
         budget.check(BudgetKind::StagedPayloadBytes, retained, AT)?;
-        budget.condition(
-            bytes
-                .checked_mul(supplied)
-                .ok_or_else(|| Fault::capacity(BudgetKind::ConditionSteps, AT))?,
+        budget.condition_lazy(
+            || {
+                bytes
+                    .checked_mul(supplied)
+                    .ok_or_else(|| Fault::capacity(BudgetKind::ConditionSteps, AT))
+            },
             AT,
         )?;
         ordered.entry(key).or_insert_with(|| value.clone());
@@ -161,10 +163,12 @@ pub(crate) fn canonical_hypotheses(
     crate::work_observation::observe!(budget, AT, {
         let count = size(values.len(), AT)?;
         budget.check(BudgetKind::ConditionAtoms, count, AT)?;
-        budget.condition(
-            count
-                .checked_mul(count)
-                .ok_or_else(|| Fault::capacity(BudgetKind::ConditionSteps, AT))?,
+        budget.condition_lazy(
+            || {
+                count
+                    .checked_mul(count)
+                    .ok_or_else(|| Fault::capacity(BudgetKind::ConditionSteps, AT))
+            },
             AT,
         )?;
         for value in values.iter() {

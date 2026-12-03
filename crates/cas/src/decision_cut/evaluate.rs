@@ -101,7 +101,7 @@ pub(super) fn build(
     let ambient = &cas.state.region(domain, budget)?.ambient;
     let mut values = Values::new();
     for id in order {
-        budget.condition(size(values.len(), AT)?.saturating_add(1), AT)?;
+        budget.condition_lazy(|| Ok(size(values.len(), AT)?.saturating_add(1)), AT)?;
         let retained = payload(&values, budget)?;
         let bytes = retained.saturating_add(temporary(cut.bounds.len(), budget)?);
         let value = budget.with_retained_payload(bytes, AT, |budget| {

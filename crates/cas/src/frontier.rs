@@ -111,10 +111,12 @@ impl Frontier {
                 .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?,
             AT,
         )?;
-        budget.work(
-            bytes
-                .checked_add(1)
-                .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?,
+        budget.work_lazy(
+            || {
+                bytes
+                    .checked_add(1)
+                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+            },
             AT,
         )
     }

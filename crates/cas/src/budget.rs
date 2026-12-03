@@ -1250,6 +1250,32 @@ impl Budget {
         self.pay_work(amount, at)
     }
 
+    /// Evaluate a Work-only tariff only when an ordinary debit is owed.
+    pub(crate) fn work_lazy(
+        &mut self,
+        amount: impl FnOnce() -> Result<u64, Fault>,
+        at: Location,
+    ) -> Result<(), Fault> {
+        if self.work_phase {
+            Ok(())
+        } else {
+            self.work(amount()?, at)
+        }
+    }
+
+    /// Build a tariff for a helper that will pass it to the central Work debit.
+    pub(crate) fn work_tariff(
+        &self,
+        amount: impl FnOnce() -> Result<u64, Fault>,
+    ) -> Result<u64, Fault> {
+        if self.work_phase { Ok(0) } else { amount() }
+    }
+
+    /// Whether a complete owner already paid for this ledger's Work.
+    pub(crate) const fn work_prepaid(&self) -> bool {
+        self.work_phase
+    }
+
     /// Charge the complete owner's entry before suppressing internal tariffs.
     fn pay_work(&mut self, amount: u64, at: Location) -> Result<(), Fault> {
         let next =
@@ -1380,6 +1406,19 @@ impl Budget {
         Ok(())
     }
 
+    /// Keep the arithmetic counter while deferring a Work-only cost formula.
+    pub(crate) fn arithmetic_lazy(
+        &mut self,
+        work: impl FnOnce() -> Result<u64, Fault>,
+        at: Location,
+    ) -> Result<(), Fault> {
+        if self.work_phase {
+            self.arithmetic(0, at)
+        } else {
+            self.arithmetic(work()?, at)
+        }
+    }
+
     /// Prepay one syntactic condition visit and its elementary cost.
     pub(crate) fn condition(&mut self, work: u64, at: Location) -> Result<(), Fault> {
         let next = self
@@ -1391,6 +1430,19 @@ impl Budget {
         self.work(work, at)?;
         self.usage.condition_steps = next;
         Ok(())
+    }
+
+    /// Keep the condition counter while deferring a Work-only cost formula.
+    pub(crate) fn condition_lazy(
+        &mut self,
+        work: impl FnOnce() -> Result<u64, Fault>,
+        at: Location,
+    ) -> Result<(), Fault> {
+        if self.work_phase {
+            self.condition(0, at)
+        } else {
+            self.condition(work()?, at)
+        }
     }
 }
 
@@ -1554,13 +1606,43 @@ mod phase_tests {
         budget.with_prepaid_work(1, AT, |budget| {
             let previous = budget.reserve_enclosure_checking(1);
             budget.restore_limits(previous);
-            assert!(budget.work_phase);
+            assert!(budget.work_prepaid());
             budget.work(u64::MAX, AT)?;
             Ok::<_, Fault>(())
         })?;
         assert_eq!(budget.usage().work, 1);
         budget.work(1, AT)?;
         assert!(budget.work(1, AT).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn lazy_tariffs_keep_semantic_counters() -> Result<(), Fault> {
+        let limits = Limits {
+            arithmetic_steps: 1,
+            condition_steps: 1,
+            ..Limits::default()
+        };
+        let mut budget = Budget::new(limits)?;
+        budget.with_prepaid_work(1, AT, |budget| {
+            budget.work_lazy(|| panic!("work formula"), AT)?;
+            budget.arithmetic_lazy(|| panic!("arithmetic formula"), AT)?;
+            budget.condition_lazy(|| panic!("condition formula"), AT)?;
+            assert!(
+                budget
+                    .arithmetic_lazy(|| panic!("late formula"), AT)
+                    .is_err()
+            );
+            assert!(
+                budget
+                    .condition_lazy(|| panic!("late formula"), AT)
+                    .is_err()
+            );
+            Ok::<_, Fault>(())
+        })?;
+        assert_eq!(budget.usage().arithmetic_steps, 1);
+        assert_eq!(budget.usage().condition_steps, 1);
+        assert_eq!(budget.usage().work, 1);
         Ok(())
     }
 }

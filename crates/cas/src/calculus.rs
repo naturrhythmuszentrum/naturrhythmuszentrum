@@ -123,10 +123,12 @@ impl Deriver {
             .and_then(|n| n.checked_add(size(self.plan.steps.len(), AT).ok()?.checked_mul(1024)?))
             .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
         budget.check(BudgetKind::StagedPayloadBytes, bytes, AT)?;
-        budget.work(
-            count
-                .checked_mul(width)
-                .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?,
+        budget.work_lazy(
+            || {
+                count
+                    .checked_mul(width)
+                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+            },
             AT,
         )
     }
