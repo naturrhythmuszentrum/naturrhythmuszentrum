@@ -94,9 +94,11 @@ impl DyadicPowerPreparation {
     ) -> Result<Self, DyadicPowerPreparationError> {
         let start = budget.usage().work;
         *work_used = 0;
-        let result = prepare(cas, target, context, domain, policy, budget, interrupt);
-        *work_used = budget.usage().work.saturating_sub(start);
-        result
+        budget.with_work_phase("dyadic-power", "nrz.prepare", |budget| {
+            let result = prepare(cas, target, context, domain, policy, budget, interrupt);
+            *work_used = budget.usage().work.saturating_sub(start);
+            result
+        })
     }
 
     /// Actual checked mathematical bound and its original request.

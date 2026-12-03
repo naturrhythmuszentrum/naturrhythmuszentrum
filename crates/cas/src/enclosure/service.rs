@@ -374,7 +374,10 @@ fn round(
         boundary(budget, interrupt)?;
         let scope = super::scope::key(cas, request, budget)?;
         let prefix = prefix(&scope, grid, policy.precision + 2, budget)?;
-        if let Some(checked) = cas.retained_enclosure(&prefix, budget)? {
+        let lookup = budget.with_work_phase("enclosure", "nrz.lookup", |budget| {
+            let Some(checked) = cas.retained_enclosure(&prefix, budget)? else {
+                return Ok(None);
+            };
             analytic_policy(&checked.certificate, policy, budget)?;
             let bytes = checked.retained_bytes();
             budget.check(BudgetKind::OutputBytes, bytes, AT)?;
@@ -386,43 +389,48 @@ fn round(
             budget.work(bytes, AT)?;
             let checked = checked.clone();
             let decision = decide(&checked, policy.precision, budget)?;
-            return Ok((checked, decision));
+            Ok::<_, Fault>(Some((checked, decision)))
+        })?;
+        if let Some(retained) = lookup {
+            return Ok(retained);
         }
-        let reserved = super::receipt_reservation(cas, request, scope.len(), budget)?;
-        budget.check(BudgetKind::OutputBytes, reserved, AT)?;
-        let retained = retained_request(cas, request, budget)?;
-        let previous = budget.reserve_enclosure_checking(policy.checking_work);
-        let generated =
-            budget.with_retained_payload(retained.saturating_add(reserved), AT, |budget| {
-                super::producer::generate_planned(
-                    cas,
-                    request,
-                    scope,
-                    (grid, policy.precision + 2),
-                    analytic,
-                    budget,
-                    interrupt,
-                )
-            });
-        budget.restore_limits(previous);
-        let certificate = generated?;
-        let retained = retained_request(cas, request, budget)?;
-        let checked = budget.with_retained_payload(
-            retained.saturating_add(super::certificate_bytes(&certificate)),
-            AT,
-            |budget| super::checker::check(cas, request, &certificate, budget, interrupt),
-        )?;
-        if let Some(previous) = earlier {
-            let intersection = previous.interval.intersection(&checked.interval, budget)?;
-            if intersection != checked.interval {
-                return Err(Fault::invalid(InvalidCode::EndpointMismatch, AT));
+        budget.with_work_phase("enclosure", "nrz.prepare", |budget| {
+            let reserved = super::receipt_reservation(cas, request, scope.len(), budget)?;
+            budget.check(BudgetKind::OutputBytes, reserved, AT)?;
+            let retained = retained_request(cas, request, budget)?;
+            let previous = budget.reserve_enclosure_checking(policy.checking_work);
+            let generated =
+                budget.with_retained_payload(retained.saturating_add(reserved), AT, |budget| {
+                    super::producer::generate_planned(
+                        cas,
+                        request,
+                        scope,
+                        (grid, policy.precision + 2),
+                        analytic,
+                        budget,
+                        interrupt,
+                    )
+                });
+            budget.restore_limits(previous);
+            let certificate = generated?;
+            let retained = retained_request(cas, request, budget)?;
+            let checked = budget.with_retained_payload(
+                retained.saturating_add(super::certificate_bytes(&certificate)),
+                AT,
+                |budget| super::checker::check(cas, request, &certificate, budget, interrupt),
+            )?;
+            if let Some(previous) = earlier {
+                let intersection = previous.interval.intersection(&checked.interval, budget)?;
+                if intersection != checked.interval {
+                    return Err(Fault::invalid(InvalidCode::EndpointMismatch, AT));
+                }
             }
-        }
-        let decision = decide(&checked, policy.precision, budget)?;
-        boundary(budget, interrupt)?;
-        let key = retention_key(&prefix, &certificate, budget)?;
-        budget.work(checked.retained_bytes(), AT)?;
-        cas.retain_enclosure(key, checked.clone(), budget)?;
-        Ok((checked, decision))
+            let decision = decide(&checked, policy.precision, budget)?;
+            boundary(budget, interrupt)?;
+            let key = retention_key(&prefix, &certificate, budget)?;
+            budget.work(checked.retained_bytes(), AT)?;
+            cas.retain_enclosure(key, checked.clone(), budget)?;
+            Ok((checked, decision))
+        })
     })
 }
