@@ -474,7 +474,7 @@ fn operand<P: Scalar>(
 /// ´test:integration:driven-entries-admission-work-boundary´
 #[test]
 fn driven_entries_admission_work_boundary() -> TestResult {
-    let needed = 13_771_413;
+    let needed = 13_603_383;
     for (work, success) in [(16_000_000, true), (needed, true), (needed - 1, false)] {
         let mut admission = Budget::new(nrz_bindings::Limits { work, ..policy() })?;
         let result = build::<f64>(

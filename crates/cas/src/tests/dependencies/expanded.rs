@@ -187,7 +187,7 @@ fn expanded_representation_costs() -> TestResult {
             121_700,
             168_350,
             251_199,
-            509_124,
+            507_193,
             1_732,
             vec![("poly.jets-equal", 123_809)]
         )
@@ -220,7 +220,7 @@ fn expanded_representation_inventory_boundaries() -> TestResult {
     let mut measured = ledger()?;
     let expected = cas.witness_dependencies(&witness, &mut measured)?;
     for (kind, needed) in [
-        (BudgetKind::Work, 509_124),
+        (BudgetKind::Work, 507_193),
         (BudgetKind::StagedPayloadBytes, 61_028),
         (BudgetKind::OutputBytes, 23_380),
     ] {

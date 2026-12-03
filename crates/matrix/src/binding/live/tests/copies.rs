@@ -208,6 +208,18 @@ fn complex_copies_refuse_comparison_overflow_atomically() -> TestResult {
 fn complex_copies_fine_import_budget_refusal_is_atomic() -> TestResult {
     let prepared = fixture::plan(false, true)?;
     let regions = fixture::regions::<f64>(false, true)?;
+    let mut measured_heap = Heap::new(HeapLimits::default())?;
+    let mut measured = ledger()?;
+    measured_heap.import_readings(
+        Rc::clone(&prepared.graph),
+        prepared.coverage.clone(),
+        prepared.companions.clone(),
+        &regions,
+        DependencyPolicy::Entries,
+        &mut measured,
+    )?;
+    let needed = measured.usage().work;
+    assert_eq!(needed, 1_414_322);
     let mut heap = Heap::new(HeapLimits::default())?;
     let result = heap.import_readings(
         prepared.graph,
@@ -216,7 +228,7 @@ fn complex_copies_fine_import_budget_refusal_is_atomic() -> TestResult {
         &regions,
         DependencyPolicy::Entries,
         &mut nrz_bindings::Budget::new(nrz_bindings::Limits {
-            work: 1_438_556,
+            work: needed - 1,
             ..nrz_bindings::Limits::default()
         })?,
     );

@@ -143,3 +143,40 @@ fn canonical_record_memo_is_local_to_reading_services() -> TestResult {
     );
     Ok(())
 }
+
+/// Scoped mode restores the incoming choice after nested success and refusal.
+/// ´test:crate:witness-memo-mode-restores-nested-scope´
+#[test]
+fn witness_memo_mode_restores_nested_scope() -> TestResult {
+    let mut budget = ledger()?;
+    assert!(!budget.witness_records.enabled);
+    budget.with_witness_memo_mode(true, |budget| {
+        assert!(budget.witness_records.enabled);
+        budget.with_witness_memo_mode(false, |budget| {
+            assert!(!budget.witness_records.enabled);
+            Ok(())
+        })?;
+        assert!(budget.witness_records.enabled);
+        let failed = budget.with_witness_memo_mode(false, |budget| {
+            assert!(!budget.witness_records.enabled);
+            Err::<(), _>(Fault::invalid(
+                InvalidCode::Rule,
+                Location::new("memo scope"),
+            ))
+        });
+        assert!(failed.is_err());
+        assert!(budget.witness_records.enabled);
+        Ok(())
+    })?;
+    assert!(!budget.witness_records.enabled);
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        drop(
+            budget.with_witness_memo_mode(true, |_budget| -> Result<(), Fault> {
+                panic!("memo scope unwind")
+            }),
+        );
+    }));
+    assert!(unwound.is_err());
+    assert!(!budget.witness_records.enabled);
+    Ok(())
+}

@@ -8,7 +8,7 @@ use nrz_bindings::{Budget, Limits};
 
 const OWNERS: [[u64; 3]; 6] = [
     [169, 2_952, 0],
-    [593_491, 65_170, 13_336],
+    [577_855, 65_170, 13_336],
     [2_577, 616, 0],
     [33_289, 59_698, 59_906],
     [30_216, 60_162, 60_370],
@@ -49,49 +49,51 @@ fn lc_acceptance_owner_costs_and_boundaries() -> TestResult {
 fn lc_acceptance_inventory_costs_reconcile() -> TestResult {
     let case = Case::new()?;
     let expected = [
-        [71_986, 7, 786],
-        [137_837, 13, 1_065],
-        [46_315, 7, 671],
-        [86_616, 13, 895],
-        [46_315, 7, 671],
-        [86_616, 13, 895],
-        [43_288, 10, 667],
-        [43_288, 10, 667],
-        [48_835, 6, 660],
-        [48_835, 6, 660],
+        [71_447, 7, 786],
+        [136_470, 13, 1_065],
+        [45_776, 7, 671],
+        [85_249, 13, 895],
+        [45_776, 7, 671],
+        [85_249, 13, 895],
+        [42_767, 10, 667],
+        [42_767, 10, 667],
+        [48_358, 6, 660],
+        [48_358, 6, 660],
     ];
     let shared_costs = [
-        71_986, 126_002, 40_000, 77_115, 40_112, 77_115, 35_501, 35_741, 43_671, 43_671,
+        71_447, 124_225, 38_789, 74_662, 38_789, 74_662, 34_182, 34_182, 42_170, 42_170,
     ];
     let mut shared = ledger()?;
     let mut total = 0;
-    for (index, profile) in expected.into_iter().enumerate() {
+    let mut measured_profiles = [[0; 3]; 10];
+    let mut measured_shared = [0; 10];
+    for (index, _) in expected.into_iter().enumerate() {
         let mut budget = ledger()?;
         let dependency = inventory(&case.plan, index, &mut budget)?;
         let records = &dependency.contents().records;
         let bytes = records.iter().map(Vec::len).sum::<usize>();
-        assert_eq!(
-            [
-                budget.usage().work,
-                u64::try_from(records.len())?,
-                u64::try_from(bytes)?
-            ],
-            profile
-        );
+        measured_profiles[index] = [
+            budget.usage().work,
+            u64::try_from(records.len())?,
+            u64::try_from(bytes)?,
+        ];
         let before = shared.usage().work;
         let repeated = inventory(&case.plan, index, &mut shared)?;
         assert_eq!(dependency.contents(), repeated.contents());
         let delta = shared.usage().work - before;
-        assert_eq!(delta, shared_costs[index]);
-        assert!(delta <= profile[0]);
+        measured_shared[index] = delta;
+        assert!(delta <= measured_profiles[index][0]);
         total += delta;
-        inventory_boundary(&case.plan, index, profile[0])?;
+        inventory_boundary(&case.plan, index, measured_profiles[index][0])?;
     }
+    assert_eq!(
+        (measured_profiles, measured_shared, total),
+        (expected, shared_costs, 575_278)
+    );
     let mut entries = ledger()?;
     let mut whole = ledger()?;
     case.run(1, &mut entries)?;
     case.run(2, &mut whole)?;
-    assert_eq!(total, 590_914);
     assert_eq!(entries.usage().work, whole.usage().work + total);
     Ok(())
 }

@@ -62,8 +62,7 @@ pub(crate) fn record(
             Ok(value)
         });
     }
-    let comparisons = size(budget.witness_records.entries.len(), AT)?.bit_width();
-    budget.work(key_bytes(key)?.saturating_mul(u64::from(comparisons)), AT)?;
+    budget.work(key_bytes(key)?.saturating_add(1), AT)?;
     if let Some(value) = budget.witness_records.entries.get(key).map(Arc::clone) {
         budget.work(edge_copies(&value)?, AT)?;
         #[cfg(test)]
@@ -123,4 +122,153 @@ fn edge_copies(record: &Record) -> Result<u64, Fault> {
         count = count.checked_add(members.len()).ok_or_else(invalid)?;
     }
     size(count, AT)?.checked_mul(256).ok_or_else(invalid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::FaultKind;
+    use crate::budget::Limits;
+    use crate::testing::common::{TestResult, default_budget as ledger};
+    use crate::testing::native::Fixture;
+
+    fn prepared(many: bool, selected: bool) -> TestResult<(Fixture, Budget, u64)> {
+        let fixture = Fixture::new()?;
+        let mut budget = ledger()?;
+        budget.witness_records.enabled = true;
+        prepare(&fixture.cas, &mut budget);
+        if many {
+            for handle in [
+                &fixture.header,
+                &fixture.context,
+                &fixture.domain,
+                &fixture.zero,
+                &fixture.one,
+                &fixture.cases,
+            ] {
+                let id = handle.logical_id();
+                record(
+                    &fixture.cas,
+                    &Entity::Object(id),
+                    &Key::Object(id),
+                    &mut budget,
+                )?;
+            }
+        }
+        let copies = if selected {
+            let id = fixture.x.logical_id();
+            let value = record(
+                &fixture.cas,
+                &Entity::Object(id),
+                &Key::Object(id),
+                &mut budget,
+            )?;
+            edge_copies(&value)?
+        } else {
+            0
+        };
+        Ok((fixture, budget, copies))
+    }
+
+    /// The enabled key probe is 16+1 Work at empty, hit and large unrelated histories.
+    /// ´test:unit:typed-witness-memo-local-discovery´
+    #[test]
+    fn typed_witness_memo_local_discovery() -> TestResult {
+        let mut miss_cost = None;
+        for many in [false, true] {
+            let (fixture, mut budget, _) = prepared(many, false)?;
+            let id = fixture.x.logical_id();
+            let before = budget.usage().work;
+            record(
+                &fixture.cas,
+                &Entity::Object(id),
+                &Key::Object(id),
+                &mut budget,
+            )?;
+            let actual = budget.usage().work - before;
+            if let Some(expected) = miss_cost {
+                assert_eq!(actual, expected);
+            } else {
+                miss_cost = Some(actual);
+            }
+        }
+        for many in [false, true] {
+            for accepted in [true, false] {
+                let (fixture, mut populated, copies) = prepared(many, true)?;
+                let required = 17 + 17 + copies;
+                let mut budget = Budget::new(Limits {
+                    work: required - u64::from(!accepted),
+                    ..Limits::default()
+                })?;
+                budget.witness_records = std::mem::take(&mut populated.witness_records);
+                budget.work(17, AT)?;
+                let id = fixture.x.logical_id();
+                let result = record(
+                    &fixture.cas,
+                    &Entity::Object(id),
+                    &Key::Object(id),
+                    &mut budget,
+                );
+                if accepted {
+                    assert!(result.is_ok());
+                    assert_eq!(budget.usage().work, required);
+                } else {
+                    assert!(matches!(
+                        result,
+                        Err(Fault {
+                            kind: FaultKind::Exhausted {
+                                budget: BudgetKind::Work,
+                                ..
+                            },
+                            ..
+                        })
+                    ));
+                    assert_eq!(budget.usage().work, 34);
+                }
+            }
+        }
+        let (fixture, mut measured, _) = prepared(false, false)?;
+        let id = fixture.x.logical_id();
+        let value = record(
+            &fixture.cas,
+            &Entity::Object(id),
+            &Key::Object(id),
+            &mut measured,
+        )?;
+        let bytes = footprint(&value)?;
+        for accepted in [true, false] {
+            let (fixture, mut budget, _) = prepared(false, false)?;
+            budget.witness_records.enabled = true;
+            let limit = bytes - u64::from(!accepted);
+            let prior = budget.restrict_storage(&Limits {
+                staged_payload_bytes: limit,
+                ..Limits::default()
+            });
+            let id = fixture.x.logical_id();
+            let result = record(
+                &fixture.cas,
+                &Entity::Object(id),
+                &Key::Object(id),
+                &mut budget,
+            );
+            if accepted {
+                assert!(result.is_ok());
+                assert_eq!(budget.witness_records.bytes, bytes);
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(Fault {
+                        kind: FaultKind::Exhausted {
+                            budget: BudgetKind::StagedPayloadBytes,
+                            ..
+                        },
+                        ..
+                    })
+                ));
+                assert_eq!(budget.witness_records.bytes, 0);
+            }
+            budget.restore_limits(prior);
+        }
+        Ok(())
+    }
 }
