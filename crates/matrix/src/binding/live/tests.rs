@@ -472,12 +472,292 @@ fn live_reading_write_refusal_is_atomic() -> TestResult {
     Ok(())
 }
 
+/// A separate graph contributes no invalidation output or caller Work to this write.
+/// ´test:unit:live-write-disjoint-group-charge-is-local´
+#[test]
+fn live_write_disjoint_group_charge_is_local() -> TestResult {
+    let mut baseline = None;
+    for extra in [false, true] {
+        let (mut heap, imported) = imported::<f64>(DependencyPolicy::Entries)?;
+        let selected = imported.bindings().get(2).ok_or("current")?;
+        let key = selected.group.tickets[0].key;
+        let foreign = if extra {
+            let (graph, coverage) = state()?;
+            let region = ReadingRegion {
+                extent: Extent::new(2, 1)?,
+                values: vec![1.0_f64; 2],
+            };
+            Some(heap.import_readings(
+                graph,
+                coverage,
+                Vec::new(),
+                &[region],
+                DependencyPolicy::Entries,
+                &mut ledger()?,
+            )?)
+        } else {
+            None
+        };
+        let mut budget = ledger()?;
+        let prepared = super::invalidation::prepare(&heap, &[(key, vec![1])], &mut budget)?;
+        super::invalidation::charge_union(&prepared, &mut budget)?;
+        let selected_indices = prepared
+            .iter()
+            .find(|(group, _)| Rc::ptr_eq(group, &selected.group))
+            .ok_or("selected group")?
+            .1
+            .clone();
+        if let Some(foreign) = &foreign {
+            let foreign_group = &foreign.bindings()[0].group;
+            let foreign_empty = prepared
+                .iter()
+                .find(|(group, _)| Rc::ptr_eq(group, foreign_group))
+                .ok_or("foreign group")?
+                .1
+                .is_empty();
+            assert!(foreign_empty);
+        }
+        let observed = (budget.usage().work, selected_indices);
+        assert_eq!(observed, (3, vec![0, 2]));
+        if !extra {
+            let mut below = Budget::new(Limits {
+                work: 2,
+                ..Limits::default()
+            })?;
+            let prepared = super::invalidation::prepare(&heap, &[(key, vec![1])], &mut below)?;
+            let error = super::invalidation::charge_union(&prepared, &mut below)
+                .expect_err("one below must refuse");
+            assert!(matches!(
+                error,
+                LiveBindingError::Exact(nrz_bindings::readings::algebra::Fault {
+                    kind: nrz_bindings::readings::algebra::FaultKind::Exhausted {
+                        budget: nrz_bindings::readings::algebra::limits::BudgetKind::Work,
+                        limit: 2,
+                        ..
+                    },
+                    ..
+                })
+            ));
+            assert_eq!(selected.state(), SymbolState::Published);
+        }
+        if let Some(expected) = &baseline {
+            assert_eq!(&observed, expected);
+        } else {
+            baseline = Some(observed);
+        }
+    }
+    Ok(())
+}
+
+/// A foreign graph larger than the caller's entry limit cannot refuse fine discovery or affect coarse fallback.
+/// ´test:unit:live-write-foreign-group-over-entry-limit-is-local´
+#[test]
+fn live_write_foreign_group_over_entry_limit_is_local() -> TestResult {
+    let (graph, complete) = state()?;
+    let coverage = ReadingCoverage::new(
+        complete.entries().to_vec(),
+        vec![complete.readings()[0].clone()],
+        Vec::new(),
+        &mut ledger()?,
+    )?;
+    let mut heap = Heap::new(HeapLimits::default())?;
+    let region = ReadingRegion {
+        extent: Extent::new(2, 1)?,
+        values: vec![1.0_f64; 2],
+    };
+    let selected = heap.import_readings(
+        graph,
+        coverage,
+        Vec::new(),
+        std::slice::from_ref(&region),
+        DependencyPolicy::Entries,
+        &mut ledger()?,
+    )?;
+    let (foreign_graph, foreign_coverage) = state()?;
+    let foreign = heap.import_readings(
+        foreign_graph,
+        foreign_coverage,
+        Vec::new(),
+        &[region],
+        DependencyPolicy::Entries,
+        &mut ledger()?,
+    )?;
+    let selected_group = &selected.bindings()[0].group;
+    let foreign_group = &foreign.bindings()[0].group;
+    assert_eq!(selected_group.states.len(), 1);
+    assert_eq!(foreign_group.states.len(), 3);
+    let key = selected_group.tickets[0].key;
+    let limits = Limits {
+        matrix_entries: 1,
+        ..Limits::default()
+    };
+    let mut exact = Budget::new(limits.clone())?;
+    let prepared = super::invalidation::prepare(&heap, &[(key, vec![1])], &mut exact)?;
+    super::invalidation::charge_union(&prepared, &mut exact)?;
+    let foreign_empty = prepared
+        .iter()
+        .find(|(group, _)| Rc::ptr_eq(group, foreign_group))
+        .ok_or("foreign group")?
+        .1
+        .is_empty();
+    assert!(foreign_empty);
+    assert_eq!(exact.usage().work, 2);
+
+    let mut below = Budget::new(Limits {
+        matrix_entries: 0,
+        ..Limits::default()
+    })?;
+    let error = super::invalidation::prepare(&heap, &[(key, vec![1])], &mut below)
+        .expect_err("one below must refuse");
+    assert!(matches!(
+        error,
+        LiveBindingError::Exact(nrz_bindings::readings::algebra::Fault {
+            kind: nrz_bindings::readings::algebra::FaultKind::Exhausted {
+                budget: nrz_bindings::readings::algebra::limits::BudgetKind::MatrixEntries,
+                limit: 0,
+                ..
+            },
+            ..
+        })
+    ));
+
+    let policy = Budget::new(limits)?;
+    let coarse = super::invalidation::whole_with_policy(&heap, key, &policy);
+    let foreign_empty = coarse
+        .iter()
+        .find(|(group, _)| Rc::ptr_eq(group, foreign_group))
+        .ok_or("foreign group")?
+        .1
+        .is_empty();
+    assert!(foreign_empty);
+    Ok(())
+}
+
+/// The public entry is paid before stale or malformed value checks.
+/// ´test:unit:live-write-entry-refusal-spends-one´
+#[test]
+fn live_write_entry_refusal_spends_one() -> TestResult {
+    for work in [0, 1] {
+        let (mut heap, imported) = imported::<f64>(DependencyPolicy::Entries)?;
+        let selected = imported.bindings().get(2).ok_or("current")?;
+        let mut budget = Budget::new(Limits {
+            work,
+            ..Limits::default()
+        })?;
+        let error = heap
+            .replace_reading_entries(selected, &[], &mut budget)
+            .expect_err("invalid entries must refuse");
+        if work == 0 {
+            assert!(
+                matches!(
+                    &error,
+                    LiveBindingError::Exact(nrz_bindings::readings::algebra::Fault {
+                        kind: nrz_bindings::readings::algebra::FaultKind::Exhausted {
+                            budget: nrz_bindings::readings::algebra::limits::BudgetKind::Work,
+                            limit: 0,
+                            needed: 1,
+                            ..
+                        },
+                        ..
+                    })
+                ),
+                "{error:?}"
+            );
+        } else {
+            assert!(matches!(
+                error,
+                LiveBindingError::Heap(HeapError::LengthMismatch)
+            ));
+        }
+        assert_eq!(budget.usage().work, work);
+        assert_eq!(selected.state(), SymbolState::Published);
+    }
+    Ok(())
+}
+
+/// A failed private proof query conservatively affects its graph without touching a separate graph.
+/// ´test:unit:coarse-invalidation-query-exhaustion-is-group-local´
+#[test]
+fn coarse_invalidation_query_exhaustion_is_group_local() -> TestResult {
+    let (mut heap, imported) = imported::<f64>(DependencyPolicy::Entries)?;
+    let key = imported.bindings()[0].group.tickets[0].key;
+    let (graph, coverage) = state()?;
+    let region = ReadingRegion {
+        extent: Extent::new(2, 1)?,
+        values: vec![1.0_f64; 2],
+    };
+    let unrelated = heap.import_readings(
+        graph,
+        coverage,
+        Vec::new(),
+        &[region],
+        DependencyPolicy::Entries,
+        &mut ledger()?,
+    )?;
+    let exhausted = Budget::new(Limits {
+        work: 0,
+        ..Limits::default()
+    })?;
+    let original = &imported.bindings()[0].group;
+    let super::dependencies::ReadDependencies::Entries(reads) = &original.reads else {
+        return Err("fine dependencies".into());
+    };
+    let mut probe = Budget::new(Limits {
+        work: 0,
+        ..Limits::default()
+    })?;
+    let fault = original
+        .graph
+        .dependency_entry_intersection(
+            reads.first().ok_or("inventory")?,
+            original.coverage.readings()[0].reading().family().root(),
+            &[EntryIndex { row: 0, column: 0 }],
+            &mut probe,
+        )
+        .expect_err("exhausted query must refuse");
+    assert!(matches!(
+        fault.kind,
+        nrz_bindings::readings::algebra::FaultKind::Exhausted {
+            budget: nrz_bindings::readings::algebra::limits::BudgetKind::Work,
+            limit: 0,
+            ..
+        }
+    ));
+    let local = super::invalidation::whole_with_policy(&heap, key, &exhausted);
+    let unrelated_group = &unrelated.bindings()[0].group;
+    assert_eq!(
+        local
+            .iter()
+            .find(|(group, _)| Rc::ptr_eq(group, original))
+            .ok_or("original")?
+            .1
+            .len(),
+        original.states.len()
+    );
+    let local_unrelated_empty = local
+        .iter()
+        .find(|(group, _)| Rc::ptr_eq(group, unrelated_group))
+        .ok_or("unrelated")?
+        .1
+        .is_empty();
+    assert!(local_unrelated_empty);
+    let normal = super::invalidation::whole(&heap, key);
+    let normal_unrelated_empty = normal
+        .iter()
+        .find(|(group, _)| Rc::ptr_eq(group, unrelated_group))
+        .ok_or("unrelated")?
+        .1
+        .is_empty();
+    assert!(normal_unrelated_empty);
+    Ok(())
+}
+
 /// Live import and write metadata obey exact cumulative Work and staged-payload boundaries.
 /// ´test:unit:live-reading-resource-boundaries´
 #[test]
 fn live_reading_resource_boundaries() -> TestResult {
     for write in [false, true] {
-        boundaries(|limits, precharge| {
+        let attempt = |limits, precharge| {
             let mut budget = Budget::new(limits)?;
             budget.work(precharge, super::admission::AT)?;
             if write {
@@ -504,7 +784,58 @@ fn live_reading_resource_boundaries() -> TestResult {
                 )?;
             }
             Ok(budget.usage().work)
-        })?;
+        };
+        if write {
+            let measured = attempt(Limits::default(), 0)?;
+            assert_eq!(measured, 7);
+            for (limit, prior, succeeds) in [(8, 0, true), (7, 0, false), (8, 2, false)] {
+                let result = attempt(
+                    Limits {
+                        work: limit,
+                        ..Limits::default()
+                    },
+                    prior,
+                );
+                assert_eq!(result.is_ok(), succeeds, "{result:?}");
+            }
+            let mut lower = 0;
+            let mut upper = Limits::default().staged_payload_bytes;
+            while lower + 1 < upper {
+                let middle = lower + (upper - lower) / 2;
+                if attempt(
+                    Limits {
+                        staged_payload_bytes: middle,
+                        ..Limits::default()
+                    },
+                    0,
+                )
+                .is_ok()
+                {
+                    upper = middle;
+                } else {
+                    lower = middle;
+                }
+            }
+            attempt(
+                Limits {
+                    staged_payload_bytes: upper,
+                    ..Limits::default()
+                },
+                0,
+            )?;
+            assert!(
+                attempt(
+                    Limits {
+                        staged_payload_bytes: upper - 1,
+                        ..Limits::default()
+                    },
+                    0
+                )
+                .is_err()
+            );
+        } else {
+            boundaries(attempt)?;
+        }
     }
     Ok(())
 }

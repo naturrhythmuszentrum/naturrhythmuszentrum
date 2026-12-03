@@ -192,6 +192,7 @@ impl Heap {
         values: &[P],
         budget: &mut Budget,
     ) -> Result<(), LiveBindingError> {
+        budget.work(1, super::admission::AT)?;
         self.validate_reading(binding)?;
         let companion = binding
             .companions()

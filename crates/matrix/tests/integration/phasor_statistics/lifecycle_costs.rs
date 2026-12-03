@@ -14,22 +14,35 @@ use nrz_scalar::ArithmeticContext;
 /// ´test:integration:driven-lifecycle-write-owner-boundaries´
 #[test]
 fn driven_lifecycle_write_owner_boundaries() -> TestResult {
-    // Fine writes add forty charged source-selection comparisons across the two solve closures.
-    for (dependencies, profiles) in [
+    for (dependencies, default_work, profiles) in [
         (
             DependencyPolicy::Entries,
-            [[2312, 17, 8], [2797, 17, 8], [37, 32, 0]],
+            [5, 5, 38],
+            [[33, 17, 0], [33, 17, 0], [38, 32, 0]],
         ),
         (
             DependencyPolicy::WholeBase,
-            [[32, 17, 0], [32, 17, 0], [37, 32, 0]],
+            [33, 33, 38],
+            [[33, 17, 0], [33, 17, 0], [38, 32, 0]],
         ),
     ] {
-        for (changed, profile) in [15, 16, 10].into_iter().zip(profiles) {
+        for ((changed, measured), profile) in
+            [15, 16, 10].into_iter().zip(default_work).zip(profiles)
+        {
+            assert_eq!(measure_write(dependencies, changed)?, measured);
             boundary(dependencies, changed, profile)?;
         }
     }
     Ok(())
+}
+
+fn measure_write(dependencies: DependencyPolicy, changed: usize) -> TestResult<u64> {
+    let (mut case, _, _) = prepare(dependencies)?;
+    let original = case.heap.reading_entries(&case.bindings[changed])?;
+    let mut resources = ledger()?;
+    case.heap
+        .replace_reading_entries(&case.bindings[changed], &original, &mut resources)?;
+    Ok(resources.usage().work)
 }
 
 /// Retain every original publication so atomic refusal validates all twelve output views.

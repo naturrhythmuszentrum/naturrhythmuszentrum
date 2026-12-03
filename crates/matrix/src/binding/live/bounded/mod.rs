@@ -52,6 +52,7 @@ impl Heap {
         budget: &mut Budget,
         policy: crate::heap::resources::ResourcePolicy,
     ) -> Result<(), LiveBindingError> {
+        budget.work(1, AT)?;
         self.validate_reading(binding)?;
         let channels = [centers, totals, errors];
         plan::check(binding, channels, budget)?;
@@ -66,6 +67,7 @@ impl Heap {
                 .collect::<Vec<_>>();
             let mut invalidated = super::invalidation::prepare(self, &writes, budget)?;
             storage::invalidate_native(&mut invalidated, &schedule, budget)?;
+            super::invalidation::charge_union(&invalidated, budget)?;
             let prepared = storage::prepare(self, &schedule, &payloads, &permit)?;
             storage::publish(self, prepared, &schedule);
             super::invalidation::publish(invalidated);

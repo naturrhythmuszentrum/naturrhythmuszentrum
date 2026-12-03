@@ -162,10 +162,10 @@ fn unchanged(
 #[test]
 fn bounded_reading_write_resource_boundaries() -> TestResult {
     for (work, staged, precharge, succeeds) in [
-        (257, 1392, 0, true),
-        (256, 1392, 0, false),
-        (257, 1391, 0, false),
-        (257, 1392, 1, false),
+        (201, 1392, 0, true),
+        (200, 1392, 0, false),
+        (201, 1391, 0, false),
+        (201, 1392, 1, false),
     ] {
         let (mut heap, readings, handle, _) = fixture::<f64>()?;
         let before = heap.value(handle)?.stamp();
@@ -178,7 +178,7 @@ fn bounded_reading_write_resource_boundaries() -> TestResult {
         let result = heap.replace_reading_bundle(&readings[1], &[3.0], &[2.0], &[1.0], &mut budget);
         assert_eq!(result.is_ok(), succeeds, "{result:?}");
         if succeeds {
-            assert_eq!(budget.usage().work, 257);
+            assert_eq!(budget.usage().work, 201);
         } else {
             unchanged(&heap, &readings, handle, before)?;
         }

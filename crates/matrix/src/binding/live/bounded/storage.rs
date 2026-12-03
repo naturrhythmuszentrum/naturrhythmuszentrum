@@ -151,7 +151,7 @@ pub(super) fn payloads<P: Scalar + 'static>(
 pub(super) fn invalidate_native(
     invalidated: &mut Invalidations,
     schedule: &[Bundle],
-    budget: &mut Budget,
+    budget: &Budget,
 ) -> Result<(), LiveBindingError> {
     for (group, readers) in invalidated {
         if group
@@ -159,7 +159,6 @@ pub(super) fn invalidate_native(
             .iter()
             .any(|companion| schedule.iter().any(|item| item.keys[0] == companion.target))
         {
-            budget.work(count(group.states.len())?, AT)?;
             budget.check(
                 BudgetKind::StagedPayloadBytes,
                 count(group.states.len())?

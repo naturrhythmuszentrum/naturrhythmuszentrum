@@ -32,14 +32,14 @@ fn phasor_operand_invalidation_is_order_independent() -> TestResult {
             if reverse {
                 prepared.reverse();
             }
-            assert!(source_touched(output, &prepared, &mut ledger()?)?);
+            assert!(source_touched(output, &prepared));
         }
     }
     let untouched = vec![
         (Rc::clone(source), Vec::new()),
         (Rc::clone(output), Vec::new()),
     ];
-    assert!(!source_touched(output, &untouched, &mut ledger()?)?);
+    assert!(!source_touched(output, &untouched));
     Ok(())
 }
 
@@ -71,8 +71,8 @@ fn phasor_publication_retains_transitive_operand_dependencies() -> TestResult {
             (Rc::clone(intermediate), Vec::new()),
             (Rc::clone(source), vec![changed]),
         ];
-        assert!(source_touched(output, &prepared, &mut ledger()?)?);
+        assert!(source_touched(output, &prepared));
     }
-    assert!(source_touched(output, &[], &mut ledger()?)?);
+    assert!(source_touched(output, &[]));
     Ok(())
 }

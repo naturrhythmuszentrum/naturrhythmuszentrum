@@ -39,6 +39,7 @@ impl Heap {
         values: &[P],
         budget: &mut Budget,
     ) -> Result<(), LiveBindingError> {
+        budget.work(1, super::admission::AT)?;
         self.validate_reading(binding)?;
         if values.len() != binding.adapter().entries().len() || values.is_empty() {
             return Err(HeapError::LengthMismatch.into());
@@ -96,6 +97,7 @@ pub(super) fn replace_with_policy<P: Scalar + 'static>(
         .map(|item| (item.key, item.indices.clone()))
         .collect::<Vec<_>>();
     let invalidated = super::invalidation::prepare(heap, &writes, budget)?;
+    super::invalidation::charge_union(&invalidated, budget)?;
     let payloads = replacements.iter().map(|item| item.values.as_slice());
     let mut locations = crate::binding::buffer(count)?;
     #[cfg(test)]
