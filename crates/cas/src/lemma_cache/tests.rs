@@ -17,6 +17,7 @@ enum Change {
     None,
     Relation,
     Declarations,
+    LongDeclarations,
     Context,
     Stratum,
     Premises,
@@ -29,10 +30,15 @@ fn signature(cas: &mut Cas, change: Change) -> TestResult<Handle> {
         display_name: "x".into(),
         sort: real(),
     }];
-    if change == Change::Declarations {
+    if matches!(change, Change::Declarations | Change::LongDeclarations) {
+        let name = if change == Change::LongDeclarations {
+            "z".repeat(240)
+        } else {
+            "y".into()
+        };
         declarations.push(Declaration {
-            key: "y".into(),
-            display_name: "y".into(),
+            key: name.clone(),
+            display_name: name,
             sort: real(),
         });
     }
@@ -162,6 +168,62 @@ fn distinct(change: Change) -> TestResult {
     assert_eq!(result?.judgment(), changed.judgment());
     assert!(rows.iter().any(|row| row.rule != "replay"));
     assert_eq!(cache.len(), 2);
+    Ok(())
+}
+
+/// Stale epochs and long unequal keys cannot price discovery by retained population.
+/// ´test:unit:lemma-cache-stale-long-key-work-locality´
+#[test]
+fn lemma_cache_stale_long_key_work_locality() -> TestResult {
+    use crate::FaultKind;
+    use crate::budget::{Budget, BudgetKind};
+
+    let mut cas = Cas::new(fresh_budget()?.limits().clone())?;
+    let witness = proof(&mut cas, Change::None)?;
+    let long = proof(&mut cas, Change::LongDeclarations)?;
+    let mut populated = AnonymousLemmaCache::new();
+    populated.replay(
+        &mut cas,
+        &witness.bytes,
+        witness.judgment(),
+        &mut fresh_budget()?,
+    )?;
+    populated.entries[0].epoch = u64::MAX;
+    populated.replay(&mut cas, &long.bytes, long.judgment(), &mut fresh_budget()?)?;
+    assert!(populated.entries[1].expected.len() > witness.bytes.len());
+
+    let key = crate::wire_build::judgment_key(&cas, witness.judgment(), &mut fresh_budget()?)?;
+    let q = u64::try_from(
+        key.len()
+            .checked_add(witness.bytes.len())
+            .ok_or("key size")?,
+    )?;
+    let required = q + 1;
+    for cache in [&AnonymousLemmaCache::new(), &populated] {
+        let mut ledger = fresh_budget()?;
+        ledger.work(7, super::AT)?;
+        assert_eq!(
+            cache.position(&cas, &key, &witness.bytes, &mut ledger)?,
+            None
+        );
+        assert_eq!(ledger.usage().work, 7 + required);
+    }
+    let mut limits = fresh_budget()?.limits().clone();
+    limits.work = 7 + required - 1;
+    let mut short = Budget::new(limits)?;
+    short.work(7, super::AT)?;
+    let fault = populated
+        .position(&cas, &key, &witness.bytes, &mut short)
+        .err()
+        .ok_or("one-below populated discovery accepted")?;
+    assert!(matches!(
+        fault.kind,
+        FaultKind::Exhausted {
+            budget: BudgetKind::Work,
+            ..
+        }
+    ));
+    assert_eq!(short.usage().work, 7);
     Ok(())
 }
 

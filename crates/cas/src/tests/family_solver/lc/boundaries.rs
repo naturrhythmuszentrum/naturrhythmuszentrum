@@ -138,20 +138,37 @@ fn cold_cache_work_boundary() -> TestResult {
         answer.coverage.as_ref().ok_or("LC coverage")?,
         &mut super::ledger()?,
     )?;
-    for short in [0, 1] {
-        let (mut target, request) = super::fixture::request([1, 1], true)?;
-        let set =
-            crate::testing::replay_answer::proposal(&source.cas, &answer.set, &mut target.cas)?;
-        let expected = super::replay::expected(&target, &request, &set)?;
-        let mut cache = crate::proof::AnonymousLemmaCache::new();
-        let mut budget = capped(1_598_264 - short)?;
-        let result = cache.replay(&mut target.cas, &bytes, &expected, &mut budget);
-        checked(
-            result.map(|_| ()).map_err(Into::into),
-            budget.usage().work,
-            1_598_264,
-            short,
-        )?;
+    for populated in [false, true] {
+        for short in [0, 1] {
+            let (mut target, request) = super::fixture::request([1, 1], true)?;
+            let set =
+                crate::testing::replay_answer::proposal(&source.cas, &answer.set, &mut target.cas)?;
+            let expected = super::replay::expected(&target, &request, &set)?;
+            let mut cache = crate::proof::AnonymousLemmaCache::new();
+            if populated {
+                for _ in 0..8 {
+                    let (mut foreign, request) = super::fixture::request([1, 1], true)?;
+                    let set = crate::testing::replay_answer::proposal(
+                        &source.cas,
+                        &answer.set,
+                        &mut foreign.cas,
+                    )?;
+                    let expected = super::replay::expected(&foreign, &request, &set)?;
+                    cache.replay(&mut foreign.cas, &bytes, &expected, &mut super::ledger()?)?;
+                }
+            }
+            let mut budget = capped(1_607_394 - short)?;
+            let result = cache.replay(&mut target.cas, &bytes, &expected, &mut budget);
+            checked(
+                result.map(|_| ()).map_err(Into::into),
+                budget.usage().work,
+                1_607_394,
+                short,
+            )?;
+            if short == 1 {
+                assert!(budget.usage().work > 0);
+            }
+        }
     }
     Ok(())
 }

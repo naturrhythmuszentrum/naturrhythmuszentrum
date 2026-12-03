@@ -12,11 +12,11 @@ const PRIOR: u64 = 7;
 /// Unrelated caller payload must coexist with keys, retained witnesses and replay scratch.
 const CALLER: u64 = 31;
 
-/// Cold replay visits no entries; the single-entry warm hit visits exactly one complete key.
+/// Cold and warm replay prepay the complete request key before discovery.
 /// ´test:unit:lemma-cache-literal-work´
 #[test]
 fn lemma_cache_literal_work() -> TestResult {
-    for (warm, required) in [(false, 38_973), (true, 7_784)] {
+    for (warm, required) in [(false, 39_579), (true, 7_784)] {
         for short in [0, 1] {
             work_case(warm, required, short)?;
         }
@@ -135,7 +135,7 @@ fn storage_case(warm: bool, kind: BudgetKind, required: u64, short: u64) -> Test
     Ok(())
 }
 
-/// Foreign entries remain charged in insertion order, and the first local match ends the scan.
+/// Foreign entries preserve first-match order without adding discovery Work.
 /// ´test:unit:lemma-cache-literal-scan-growth´
 #[test]
 fn lemma_cache_literal_scan_growth() -> TestResult {
@@ -163,7 +163,7 @@ fn lemma_cache_literal_scan_growth() -> TestResult {
         stores
             .iter_mut()
             .zip(&witnesses)
-            .zip([(7_784, 606), (8_390, 1_212), (8_996, 1_818)])
+            .zip([(7_784, 606), (7_784, 606), (7_784, 606)])
     {
         let before = cas.counts();
         let mut ledger = crate::budget::Budget::new(Limits::default())?;

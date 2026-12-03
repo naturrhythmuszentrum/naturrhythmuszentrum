@@ -79,7 +79,7 @@ impl AnonymousLemmaCache {
 
     /// Borrow an exact retained lemma or independently replay and atomically retain it.
     ///
-    /// Key construction, comparisons and retained storage remain metered. A hit
+    /// Key construction, discovery entry and retained storage remain metered. A hit
     /// performs no rule checking or publication. An error never creates an entry.
     /// This replay commits its own cache entry; a later enclosing graph rollback
     /// keeps that entry owned but invalidates its generation; discarded identities never recur.
@@ -135,11 +135,12 @@ impl AnonymousLemmaCache {
         budget: &mut Budget,
     ) -> Result<Option<usize>, Fault> {
         crate::work_observation::observe!(budget, AT, {
+            let work = size(key.len(), AT)?
+                .checked_add(size(bytes.len(), AT)?)
+                .and_then(|length| length.checked_add(1))
+                .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
+            budget.work(work, AT)?;
             for (index, entry) in self.entries.iter().enumerate() {
-                let work = size(entry.expected.len().max(key.len()), AT)?
-                    .saturating_add(size(entry.witness.bytes.len().max(bytes.len()), AT)?)
-                    .saturating_add(1);
-                budget.work(work, AT)?;
                 let owned = std::sync::Arc::ptr_eq(&entry.owner, &cas.memo_owner);
                 let current = entry.epoch == cas.memo_epoch;
                 let reusable = cas.memo_epoch != u64::MAX;

@@ -319,7 +319,7 @@ replay	conclusion reconstruction	scalar statement view	1161
 replay	conclusion reconstruction	witness decoding	17
 replay	judgment comparison	typed witness DAG	7003
 replay	judgment comparison	typed witness record	171
-replay	overhead	anonymous lemma cache	5864
+replay	overhead	anonymous lemma cache	6470
 replay	overhead	proof transaction	512
 replay	overhead	semantic header	6
 replay	overhead	statement object roles	2
@@ -543,7 +543,7 @@ replay	conclusion reconstruction	scalar statement view	651
 replay	conclusion reconstruction	witness decoding	17
 replay	judgment comparison	typed witness DAG	5343
 replay	judgment comparison	typed witness record	133
-replay	overhead	anonymous lemma cache	5758
+replay	overhead	anonymous lemma cache	5669
 replay	overhead	proof transaction	512
 replay	overhead	semantic header	4
 replay	overhead	statement object roles	2
@@ -705,7 +705,7 @@ replay	conclusion reconstruction	scalar statement view	1161
 replay	conclusion reconstruction	witness decoding	17
 replay	judgment comparison	typed witness DAG	7003
 replay	judgment comparison	typed witness record	171
-replay	overhead	anonymous lemma cache	7076
+replay	overhead	anonymous lemma cache	6470
 replay	overhead	proof transaction	512
 replay	overhead	semantic header	6
 replay	overhead	statement object roles	2
@@ -745,7 +745,7 @@ replay	conclusion reconstruction	scalar statement view	1161
 replay	conclusion reconstruction	witness decoding	17
 replay	judgment comparison	typed witness DAG	7003
 replay	judgment comparison	typed witness record	171
-replay	overhead	anonymous lemma cache	7682
+replay	overhead	anonymous lemma cache	6470
 replay	overhead	proof transaction	512
 replay	overhead	semantic header	6
 replay	overhead	statement object roles	2
@@ -939,14 +939,14 @@ replay	overhead	statement object roles	1
 lemma_cache::tests::literals::lemma_cache_literal_scan_growth
 replay	judgment comparison	typed witness DAG	7003
 replay	judgment comparison	typed witness record	171
-replay	overhead	anonymous lemma cache	1212
+replay	overhead	anonymous lemma cache	606
 replay	overhead	semantic header	3
 replay	overhead	statement object roles	1
 
 lemma_cache::tests::literals::lemma_cache_literal_scan_growth
 replay	judgment comparison	typed witness DAG	7003
 replay	judgment comparison	typed witness record	171
-replay	overhead	anonymous lemma cache	1818
+replay	overhead	anonymous lemma cache	606
 replay	overhead	semantic header	3
 replay	overhead	statement object roles	1
 
