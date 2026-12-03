@@ -109,8 +109,8 @@ pub(crate) struct Report {
     pub(crate) observer: ObserverCost,
     /// Compatibility rendering summed across the separately reported ledgers.
     pub(crate) rows: Vec<Row>,
-    /// Ledger, rule, purpose and helper uniquely identify one aggregate.
-    pub(crate) receipts: BTreeMap<(u64, String, String, String), Receipt>,
+    /// Ledger, family, rule, purpose and helper uniquely identify one aggregate.
+    pub(crate) receipts: BTreeMap<(u64, String, String, String, String), Receipt>,
     /// Each incarnation reconciles before any transfer relation is considered.
     pub(crate) ledgers: BTreeMap<u64, Ledger>,
     /// Explicit existing-debit links.

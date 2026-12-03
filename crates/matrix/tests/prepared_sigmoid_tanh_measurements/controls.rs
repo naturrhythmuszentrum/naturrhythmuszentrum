@@ -100,7 +100,7 @@ fn prepared_sigmoid_tanh_measurement_phases() -> TestResult {
         );
         let baseline = format!("uncertified-{family}");
         assert!(
-            !receipt.receipts.keys().any(|key| key.2 == baseline),
+            !receipt.receipts.keys().any(|key| key.3 == baseline),
             "baseline constructs no certificate"
         );
         assert!(

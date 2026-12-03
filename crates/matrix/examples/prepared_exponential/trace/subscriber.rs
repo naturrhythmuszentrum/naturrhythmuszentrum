@@ -434,6 +434,7 @@ impl State {
         let classified = !fields.operation.is_empty();
         let key = (
             ledger,
+            fields.family,
             fields.rule.unwrap_or_else(|| "replay".into()),
             fields.phase.unwrap_or_else(|| "overhead".into()),
             fields.operation,
@@ -520,7 +521,7 @@ impl State {
             }
         }
         let mut rows = BTreeMap::new();
-        for ((_, rule, phase, location), receipt) in &self.result.receipts {
+        for ((_, _, rule, phase, location), receipt) in &self.result.receipts {
             if receipt.exclusive != 0 && !location.is_empty() {
                 let value = rows
                     .entry((rule.clone(), phase.clone(), location.clone()))

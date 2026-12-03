@@ -44,7 +44,7 @@ fn prepared_exponential_measurement_attribution() -> TestResult {
     }
     for (key, receipt) in &report.receipts {
         assert_eq!(receipt.exclusive, 5);
-        assert_eq!(receipt.inclusive, if key.3 == "outer" { 10 } else { 5 });
+        assert_eq!(receipt.inclusive, if key.4 == "outer" { 10 } else { 5 });
     }
     assert_eq!(report.ledgers.len(), 1);
     for ledger in report.ledgers.values() {
@@ -58,6 +58,55 @@ fn prepared_exponential_measurement_attribution() -> TestResult {
             (7, 28, 10, 11)
         );
     }
+    Ok(())
+}
+
+/// Equal operation names from distinct families retain separate Work identities.
+/// # Errors
+/// Returns budget or dispatcher failures.
+/// # Panics
+/// Panics only if the two families merge, classified Work changes, or a gap disappears.
+/// ´test:integration:prepared-exponential-measurement-family-attribution´
+#[test]
+fn prepared_exponential_measurement_family_attribution() -> TestResult {
+    use nrz_bindings::readings::algebra::Location;
+    let _guard = DISPATCHERS.lock().map_err(|_| "dispatcher guard")?;
+    let mut budget = ledger()?;
+    let at = Location::new("measurement family control");
+    let (result, report) = trace::observed(8, || {
+        budget.with_work_phase("left", "same-operation", |budget| budget.work(3, at))?;
+        budget.with_work_phase("right", "same-operation", |budget| budget.work(5, at))?;
+        budget.work(2, at)?;
+        drop(budget);
+        Ok::<_, nrz_bindings::readings::algebra::Fault>(())
+    });
+    result?;
+    assert!(report.complete);
+    assert_eq!(report.receipts.len(), 2);
+    assert_eq!(
+        report
+            .receipts
+            .iter()
+            .filter(|(key, _)| key.1 == "left")
+            .map(|(_, r)| r.inclusive)
+            .sum::<u64>(),
+        3
+    );
+    assert_eq!(
+        report
+            .receipts
+            .iter()
+            .filter(|(key, _)| key.1 == "right")
+            .map(|(_, r)| r.inclusive)
+            .sum::<u64>(),
+        5
+    );
+    let ledger = report.ledgers.values().next().ok_or("ledger")?;
+    assert_eq!(
+        ledger.classified + ledger.remainder,
+        ledger.last - ledger.first
+    );
+    assert_eq!(ledger.classified, 8);
     Ok(())
 }
 
