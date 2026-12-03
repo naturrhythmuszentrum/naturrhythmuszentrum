@@ -24,7 +24,7 @@ fn generation(work: u64, arithmetic_steps: u64, denominator_factors: u64) -> Bud
 
 fn replay() -> BudgetUsage {
     BudgetUsage {
-        work: 1_416_347,
+        work: 1_416_371,
         arithmetic_steps: 15_507,
         condition_steps: 43,
         case_arms: 1,
@@ -109,7 +109,7 @@ fn lc_root_theorem_separate_ledgers() -> TestResult {
         (
             generation(266_460, 3_346, 2),
             BudgetUsage {
-                work: 1_081_526,
+                work: 1_081_550,
                 arithmetic_steps: 15_737,
                 condition_steps: 53,
                 coefficient_ops: 19_626,
@@ -133,7 +133,7 @@ fn lc_root_theorem_separate_ledgers() -> TestResult {
                 ("region.construct", 556),
                 ("ctx.weaken", 3_385),
                 ("ctx.weaken", 4_073),
-                ("root.select", 191_793),
+                ("root.select", 191_817),
                 ("coeff.identity", 49_564),
                 ("solve.product", 96_071),
             ]

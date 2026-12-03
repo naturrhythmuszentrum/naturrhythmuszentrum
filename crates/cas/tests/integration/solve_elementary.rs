@@ -522,9 +522,9 @@ fn positive_cofactor_work_boundary() -> TestResult {
         .cas
         .check_proof(&baseline.base.context, &baseline.steps, &mut measured)?;
     let required = measured.usage().work;
-    // The former 299,553 Work adds seven first Sign computations, each with a
-    // three-unit identity lookup and a three-unit memo insertion: +42.
-    assert_eq!(required, 299_595);
+    // Seven first Sign computations add 7·(3+3)=42 to the former 299,553;
+    // five ambient complex guard walks add 5·(5−2)=15 more.
+    assert_eq!(required, 299_610);
     for cap in [
         required,
         required.checked_sub(1).ok_or("empty positive ledger")?,
@@ -598,9 +598,8 @@ fn real_witness_work_boundary() -> TestResult {
         .cas
         .check_proof(&fixture.base.context, &fixture.steps, &mut measured)?;
     let required = measured.usage().work;
-    // The ordered regional-zero walk adds 48 Work to the previous 127,252
-    // inclusion receipt: one unit for each first region expansion.
-    assert_eq!(required, 127_300);
+    // Three ambient complex guard walks add 3·(5−2)=9 to the prior 127,300 receipt.
+    assert_eq!(required, 127_309);
     for cap in [
         required,
         required.checked_sub(1).ok_or("empty inclusion ledger")?,

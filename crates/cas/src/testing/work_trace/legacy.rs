@@ -215,8 +215,8 @@ replay	witness encoding	typed witness DAG	265738
 replay	witness encoding	typed witness record	4380
 root.select	exclusion.component-nonzero	elementary solving	21
 root.select	exclusion.component-nonzero	exact coefficients	108
-root.select	existence	elementary solving	281
-root.select	existence	exact coefficients	27732
+root.select	existence	elementary solving	313
+root.select	existence	exact coefficients	27724
 root.select	existence	local family evaluation	387
 root.select	existence	rational addition	576
 root.select	existence	rational comparison	147456
@@ -1095,8 +1095,8 @@ replay	overhead	structural key	1908
 replay	overhead	typed proof admission	420
 root.select	exclusion.component-nonzero	elementary solving	21
 root.select	exclusion.component-nonzero	exact coefficients	108
-root.select	existence	elementary solving	281
-root.select	existence	exact coefficients	27732
+root.select	existence	elementary solving	313
+root.select	existence	exact coefficients	27724
 root.select	existence	local family evaluation	387
 root.select	existence	rational addition	576
 root.select	existence	rational comparison	147456
@@ -1226,8 +1226,8 @@ replay	overhead	structural key	1908
 replay	overhead	typed proof admission	420
 root.select	exclusion.component-nonzero	elementary solving	21
 root.select	exclusion.component-nonzero	exact coefficients	108
-root.select	existence	elementary solving	281
-root.select	existence	exact coefficients	27732
+root.select	existence	elementary solving	313
+root.select	existence	exact coefficients	27724
 root.select	existence	local family evaluation	387
 root.select	existence	rational addition	576
 root.select	existence	rational comparison	147456
@@ -1409,8 +1409,8 @@ replay	witness encoding	typed witness DAG	265738
 replay	witness encoding	typed witness record	4380
 root.select	exclusion.component-nonzero	elementary solving	21
 root.select	exclusion.component-nonzero	exact coefficients	108
-root.select	existence	elementary solving	281
-root.select	existence	exact coefficients	27732
+root.select	existence	elementary solving	313
+root.select	existence	exact coefficients	27724
 root.select	existence	local family evaluation	387
 root.select	existence	rational addition	576
 root.select	existence	rational comparison	147456
@@ -1597,8 +1597,8 @@ replay	witness encoding	typed witness DAG	265738
 replay	witness encoding	typed witness record	4380
 root.select	exclusion.component-nonzero	elementary solving	21
 root.select	exclusion.component-nonzero	exact coefficients	108
-root.select	existence	elementary solving	281
-root.select	existence	exact coefficients	27732
+root.select	existence	elementary solving	313
+root.select	existence	exact coefficients	27724
 root.select	existence	local family evaluation	387
 root.select	existence	rational addition	576
 root.select	existence	rational comparison	147456
@@ -1785,8 +1785,8 @@ replay	witness encoding	typed witness DAG	265738
 replay	witness encoding	typed witness record	4380
 root.select	exclusion.component-nonzero	elementary solving	21
 root.select	exclusion.component-nonzero	exact coefficients	108
-root.select	existence	elementary solving	281
-root.select	existence	exact coefficients	27732
+root.select	existence	elementary solving	313
+root.select	existence	exact coefficients	27724
 root.select	existence	local family evaluation	387
 root.select	existence	rational addition	576
 root.select	existence	rational comparison	147456
@@ -1973,8 +1973,8 @@ replay	witness encoding	typed witness DAG	265738
 replay	witness encoding	typed witness record	4380
 root.select	exclusion.component-nonzero	elementary solving	21
 root.select	exclusion.component-nonzero	exact coefficients	108
-root.select	existence	elementary solving	281
-root.select	existence	exact coefficients	27732
+root.select	existence	elementary solving	313
+root.select	existence	exact coefficients	27724
 root.select	existence	local family evaluation	387
 root.select	existence	rational addition	576
 root.select	existence	rational comparison	147456
@@ -2161,8 +2161,8 @@ replay	witness encoding	typed witness DAG	265738
 replay	witness encoding	typed witness record	4380
 root.select	exclusion.component-nonzero	elementary solving	21
 root.select	exclusion.component-nonzero	exact coefficients	108
-root.select	existence	elementary solving	281
-root.select	existence	exact coefficients	27732
+root.select	existence	elementary solving	313
+root.select	existence	exact coefficients	27724
 root.select	existence	local family evaluation	387
 root.select	existence	rational addition	576
 root.select	existence	rational comparison	147456
