@@ -106,24 +106,21 @@ impl HostOperation<RetainedDyadicPower, [f64]> for Adapter<'_> {
     }
 }
 
-/// Explicit repeat and analysis limits; no machine-derived defaults.
-fn settings(count: usize) -> TestResult<SamplingSettings> {
+/// At a deliberately short 2 ns per cell, the linear schedule rounds to 455
+/// iterations per increment: 55 * 455 = 25,025 in total and 4,550 in its
+/// largest sample. Geometric warm-up needs at most 8,191 iterations.
+/// The 50 ms ceiling preserves the established long-block sampling window.
+pub(super) fn settings(count: usize) -> TestResult<SamplingSettings> {
     let analysis_caps = AnalysisCaps {
         report_bytes: 65_536,
         scratch_bytes: 262_144,
     };
+    let warm_up = Duration::from_micros(u64::try_from(count)?.saturating_mul(10).min(10_000));
+    let measurement = Duration::from_micros(u64::try_from(count)?.saturating_mul(50).min(50_000));
     Ok(SamplingSettings {
         analysis: AnalysisSettings::new(10, 1000, 0.95, 20_261_203, analysis_caps)?,
-        warm_up: if count <= 4 {
-            Duration::from_micros(10)
-        } else {
-            Duration::from_millis(10)
-        },
-        measurement: if count <= 4 {
-            Duration::from_micros(10)
-        } else {
-            Duration::from_millis(50)
-        },
+        warm_up,
+        measurement,
         wall_budget: Duration::from_secs(30),
         max_total_iterations: 200_000,
         max_iterations_per_sample: 20_000,
