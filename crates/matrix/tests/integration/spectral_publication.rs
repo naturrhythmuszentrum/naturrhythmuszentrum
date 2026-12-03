@@ -29,7 +29,7 @@ fn lc_spectral_publishes_complete_conjugate_family() -> TestResult {
             fixture.physical_construction_work,
             fixture.outputs.as_ref().ok_or("outputs")?.definition_work
         ),
-        (123, 5_174, 503_608, 805_442, 227_968, 1_584_856, 13_763)
+        (123, 5_174, 503_608, 1_326_715, 227_968, 1_584_856, 13_763)
     );
     Ok(())
 }

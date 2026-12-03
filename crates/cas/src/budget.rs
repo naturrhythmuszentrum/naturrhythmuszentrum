@@ -1171,6 +1171,31 @@ impl Budget {
         self.limits = limits;
     }
 
+    /// Select witness-record accounting for one complete operation, including nested calls.
+    pub(crate) fn with_witness_memo_mode<T>(
+        &mut self,
+        enabled: bool,
+        operation: impl FnOnce(&mut Self) -> Result<T, Fault>,
+    ) -> Result<T, Fault> {
+        struct Restore<'a> {
+            budget: &'a mut Budget,
+            previous: bool,
+        }
+
+        impl Drop for Restore<'_> {
+            fn drop(&mut self) {
+                self.budget.witness_records.enabled = self.previous;
+            }
+        }
+
+        let previous = std::mem::replace(&mut self.witness_records.enabled, enabled);
+        let restore = Restore {
+            budget: self,
+            previous,
+        };
+        operation(&mut *restore.budget)
+    }
+
     /// Read the effective ceilings.
     #[must_use]
     pub const fn limits(&self) -> &Limits {

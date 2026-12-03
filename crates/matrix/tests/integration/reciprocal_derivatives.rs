@@ -163,16 +163,16 @@ fn reciprocal_derivative_refuses_invalid_operating_points() -> TestResult {
 }
 
 /// Exact construction, derivative lowering, live import and evaluation share a single monotone allowance.
-/// Exact preparation spends 6,061,916 Work on the supplied ledger, including the
-/// guarded-condition union tariff. Numerical import and evaluation spend 254,943
-/// and 213, giving 6,061,916 + 254,943 + 213 = 6,317,072 cumulative Work.
+/// Exact preparation spends 6,065,523 Work on the supplied ledger, including the
+/// guarded-condition union tariff. Numerical import and evaluation spend 268,308
+/// and 213, giving 6,065,523 + 268,308 + 213 = 6,334,044 cumulative Work.
 /// ´test:integration:reciprocal-derivative-cumulative-pipeline-boundary´
 #[test]
 fn reciprocal_derivative_cumulative_pipeline_boundary() -> TestResult {
     let mut measured = Budget::new(policy())?;
     let costs = pipeline(&mut measured)?;
     let required = measured.usage().work;
-    assert_eq!((required, costs), (6_321_391, [6_066_234, 254_944, 213]));
+    assert_eq!((required, costs), (6_334_044, [6_065_523, 268_308, 213]));
     for work in [required, required - 1] {
         let mut budget = Budget::new(Limits { work, ..policy() })?;
         let result = pipeline(&mut budget);

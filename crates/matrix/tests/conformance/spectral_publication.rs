@@ -228,7 +228,7 @@ fn lc_spectral_result_definition_boundaries() -> TestResult {
 /// ´test:integration:lc-spectral-complete-construction-work-boundaries´
 #[test]
 fn lc_spectral_complete_construction_work_boundaries() {
-    for (phase, required) in [1_584_856, 805_442].into_iter().enumerate() {
+    for (phase, required) in [1_584_856, 1_326_715].into_iter().enumerate() {
         for work in [required, required - 1] {
             let mut limits = [Limits::default().work; 2];
             limits[phase] = work;
@@ -292,26 +292,26 @@ fn lc_spectral_output_construction_costs() -> TestResult {
             &crate::spectral_testing::Costs {
                 setup: 62_292,
                 views: [
-                    [94_392, 84_187],
-                    [95_193, 85_137],
-                    [49_373, 43_015],
-                    [49_467, 43_109],
-                    [48_830, 40_997],
-                    [48_193, 40_328]
+                    [94_585, 84_380],
+                    [94_500, 84_444],
+                    [85_177, 78_819],
+                    [85_177, 78_819],
+                    [84_348, 76_515],
+                    [84_444, 76_579]
                 ],
                 components: [
-                    [43_497, 42_495],
-                    [40_874, 39_872],
-                    [41_043, 40_041],
-                    [41_130, 40_128]
+                    [80_893, 79_891],
+                    [81_050, 80_048],
+                    [80_925, 79_923],
+                    [81_114, 80_112]
                 ],
                 overlaps: [
-                    [23_784, 21_532],
-                    [17_633, 15_381],
-                    [17_633, 15_381],
-                    [17_633, 15_381],
-                    [17_633, 15_381],
-                    [17_633, 15_381]
+                    [59_131, 56_879],
+                    [54_774, 52_522],
+                    [54_774, 52_522],
+                    [54_774, 52_522],
+                    [54_774, 52_522],
+                    [54_774, 52_522]
                 ],
                 companions: [
                     [8_558, 5_173],

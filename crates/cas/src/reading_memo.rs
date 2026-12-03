@@ -85,16 +85,10 @@ pub(crate) fn key(
 /// Cite a complete statement under the same policy, or report whether its key has no prior entry.
 /// A policy mismatch keeps the original citation without charging duplicate retained storage.
 fn lookup(cas: &Cas, key: &[u8], budget: &mut Budget) -> Result<(Option<Handle>, bool), Fault> {
+    budget.work(size(key.len(), AT)?.saturating_add(1), AT)?;
     if budget.reading_proofs.entries.is_empty() {
         return Ok((None, true));
     }
-    let comparisons = size(budget.reading_proofs.entries.len(), AT)?
-        .bit_width()
-        .max(1);
-    budget.work(
-        size(key.len(), AT)?.saturating_mul(u64::from(comparisons)),
-        AT,
-    )?;
     budget.check(BudgetKind::StagedPayloadBytes, 0, AT)?;
     let Some(entry) = budget.reading_proofs.entries.get(key) else {
         return Ok((None, true));
@@ -118,12 +112,7 @@ fn reserve(key: &[u8], capacity: usize, budget: &mut Budget) -> Result<(u64, u64
         .saturating_add(128);
     budget.check(BudgetKind::Vertices, count.saturating_add(1), AT)?;
     budget.check(BudgetKind::StagedPayloadBytes, bytes, AT)?;
-    budget.work(
-        size(key.len(), AT)?
-            .saturating_mul(u64::from(count.bit_width()))
-            .saturating_add(1),
-        AT,
-    )?;
+    budget.work(size(key.len(), AT)?.saturating_add(1), AT)?;
     let total = budget
         .reading_proofs
         .bytes
@@ -156,43 +145,170 @@ pub(crate) fn prove(
     step: &ApplicationDraft,
     budget: &mut Budget,
 ) -> Result<VerifiedWitness, Fault> {
-    cas.proof_limits(budget, |cas, budget| {
-        prepare(cas, budget);
-        if !budget.reading_proofs.entries.is_empty() {
-            budget.witness_records.enabled = true;
-        }
-        let expected = Judgment {
-            context: step.context.clone(),
-            layer: crate::statement::layer(&step.conclusion),
-            space: crate::statement::space(&step.conclusion),
-            statement: step.conclusion.clone(),
-            residuals: Vec::new(),
-        };
-        let key = key(
-            &expected,
-            &[],
-            crate::wire::MAGIC,
-            Primitive::Jets.specification().version,
-            budget,
-        )?;
-        budget.with_retained_payload(size(key.capacity(), AT)?, AT, |budget| {
-            let (proof, vacant) = lookup(cas, &key, budget)?;
-            if let Some(proof) = proof {
-                return cas.seal_scoped(&proof, budget);
-            }
-            if !vacant {
-                return cas.check_proof(&step.context, std::slice::from_ref(step), budget);
-            }
-            let limits = budget.limits().clone();
-            let (bytes, total) = reserve(&key, key.capacity(), budget)?;
-            let witness = budget.with_retained_payload(bytes, AT, |budget| {
-                cas.check_proof(&step.context, std::slice::from_ref(step), budget)
-            })?;
-            let exact = witness.judgment() == &expected;
-            if exact && witness.is_unconditional() && cas.memo_epoch != u64::MAX {
-                retain(key, &witness, limits, total, budget);
-            }
-            Ok(witness)
+    budget.with_witness_memo_mode(false, |budget| {
+        cas.proof_limits(budget, |cas, budget| {
+            prepare(cas, budget);
+            let expected = Judgment {
+                context: step.context.clone(),
+                layer: crate::statement::layer(&step.conclusion),
+                space: crate::statement::space(&step.conclusion),
+                statement: step.conclusion.clone(),
+                residuals: Vec::new(),
+            };
+            let key = key(
+                &expected,
+                &[],
+                crate::wire::MAGIC,
+                Primitive::Jets.specification().version,
+                budget,
+            )?;
+            budget.with_retained_payload(size(key.capacity(), AT)?, AT, |budget| {
+                let (proof, vacant) = lookup(cas, &key, budget)?;
+                if let Some(proof) = proof {
+                    return cas.seal_scoped(&proof, budget);
+                }
+                if !vacant {
+                    return cas.check_proof(&step.context, std::slice::from_ref(step), budget);
+                }
+                let limits = budget.limits().clone();
+                let (bytes, total) = reserve(&key, key.capacity(), budget)?;
+                let witness = budget.with_retained_payload(bytes, AT, |budget| {
+                    cas.check_proof(&step.context, std::slice::from_ref(step), budget)
+                })?;
+                let exact = witness.judgment() == &expected;
+                if exact && witness.is_unconditional() && cas.memo_epoch != u64::MAX {
+                    retain(key, &witness, limits, total, budget);
+                }
+                Ok(witness)
+            })
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::FaultKind;
+    use crate::testing::common::TestResult;
+    use crate::testing::native::Fixture;
+
+    fn populated(fixture: &Fixture, count: u8, limits: Limits) -> TestResult<Budget> {
+        let mut budget = Budget::new(limits)?;
+        for index in 0..count {
+            budget.reading_proofs.entries.insert(
+                vec![index],
+                Entry {
+                    proof: fixture.x.clone(),
+                    limits: Limits::default(),
+                },
+            );
+        }
+        Ok(budget)
+    }
+
+    /// Empty and populated proof memos pay the same key-sized lookup and reservation.
+    /// ´test:unit:reading-memo-local-discovery´
+    #[test]
+    fn reading_memo_local_discovery() -> TestResult {
+        let fixture = Fixture::new()?;
+        let key = b"selected";
+        let needed = 17 + u64::try_from(key.len())? + 1;
+        for count in [0_u8, 8] {
+            for work in [needed, needed - 1] {
+                let mut budget = populated(
+                    &fixture,
+                    count,
+                    Limits {
+                        work,
+                        ..Limits::default()
+                    },
+                )?;
+                budget.work(17, AT)?;
+                let before = budget.reading_proofs.entries.len();
+                let result = lookup(&fixture.cas, key, &mut budget);
+                if work == needed {
+                    assert!(matches!(result?, (None, true)));
+                    assert_eq!(budget.usage().work, needed);
+                } else {
+                    assert!(matches!(
+                        result,
+                        Err(Fault {
+                            kind: FaultKind::Exhausted {
+                                budget: BudgetKind::Work,
+                                ..
+                            },
+                            ..
+                        })
+                    ));
+                    assert_eq!(budget.usage().work, 17);
+                }
+                assert_eq!(budget.reading_proofs.entries.len(), before);
+
+                let mut reserve_budget = populated(
+                    &fixture,
+                    count,
+                    Limits {
+                        work,
+                        ..Limits::default()
+                    },
+                )?;
+                reserve_budget.work(17, AT)?;
+                let result = reserve(key, key.len(), &mut reserve_budget);
+                if work == needed {
+                    assert!(result.is_ok());
+                    assert_eq!(reserve_budget.usage().work, needed);
+                } else {
+                    assert!(matches!(
+                        result,
+                        Err(Fault {
+                            kind: FaultKind::Exhausted {
+                                budget: BudgetKind::Work,
+                                ..
+                            },
+                            ..
+                        })
+                    ));
+                    assert_eq!(reserve_budget.usage().work, 17);
+                }
+                assert_eq!(reserve_budget.reading_proofs.entries.len(), before);
+            }
+            let entry_bytes = u64::try_from(std::mem::size_of::<Entry>())? + 129;
+            let retained = u64::from(count) * entry_bytes;
+            let candidate =
+                u64::try_from(key.len())? + u64::try_from(std::mem::size_of::<Entry>())? + 128;
+            for accepted in [true, false] {
+                let limit = retained + candidate - u64::from(!accepted);
+                let mut budget = populated(
+                    &fixture,
+                    count,
+                    Limits {
+                        staged_payload_bytes: limit,
+                        ..Limits::default()
+                    },
+                )?;
+                budget.reading_proofs.bytes = retained;
+                let before = budget.reading_proofs.entries.len();
+                let result = reserve(key, key.len(), &mut budget);
+                if accepted {
+                    assert!(result.is_ok());
+                    assert_eq!(budget.usage().work, u64::try_from(key.len())? + 1);
+                } else {
+                    assert!(matches!(
+                        result,
+                        Err(Fault {
+                            kind: FaultKind::Exhausted {
+                                budget: BudgetKind::StagedPayloadBytes,
+                                ..
+                            },
+                            ..
+                        })
+                    ));
+                    assert_eq!(budget.usage().work, 0);
+                }
+                assert_eq!(budget.reading_proofs.bytes, retained);
+                assert_eq!(budget.reading_proofs.entries.len(), before);
+            }
+        }
+        Ok(())
+    }
 }

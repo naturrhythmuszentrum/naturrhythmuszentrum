@@ -185,7 +185,7 @@ fn expanded_representation_costs() -> TestResult {
         ),
         (
             121_700,
-            168_157,
+            168_350,
             251_199,
             509_124,
             1_732,

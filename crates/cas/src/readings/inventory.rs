@@ -25,14 +25,15 @@ impl Cas {
         reading: &Handle,
         budget: &mut Budget,
     ) -> Result<DependencyInventory, Fault> {
-        budget.witness_records.enabled = true;
-        self.inventory_limits(budget, |budget| {
-            let id = self.checked(reading, budget)?;
-            if !check::applicable(&self.state, id, id, budget)? {
-                return Err(invalid(InvalidCode::ReadingDefinition));
-            }
-            let table = indexed_table(self, Entity::Object(id), budget)?;
-            build(self, reading, table, budget)
+        budget.with_witness_memo_mode(true, |budget| {
+            self.inventory_limits(budget, |budget| {
+                let id = self.checked(reading, budget)?;
+                if !check::applicable(&self.state, id, id, budget)? {
+                    return Err(invalid(InvalidCode::ReadingDefinition));
+                }
+                let table = indexed_table(self, Entity::Object(id), budget)?;
+                build(self, reading, table, budget)
+            })
         })
     }
 
@@ -49,10 +50,11 @@ impl Cas {
         witness: &VerifiedWitness,
         budget: &mut Budget,
     ) -> Result<DependencyInventory, Fault> {
-        budget.witness_records.enabled = true;
-        self.inventory_limits(budget, |budget| {
-            let table = self.reading_witness_table(witness, budget)?;
-            build(self, witness.proof(), table, budget)
+        budget.with_witness_memo_mode(true, |budget| {
+            self.inventory_limits(budget, |budget| {
+                let table = self.reading_witness_table(witness, budget)?;
+                build(self, witness.proof(), table, budget)
+            })
         })
     }
 
