@@ -2,7 +2,11 @@
 //! The new point consumer has a scoped cumulative threshold beside the unchanged invariant pins.
 
 use super::{TestResult, ledger, setup};
-use nrz_bindings::{Budget, Limits, readings::algebra::Location};
+use nrz_bindings::{
+    Budget, Limits,
+    readings::algebra::{FaultKind, Location, limits::BudgetKind},
+};
+use nrz_matrix::LcDrivenError;
 use nrz_scalar::Scalar;
 
 /// Literal publication Work boundaries include a consumed prefix and preserve the retained root.
@@ -10,9 +14,67 @@ use nrz_scalar::Scalar;
 #[test]
 fn lc_original_driven_publication_work_boundaries() -> TestResult {
     let work = [measured::<f32>()?, measured::<f64>()?];
-    assert_eq!(work, [[9_611, 7_059_245], [9_611, 7_059_245]]);
+    assert_eq!(work, [[9_595, 7_059_245], [9_595, 7_059_245]]);
     twins::<f32>(work[0][0])?;
     twins::<f64>(work[1][0])
+}
+
+/// Reused impedance identity pays the entry and one root unit independent of unrelated readers.
+/// ´test:integration:lc-impedance-freshness-work-is-local´
+#[test]
+fn lc_impedance_freshness_work_is_local() -> TestResult {
+    for unrelated in [false, true] {
+        let mut case = setup::<f64>(false)?;
+        case.batch
+            .execute(&case.heap, &case.context, &mut ledger()?)?;
+        let root = case
+            .batch
+            .result(0, &case.heap, &case.context, &mut ledger()?)?;
+        crate::spectral_testing::unrelated_readings::<f64>(&mut case.heap, unrelated)?;
+        case.heap.publish_lc_impedance_reusing(
+            &case.outputs[0],
+            root,
+            &case.context,
+            &mut ledger()?,
+        )?;
+        for (limit, identity) in [(2, true), (1, false)] {
+            let mut budget = Budget::new(Limits {
+                work: limit,
+                ..Limits::default()
+            })?;
+            let result = case.heap.publish_lc_impedance_reusing(
+                &case.outputs[0],
+                root,
+                &case.context,
+                &mut budget,
+            );
+            if identity {
+                assert!(
+                    matches!(&result, Err(LcDrivenError::Identity)),
+                    "unrelated={unrelated}, limit={limit}: {result:?}"
+                );
+                assert_eq!(budget.usage().work, 2);
+            } else {
+                let exhausted = matches!(
+                    &result,
+                    Err(LcDrivenError::Resources(fault))
+                        if matches!(
+                            &fault.kind,
+                            FaultKind::Exhausted {
+                                budget: BudgetKind::Work,
+                                ..
+                            }
+                        )
+                );
+                assert!(
+                    exhausted,
+                    "unrelated={unrelated}, limit={limit}: {result:?}"
+                );
+                assert_eq!(budget.usage().work, 1);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Measure the actual point-varying consumer after all declarations and the invariant attempt.

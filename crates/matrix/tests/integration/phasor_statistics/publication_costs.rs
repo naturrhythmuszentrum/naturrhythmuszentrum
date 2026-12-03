@@ -12,7 +12,7 @@ use nrz_scalar::ArithmeticContext;
 #[test]
 fn driven_mean_publication_owner_boundaries() -> TestResult {
     for dependencies in [DependencyPolicy::Entries, DependencyPolicy::WholeBase] {
-        for (output, profile) in [[8550, 801_329, 711_328], [8560, 801_395, 711_352]]
+        for (output, profile) in [[8534, 801_329, 711_328], [8538, 801_395, 711_352]]
             .into_iter()
             .enumerate()
         {

@@ -10,8 +10,8 @@ use nrz_scalar::{ArithmeticContext, Scalar};
 #[test]
 fn lc_spectral_retained_publication_literal_boundaries() -> TestResult {
     let fixture = Fixture::with_outputs(["5", "1/10", "1/2000"])?;
-    boundaries::<f32>(&fixture, [4_820, 1_010_796, 505_340])?;
-    boundaries::<f64>(&fixture, [4_820, 1_010_912, 505_424])
+    boundaries::<f32>(&fixture, [4_817, 1_010_796, 505_340])?;
+    boundaries::<f64>(&fixture, [4_817, 1_010_912, 505_424])
 }
 
 /// Each independent allowance has exact, one-below and already-consumed Work twins.

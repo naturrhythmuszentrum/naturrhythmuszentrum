@@ -3,7 +3,11 @@
 
 use crate::phasor_testing as fixture;
 use crate::reading_testing::{TestResult, ledger};
-use nrz_matrix::{PhasorOperand, PhasorProduct};
+use nrz_bindings::{
+    Budget, Limits,
+    readings::algebra::{FaultKind, limits::BudgetKind},
+};
+use nrz_matrix::{PhasorError, PhasorOperand, PhasorProduct};
 use nrz_scalar::{ArithmeticContext, Scalar};
 
 /// Independent Complex corner products lie inside every corresponding block result entry.
@@ -49,6 +53,54 @@ fn containment<P: Scalar + 'static>() -> TestResult {
         assert!(totals.iter().all(|radius| radius.to_f64() < 22.0));
         if rounded {
             assert!(!centers[0].same_bits(centers[3]));
+        }
+    }
+    Ok(())
+}
+
+/// Reused output identity pays one proposed-root unit with or without unrelated readings.
+/// ´test:integration:phasor-product-freshness-work-is-local´
+#[test]
+fn phasor_product_freshness_work_is_local() -> TestResult {
+    let context = ArithmeticContext::new()?;
+    for unrelated in [false, true] {
+        let mut case = fixture::publication_case::<f64>(true, &mut ledger()?)?;
+        let publication = case.publication(&mut ledger()?)?;
+        crate::spectral_testing::unrelated_readings::<f64>(&mut case.heap, unrelated)?;
+        case.heap
+            .publish_phasor_product(&publication, &context, &mut ledger()?)?;
+        for (limit, identity) in [(1, true), (0, false)] {
+            let mut budget = Budget::new(Limits {
+                work: limit,
+                ..Limits::default()
+            })?;
+            let result = case
+                .heap
+                .publish_phasor_product(&publication, &context, &mut budget);
+            if identity {
+                assert!(
+                    matches!(&result, Err(PhasorError::Identity)),
+                    "unrelated={unrelated}, limit={limit}: {result:?}"
+                );
+                assert_eq!(budget.usage().work, 1);
+            } else {
+                let exhausted = matches!(
+                    &result,
+                    Err(PhasorError::Exact(fault))
+                        if matches!(
+                            &fault.kind,
+                            FaultKind::Exhausted {
+                                budget: BudgetKind::Work,
+                                ..
+                            }
+                        )
+                );
+                assert!(
+                    exhausted,
+                    "unrelated={unrelated}, limit={limit}: {result:?}"
+                );
+                assert_eq!(budget.usage().work, 0);
+            }
         }
     }
     Ok(())

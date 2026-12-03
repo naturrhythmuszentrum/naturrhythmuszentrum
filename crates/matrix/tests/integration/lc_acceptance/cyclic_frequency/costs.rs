@@ -2,7 +2,11 @@
 //! Publication boundaries are measured independently of declaration, root and coefficient preparation.
 
 use super::{Prepared, TestResult, inputs, prepared, publication, shared};
-use nrz_bindings::{Budget, readings::algebra::Location};
+use nrz_bindings::{
+    Budget,
+    readings::algebra::{FaultKind, Location, limits::BudgetKind},
+};
+use nrz_matrix::SpectralError;
 use nrz_scalar::{ArithmeticContext, Scalar};
 
 /// Literal publication-only ceilings preserve admitted Work and original stamps on atomic refusal.
@@ -10,12 +14,60 @@ use nrz_scalar::{ArithmeticContext, Scalar};
 #[test]
 fn lc_frequency_publication_boundaries() -> TestResult {
     let prepared = prepared()?;
-    boundaries::<f32>(&prepared, 3_852, [918_768, 460_760])?;
-    boundaries::<f64>(&prepared, 3_852, [919_000, 460_960])
+    boundaries::<f32>(&prepared, 3_792, [918_768, 460_760])?;
+    boundaries::<f64>(&prepared, 3_792, [919_000, 460_960])
+}
+
+/// Reused frequency and companion identities debit their twelve proposed nodes once.
+/// ´test:integration:lc-frequency-freshness-work-is-local´
+#[test]
+fn lc_frequency_freshness_work_is_local() -> TestResult {
+    let prepared = prepared()?;
+    let context = ArithmeticContext::new()?;
+    for unrelated in [false, true] {
+        let mut setup = shared::policy()?;
+        let mut case = inputs::nominal::<f64>(&prepared.fixture, &prepared.derivative, &mut setup)?;
+        let plan = publication(&prepared, &case, &mut setup)?;
+        crate::spectral_testing::unrelated_readings::<f64>(&mut case.heap, unrelated)?;
+        case.heap
+            .publish_lc_frequency(&plan, &context, &mut setup)?;
+        for (limit, identity) in [(12, true), (11, false)] {
+            let mut budget = Budget::new(nrz_bindings::Limits {
+                work: limit,
+                ..nrz_bindings::Limits::default()
+            })?;
+            let result = case.heap.publish_lc_frequency(&plan, &context, &mut budget);
+            if identity {
+                assert!(
+                    matches!(&result, Err(SpectralError::Identity)),
+                    "unrelated={unrelated}, limit={limit}: {result:?}"
+                );
+                assert_eq!(budget.usage().work, 12);
+            } else {
+                let exhausted = matches!(
+                    &result,
+                    Err(SpectralError::Exact(fault))
+                        if matches!(
+                            &fault.kind,
+                            FaultKind::Exhausted {
+                                budget: BudgetKind::Work,
+                                ..
+                            }
+                        )
+                );
+                assert!(
+                    exhausted,
+                    "unrelated={unrelated}, limit={limit}: {result:?}"
+                );
+                assert_eq!(budget.usage().work, 0);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn boundaries<P: Scalar + 'static>(prepared: &Prepared, work: u64, bytes: [u64; 2]) -> TestResult {
-    for (kind, required, prefix) in [(0, work, work - 1), (1, bytes[0], 278), (2, bytes[1], 72)] {
+    for (kind, required, prefix) in [(0, work, work - 1), (1, bytes[0], 218), (2, bytes[1], 12)] {
         assert_eq!(attempt::<P>(prepared, kind, required, 0)?, (true, work));
         assert_eq!(
             attempt::<P>(prepared, kind, required - 1, 0)?,

@@ -150,12 +150,17 @@ impl Heap {
         budget: &mut Budget,
     ) -> Result<PublishedLcAngularFrequency<P>, Error> {
         let plan = &publication.0;
-        for group in self.symbols.groups() {
-            for existing in group.coverage.readings() {
-                for output in plan.coverage.readings() {
-                    budget.work(1, AT)?;
-                    if existing.reading().family().root() == output.reading().family().root() {
-                        return Err(Error::Identity);
+        budget.work(
+            u64::try_from(plan.coverage.readings().len()).map_err(|_| HeapError::ExtentOverflow)?,
+            AT,
+        )?;
+        if !plan.coverage.readings().is_empty() {
+            for group in self.symbols.groups() {
+                for existing in group.coverage.readings() {
+                    for output in plan.coverage.readings() {
+                        if existing.reading().family().root() == output.reading().family().root() {
+                            return Err(Error::Identity);
+                        }
                     }
                 }
             }

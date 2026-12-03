@@ -4,9 +4,9 @@
 use crate::spectral_testing::{Fixture, TestResult, ledger};
 use nrz_bindings::{
     Budget, Limits,
-    readings::algebra::{Location, limits::BudgetKind},
+    readings::algebra::{FaultKind, Location, limits::BudgetKind},
 };
-use nrz_matrix::{Heap, LcSpectralPublication};
+use nrz_matrix::{Heap, LcSpectralPublication, SpectralError};
 use nrz_scalar::ArithmeticContext;
 type Case = (Heap, LcSpectralPublication<f64>);
 
@@ -46,6 +46,51 @@ fn lc_spectral_publication_work_is_atomic() -> TestResult {
             assert!(budget.usage().work >= spent);
             let published = heap.publish_lc_spectrum(&publication, &context, &mut ledger()?)?;
             assert_eq!(published.readings().bindings().len(), 6);
+        }
+    }
+    Ok(())
+}
+
+/// Reused output identity pays one proposed-root unit regardless of unrelated retained readings.
+/// ´test:integration:lc-spectral-freshness-work-is-local´
+#[test]
+fn lc_spectral_freshness_work_is_local() -> TestResult {
+    let fixture = Fixture::with_outputs(["5", "1/10", "1/2000"])?;
+    let context = ArithmeticContext::new()?;
+    for unrelated in [false, true] {
+        let (mut heap, publication) = setup(&fixture)?;
+        crate::spectral_testing::unrelated_readings::<f64>(&mut heap, unrelated)?;
+        heap.publish_lc_spectrum(&publication, &context, &mut ledger()?)?;
+        for (limit, expected) in [(1, true), (0, false)] {
+            let mut budget = Budget::new(Limits {
+                work: limit,
+                ..Limits::default()
+            })?;
+            let result = heap.publish_lc_spectrum(&publication, &context, &mut budget);
+            if expected {
+                assert!(
+                    matches!(&result, Err(SpectralError::Identity)),
+                    "unrelated={unrelated}, limit={limit}: {result:?}"
+                );
+                assert_eq!(budget.usage().work, 1);
+            } else {
+                let exhausted = matches!(
+                    &result,
+                    Err(SpectralError::Exact(fault))
+                        if matches!(
+                            &fault.kind,
+                            FaultKind::Exhausted {
+                                budget: BudgetKind::Work,
+                                ..
+                            }
+                        )
+                );
+                assert!(
+                    exhausted,
+                    "unrelated={unrelated}, limit={limit}: {result:?}"
+                );
+                assert_eq!(budget.usage().work, 0);
+            }
         }
     }
     Ok(())

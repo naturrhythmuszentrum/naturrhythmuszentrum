@@ -191,6 +191,11 @@ impl Heap {
 
 /// Every initialized value and companion source declaration must be fresh in this heap.
 fn fresh<P: Scalar>(heap: &Heap, plan: &Plan<P>, budget: &mut Budget) -> Result<(), Error> {
+    let proposed = plan.coverage.readings().len() + plan.companions.len();
+    budget.work(proposed as u64, AT)?;
+    if proposed == 0 {
+        return Ok(());
+    }
     for group in heap.symbols.groups() {
         let existing = group
             .coverage
@@ -215,7 +220,6 @@ fn fresh<P: Scalar>(heap: &Heap, plan: &Plan<P>, budget: &mut Budget) -> Result<
                         .map(|companion| companion.companion().parameters().node()),
                 );
             for output in outputs {
-                budget.work(1, AT)?;
                 if previous == output {
                     return Err(Error::Identity);
                 }

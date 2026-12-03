@@ -101,9 +101,9 @@ fn fresh<P: Scalar>(heap: &Heap, plan: &Plan<P>, budget: &mut Budget) -> Result<
         .reading()
         .family()
         .root();
+    budget.work(1, super::super::AT)?;
     for group in heap.symbols.groups() {
         for reading in group.coverage.readings() {
-            budget.work(1, super::super::AT)?;
             if reading.reading().family().root() == root {
                 return Err(Error::Identity);
             }

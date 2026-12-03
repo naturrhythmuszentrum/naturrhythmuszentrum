@@ -34,6 +34,27 @@ pub(crate) fn ledger() -> TestResult<Budget> {
     Ok(Budget::new(Limits::default())?)
 }
 
+/// Add independent retained numerical groups without changing the proposed publication.
+pub(crate) fn unrelated_readings<P: Scalar + 'static>(
+    heap: &mut Heap,
+    with_many: bool,
+) -> TestResult {
+    if with_many {
+        let unrelated = Fixture::with_outputs(["5", "1/10", "1/2000"])?;
+        let inputs =
+            unrelated.import_into(heap, [[P::ONE, P::ZERO, P::ZERO]; 2], &mut ledger()?)?;
+        let spectrum = unrelated.plan(inputs, &mut ledger()?)?;
+        let publication = unrelated.publication(spectrum, &mut ledger()?)?;
+        let published = heap.publish_lc_spectrum(
+            &publication,
+            &nrz_scalar::ArithmeticContext::new()?,
+            &mut ledger()?,
+        )?;
+        assert_eq!(published.readings().bindings().len(), 6);
+    }
+    Ok(())
+}
+
 /// Prepared graph and both original source readings, retained independently of heap contents.
 pub(crate) struct Fixture {
     pub(crate) graph: Rc<Cas>,

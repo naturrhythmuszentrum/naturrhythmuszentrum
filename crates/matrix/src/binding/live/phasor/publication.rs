@@ -133,9 +133,9 @@ impl Heap {
         budget: &mut Budget,
     ) -> Result<PublishedPhasor<P>, PhasorError> {
         let plan = &publication.0;
+        budget.work(1, AT)?;
         for group in self.symbols.groups() {
             for reading in group.coverage.readings() {
-                budget.work(1, AT)?;
                 if reading.reading().family().root()
                     == plan.definition.output().reading().family().root()
                 {

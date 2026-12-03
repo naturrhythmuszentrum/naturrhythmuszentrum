@@ -282,9 +282,9 @@ impl Heap {
 /// Reusing an evaluation cannot overwrite any already bound output declaration.
 fn fresh<P: Scalar>(heap: &Heap, plan: &Plan<P>, budget: &mut Budget) -> Result<(), Error> {
     let root = plan.definition.outputs()[0].reading().family().root();
+    budget.work(1, AT)?;
     for group in heap.symbols.groups() {
         for adapter in group.coverage.readings() {
-            budget.work(1, AT)?;
             if adapter.reading().family().root() == root {
                 return Err(Error::Identity);
             }
