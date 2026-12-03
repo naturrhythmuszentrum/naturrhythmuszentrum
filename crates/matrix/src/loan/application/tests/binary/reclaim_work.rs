@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Independent scan and owner/token visit counts fund binary reclamation before removal.
+//! One bounded scan event funds binary reclamation before removal.
 
 use super::{
     BinaryElementwise, Limits, TestResult, admit, candidate, fixture, leave, published, ready,
@@ -46,40 +46,42 @@ fn cursor(stopped: ScanCursor, heap: &Heap, next: usize, changed: bool) {
     );
 }
 
-/// Two five-row passes cost ten visits; each source adds one root, six owner/token and five removals.
-/// The result adds one root, ten owner/token and seven removals: 10 + 2*12 + 18 = 52.
+/// A complete bounded pass costs one event, including its repeated changed pass.
 #[test]
 fn binary_reclaim_complete_pass_literal_work_neighbours() -> TestResult {
     for function in [BinaryElementwise::Product, BinaryElementwise::Quotient] {
-        for available in [52, 51] {
+        for available in [1, 0] {
             let (mut heap, mut account, _) = expired(function)?;
             let limits = account.limits().clone();
             leave(&mut account, available)?;
             let before = account.usage().work;
             match heap.reclaim(&mut account, 1000, None) {
-                ScanOutcome::Complete => assert_eq!(available, 52),
+                ScanOutcome::Complete => assert_eq!(available, 1),
                 ScanOutcome::WorkExhausted(stopped) => {
-                    assert_eq!(available, 51);
-                    cursor(stopped, &heap, 4, false);
+                    assert_eq!(available, 0);
+                    cursor(stopped, &heap, 0, false);
                 }
                 other => return Err(format!("{other:?}").into()),
             }
             assert_eq!(account.usage().work - before, available);
             assert_eq!(account.limits(), &limits);
-            assert!(heap.loans.groups.iter().all(Option::is_none));
-            assert!(heap.loans.debits.iter().all(Option::is_none));
-            assert_eq!(heap.loans.elements()?, [0; 2]);
+            if available == 1 {
+                assert!(heap.loans.groups.iter().all(Option::is_none));
+                assert!(heap.loans.debits.iter().all(Option::is_none));
+                assert_eq!(heap.loans.elements()?, [0; 2]);
+            } else {
+                assert!(heap.loans.groups.iter().any(Option::is_some));
+            }
         }
     }
     Ok(())
 }
 
-/// The result needs one slot, one root, ten validations and seven removals: 19, never 18.
-/// Validation covers three retained tokens, three channel tokens, two evidence tokens and two owners.
+/// The result's continued scan pays one event before validation and removal.
 #[test]
 fn binary_reclaim_result_root_literal_work_neighbours() -> TestResult {
     for function in [BinaryElementwise::Product, BinaryElementwise::Quotient] {
-        for available in [19, 18] {
+        for available in [1, 0] {
             let (mut heap, mut account, ticket) = expired(function)?;
             let ScanOutcome::Pending(stopped) = heap.reclaim(&mut account, 2, None) else {
                 return Err("two source removals must leave the result pending".into());
@@ -93,17 +95,17 @@ fn binary_reclaim_result_root_literal_work_neighbours() -> TestResult {
             let before = account.usage().work;
             match heap.reclaim(&mut account, 1, Some(stopped)) {
                 ScanOutcome::Pending(stopped) => {
-                    assert_eq!(available, 19);
+                    assert_eq!(available, 1);
                     cursor(stopped, &heap, 3, true);
                 }
                 ScanOutcome::WorkExhausted(stopped) => {
-                    assert_eq!(available, 18);
+                    assert_eq!(available, 0);
                     cursor(stopped, &heap, 2, true);
                 }
                 other => return Err(format!("{other:?}").into()),
             }
-            let removed = available == 19;
-            assert_eq!(account.usage().work - before, if removed { 19 } else { 12 });
+            let removed = available == 1;
+            assert_eq!(account.usage().work - before, u64::from(removed));
             assert_eq!(heap.loans.groups[2].is_none(), removed);
             assert_eq!(
                 heap.descriptors

@@ -221,7 +221,7 @@ pub(super) fn check<P: Scalar + 'static>() -> TestResult {
     Ok(())
 }
 
-/// The original ledger distinguishes the six-visit abandonment tariff from the outer scan slot.
+/// The original ledger records one bounded pass before abandonment.
 fn abandonment<P: Scalar + 'static>(short: bool) -> TestResult {
     let mut s = setup::<P>(Limits::default(), [2, 3, 2])?;
     let output = LcOmegaOutput::declare(
@@ -251,7 +251,7 @@ fn abandonment<P: Scalar + 'static>(short: bool) -> TestResult {
         .map_err(|f| f.into_parts().1)?;
     let ticket = pending.ticket();
     let cursor = super::scan_prefix(&mut s.heap, &mut s.account, ticket.identity.root.slot, None)?;
-    let remaining = 7 - u64::from(short);
+    let remaining = u64::from(!short);
     let consume = s.account.limits().work - s.account.usage().work - remaining;
     s.account.ledger.work(consume, crate::loan::AT)?;
     let before = s.account.usage().work;
@@ -263,14 +263,14 @@ fn abandonment<P: Scalar + 'static>(short: bool) -> TestResult {
     );
     if short {
         assert!(matches!(outcome, crate::ScanOutcome::WorkExhausted(_)));
-        assert_eq!(s.account.usage().work - before, 1);
+        assert_eq!(s.account.usage().work - before, 0);
         assert!(matches!(
             s.heap.loans.group(ticket.identity)?.state,
             crate::loan::registry::State::LcOut(_)
         ));
     } else {
         assert!(matches!(outcome, crate::ScanOutcome::Pending(_)));
-        assert_eq!(s.account.usage().work - before, 7);
+        assert_eq!(s.account.usage().work - before, 1);
         assert!(matches!(
             s.heap.loans.group(ticket.identity)?.state,
             crate::loan::registry::State::Retiring
@@ -279,12 +279,14 @@ fn abandonment<P: Scalar + 'static>(short: bool) -> TestResult {
     let receipts = receipts
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let retire = receipts
-        .iter()
-        .find(|receipt| receipt.name == "nrz.retire")
-        .expect("abandonment span");
-    assert_eq!(retire.reason, "abandoned");
-    assert_eq!(retire.application, ticket.identity.request);
+    let retire = receipts.iter().find(|receipt| receipt.name == "nrz.retire");
+    if short {
+        assert!(retire.is_none());
+    } else {
+        let retire = retire.expect("abandonment span");
+        assert_eq!(retire.reason, "abandoned");
+        assert_eq!(retire.application, ticket.identity.request);
+    }
     let phase = receipts
         .iter()
         .find(|receipt| receipt.name == "nrz.work.phase")

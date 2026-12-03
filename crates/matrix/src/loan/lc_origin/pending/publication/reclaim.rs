@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Completed shell witnesses expire independently; storage's liveness remains the final payload edge.
-use crate::loan::{
-    charge,
-    registry::{AllocationKind, DebitOwner},
-};
+use crate::loan::registry::{AllocationKind, DebitOwner};
 use crate::{Heap, LoanError};
 /// Neither witness is upgraded or interpreted as an ordinary pin-index entry.
 pub(in crate::loan) fn debit(
     heap: &mut Heap,
     slot: usize,
-    budget: &mut nrz_bindings::Budget,
     _changed: &mut bool,
 ) -> Result<(), LoanError> {
     let record = heap
@@ -53,7 +49,6 @@ pub(in crate::loan) fn debit(
     if expired {
         let key = record.key;
         let revision = heap.loans.next_revision()?;
-        charge(budget, 1)?;
         heap.loans.release(slot, key);
         heap.loans.revision = revision;
     }

@@ -241,7 +241,7 @@ fn loan_repeated_release_reuse_and_stale_cursor() -> TestResult {
     ));
     empty(&mut heap, &mut account)?;
     let mut retained = None;
-    for _ in 0..32 {
+    for iteration in 0..32 {
         let declaration = HostTileDeclaration::check(
             symbols.clone(),
             axis,
@@ -258,6 +258,14 @@ fn loan_repeated_release_reuse_and_stale_cursor() -> TestResult {
             heap.reconcile_detached(&mut account, 1, Some(cursor)),
             ScanOutcome::Pending(_)
         ));
+        if iteration == 0 {
+            let before = account.usage().work;
+            assert!(matches!(
+                heap.reconcile_detached(&mut account, 1000, Some(cursor)),
+                ScanOutcome::Complete
+            ));
+            assert_eq!(account.usage().work - before, 1);
+        }
         loan.write_cell(HostChannel::Center, 1, &[23.0_f64], &mut account)?;
         let (tile, receipt) = match heap.handback(loan, &mut account) {
             HandbackOutcome::Published(tile, receipt) => (tile, receipt),

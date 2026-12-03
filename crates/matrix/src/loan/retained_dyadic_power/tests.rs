@@ -1361,10 +1361,7 @@ fn allocation_and_scan_prefixes() -> TestResult {
         crate::ScanOutcome::Complete
     ));
     assert_eq!(heap.resource_bytes()?, empty);
-    assert_eq!(
-        account.usage().work - before,
-        u64::try_from(heap.loans.debits.len())?
-    );
+    assert_eq!(account.usage().work - before, 1);
     let before = account.usage().work;
     assert!(matches!(
         heap.reconcile_detached(&mut account, 1000, None),
@@ -1372,10 +1369,7 @@ fn allocation_and_scan_prefixes() -> TestResult {
     ));
     assert_eq!(heap.resource_bytes()?, empty);
     assert_eq!(heap.loans.debits.iter().flatten().count(), 0);
-    assert_eq!(
-        account.usage().work - before,
-        u64::try_from(heap.loans.debits.len())?
-    );
+    assert_eq!(account.usage().work - before, 1);
     assert!(matches!(
         heap.residence(&mut account, 1000)?,
         crate::Residence::Empty { .. }
@@ -1394,7 +1388,7 @@ fn allocation_and_scan_prefixes() -> TestResult {
     Ok(())
 }
 
-/// Two expired debit visits cost scan plus authenticated removal, then residence inventory.
+/// Two expired debit visits share one scan event, then residence pays each reached phase.
 /// # Panics
 /// Panics only if exact or one-below Work changes a suffix, residence, or consumed prefix.
 fn scan_work_boundaries() -> TestResult {
@@ -1405,8 +1399,7 @@ fn scan_work_boundaries() -> TestResult {
         let (mut heap, mut account, law) = fixture::prepare()?;
         drop(law);
         assert_eq!(heap.loans.debits.len(), 2);
-        let needed = u64::try_from(heap.loans.debits.len() * 2)?;
-        assert_eq!(needed, 4);
+        let needed = 1_u64;
         let remaining = needed - short;
         let prior = account.limits().work - account.usage().work - remaining;
         account.ledger.work(prior, AT)?;
@@ -1417,7 +1410,7 @@ fn scan_work_boundaries() -> TestResult {
             assert!(heap.loans.debits.iter().all(Option::is_none));
         } else {
             assert!(matches!(result, crate::ScanOutcome::WorkExhausted(_)));
-            assert!(heap.loans.debits[0].is_none() && heap.loans.debits[1].is_some());
+            assert!(heap.loans.debits.iter().all(Option::is_some));
         }
         assert_eq!(account.usage().work - before, remaining);
     }
@@ -1429,12 +1422,9 @@ fn scan_work_boundaries() -> TestResult {
         assert_eq!(heap.loans.debits.len(), 2);
         let debit_slots = heap.loans.debits.len();
         assert_eq!(heap.resource_work()?, 1);
-        let reconciliation = 2 * 2;
-        let vacant_reclaim = heap.loans.groups.len();
-        assert_eq!(vacant_reclaim, 0);
-        let inventory = 1 + debit_slots;
-        assert_eq!(inventory, 3);
-        let needed = u64::try_from(reconciliation + vacant_reclaim + inventory)?;
+        assert_eq!(debit_slots, 2);
+        let inventory = 1_u64;
+        let needed = 1 + 1 + inventory;
         let remaining = needed - short;
         let prior = account.limits().work - account.usage().work - remaining;
         account.ledger.work(prior, AT)?;
@@ -1450,7 +1440,7 @@ fn scan_work_boundaries() -> TestResult {
             if short == 0 {
                 needed
             } else {
-                needed - u64::try_from(inventory)?
+                needed - inventory
             }
         );
     }

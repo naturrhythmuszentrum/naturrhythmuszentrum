@@ -146,7 +146,7 @@ fn chain_evaluation_after_heap_destruction() -> TestResult {
     Ok(())
 }
 
-/// 11 groups + 5 pins + 44 debits + 5 expired-pin checks = 65; root passes cost 98.
+/// A bounded reconciliation pass and a bounded reclaim pass cost one event each.
 /// Vacant residence is 48+11*(256+1032)+13*32+44*264+5*40 = 26448 bytes.
 /// ´test:unit:chain-canonical-cleanup-work-and-vacant-residence´
 #[test]
@@ -177,17 +177,30 @@ fn chain_canonical_cleanup_work_and_vacant_residence() -> TestResult {
         heap.reconcile_detached(&mut account, 100_000, None),
         ScanOutcome::Complete
     ));
-    assert_eq!(account.usage().work - before, 65);
+    assert_eq!(account.usage().work - before, 1);
     let before = account.usage().work;
     assert!(matches!(
         heap.reclaim(&mut account, 100_000, None),
         ScanOutcome::Complete
     ));
-    assert_eq!(account.usage().work - before, 98);
+    assert_eq!(account.usage().work - before, 1);
     assert_eq!(heap.resource_bytes()?, 26_448);
     assert_eq!(heap.loans.elements()?, [0; 2]);
     assert!(heap.loans.debits.iter().all(Option::is_none));
     collect(&mut heap, &mut account);
+    assert_eq!(heap.resource_bytes()?, 26_448);
+    let remaining = account.limits().work - account.usage().work;
+    account.ledger.work(remaining, crate::loan::AT)?;
+    let before = account.usage().work;
+    assert!(matches!(
+        heap.reconcile_detached(&mut account, 100_000, None),
+        ScanOutcome::WorkExhausted(_)
+    ));
+    assert!(matches!(
+        heap.reclaim(&mut account, 100_000, None),
+        ScanOutcome::WorkExhausted(_)
+    ));
+    assert_eq!(account.usage().work, before);
     assert_eq!(heap.resource_bytes()?, 26_448);
     Ok(())
 }

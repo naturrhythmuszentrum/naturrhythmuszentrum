@@ -223,11 +223,12 @@ fn retained_law_attachment_work_boundary() -> TestResult {
     }
     Ok(())
 }
-/// Expired owner/use visits each pay one slot and one index removal, with exact stopped cursors.
+/// Expired owner/use visits share one scan event, with exact stopped cursors.
 #[test]
 fn retained_law_scan_work_boundaries() -> TestResult {
-    for available in 0..=4 {
+    for (holes, available) in [(0, 0), (0, 1), (16, 0), (16, 1)] {
         let mut heap = Heap::new(HeapLimits::default())?;
+        heap.loans.debits.resize_with(holes, || None);
         let mut original = fixture::account()?;
         let law = fixture::prepare(&mut heap, &mut original)?;
         drop(law);
@@ -237,20 +238,20 @@ fn retained_law_scan_work_boundaries() -> TestResult {
         })?;
         budget.work(7, AT)?;
         let mut scanner = crate::ExecutionAccount::new(budget)?;
-        let result = heap.reconcile_detached(&mut scanner, 2, None);
+        let result = heap.reconcile_detached(&mut scanner, 1000, None);
         assert_eq!(scanner.usage().work, 7 + available);
         assert_eq!(
             heap.loans.debits.iter().flatten().count(),
-            2 - usize::try_from(available / 2)?
+            if available == 0 { 2 } else { 0 }
         );
-        if available == 4 {
+        if available == 1 {
             assert!(matches!(result, ScanOutcome::Complete));
         } else {
             let ScanOutcome::WorkExhausted(cursor) = result else {
                 return Err("scan Work cursor".into());
             };
             assert!(matches!(
-                heap.reconcile_detached(&mut original, 2, Some(cursor)),
+                heap.reconcile_detached(&mut original, 1000, Some(cursor)),
                 ScanOutcome::Complete
             ));
         }
@@ -261,22 +262,23 @@ fn retained_law_scan_work_boundaries() -> TestResult {
     }
     Ok(())
 }
-/// A live law with no numerical elements remains occupied; residence prepays all debit visits.
+/// A live law with no numerical elements remains occupied; residence prepays its three phases.
 #[test]
 fn retained_law_residence_work_boundary() -> TestResult {
-    let mut heap = Heap::new(HeapLimits::default())?;
-    let mut original = fixture::account()?;
-    let law = fixture::prepare(&mut heap, &mut original)?;
-    // Two reconciliation slots, then one inventory event and two occupied-predicate visits.
-    for available in [4, 5] {
+    // Reconcile, reclaim and inventory each cost one event across sparse histories.
+    for (holes, available) in [(0, 2), (0, 3), (16, 2), (16, 3)] {
+        let mut heap = Heap::new(HeapLimits::default())?;
+        heap.loans.debits.resize_with(holes, || None);
+        let mut original = fixture::account()?;
+        let law = fixture::prepare(&mut heap, &mut original)?;
         let mut budget = Budget::new(Limits {
             work: 7 + available,
             ..fixture::limits()
         })?;
         budget.work(7, AT)?;
         let mut scanner = crate::ExecutionAccount::new(budget)?;
-        let result = heap.residence(&mut scanner, 2)?;
-        if available == 5 {
+        let result = heap.residence(&mut scanner, 1000)?;
+        if available == 3 {
             assert!(matches!(
                 result,
                 Residence::Pending {
@@ -284,7 +286,7 @@ fn retained_law_residence_work_boundary() -> TestResult {
                     bytes: Some(_)
                 }
             ));
-            assert_eq!(scanner.usage().work, 12);
+            assert_eq!(scanner.usage().work, 10);
         } else {
             assert!(matches!(
                 result,
@@ -295,7 +297,7 @@ fn retained_law_residence_work_boundary() -> TestResult {
             ));
             assert_eq!(scanner.usage().work, 9);
         }
+        drop(law);
     }
-    drop(law);
     Ok(())
 }

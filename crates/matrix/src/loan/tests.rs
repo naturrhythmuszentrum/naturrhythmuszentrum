@@ -459,6 +459,16 @@ fn loan_resumable_scans_and_work_exhaustion() -> TestResult {
     let loan = granted(heap.request_loan(declaration, &mut account))?;
     let ticket = loan.ticket();
     drop(loan);
+    let mut zero = ExecutionAccount::new(Budget::new(Limits {
+        work: 1,
+        ..Limits::default()
+    })?)?;
+    assert!(matches!(
+        heap.reconcile_detached(&mut zero, 0, None),
+        ScanOutcome::Pending(_)
+    ));
+    assert_eq!(zero.usage().work, 1);
+    assert_eq!(heap.loans.elements()?, [0, 1]);
     let mut scanner = ExecutionAccount::new(Budget::new(Limits {
         work: 0,
         ..Limits::default()

@@ -857,8 +857,8 @@ fn group_witness(
     ));
     let before = account.usage().work;
     let cursor = scan_prefix(heap, account, 1, Some(cursor))?;
-    // One outer slot and one group-dependency visit; no debit walk or release.
-    assert_eq!(account.usage().work - before, 2);
+    // The prepaid pass covers the group-dependency visit without releasing the header.
+    assert_eq!(account.usage().work - before, 1);
     assert!(heap.loans.debits[header].is_some());
     assert!(matches!(
         heap.loans.group(ticket.identity)?.state,

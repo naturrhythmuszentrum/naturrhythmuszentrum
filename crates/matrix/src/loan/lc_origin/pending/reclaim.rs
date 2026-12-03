@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The liveness header stays charged until all other retaining witnesses are gone.
-use crate::loan::{
-    charge,
-    registry::{
-        AbsenceReason, AllocationKind, CancellationReceipt, DebitOwner, Identity, LoanTicket,
-        ProducerOutcome, State,
-    },
+use crate::loan::registry::{
+    AbsenceReason, AllocationKind, CancellationReceipt, DebitOwner, Identity, LoanTicket,
+    ProducerOutcome, State,
 };
 use crate::{Heap, LoanError};
-use nrz_bindings::Budget;
 
 /// Only LC dispatch retires these reservations; the ordinary pin index is inapplicable.
 pub(super) fn terminal(
@@ -38,11 +34,7 @@ pub(super) fn terminal(
 }
 
 /// Expiration is terminal absence, never a numerical result or inferred missing input.
-pub(in crate::loan) fn abandoned(
-    heap: &mut Heap,
-    slot: usize,
-    budget: &mut Budget,
-) -> Result<(), LoanError> {
+pub(in crate::loan) fn abandoned(heap: &mut Heap, slot: usize) -> Result<(), LoanError> {
     let Some(group) = heap.loans.groups.get(slot).and_then(Option::as_ref) else {
         return Ok(());
     };
@@ -60,21 +52,18 @@ pub(in crate::loan) fn abandoned(
         reason = "abandoned"
     )
     .entered();
-    charge(budget, 6)?;
     super::check::occupation(heap, identity)?;
     let revision = heap.loans.terminal_revision()?;
     terminal(heap, identity, revision, AbsenceReason::Abandoned)?;
     Ok(())
 }
 
-/// A complete debit-slot walk sees even reversed inventories and leaves deferred headers charged.
+/// A complete debit-slot walk sees even reversed inventories and leaves deferred headers retained.
 fn other_witnesses(
     heap: &Heap,
     identity: crate::loan::registry::LcDebitIdentity,
     header_slot: usize,
-    budget: &mut Budget,
-) -> Result<bool, LoanError> {
-    charge(budget, 1)?;
+) -> bool {
     if heap
         .loans
         .groups
@@ -85,27 +74,25 @@ fn other_witnesses(
                 && matches!(group.state, State::LcOut(_))
         })
     {
-        return Ok(true);
+        return true;
     }
     for (slot, entry) in heap.loans.debits.iter().enumerate() {
-        charge(budget, 1)?;
         let other = slot != header_slot
             && entry.as_ref().is_some_and(|debit| {
                 debit.owner == DebitOwner::LcApplication(identity)
                     && matches!(debit.kind, AllocationKind::LcPending { .. })
             });
         if other {
-            return Ok(true);
+            return true;
         }
     }
-    Ok(false)
+    false
 }
 
 /// No weak upgrade or payload access is needed to release a dead allocation's conservative debit.
 pub(in crate::loan) fn debit(
     heap: &mut Heap,
     slot: usize,
-    budget: &mut Budget,
     changed: &mut bool,
 ) -> Result<(), LoanError> {
     let Some(record) = heap.loans.debits.get(slot).and_then(Option::as_ref) else {
@@ -123,13 +110,12 @@ pub(in crate::loan) fn debit(
     if witness.strong_count() != 0 {
         return Ok(());
     }
-    if *header && other_witnesses(heap, identity, slot, budget)? {
+    if *header && other_witnesses(heap, identity, slot) {
         *changed = true;
         return Ok(());
     }
     let key = record.key;
     let revision = heap.loans.next_revision()?;
-    charge(budget, 1)?;
     heap.loans.release(slot, key);
     heap.loans.revision = revision;
     Ok(())

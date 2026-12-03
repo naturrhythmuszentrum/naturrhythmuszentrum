@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Independently enumerated scan visits include vacancies, weak pins and the final unchanged pass.
+//! One event per bounded cleanup or residence phase covers vacancies and repeated passes.
 
 use super::{TestResult, candidate, fixture, published, ready};
 use crate::{Residence, ScanOutcome};
 use nrz_bindings::Limits;
 
 /// Exact-growth tables retain h+3 groups, two pins, h+21 debits, two layouts and three masks.
-/// Reconciliation visits every row and removes two expired pins: 2*h+28.
-/// Reclaim visits all groups twice, with 2*h+10 source and 17 result removal steps: 4*h+33.
-/// Empty residence scans cost 3*h+29, then inventory costs 4*h+78, for 7*h+107.
+/// Reconciliation and reclaim each cost one; complete residence reaches three phases.
 #[test]
 fn square_root_scan_and_residence_work_neighbors() -> TestResult {
     for channels in 1..=3 {
@@ -43,9 +41,7 @@ fn square_root_scan_and_residence_work_neighbors() -> TestResult {
                         ScanOutcome::Complete
                     ));
                 }
-                let required = u64::try_from(
-                    [2 * channels + 28, 4 * channels + 33, 5 * channels + 61][phase],
-                )?;
+                let required = [1_u64, 1, 3][phase];
                 let remaining = required - u64::from(short);
                 setup.account.ledger.work(
                     setup.account.limits().work - setup.account.usage().work - remaining,
@@ -79,10 +75,7 @@ fn square_root_scan_and_residence_work_neighbors() -> TestResult {
                                 bytes: None
                             }
                         ));
-                        assert_eq!(
-                            setup.account.usage().work - before,
-                            u64::try_from(3 * channels + 29)?
-                        );
+                        assert_eq!(setup.account.usage().work - before, 2);
                     } else {
                         assert!(
                             matches!(result, Residence::Empty { retained_bytes } if retained_bytes == [11_248, 12_800, 14_352][channels - 1])

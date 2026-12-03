@@ -86,11 +86,11 @@ impl Storage {
     pub(crate) fn has_owners(&self) -> bool {
         (self.single.iter().count() + self.double.iter().count()) != 0
     }
-    /// Native arena inventory visits every occupied or vacant slot once.
+    /// Native arena inventory visits every occupied or vacant slot once in fixture controls.
+    #[cfg(test)]
     pub(crate) const fn scan_work(&self) -> usize {
         self.single.scan_work() + self.double.scan_work()
     }
-
     /// Actual observable backend row capacities and complete slot buffers.
     pub(crate) fn owned_bytes(&self) -> Result<usize, HeapError> {
         let mut bytes = self

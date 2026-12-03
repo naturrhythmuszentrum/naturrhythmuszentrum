@@ -8,7 +8,7 @@ use super::{
 use crate::Heap;
 use std::rc::Rc;
 
-/// Borrow-free cursor; stale revisions restart and charge repeated visits.
+/// Borrow-free cursor; stale revisions restart at the next prepaid pass.
 #[derive(Clone, Copy, Debug)]
 pub struct ScanCursor {
     /// Exact heap scope.
@@ -152,29 +152,15 @@ impl Heap {
         }
         self.resident_inventory(account)
     }
-    /// Inventory traversals begin only after their full slot and owner cost is paid.
+    /// Inventory traversals begin after one bounded phase event is paid.
     fn resident_inventory(
         &self,
         account: &mut ExecutionAccount,
     ) -> Result<(Residence, bool), LoanError> {
-        let inventory_work = [
-            self.resource_work()?,
-            self.storage.scan_work(),
-            self.masks.layouts.scan_work(),
-            self.masks.masks.scan_work(),
-            self.executions.trace_work(),
-            self.loans.groups.len(),
-            self.loans.pins.len(),
-            self.loans.debits.len(),
-        ]
-        .into_iter()
-        .try_fold(0usize, |sum, work| {
-            sum.checked_add(work).ok_or(LoanError::CountOverflow)
-        })?;
         if account
             .ledger
             .with_work_phase(super::FAMILY, "residence inventory", |budget| {
-                charge(budget, inventory_work)
+                charge(budget, 1)
             })
             .is_err()
         {
@@ -295,7 +281,7 @@ impl Heap {
             changed: false,
         }
     }
-    /// Charge a slot before inspection, preserving the exact stopped position on refusal.
+    /// Fund the bounded pass at entry, preserving the stopped cursor on refusal.
     fn scan(
         &mut self,
         account: &mut ExecutionAccount,
@@ -318,6 +304,7 @@ impl Heap {
                 "detached reconciliation"
             },
             |budget| {
+                charge(budget, 1)?;
                 for _ in 0..allowance {
                     if cursor.next == cursor.end {
                         if cursor.changed {
@@ -326,11 +313,10 @@ impl Heap {
                             return Ok(true);
                         }
                     }
-                    charge(budget, 1)?;
                     if reclaim {
-                        self.reclaim_slot(cursor.next, budget, &mut cursor.changed)?;
+                        self.reclaim_slot(cursor.next, &mut cursor.changed)?;
                     } else {
-                        self.reconcile_slot(cursor.next, budget, &mut cursor.changed)?;
+                        self.reconcile_slot(cursor.next, &mut cursor.changed)?;
                     }
                     cursor.next += 1;
                     cursor.revision = self.loans.revision;
@@ -346,15 +332,10 @@ impl Heap {
         }
     }
     /// Expired detached payloads are already destroyed, but remain charged until this transition.
-    fn reconcile_slot(
-        &mut self,
-        slot: usize,
-        budget: &mut nrz_bindings::Budget,
-        changed: &mut bool,
-    ) -> Result<(), LoanError> {
+    fn reconcile_slot(&mut self, slot: usize, changed: &mut bool) -> Result<(), LoanError> {
         let prepared_start = self.loans.groups.len() + self.loans.pins.len();
         if slot >= prepared_start {
-            return self.reconcile_prepared(slot - prepared_start, budget, changed);
+            return self.reconcile_prepared(slot - prepared_start, changed);
         }
         if slot >= self.loans.groups.len() {
             let index = slot - self.loans.groups.len();
@@ -365,7 +346,6 @@ impl Heap {
                     .is_some_and(|witness| witness.strong_count() == 0)
             {
                 let revision = self.loans.next_revision()?;
-                charge(budget, 1)?;
                 if pin.identity != pin.debit.1 {
                     return Err(LoanError::WrongLoan);
                 }
@@ -380,7 +360,7 @@ impl Heap {
             return Ok(());
         };
         if matches!(group.state, State::LcOut(_)) {
-            return super::lc_origin::pending::reclaim::abandoned(self, slot, budget);
+            return super::lc_origin::pending::reclaim::abandoned(self, slot);
         }
         let State::Out(witness) = &group.state else {
             return Ok(());
@@ -389,7 +369,6 @@ impl Heap {
             return Ok(());
         }
         let identity = group.identity;
-        charge(budget, 1 + identity.channels.iter().flatten().count())?;
         self.authenticate_identity(identity)?;
         let revision = self.loans.terminal_revision()?;
         if let Some(group) = self.loans.groups[slot].as_mut() {
@@ -406,44 +385,30 @@ impl Heap {
         Ok(())
     }
     /// A rows witness keeps the header allocation alive regardless of scan order.
-    fn lc_rows_remain(
-        &self,
-        identity: super::lc_origin::LcJoinIdentity,
-        budget: &mut nrz_bindings::Budget,
-    ) -> Result<bool, LoanError> {
+    fn lc_rows_remain(&self, identity: super::lc_origin::LcJoinIdentity) -> bool {
         use super::registry::{AllocationKind, DebitOwner};
-        for slot in &self.loans.debits {
-            charge(budget, 1)?;
-            if let Some(debit) = slot {
-                let matching_rows = debit.owner == DebitOwner::LcJoin(identity)
-                    && matches!(debit.kind, AllocationKind::LcRows(_));
-                if matching_rows {
-                    return Ok(true);
-                }
+        for debit in self.loans.debits.iter().flatten() {
+            let matching_rows = debit.owner == DebitOwner::LcJoin(identity)
+                && matches!(debit.kind, AllocationKind::LcRows(_));
+            if matching_rows {
+                return true;
             }
         }
-        Ok(false)
+        false
     }
     /// A law owner and each expired use are distinct authenticated removal events.
-    fn reconcile_prepared(
-        &mut self,
-        slot: usize,
-        budget: &mut nrz_bindings::Budget,
-        changed: &mut bool,
-    ) -> Result<(), LoanError> {
+    fn reconcile_prepared(&mut self, slot: usize, changed: &mut bool) -> Result<(), LoanError> {
         use super::registry::{AllocationKind, DebitOwner};
         let Some(debit) = self.loans.debits.get(slot).and_then(Option::as_ref) else {
             return Ok(());
         };
         if matches!(debit.kind, AllocationKind::LcPending { .. }) {
-            return super::lc_origin::pending::reclaim::debit(self, slot, budget, changed);
+            return super::lc_origin::pending::reclaim::debit(self, slot, changed);
         }
         let expired = match &debit.kind {
             AllocationKind::LcPending { .. } => return Err(LoanError::WrongLoan),
             AllocationKind::LcBundle(_) | AllocationKind::LcUse { .. } => {
-                return super::lc_origin::pending::publication::reclaim::debit(
-                    self, slot, budget, changed,
-                );
+                return super::lc_origin::pending::publication::reclaim::debit(self, slot, changed);
             }
             AllocationKind::PreparedOwner { witness, .. } => witness.strong_count() == 0,
             AllocationKind::PreparedUse(witness) => witness.strong_count() == 0,
@@ -461,12 +426,11 @@ impl Heap {
                 }
                 if witness.strong_count() == 0 {
                     let header = matches!(debit.kind, AllocationKind::LcClosure(_));
-                    if header && self.lc_rows_remain(identity, budget)? {
+                    if header && self.lc_rows_remain(identity) {
                         *changed = true;
                         return Ok(());
                     }
                     let revision = self.loans.next_revision()?;
-                    charge(budget, 1)?;
                     let key = debit.key;
                     self.loans.release(slot, key);
                     self.loans.revision = revision;
@@ -484,7 +448,6 @@ impl Heap {
                 }
                 if witness.strong_count() == 0 {
                     let revision = self.loans.next_revision()?;
-                    charge(budget, 1)?;
                     let key = debit.key;
                     self.loans.release(slot, key);
                     self.loans.revision = revision;
@@ -524,7 +487,6 @@ impl Heap {
         }
         if expired {
             let revision = self.loans.next_revision()?;
-            charge(budget, 1)?;
             let key = debit.key;
             self.loans.release(slot, key);
             self.loans.revision = revision;
@@ -532,12 +494,7 @@ impl Heap {
         Ok(())
     }
     /// Prepay outgoing/index traversal before removing a protected root or any related record.
-    fn reclaim_slot(
-        &mut self,
-        slot: usize,
-        budget: &mut nrz_bindings::Budget,
-        changed: &mut bool,
-    ) -> Result<(), LoanError> {
+    fn reclaim_slot(&mut self, slot: usize, changed: &mut bool) -> Result<(), LoanError> {
         let Some(group) = self.loans.groups.get(slot).and_then(Option::as_ref) else {
             return Ok(());
         };
@@ -554,7 +511,6 @@ impl Heap {
             return Ok(());
         }
         let identity = group.identity;
-        charge(budget, 1)?;
         let (key, descriptor) = self
             .descriptors
             .slots
@@ -566,33 +522,12 @@ impl Heap {
         }
         if let State::Published(owner) = &group.state {
             let bundle = owner.payload.as_ref().ok_or(LoanError::WrongLoan)?;
-            charge(
-                budget,
-                identity.channels.iter().flatten().count()
-                    + 2 * usize::from(bundle.endpoints.is_some())
-                    + 5
-                    + usize::from(bundle.origin.evidence.is_some())
-                    + usize::from(
-                        bundle
-                            .origin
-                            .evidence
-                            .as_ref()
-                            .is_some_and(|evidence| evidence.endpoint_tokens.binary().is_some()),
-                    )
-                    + bundle
-                        .retained_law
-                        .as_ref()
-                        .map_or(0, |law| law.validation_work()),
-            )?;
             self.validate_published_bundle(bundle)?;
         }
         if let State::LcPublished(owner) = &group.state {
-            charge(budget, 6)?;
             super::lc_origin::pending::publication::validate::current(self, owner)?;
         }
         let revision = self.loans.next_revision()?;
-        let edges = identity.channels.into_iter().flatten().count() + 4;
-        charge(budget, edges)?;
         let debits = group.debits;
         self.loans.groups[slot] = None;
         self.retire_native_reservations(identity);

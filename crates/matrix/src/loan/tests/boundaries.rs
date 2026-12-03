@@ -508,12 +508,12 @@ fn loan_clear_word_boundary_is_atomic_at_insufficient_work() -> TestResult {
     Ok(())
 }
 
-/// Root removal requires a further unchanged pass, with every vacancy charged again.
+/// Root removal requires a further unchanged pass under one funded scan event.
 /// ´test:unit:loan-reclaim-pass-work-boundaries´
 #[test]
 fn loan_reclaim_pass_work_boundaries() -> TestResult {
     for channels in 1..=3 {
-        let required = 4 * channels + 10;
+        let required = 1;
         for (remaining, success) in [(required, true), (required - 1, false)] {
             let (mut heap, mut account, declaration) =
                 fixture::<f64>(1, 1, [channels > 1, channels > 2], Limits::default())?;
@@ -536,7 +536,7 @@ fn loan_reclaim_pass_work_boundaries() -> TestResult {
             } else {
                 assert!(matches!(result, crate::ScanOutcome::WorkExhausted(_)));
             }
-            assert_eq!(account.usage().work - before, u64::try_from(remaining)?);
+            assert_eq!(account.usage().work - before, u64::from(success));
             assert!(matches!(
                 heap.residence(&mut account, 1000)?,
                 crate::Residence::Pending { .. }

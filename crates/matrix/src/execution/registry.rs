@@ -52,10 +52,6 @@ impl Registry {
     pub(crate) const fn scan_work(&self) -> usize {
         self.traces.len() + self.entries.len() + self.active_shares
     }
-    /// Residence additionally inspects each weak counter for a live numerical owner.
-    pub(crate) const fn trace_work(&self) -> usize {
-        self.traces.len()
-    }
     /// Unique original counters and retained registry buffers, never historical payload totals.
     pub(crate) fn owned_bytes(&self) -> Result<usize, HeapError> {
         let add = crate::heap::resources::add;

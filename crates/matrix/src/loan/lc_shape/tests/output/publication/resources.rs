@@ -249,7 +249,7 @@ fn terminal_work<P: Scalar + 'static>() -> TestResult {
     Ok(())
 }
 
-/// The public scan adds one outer slot to the 1+6+7 LC root tariff, without taking a receipt.
+/// A continued public scan prepays one bounded pass before removing the LC root.
 fn reclaim<P: Scalar + 'static>(
     result: crate::LcPublishedResult<P>,
     heap: &mut crate::Heap,
@@ -263,17 +263,16 @@ fn reclaim<P: Scalar + 'static>(
         return Err("reclaim prefix".into());
     };
     result.release(account).map_err(|(_, error)| error)?;
-    let (remaining, spent) = match mode {
-        2 => (7, 2),
-        3 => (14, 8),
-        4 => (15, 15),
+    let remaining = match mode {
+        2 | 3 => 0,
+        4 => 1,
         _ => unreachable!(),
     };
     let consume = account.limits().work - account.usage().work - remaining;
     account.ledger.work(consume, crate::loan::AT)?;
     let before = account.usage().work;
     let outcome = heap.reclaim(account, 1, Some(cursor));
-    assert_eq!(account.usage().work - before, spent);
+    assert_eq!(account.usage().work - before, remaining);
     if mode == 4 {
         assert!(matches!(outcome, crate::ScanOutcome::Pending(_)));
         assert!(heap.loans.groups[ticket.identity.root.slot].is_none());

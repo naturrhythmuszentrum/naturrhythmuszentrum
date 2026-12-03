@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Published roots pay law validation before removal; expired law debits need later visits.
+//! Published roots validate law before removal; expired law debits need later visits.
 
 use super::{DESTROYED, TestResult, attach, fixture, host, publish};
 use crate::{ExecutionAccount, Heap, HeapLimits, Residence, ScanOutcome};
@@ -16,7 +16,7 @@ fn cursor(cursor: crate::ScanCursor, heap: &Heap, next: usize, changed: bool) {
     );
 }
 
-/// Reclaim has destroyed the payload, but each weak law debit needs its own charged removal.
+/// Reclaim has destroyed the payload; each bounded reconciliation pass pays one event.
 fn reconcile_law(heap: &mut Heap, account: &mut ExecutionAccount) -> TestResult {
     assert_eq!(heap.loans.debits.iter().flatten().count(), 2);
     assert!(heap.loans.debits[0].is_some());
@@ -28,11 +28,11 @@ fn reconcile_law(heap: &mut Heap, account: &mut ExecutionAccount) -> TestResult 
     ));
     assert_eq!(heap.resource_bytes()?, bytes);
     let before = account.usage().work;
-    // Vacant group, vacant public pin, then owner visit and authenticated index removal.
+    // Vacant group and pin precede the owner in the bounded physical scan.
     let ScanOutcome::Pending(stopped) = heap.reconcile_detached(account, 3, None) else {
         return Err("law use must remain pending after owner reconciliation".into());
     };
-    assert_eq!(account.usage().work - before, 1 + 1 + 1 + 1);
+    assert_eq!(account.usage().work - before, 1);
     assert!(heap.loans.debits[0].is_none());
     assert!(heap.loans.debits[1].is_some());
     assert!(heap.resource_bytes()? < bytes);
@@ -46,7 +46,7 @@ fn reconcile_law(heap: &mut Heap, account: &mut ExecutionAccount) -> TestResult 
         result,
         ScanOutcome::Pending(_) | ScanOutcome::Complete
     ));
-    assert_eq!(account.usage().work - before, 1 + 1);
+    assert_eq!(account.usage().work - before, 1);
     assert_eq!(heap.loans.debits.iter().flatten().count(), 0);
     assert!(matches!(
         heap.residence(account, 1000)?,
@@ -55,17 +55,9 @@ fn reconcile_law(heap: &mut Heap, account: &mut ExecutionAccount) -> TestResult 
     Ok(())
 }
 
-/// One channel: scan + lookup + (channel, five bundle checks, three law checks) + five edges.
-/// The unchanged vacancy pass adds one visit: 17/16 complete-pass and 16/15 removal controls.
+/// One pass event funds the bounded root walk, including its unchanged completion pass.
 #[test]
 fn retained_law_published_reclaim_work_boundaries() -> TestResult {
-    let scan = 1;
-    let lookup = 1;
-    let validation = 1 + 5 + 3;
-    let removals = 1 + 4;
-    let root_work = scan + lookup + validation + removals;
-    let pass_work = root_work + 1;
-    assert_eq!((root_work, pass_work), (16, 17));
     for complete in [false, true] {
         for short in [0, 1] {
             reclaim_boundary(complete, short)?;
@@ -94,20 +86,13 @@ fn reclaim_boundary(complete: bool, short: u64) -> TestResult {
     assert_eq!(heap.loans.groups.len(), 1);
     assert_eq!(heap.loans.pins.len(), 1);
     assert_eq!(heap.loans.pins.iter().flatten().count(), 0);
-    let root_work = 1 + 1 + (1 + 5 + 3) + (1 + 4);
-    let available = root_work + u64::from(complete) - short;
+    let root_work = 1_u64;
+    let available = root_work - short;
     let prior = fixture::leave_work(&mut account, available)?;
     let allowance = if complete { 1000 } else { 1 };
     let result = heap.reclaim(&mut account, allowance, None);
-    let removed = available >= root_work;
-    assert_eq!(
-        account.usage().work - prior,
-        if removed {
-            available
-        } else {
-            1 + 1 + (1 + 5 + 3)
-        }
-    );
+    let removed = available == root_work;
+    assert_eq!(account.usage().work - prior, available);
     match result {
         ScanOutcome::Complete => {
             let full_pass = complete && short == 0;
