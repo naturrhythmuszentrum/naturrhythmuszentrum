@@ -151,7 +151,7 @@ impl Scalar {
             match self {
                 Self::Rational(value) => {
                     value.check(budget, AT)?;
-                    budget.arithmetic(add(value.component_bits().0.div_ceil(64), 1)?, AT)?;
+                    budget.arithmetic_lazy(|| add(value.component_bits().0.div_ceil(64), 1), AT)?;
                     Ok(value.is_zero())
                 }
                 Self::Gaussian(value) => value.is_zero(budget),
