@@ -19,8 +19,8 @@ const COSTS: [(Recipe, u64, u64, u64); 2] = [
     // The registry public entry adds one to each cold quotient and root ledger.
     // The supplied-count union adds 1,881 to quotient allowance and 1,485 to
     // quotient charge. Warm reuse skips the proof constructor.
-    (Recipe::Quotient, 1_906_904, 1_666_719, 8_803),
-    (Recipe::Root, 1_345_579, 1_242_929, 7_446),
+    (Recipe::Quotient, 1_905_369, 1_661_985, 8_803),
+    (Recipe::Root, 1_343_468, 1_236_595, 7_446),
 ];
 
 /// Literal cold and warm retained provenance totals.

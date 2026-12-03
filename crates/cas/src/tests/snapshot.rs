@@ -11,6 +11,113 @@ use crate::syntax::{Draft, Environment, ExpressionDraft, Operator};
 use crate::testing::common::{TestResult, default_budget, real};
 use crate::{Cas, Rational, Reference};
 
+/// A scalar projection has one discovery charge at empty, eligible and unrelated-populated stores.
+/// ´test:crate:scalar-known-discovery-entry-work´
+#[test]
+fn scalar_known_discovery_entry_work() -> TestResult {
+    use crate::proof_model::{ApplicationDraft, Certificate, DomainContract, Statement};
+    use crate::rule::Primitive;
+    use crate::testing::native::{Fixture, admit, fresh_budget, term};
+
+    let mut fixture = Fixture::new()?;
+    let context = fixture.context.logical_id();
+    let policy = crate::cost::CostPolicy::default();
+    let mut empty = fresh_budget()?;
+    assert!(crate::known::snapshot(&fixture.cas, context, &policy, &mut empty)?.is_empty());
+    assert_eq!(empty.usage().work, 1);
+
+    let sum = term(
+        &mut fixture.cas,
+        &fixture.header,
+        Operator::Add,
+        &[fixture.x.clone(), fixture.zero.clone()],
+    )?;
+    fixture.cas.check_proof(
+        &fixture.context,
+        &[ApplicationDraft {
+            rule: Primitive::Jets,
+            context: fixture.context.clone(),
+            conclusion: Statement::Equality {
+                left: sum,
+                right: fixture.x.clone(),
+                domain: fixture.domain.clone(),
+                domain_contract: DomainContract::DefinedAndEqual,
+            },
+            premises: Vec::new(),
+            substitutions: Vec::new(),
+            certificate: Certificate::None,
+        }],
+        &mut fresh_budget()?,
+    )?;
+    let mut eligible = fresh_budget()?;
+    let before = crate::known::snapshot(&fixture.cas, context, &policy, &mut eligible)?;
+    assert_eq!(before.len(), 1);
+    assert_eq!(eligible.usage().work, 1);
+
+    fixture.cas.check_proof(
+        &fixture.context,
+        &[ApplicationDraft {
+            rule: Primitive::Reflexivity,
+            context: fixture.context.clone(),
+            conclusion: Statement::Equality {
+                left: fixture.x.clone(),
+                right: fixture.x.clone(),
+                domain: fixture.domain.clone(),
+                domain_contract: DomainContract::DefinedAndEqual,
+            },
+            premises: Vec::new(),
+            substitutions: Vec::new(),
+            certificate: Certificate::None,
+        }],
+        &mut fresh_budget()?,
+    )?;
+    let mut two_eligible = fresh_budget()?;
+    let before = crate::known::snapshot(&fixture.cas, context, &policy, &mut two_eligible)?;
+    assert_eq!(before.len(), 2);
+    assert_eq!(two_eligible.usage().work, 1);
+
+    for index in 0..32 {
+        admit(
+            &mut fixture.cas,
+            Draft::Source {
+                key: format!("unrelated-{index}"),
+                text: "unrelated".into(),
+            },
+        )?;
+    }
+    let mut populated = fresh_budget()?;
+    let after = crate::known::snapshot(&fixture.cas, context, &policy, &mut populated)?;
+    assert_eq!(before.len(), after.len());
+    assert_eq!(before[0].proof, after[0].proof);
+    assert_eq!(populated.usage().work, 1);
+    let at = crate::error::Location::new("scalar snapshot control");
+    for short in [0, 1] {
+        let mut limits = fresh_budget()?.limits().clone();
+        limits.work = 8 - short;
+        let mut ledger = crate::budget::Budget::new(limits)?;
+        ledger.work(7, at)?;
+        let result = crate::known::snapshot(&fixture.cas, context, &policy, &mut ledger);
+        if short == 0 {
+            assert_eq!(result?.len(), before.len());
+            assert_eq!(ledger.usage().work, 8);
+        } else {
+            assert!(matches!(
+                result,
+                Err(crate::Fault {
+                    kind: crate::FaultKind::Exhausted {
+                        budget: crate::budget::BudgetKind::Work,
+                        needed: 8,
+                        ..
+                    },
+                    ..
+                })
+            ));
+            assert_eq!(ledger.usage().work, 7);
+        }
+    }
+    Ok(())
+}
+
 /// Same-context scalar proofs and policy shortcuts whose root rule is omitted stay out of reuse.
 /// ´test:crate:scalar-omitted-root-snapshot´
 #[test]

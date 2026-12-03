@@ -35,10 +35,10 @@ pub(crate) fn snapshot(
     policy: &CostPolicy,
     budget: &mut Budget,
 ) -> Result<Vec<Known>, Fault> {
+    budget.work(1, AT)?;
     let mut result = Vec::new();
     let default = *policy == CostPolicy::default();
     for id in cas.state.indices.keys() {
-        budget.work(32, AT)?;
         let (proof, cost) = match cas.state.node(*id, budget)? {
             Vertex::Proof(application) => {
                 if matches!(cas.state.node(*application, budget)?, Vertex::ScopedApplication(value) if
@@ -103,16 +103,6 @@ pub(crate) fn snapshot(
             cost,
         });
     }
-    let count = size(result.len(), AT)?;
-    budget.work_lazy(
-        || {
-            count
-                .checked_mul(count)
-                .and_then(|n| n.checked_mul(64))
-                .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
-        },
-        AT,
-    )?;
     result.sort_by_key(|value| {
         (
             value.primitive.specification().key,

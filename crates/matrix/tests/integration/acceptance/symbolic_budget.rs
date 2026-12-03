@@ -5,17 +5,16 @@
 mod limits;
 
 use super::{oracle, support::ResultOf};
-use nrz_bindings::{Descriptor, SensitivityError};
+use nrz_bindings::Descriptor;
 use nrz_matrix::{
     Binding, CompanionSetDraft, CovarianceBlock, ExecutionLimits, Extent, Handle, Heap, HeapLimits,
-    JointLimits, JointModel, OperationError, Source, SourceFactor, StatisticsError, TargetMap,
-    Value,
+    JointLimits, JointModel, Source, SourceFactor, TargetMap, Value,
 };
 
-/// The full five-by-five system passes draft validation, then exhausts default symbolic Work.
-/// ´test:integration:integrated-full-ladder-retains-symbolic-work-refusal´
+/// The full five-by-five system now completes and publishes under unchanged defaults.
+/// ´test:integration:integrated-full-ladder-succeeds-at-default´
 #[test]
-fn integrated_full_ladder_retains_symbolic_work_refusal() -> ResultOf {
+fn integrated_full_ladder_succeeds_at_default() -> ResultOf {
     let operator = [
         1.0, -1.0, 0.0, 0.0, 1.0, -1.0, 3.0, -1.0, 0.0, 0.0, 0.0, -1.0, 3.0, -1.0, 0.0, 0.0, 0.0,
         -1.0, 2.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0,
@@ -32,28 +31,14 @@ fn integrated_full_ladder_retains_symbolic_work_refusal() -> ResultOf {
     attach(&mut heap, [matrix.value(), load.value()])?;
     let limits = ExecutionLimits::default();
     let operation = crate::solve_testing::draft(5, 1)?.check(limits)?;
-    let cause = Binding::new(operation, vec![matrix.value(), load.value()], limits)
-        .validate(&mut heap)
-        .err()
-        .ok_or("full sensitivity draft unexpectedly admitted")?;
-    let OperationError::Statistics(StatisticsError::Sensitivity(cause)) = cause else {
-        return Err("expected public sensitivity refusal".into());
-    };
-    let SensitivityError::Evidence(outcome) = cause.as_ref() else {
-        return Err("expected symbolic Work refusal".into());
-    };
-    let nrz_bindings::readings::algebra::request::Outcome::Exhausted { fault, .. } =
-        outcome.as_ref()
-    else {
-        return Err("expected exhausted symbolic Work".into());
-    };
-    assert_eq!(fault.location.operation, "proof generation");
-    // Replay fits the default allowance; the later proof-generation charge exceeds Work.
-    assert_eq!(
-        format!("{:?}", fault.kind),
-        "Exhausted { reason: Limit, budget: Work, limit: 2000000, needed: 2000358 }"
-    );
-    assert_eq!(heap.provenance_usage().records(), 0);
+    let bound =
+        Binding::new(operation, vec![matrix.value(), load.value()], limits).validate(&mut heap)?;
+    let factor = bound.factor()?;
+    let candidate = bound.evaluate_factored(&bound.normalized_inputs()?, &factor)?;
+    let outcome = bound.publish(candidate)?;
+    let result = crate::kernel_testing::output(&outcome)?;
+    crate::solve_public::check(&heap, result, &operator, &rhs, 5)?;
+    assert!(heap.provenance_usage().records() > 0);
     Ok(())
 }
 

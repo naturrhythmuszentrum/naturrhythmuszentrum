@@ -18,17 +18,27 @@ use nrz_bindings::{
 #[test]
 fn full_ladder_symbolic_work_has_explicit_boundary() -> ResultOf {
     let baseline = lower(16_000_000, 16_000_000)?.jacobian().work();
-    let needed = 4_916_257;
+    let needed = 1_930_137;
     assert_eq!(
         lower(needed, 16_000_000)?.jacobian().work().requests,
         baseline.requests
     );
-    refusal(
+    let work_fault = refusal(
         lower(needed - 1, 16_000_000)
             .err()
             .ok_or("one-below Work admitted")?,
         needed - 1,
     )?;
+    assert_eq!(work_fault.location.operation, "request execution");
+    assert!(matches!(
+        work_fault.kind,
+        FaultKind::Exhausted {
+            budget: BudgetKind::Work,
+            limit: 1_930_136,
+            needed: 1_930_137,
+            ..
+        }
+    ));
     assert_eq!(
         lower(16_000_000, baseline.replay)?.jacobian().work(),
         baseline
@@ -69,7 +79,7 @@ fn full_ladder_symbolic_work_has_explicit_boundary() -> ResultOf {
         // Replay maximum: 1,908,298 remaining operation Work + 380 retained-kind
         // counts + 14 local counter Work + 394 identity insertions + 394 vertex
         // admissions = 1,909,480.
-        (4_916_257, 1_705_231, 4_918_925, 1_909_480)
+        (1_930_137, 1_705_231, 1_937_126, 1_909_480)
     );
     Ok(())
 }
