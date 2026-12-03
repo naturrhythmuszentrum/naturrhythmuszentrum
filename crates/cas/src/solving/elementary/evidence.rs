@@ -408,14 +408,188 @@ impl Evaluation<'_> {
 #[cfg(test)]
 mod tests {
     use super::Evaluation;
-    use crate::budget::Budget;
+    use crate::budget::{Budget, BudgetKind};
+    use crate::error::FaultKind;
     use crate::limits::Limits;
     use crate::model::PredicateKind;
     use crate::solving::coefficients::arithmetic::Engine;
     use crate::test_api::domain::{AmbientDomain, RegionDraft, RegionExpr};
-    use crate::test_api::syntax::Draft;
+    use crate::test_api::syntax::{AtomicSort, Draft, ExpressionDraft, Operator, Sort};
     use crate::testing::common::TestResult;
     use crate::testing::sorts::{Fixture, admit, reference};
+
+    /// Reused empty conjunctions and guarded regions retain one expansion per identity.
+    /// ´test:unit:evidence-predicate-domain-shared-diamonds´
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn evidence_predicate_domain_shared_diamonds() -> TestResult {
+        let mut fixture = Fixture::new()?;
+        let mut predicate = admit(
+            &mut fixture.cas,
+            Draft::Expression(ExpressionDraft {
+                header: reference(&fixture.header),
+                scope: Vec::new(),
+                space: None,
+                binding: None,
+                operator: Operator::Predicate(PredicateKind::And),
+                sort: Sort::Value(AtomicSort::Boolean),
+                operands: Vec::new(),
+            }),
+        )?;
+        for _ in 0..14 {
+            predicate = admit(
+                &mut fixture.cas,
+                Draft::Expression(ExpressionDraft {
+                    header: reference(&fixture.header),
+                    scope: Vec::new(),
+                    space: None,
+                    binding: None,
+                    operator: Operator::Predicate(PredicateKind::And),
+                    sort: Sort::Value(AtomicSort::Boolean),
+                    operands: vec![reference(&predicate), reference(&predicate)],
+                }),
+            )?;
+        }
+        let mut region = admit(
+            &mut fixture.cas,
+            Draft::Region(RegionDraft {
+                header: reference(&fixture.header),
+                scope: Vec::new(),
+                ambient: AmbientDomain::Assignments,
+                expression: RegionExpr::Ambient,
+            }),
+        )?;
+        let guard = admit(
+            &mut fixture.cas,
+            Draft::Expression(ExpressionDraft {
+                header: reference(&fixture.header),
+                scope: Vec::new(),
+                space: None,
+                binding: None,
+                operator: Operator::Predicate(PredicateKind::And),
+                sort: Sort::Value(AtomicSort::Boolean),
+                operands: Vec::new(),
+            }),
+        )?;
+        for _ in 0..10 {
+            let left = admit(
+                &mut fixture.cas,
+                Draft::Region(RegionDraft {
+                    header: reference(&fixture.header),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression: RegionExpr::GuardTrue {
+                        base: reference(&region),
+                        predicate: reference(&guard),
+                    },
+                }),
+            )?;
+            region = admit(
+                &mut fixture.cas,
+                Draft::Region(RegionDraft {
+                    header: reference(&fixture.header),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression: RegionExpr::Meet(vec![reference(&left), reference(&region)]),
+                }),
+            )?;
+        }
+        let evaluation = Evaluation {
+            exclusions: &[],
+            cas: &fixture.cas,
+            engine: Engine {
+                state: &fixture.cas.state,
+                domain: &fixture.real_space,
+            },
+            region: &region,
+            premises: &[],
+            free: &[],
+            bound: &[],
+        };
+        let mut limits = Limits::blind_cubic();
+        limits.work = 1_000;
+        let mut budget = Budget::new(limits)?;
+        evaluation.predicate(predicate.logical_id(), &mut budget)?;
+        let predicate_work = budget.usage().work;
+        assert!(predicate_work < 1_000);
+        let mut limits = Limits::blind_cubic();
+        limits.work = predicate_work;
+        evaluation.predicate(predicate.logical_id(), &mut Budget::new(limits.clone())?)?;
+        limits.work -= 1;
+        let fault = evaluation
+            .predicate(predicate.logical_id(), &mut Budget::new(limits)?)
+            .expect_err("one below predicate Work");
+        assert!(matches!(
+            fault.kind,
+            FaultKind::Exhausted {
+                budget: BudgetKind::Work,
+                ..
+            }
+        ));
+
+        let mut limits = Limits::blind_cubic();
+        limits.work = 1_000;
+        let mut budget = Budget::new(limits)?;
+        evaluation.domain(region.logical_id(), &mut budget)?;
+        let domain_work = budget.usage().work;
+        assert!(domain_work < 1_000);
+        let mut limits = Limits::blind_cubic();
+        limits.work = domain_work;
+        evaluation.domain(region.logical_id(), &mut Budget::new(limits.clone())?)?;
+        limits.work -= 1;
+        let fault = evaluation
+            .domain(region.logical_id(), &mut Budget::new(limits)?)
+            .expect_err("one below domain Work");
+        assert!(matches!(
+            fault.kind,
+            FaultKind::Exhausted {
+                budget: BudgetKind::Work,
+                ..
+            }
+        ));
+        let mut staged_limits = Vec::new();
+        for (root, is_domain) in [(predicate.logical_id(), false), (region.logical_id(), true)] {
+            let run = |limit| -> TestResult<Result<(), crate::error::Fault>> {
+                let mut limits = Limits::blind_cubic();
+                limits.staged_payload_bytes = limit;
+                let mut budget = Budget::new(limits)?;
+                Ok(if is_domain {
+                    evaluation.domain(root, &mut budget)
+                } else {
+                    evaluation.predicate(root, &mut budget)
+                })
+            };
+            let (mut lower, mut upper) = (0, 1_048_576);
+            assert!(run(upper)?.is_ok());
+            while lower < upper {
+                let middle = lower + (upper - lower) / 2;
+                if run(middle)?.is_ok() {
+                    upper = middle;
+                } else {
+                    lower = middle + 1;
+                }
+            }
+            assert!(run(upper)?.is_ok());
+            let fault = run(upper - 1)?.expect_err("one below staged ceiling");
+            assert!(matches!(
+                fault.kind,
+                FaultKind::Exhausted {
+                    budget: BudgetKind::StagedPayloadBytes,
+                    ..
+                }
+            ));
+            staged_limits.push(upper);
+        }
+        // Predicate: one seed, 29 probes, 15 bodies and 28 child slots.
+        // Domain: one seed, 31 probes, 21 bodies, 30 slots and ten five-unit guards.
+        // Reserved backing is 16 map rows plus 15 pending predicates (496 bytes),
+        // or 32 map rows, 11 pending regions and one 80-byte nested predicate (768).
+        assert_eq!(
+            (predicate_work, domain_work, staged_limits),
+            (131, 195, vec![496, 768])
+        );
+        Ok(())
+    }
 
     /// ´test:unit:evidence-opposed-guard-shared-diamond´
     #[test]
@@ -490,6 +664,8 @@ mod tests {
         )?;
         assert_eq!(expanded.len(), 19);
         assert_eq!(facts.len(), 12);
+        assert_eq!(facts[0], (newest_predicate.logical_id(), false));
+        assert_eq!(facts.last(), Some(&(newest_predicate.logical_id(), true)));
         assert!(facts.contains(&(newest_predicate.logical_id(), true)));
         assert!(facts.contains(&(newest_predicate.logical_id(), false)));
         let attempt = |limit| -> TestResult<bool> {
