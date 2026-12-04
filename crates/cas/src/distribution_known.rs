@@ -153,6 +153,9 @@ pub(crate) fn same_class(
     desired_key: &mut Option<Vec<u8>>,
     budget: &mut Budget,
 ) -> Result<bool, Fault> {
+    if !same_non_endpoint_class(first, second) {
+        return Ok(false);
+    }
     let mut actual = first.clone();
     let Statement::Distribution(desired) = &second.statement else {
         return Ok(false);
@@ -180,4 +183,46 @@ pub(crate) fn same_class(
     Ok(desired_key
         .as_ref()
         .is_some_and(|key| actual_key.as_slice() == key.as_slice()))
+}
+
+/// Compare every typed equality field left unchanged by endpoint replacement.
+fn same_non_endpoint_class(first: &Judgment, second: &Judgment) -> bool {
+    if first.context != second.context
+        || first.layer != second.layer
+        || first.space != second.space
+        || first.residuals.len() != second.residuals.len()
+    {
+        return false;
+    }
+    let (Statement::Distribution(first_value), Statement::Distribution(second_value)) =
+        (&first.statement, &second.statement)
+    else {
+        return false;
+    };
+    let (
+        DistributionStatement::Equality {
+            space: first_space, ..
+        },
+        DistributionStatement::Equality {
+            space: second_space,
+            ..
+        },
+    ) = (first_value.as_ref(), second_value.as_ref())
+    else {
+        return false;
+    };
+    first_space == second_space
+        && first.residuals.iter().all(|residual| {
+            let first_count = first
+                .residuals
+                .iter()
+                .filter(|value| *value == residual)
+                .count();
+            let second_count = second
+                .residuals
+                .iter()
+                .filter(|value| *value == residual)
+                .count();
+            first_count == second_count
+        })
 }

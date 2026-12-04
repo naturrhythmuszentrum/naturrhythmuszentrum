@@ -4,7 +4,7 @@
 use crate::distribution_model::{DistributionCertificate, DistributionStatement};
 use crate::domain_model::Layer;
 use crate::model::Operator;
-use crate::proof_model::{Certificate, Statement};
+use crate::proof_model::{Certificate, GuardedObligation, Statement};
 use crate::search::SearchPolicy;
 use crate::task::Task;
 use crate::testing::common::TestResult;
@@ -547,6 +547,10 @@ fn distribution_known_discovery_entry_work() -> TestResult {
 /// A typed frozen projection rejects a later native equality in another space after enumeration.
 /// ´test:crate:distribution-frozen-candidate-class-locality´
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "both exact resource boundaries use the same selected theorem"
+)]
 fn distribution_frozen_candidate_class_locality() -> TestResult {
     let mut fixture = Fixture::new()?;
     let input = fixture.absolute()?;
@@ -558,6 +562,45 @@ fn distribution_frozen_candidate_class_locality() -> TestResult {
     let (before_arcs, before_manifest) =
         crate::frozen::typed_snapshot(&fixture.base.cas, &request, &policy, &mut small)?;
     assert!(!before_arcs.is_empty());
+
+    let mut payload_lower = 0;
+    let mut payload_upper = fresh_budget()?.limits().payload_bytes;
+    while payload_lower < payload_upper {
+        let middle = payload_lower + (payload_upper - payload_lower) / 2;
+        let mut limits = fresh_budget()?.limits().clone();
+        limits.payload_bytes = middle;
+        if crate::frozen::typed_snapshot(
+            &fixture.base.cas,
+            &request,
+            &policy,
+            &mut crate::budget::Budget::new(limits)?,
+        )
+        .is_ok()
+        {
+            payload_upper = middle;
+        } else {
+            payload_lower = middle + 1;
+        }
+    }
+    let mut staged_lower = 0;
+    let mut staged_upper = fresh_budget()?.limits().staged_payload_bytes;
+    while staged_lower < staged_upper {
+        let middle = staged_lower + (staged_upper - staged_lower) / 2;
+        let mut limits = fresh_budget()?.limits().clone();
+        limits.staged_payload_bytes = middle;
+        if crate::frozen::typed_snapshot(
+            &fixture.base.cas,
+            &request,
+            &policy,
+            &mut crate::budget::Budget::new(limits)?,
+        )
+        .is_ok()
+        {
+            staged_upper = middle;
+        } else {
+            staged_lower = middle + 1;
+        }
+    }
 
     fixture.space = alternate_space(&mut fixture)?;
     let other_input = fixture.absolute()?;
@@ -579,6 +622,20 @@ fn distribution_frozen_candidate_class_locality() -> TestResult {
     let mut large = fresh_budget()?;
     let (after_arcs, after_manifest) =
         crate::frozen::typed_snapshot(&fixture.base.cas, &request, &policy, &mut large)?;
+    let mut payload_limits = fresh_budget()?.limits().clone();
+    payload_limits.payload_bytes = payload_upper;
+    let mut payload_ledger = crate::budget::Budget::new(payload_limits)?;
+    let (payload_arcs, payload_manifest) =
+        crate::frozen::typed_snapshot(&fixture.base.cas, &request, &policy, &mut payload_ledger)?;
+    let mut staged_limits = fresh_budget()?.limits().clone();
+    staged_limits.staged_payload_bytes = staged_upper;
+    let mut staged_ledger = crate::budget::Budget::new(staged_limits)?;
+    let (staged_arcs, staged_manifest) =
+        crate::frozen::typed_snapshot(&fixture.base.cas, &request, &policy, &mut staged_ledger)?;
+    assert_eq!(payload_ledger.usage().work, small.usage().work);
+    assert_eq!(staged_ledger.usage().work, small.usage().work);
+    assert_eq!(payload_manifest, before_manifest);
+    assert_eq!(staged_manifest, before_manifest);
     assert_eq!(small.usage().work, large.usage().work);
     assert_eq!(before_manifest, after_manifest);
     let arc_fields = |arcs: Vec<crate::frozen::Arc>| {
@@ -586,7 +643,10 @@ fn distribution_frozen_candidate_class_locality() -> TestResult {
             .map(|arc| (arc.left, arc.right, arc.cost))
             .collect::<Vec<_>>()
     };
-    assert_eq!(arc_fields(before_arcs), arc_fields(after_arcs));
+    let expected_arcs = arc_fields(before_arcs);
+    assert_eq!(expected_arcs, arc_fields(after_arcs));
+    assert_eq!(expected_arcs, arc_fields(payload_arcs));
+    assert_eq!(expected_arcs, arc_fields(staged_arcs));
     let needed = large.usage().work;
     let at = crate::error::Location::new("typed frozen control");
     for short in [0, 1] {
@@ -613,6 +673,170 @@ fn distribution_frozen_candidate_class_locality() -> TestResult {
             assert!(ledger.usage().work >= 8);
         }
     }
+    Ok(())
+}
+
+/// A large rejected class avoids candidate key scratch; a final guard change stays unequal.
+/// ´test:crate:distribution-frozen-comparison-precheck´
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the tight key and final-field neighbours share one typed request"
+)]
+fn distribution_frozen_comparison_precheck() -> TestResult {
+    let mut fixture = Fixture::new()?;
+    let input = fixture.absolute()?;
+    let formal = fixture.node(
+        Operator::DistributionDerivative { order: 2 },
+        std::slice::from_ref(&input),
+    )?;
+    let selected = fixture.route(Task::Simplify, &[formal], false)?;
+    let request = selected.witness.judgment().clone();
+    let neighbour_formal = fixture.node(Operator::DistributionDerivative { order: 1 }, &[input])?;
+    let neighbour = fixture.route(Task::Simplify, &[neighbour_formal], false)?;
+    assert_ne!(neighbour.witness.judgment(), &request);
+    let mut neighbour_key = None;
+    assert!(crate::distribution_known::same_class(
+        &fixture.base.cas,
+        neighbour.witness.judgment(),
+        &request,
+        &mut neighbour_key,
+        &mut fresh_budget()?,
+    )?);
+    let request_key =
+        crate::wire_build::judgment_key(&fixture.base.cas, &request, &mut fresh_budget()?)?;
+    fixture.space = alternate_space(&mut fixture)?;
+    let other_input = fixture.absolute()?;
+    let other_formal = fixture.node(
+        Operator::DistributionDerivative { order: 2 },
+        &[other_input],
+    )?;
+    let other = fixture.route(Task::Simplify, &[other_formal], false)?;
+    let mut candidate = other.witness.judgment().clone();
+    let (Statement::Distribution(candidate_value), Statement::Distribution(request_value)) =
+        (&mut candidate.statement, &request.statement)
+    else {
+        return Err("distribution equality expected".into());
+    };
+    let (
+        DistributionStatement::Equality { left, right, .. },
+        DistributionStatement::Equality {
+            left: target_left,
+            right: target_right,
+            ..
+        },
+    ) = (candidate_value.as_mut(), request_value.as_ref())
+    else {
+        return Err("distribution equality expected".into());
+    };
+    left.clone_from(target_left);
+    right.clone_from(target_right);
+    let candidate_key = crate::wire_build::judgment_key_discovery(
+        &fixture.base.cas,
+        &candidate,
+        &mut fresh_budget()?,
+    )?;
+    assert!(candidate_key.len() > request_key.len());
+    let mut lower = 0;
+    let mut upper = fresh_budget()?.limits().staged_payload_bytes;
+    while lower < upper {
+        let middle = lower + (upper - lower) / 2;
+        let mut limits = fresh_budget()?.limits().clone();
+        limits.staged_payload_bytes = middle;
+        if crate::wire_build::judgment_key(
+            &fixture.base.cas,
+            &request,
+            &mut crate::budget::Budget::new(limits)?,
+        )
+        .is_ok()
+        {
+            upper = middle;
+        } else {
+            lower = middle + 1;
+        }
+    }
+    let staged_exact = upper;
+    let mut stage_limits = fresh_budget()?.limits().clone();
+    stage_limits.staged_payload_bytes = staged_exact;
+    let mut stage_key = None;
+    assert!(!crate::distribution_known::same_class(
+        &fixture.base.cas,
+        other.witness.judgment(),
+        &request,
+        &mut stage_key,
+        &mut crate::budget::Budget::new(stage_limits.clone())?,
+    )?);
+    assert!(matches!(
+        crate::wire_build::judgment_key_discovery(
+            &fixture.base.cas,
+            &candidate,
+            &mut crate::budget::Budget::new(stage_limits)?,
+        ),
+        Err(crate::Fault {
+            kind: crate::FaultKind::Exhausted {
+                budget: crate::budget::BudgetKind::StagedPayloadBytes,
+                ..
+            },
+            ..
+        })
+    ));
+    let mut limits = fresh_budget()?.limits().clone();
+    limits.payload_bytes = crate::graph::size(
+        request_key.len(),
+        crate::error::Location::new("typed frozen precheck"),
+    )?;
+    let mut desired_key = None;
+    assert!(!crate::distribution_known::same_class(
+        &fixture.base.cas,
+        other.witness.judgment(),
+        &request,
+        &mut desired_key,
+        &mut crate::budget::Budget::new(limits)?,
+    )?);
+    assert!(desired_key.is_none());
+
+    let left_predicate = crate::testing::native::predicate(
+        &mut fixture.base.cas,
+        &fixture.base.header,
+        crate::model::PredicateKind::NonZero,
+        std::slice::from_ref(&fixture.base.x),
+    )?;
+    let right_predicate = crate::testing::native::predicate(
+        &mut fixture.base.cas,
+        &fixture.base.header,
+        crate::model::PredicateKind::NonZero,
+        std::slice::from_ref(&fixture.base.one),
+    )?;
+    let mut equal = request.clone();
+    equal.residuals.push(GuardedObligation {
+        home: request.context.clone(),
+        scope: Vec::new(),
+        layer: Layer::Pointwise,
+        space: None,
+        region: fixture.base.domain.clone(),
+        predicate: left_predicate,
+    });
+    let mut changed_last = equal.clone();
+    changed_last.residuals[0].predicate = right_predicate;
+    let mut key = None;
+    assert!(crate::distribution_known::same_class(
+        &fixture.base.cas,
+        &equal,
+        &equal,
+        &mut key,
+        &mut fresh_budget()?,
+    )?);
+    assert!(!crate::distribution_known::same_class(
+        &fixture.base.cas,
+        &changed_last,
+        &equal,
+        &mut key,
+        &mut fresh_budget()?,
+    )?);
+    assert_ne!(
+        crate::wire_build::judgment_key(&fixture.base.cas, &equal, &mut fresh_budget()?)?,
+        crate::wire_build::judgment_key(&fixture.base.cas, &changed_last, &mut fresh_budget()?)?
+    );
     Ok(())
 }
 
