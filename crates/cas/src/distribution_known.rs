@@ -36,6 +36,33 @@ pub(crate) fn snapshot(
     policy: &CostPolicy,
     budget: &mut Budget,
 ) -> Result<Vec<Known>, Fault> {
+    snapshot_with_class(cas, context, policy, None, budget)
+}
+
+/// Keep only the requested complete class before frozen discovery retains candidate bytes.
+pub(crate) fn snapshot_for_frozen(
+    cas: &Cas,
+    judgment: &Judgment,
+    policy: &CostPolicy,
+    budget: &mut Budget,
+) -> Result<Vec<Known>, Fault> {
+    snapshot_with_class(
+        cas,
+        judgment.context.logical_id(),
+        policy,
+        Some(judgment),
+        budget,
+    )
+}
+
+/// Share one enumeration and its entry tariff while keeping ordinary typed discovery complete.
+fn snapshot_with_class(
+    cas: &Cas,
+    context: LogicalId,
+    policy: &CostPolicy,
+    frozen_class: Option<&Judgment>,
+    budget: &mut Budget,
+) -> Result<Vec<Known>, Fault> {
     budget.work(1, AT)?;
     let mut result = Vec::new();
     let mut retained = 0_u64;
@@ -54,6 +81,10 @@ pub(crate) fn snapshot(
             continue;
         };
         if policy.eligible_weight(application.rule).is_none() {
+            continue;
+        }
+        if frozen_class.is_some_and(|class| !same_non_endpoint_class(&application.judgment, class))
+        {
             continue;
         }
         budget.check(

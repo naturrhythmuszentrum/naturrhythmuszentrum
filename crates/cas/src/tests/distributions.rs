@@ -601,6 +601,25 @@ fn distribution_frozen_candidate_class_locality() -> TestResult {
             staged_lower = middle + 1;
         }
     }
+    let mut transition_lower = 0;
+    let mut transition_upper = fresh_budget()?.limits().transitions;
+    while transition_lower < transition_upper {
+        let middle = transition_lower + (transition_upper - transition_lower) / 2;
+        let mut limits = fresh_budget()?.limits().clone();
+        limits.transitions = middle;
+        if crate::frozen::typed_snapshot(
+            &fixture.base.cas,
+            &request,
+            &policy,
+            &mut crate::budget::Budget::new(limits)?,
+        )
+        .is_ok()
+        {
+            transition_upper = middle;
+        } else {
+            transition_lower = middle + 1;
+        }
+    }
 
     fixture.space = alternate_space(&mut fixture)?;
     let other_input = fixture.absolute()?;
@@ -611,6 +630,28 @@ fn distribution_frozen_candidate_class_locality() -> TestResult {
     let other = fixture.route(Task::Simplify, &[other_formal], false)?;
     let other_judgment = other.witness.judgment();
     assert_ne!(request, *other_judgment);
+    for order in 1..=48 {
+        if order == 2 {
+            continue;
+        }
+        let input = fixture.absolute()?;
+        let formal = fixture.node(Operator::DistributionDerivative { order }, &[input])?;
+        let neighbour = fixture.route(Task::Simplify, &[formal], false)?;
+        assert_ne!(request, *neighbour.witness.judgment());
+    }
+    let unfiltered = crate::distribution_known::snapshot(
+        &fixture.base.cas,
+        request.context.logical_id(),
+        &policy,
+        &mut fresh_budget()?,
+    )?;
+    let at = crate::error::Location::new("typed frozen population");
+    assert!(crate::graph::size(unfiltered.len(), at)? > transition_upper);
+    let retained = unfiltered
+        .iter()
+        .map(|value| value.encoding.len() + 256)
+        .sum::<usize>();
+    assert!(crate::graph::size(retained, at)? > staged_upper);
     let mut desired_key = None;
     assert!(!crate::distribution_known::same_class(
         &fixture.base.cas,
@@ -632,6 +673,50 @@ fn distribution_frozen_candidate_class_locality() -> TestResult {
     let mut staged_ledger = crate::budget::Budget::new(staged_limits)?;
     let (staged_arcs, staged_manifest) =
         crate::frozen::typed_snapshot(&fixture.base.cas, &request, &policy, &mut staged_ledger)?;
+    let mut transition_limits = fresh_budget()?.limits().clone();
+    transition_limits.transitions = transition_upper;
+    let mut transition_ledger = crate::budget::Budget::new(transition_limits.clone())?;
+    let (transition_arcs, transition_manifest) = crate::frozen::typed_snapshot(
+        &fixture.base.cas,
+        &request,
+        &policy,
+        &mut transition_ledger,
+    )?;
+    assert_eq!(transition_ledger.usage().work, small.usage().work);
+    assert_eq!(transition_manifest, before_manifest);
+    transition_limits.transitions -= 1;
+    assert!(matches!(
+        crate::frozen::typed_snapshot(
+            &fixture.base.cas,
+            &request,
+            &policy,
+            &mut crate::budget::Budget::new(transition_limits)?,
+        ),
+        Err(crate::Fault {
+            kind: crate::FaultKind::Exhausted {
+                budget: crate::budget::BudgetKind::Transitions,
+                ..
+            },
+            ..
+        })
+    ));
+    let mut short_staged_limits = fresh_budget()?.limits().clone();
+    short_staged_limits.staged_payload_bytes = staged_upper - 1;
+    assert!(matches!(
+        crate::frozen::typed_snapshot(
+            &fixture.base.cas,
+            &request,
+            &policy,
+            &mut crate::budget::Budget::new(short_staged_limits)?,
+        ),
+        Err(crate::Fault {
+            kind: crate::FaultKind::Exhausted {
+                budget: crate::budget::BudgetKind::StagedPayloadBytes,
+                ..
+            },
+            ..
+        })
+    ));
     assert_eq!(payload_ledger.usage().work, small.usage().work);
     assert_eq!(staged_ledger.usage().work, small.usage().work);
     assert_eq!(payload_manifest, before_manifest);
@@ -647,6 +732,7 @@ fn distribution_frozen_candidate_class_locality() -> TestResult {
     assert_eq!(expected_arcs, arc_fields(after_arcs));
     assert_eq!(expected_arcs, arc_fields(payload_arcs));
     assert_eq!(expected_arcs, arc_fields(staged_arcs));
+    assert_eq!(expected_arcs, arc_fields(transition_arcs));
     let needed = large.usage().work;
     let at = crate::error::Location::new("typed frozen control");
     for short in [0, 1] {

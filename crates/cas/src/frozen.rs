@@ -361,7 +361,7 @@ pub(crate) fn typed_snapshot(
     budget: &mut Budget,
 ) -> Result<(Vec<Arc>, Vec<u8>), Fault> {
     crate::proof_view::validate_judgment(cas, judgment, budget)?;
-    let known = crate::known::typed_snapshot(cas, judgment.context.logical_id(), policy, budget)?;
+    let known = crate::distribution_known::snapshot_for_frozen(cas, judgment, policy, budget)?;
     let mut arcs = Vec::new();
     let mut records = Vec::new();
     let mut desired_key = None;
