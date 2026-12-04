@@ -44,7 +44,7 @@ fn prepared_exponential_measurement_attribution() -> TestResult {
     }
     for (key, receipt) in &report.receipts {
         assert_eq!(receipt.exclusive, 5);
-        assert_eq!(receipt.inclusive, if key.4 == "outer" { 10 } else { 5 });
+        assert_eq!(receipt.inclusive, if key.5 == "outer" { 10 } else { 5 });
     }
     assert_eq!(report.ledgers.len(), 1);
     for ledger in report.ledgers.values() {
@@ -87,7 +87,7 @@ fn prepared_exponential_measurement_family_attribution() -> TestResult {
         report
             .receipts
             .iter()
-            .filter(|(key, _)| key.1 == "left")
+            .filter(|(key, _)| key.2 == "left")
             .map(|(_, r)| r.inclusive)
             .sum::<u64>(),
         3
@@ -96,7 +96,7 @@ fn prepared_exponential_measurement_family_attribution() -> TestResult {
         report
             .receipts
             .iter()
-            .filter(|(key, _)| key.1 == "right")
+            .filter(|(key, _)| key.2 == "right")
             .map(|(_, r)| r.inclusive)
             .sum::<u64>(),
         5

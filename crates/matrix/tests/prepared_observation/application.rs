@@ -212,7 +212,7 @@ fn masked_prepared_expm1_observation_agrees_through_last_native_exit() -> TestRe
     let native: Vec<_> = report
         .receipts
         .iter()
-        .filter(|(key, _)| key.4 == "prepared native traversal")
+        .filter(|(key, _)| key.5 == "prepared native traversal")
         .collect();
     assert_eq!(native.len(), 1);
     assert_eq!(
@@ -226,7 +226,7 @@ fn masked_prepared_expm1_observation_agrees_through_last_native_exit() -> TestRe
     let wrapper: Vec<_> = report
         .receipts
         .iter()
-        .filter(|(key, _)| key.4 == "pointwise evaluation")
+        .filter(|(key, _)| key.5 == "pointwise evaluation")
         .collect();
     assert_eq!(wrapper.len(), 1);
     assert_eq!(wrapper[0].1.inclusive, enabled.1);

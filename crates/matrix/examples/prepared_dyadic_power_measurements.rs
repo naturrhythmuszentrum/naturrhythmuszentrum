@@ -222,7 +222,7 @@ fn phase_rows(receipt: &trace::Report, parents: &[Row]) -> TestResult<Vec<Row>> 
         let matches = receipt
             .receipts
             .iter()
-            .filter(|((ledger, receipt_family, _, _, where_), _)| {
+            .filter(|((ledger, _, receipt_family, _, _, where_), _)| {
                 *ledger == ledgers[0] && receipt_family == family && where_ == operation
             })
             .map(|(_, value)| value)
