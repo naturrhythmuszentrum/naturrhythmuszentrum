@@ -242,7 +242,7 @@ pub(crate) fn typed_claim(
 }
 
 /// Copy a typed claim with the selected discovery Work mode.
-fn typed_claim_with_charge(
+pub(crate) fn typed_claim_with_charge(
     cas: &Cas,
     value: &Claim,
     budget: &mut Budget,

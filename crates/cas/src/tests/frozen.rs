@@ -118,3 +118,328 @@ fn frozen_cost_refusals() -> Result<(), Fault> {
     }
     Ok(())
 }
+
+mod discovery_tests {
+    use crate::budget::{Budget, BudgetKind};
+    use crate::cost::CostPolicy;
+    use crate::frozen::{Arc, snapshot};
+    use crate::graph::Draft;
+    use crate::model::Operator;
+    use crate::proof_model::{ApplicationDraft, Certificate, DomainContract, Statement};
+    use crate::rule::Primitive;
+    use crate::scalar_model::{Claim, Relation};
+    use crate::testing::common::TestResult;
+    use crate::testing::native::{Fixture, admit, fresh_budget, term};
+
+    const AT: crate::error::Location = crate::error::Location::new("frozen cost certification");
+
+    /// Source-only residents leave an empty matching graph and its manifest unchanged.
+    /// ´test:crate:frozen-empty-locality´
+    #[test]
+    fn frozen_empty_locality() -> TestResult {
+        let mut fixture = Fixture::new()?;
+        let claim = Claim {
+            context: fixture.context.clone(),
+            relation: Relation::EqualOnDomain,
+            left: fixture.one.clone(),
+            right: fixture.one.clone(),
+            residuals: Vec::new(),
+        };
+        let policy = CostPolicy::default();
+        let mut small = fresh_budget()?;
+        let (before_arcs, before_manifest) = snapshot(&fixture.cas, &claim, &policy, &mut small)?;
+        assert!(before_arcs.is_empty());
+        for index in 0..32 {
+            admit(
+                &mut fixture.cas,
+                Draft::Source {
+                    key: format!("frozen-empty-unrelated-{index}"),
+                    text: "unrelated".into(),
+                },
+            )?;
+        }
+        let mut large = fresh_budget()?;
+        let (after_arcs, after_manifest) = snapshot(&fixture.cas, &claim, &policy, &mut large)?;
+        assert!(after_arcs.is_empty());
+        assert_eq!(before_manifest, after_manifest);
+        assert_eq!(small.usage().work, large.usage().work);
+        Ok(())
+    }
+
+    /// A rejected same-context candidate changes neither selected arcs nor discovery Work.
+    /// ´test:crate:frozen-discovery-request-work´
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one fixed claim covers the adjacent refusal boundaries"
+    )]
+    fn frozen_discovery_request_work() -> TestResult {
+        let empty = Fixture::new()?;
+        let empty_claim = Claim {
+            context: empty.context.clone(),
+            relation: Relation::EqualOnDomain,
+            left: empty.one.clone(),
+            right: empty.one.clone(),
+            residuals: Vec::new(),
+        };
+        let mut empty_ledger = fresh_budget()?;
+        let (empty_arcs, empty_manifest) = snapshot(
+            &empty.cas,
+            &empty_claim,
+            &CostPolicy::default(),
+            &mut empty_ledger,
+        )?;
+        assert!(empty_arcs.is_empty());
+        let mut prefix = fresh_budget()?;
+        let requested_key = crate::wire::claim_key(&empty.cas, &empty_claim, &mut prefix)?;
+        crate::frozen::validate_domain(&empty.cas, &empty_claim, &mut prefix)?;
+        let prefix_work = prefix.usage().work;
+        let discovery = crate::graph::size(requested_key.len(), AT)? + 1;
+        assert_eq!(
+            empty_ledger.usage().work,
+            prefix_work + discovery + crate::graph::size(empty_manifest.len(), AT)?
+        );
+        for short in [0, 1] {
+            let mut limits = fresh_budget()?.limits().clone();
+            limits.work = 7 + prefix_work + discovery - short;
+            let mut ledger = Budget::new(limits)?;
+            ledger.work(7, AT)?;
+            let fault = snapshot(
+                &empty.cas,
+                &empty_claim,
+                &CostPolicy::default(),
+                &mut ledger,
+            )
+            .err()
+            .ok_or("entry boundary did not refuse final encoding")?;
+            assert!(matches!(
+                fault.kind,
+                crate::FaultKind::Exhausted {
+                    budget: BudgetKind::Work,
+                    ..
+                }
+            ));
+            assert_eq!(
+                ledger.usage().work,
+                7 + prefix_work + discovery - short * discovery
+            );
+        }
+
+        let mut fixture = Fixture::new()?;
+        let selected = fixture.cas.check_proof(
+            &fixture.context,
+            &[ApplicationDraft {
+                rule: Primitive::Reflexivity,
+                context: fixture.context.clone(),
+                conclusion: Statement::Equality {
+                    left: fixture.one.clone(),
+                    right: fixture.one.clone(),
+                    domain: fixture.domain.clone(),
+                    domain_contract: DomainContract::DefinedAndEqual,
+                },
+                premises: Vec::new(),
+                substitutions: Vec::new(),
+                certificate: Certificate::None,
+            }],
+            &mut fresh_budget()?,
+        )?;
+        let claim = crate::proof_view::scalar_claim(
+            &fixture.cas,
+            selected.judgment(),
+            &mut fresh_budget()?,
+        )?;
+        let policy = CostPolicy::default();
+        let mut small = fresh_budget()?;
+        let (before_arcs, before_manifest) = snapshot(&fixture.cas, &claim, &policy, &mut small)?;
+        assert_eq!(before_arcs.len(), 1);
+        let before_route = crate::frozen::dijkstra(
+            &before_arcs,
+            claim.left.logical_id(),
+            claim.right.logical_id(),
+            &mut fresh_budget()?,
+        )?;
+
+        let mut lower = 0;
+        let mut upper = fresh_budget()?.limits().staged_payload_bytes;
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2;
+            let mut limits = fresh_budget()?.limits().clone();
+            limits.staged_payload_bytes = middle;
+            if snapshot(&fixture.cas, &claim, &policy, &mut Budget::new(limits)?).is_ok() {
+                upper = middle;
+            } else {
+                lower = middle + 1;
+            }
+        }
+        let staged_exact = upper;
+        let mut exact_limits = fresh_budget()?.limits().clone();
+        exact_limits.staged_payload_bytes = staged_exact;
+        assert!(
+            snapshot(
+                &fixture.cas,
+                &claim,
+                &policy,
+                &mut Budget::new(exact_limits)?
+            )
+            .is_ok()
+        );
+        let mut short_limits = fresh_budget()?.limits().clone();
+        short_limits.staged_payload_bytes = staged_exact - 1;
+        let short_fault = snapshot(
+            &fixture.cas,
+            &claim,
+            &policy,
+            &mut Budget::new(short_limits)?,
+        )
+        .err()
+        .ok_or("one-below staged boundary accepted")?;
+        assert!(matches!(
+            short_fault.kind,
+            crate::FaultKind::Exhausted {
+                budget: BudgetKind::StagedPayloadBytes,
+                ..
+            }
+        ));
+
+        let mut numerator = fixture.one.clone();
+        for _ in 0..8 {
+            numerator = term(
+                &mut fixture.cas,
+                &fixture.header,
+                Operator::Add,
+                &[numerator, fixture.one.clone()],
+            )?;
+        }
+        let quotient = term(
+            &mut fixture.cas,
+            &fixture.header,
+            Operator::Div,
+            &[numerator, fixture.x.clone()],
+        )?;
+        fixture.cas.check_proof(
+            &fixture.context,
+            &[ApplicationDraft {
+                rule: Primitive::Reflexivity,
+                context: fixture.context.clone(),
+                conclusion: Statement::Equality {
+                    left: quotient.clone(),
+                    right: quotient,
+                    domain: fixture.domain.clone(),
+                    domain_contract: DomainContract::DefinedAndEqual,
+                },
+                premises: Vec::new(),
+                substitutions: Vec::new(),
+                certificate: Certificate::None,
+            }],
+            &mut fresh_budget()?,
+        )?;
+        for index in 0..32 {
+            admit(
+                &mut fixture.cas,
+                Draft::Source {
+                    key: format!("frozen-unrelated-{index}"),
+                    text: "unrelated".into(),
+                },
+            )?;
+        }
+        let mut large = fresh_budget()?;
+        let (after_arcs, after_manifest) = snapshot(&fixture.cas, &claim, &policy, &mut large)?;
+        assert_eq!(small.usage().work, large.usage().work);
+        assert_eq!(before_manifest, after_manifest);
+        let after_route = crate::frozen::dijkstra(
+            &after_arcs,
+            claim.left.logical_id(),
+            claim.right.logical_id(),
+            &mut fresh_budget()?,
+        )?;
+        assert_eq!(before_route, after_route);
+        let fields = |arcs: Vec<Arc>| {
+            arcs.into_iter()
+                .map(|arc| (arc.left, arc.right, arc.cost))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(fields(before_arcs), fields(after_arcs));
+
+        let mut tight_limits = fresh_budget()?.limits().clone();
+        tight_limits.staged_payload_bytes = staged_exact;
+        let open_fault = snapshot(
+            &fixture.cas,
+            &claim,
+            &policy,
+            &mut Budget::new(tight_limits)?,
+        )
+        .err()
+        .ok_or("comparison scratch unexpectedly fit")?;
+        assert!(matches!(
+            open_fault.kind,
+            crate::FaultKind::Exhausted {
+                budget: BudgetKind::StagedPayloadBytes,
+                ..
+            }
+        ));
+
+        let need = large.usage().work;
+        for short in [0, 1] {
+            let mut limits = fresh_budget()?.limits().clone();
+            limits.work = need + 7 - short;
+            let mut ledger = Budget::new(limits)?;
+            ledger.work(7, AT)?;
+            let result = snapshot(&fixture.cas, &claim, &policy, &mut ledger);
+            if short == 0 {
+                assert_eq!(result?.1, after_manifest);
+                assert_eq!(ledger.usage().work, need + 7);
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(crate::Fault {
+                        kind: crate::FaultKind::Exhausted {
+                            budget: BudgetKind::Work,
+                            ..
+                        },
+                        ..
+                    })
+                ));
+            }
+        }
+        let mut output_limits = fresh_budget()?.limits().clone();
+        output_limits.output_bytes = 0;
+        let mut output_ledger = Budget::new(output_limits.clone())?;
+        let output_fault = snapshot(&fixture.cas, &claim, &policy, &mut output_ledger)
+            .err()
+            .ok_or("late output refusal missing")?;
+        assert!(matches!(
+            output_fault.kind,
+            crate::FaultKind::Exhausted {
+                budget: BudgetKind::OutputBytes,
+                ..
+            }
+        ));
+        assert!(output_ledger.usage().work > 0);
+        let before_counts = fixture.cas.counts();
+        let publication_fault = fixture
+            .cas
+            .certify_scalar_frozen_cost(&claim, &policy, &mut Budget::new(output_limits)?)
+            .err()
+            .ok_or("failed certificate published")?;
+        assert!(matches!(
+            publication_fault.kind,
+            crate::FaultKind::Exhausted {
+                budget: BudgetKind::OutputBytes,
+                ..
+            }
+        ));
+        assert_eq!(fixture.cas.counts(), before_counts);
+        let mut unsupported = claim;
+        unsupported.relation = Relation::Derivative {
+            variable: "x".into(),
+        };
+        let fault = snapshot(&fixture.cas, &unsupported, &policy, &mut fresh_budget()?)
+            .err()
+            .ok_or("unsupported relation accepted")?;
+        assert!(matches!(
+            fault.kind,
+            crate::FaultKind::Invalid(crate::InvalidCode::UnsupportedFragment)
+        ));
+        Ok(())
+    }
+}

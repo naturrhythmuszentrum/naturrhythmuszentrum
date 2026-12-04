@@ -46,3 +46,13 @@ pub(crate) fn claim_key(cas: &Cas, claim: &Claim, budget: &mut Budget) -> Result
     let judgment = crate::proof_view::typed_claim(cas, claim, budget)?;
     crate::wire_build::judgment_key(cas, &judgment, budget)
 }
+
+/// Candidate-only complete claim key under the scalar frozen discovery prepayment.
+pub(crate) fn claim_key_discovery(
+    cas: &Cas,
+    claim: &Claim,
+    budget: &mut Budget,
+) -> Result<Vec<u8>, Fault> {
+    let judgment = crate::proof_view::typed_claim_with_charge(cas, claim, budget, false)?;
+    crate::wire_build::judgment_key_discovery(cas, &judgment, budget)
+}

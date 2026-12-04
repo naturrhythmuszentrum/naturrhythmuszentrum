@@ -8,7 +8,7 @@ use crate::budget::{Budget, BudgetKind};
 use crate::cost::CostPolicy;
 use crate::encoding::Encoder;
 use crate::error::{Fault, InvalidCode, Location};
-use crate::graph::{Cas, LogicalId, Vertex, encode_id, size, vertex_key};
+use crate::graph::{Cas, LogicalId, Vertex, encode_id, size};
 use crate::scalar_model::{Claim, Relation};
 
 /// A sealed finite-snapshot cost claim, independent of mathematical witness validity.
@@ -125,8 +125,11 @@ pub(crate) fn snapshot(
     let mut arcs = Vec::new();
     let mut retained = 0_u64;
     let default = *policy == CostPolicy::default();
+    let discovery = size(desired.len(), AT)?
+        .checked_add(1)
+        .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
+    budget.work(discovery, AT)?;
     for id in cas.state.indices.keys() {
-        budget.work(1, AT)?;
         let node = cas.state.node(*id, budget)?;
         let (application, shortcut_cost) = match node {
             Vertex::Application(value) => (value, None),
@@ -174,17 +177,17 @@ pub(crate) fn snapshot(
             continue;
         }
         let cost = shortcut_cost.unwrap_or(policy.weight(application.primitive)?);
-        let mut actual = crate::proof_check::claim(cas, application, budget)?;
+        let mut actual = crate::proof_check::claim_with_charge(cas, application, budget, false)?;
         actual.left = claim.left.clone();
         actual.right = claim.right.clone();
-        if crate::wire::claim_key(cas, &actual, budget)? != desired {
+        if crate::wire::claim_key_discovery(cas, &actual, budget)? != desired {
             continue;
         }
         let count = size(arcs.len(), AT)?
             .checked_add(1)
             .ok_or_else(|| Fault::capacity(BudgetKind::Transitions, AT))?;
         budget.check(BudgetKind::Transitions, count, AT)?;
-        let (_, key) = vertex_key(node, &cas.state, budget)?;
+        let (_, key) = crate::graph::vertex_key_discovery(node, &cas.state, budget)?;
         retained = retained
             .checked_add(size(key.len(), AT)?)
             .and_then(|n| n.checked_add(128))
@@ -214,7 +217,7 @@ pub(crate) fn snapshot(
 }
 
 /// Even an empty path must preserve the source's complete defined domain.
-fn validate_domain(cas: &Cas, claim: &Claim, budget: &mut Budget) -> Result<(), Fault> {
+pub(crate) fn validate_domain(cas: &Cas, claim: &Claim, budget: &mut Budget) -> Result<(), Fault> {
     let context = cas.checked(&claim.context, budget)?;
     let mut conditions = crate::conditions::Conditions::default();
     conditions.endpoint(
