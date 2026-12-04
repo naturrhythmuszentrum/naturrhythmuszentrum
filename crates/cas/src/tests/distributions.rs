@@ -544,6 +544,267 @@ fn distribution_known_discovery_entry_work() -> TestResult {
     Ok(())
 }
 
+/// Candidate views cannot spend the requested projection's byte or condition allowances.
+/// ´test:crate:distribution-candidate-view-locality´
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "each resource boundary is checked for both typed discovery routes"
+)]
+fn distribution_candidate_view_locality() -> TestResult {
+    use crate::budget::{Budget, BudgetKind};
+
+    let mut fixture = Fixture::new()?;
+    let input = fixture.node(Operator::RegularEmbed, &[fixture.base.x.clone()])?;
+    fixture.route(Task::Simplify, &[input], false)?;
+    let candidates = crate::distribution_known::snapshot(
+        &fixture.base.cas,
+        fixture.base.context.logical_id(),
+        &crate::cost::CostPolicy::default(),
+        &mut fresh_budget()?,
+    )?;
+    let request = candidates
+        .iter()
+        .min_by_key(|value| value.encoding.len())
+        .ok_or("missing typed equality")?
+        .judgment
+        .clone();
+    let context = request.context.logical_id();
+    let policy = crate::cost::CostPolicy::default();
+    let mut known_before_budget = fresh_budget()?;
+    let known_before = crate::distribution_known::snapshot(
+        &fixture.base.cas,
+        context,
+        &policy,
+        &mut known_before_budget,
+    )?;
+    let mut frozen_before_budget = fresh_budget()?;
+    let (frozen_before, manifest_before) = crate::frozen::typed_snapshot(
+        &fixture.base.cas,
+        &request,
+        &policy,
+        &mut frozen_before_budget,
+    )?;
+
+    let mut exact = Vec::new();
+    for frozen in [false, true] {
+        for kind in [
+            BudgetKind::PayloadBytes,
+            BudgetKind::StagedPayloadBytes,
+            BudgetKind::ConditionSteps,
+        ] {
+            let mut lower = 0;
+            let mut upper = match kind {
+                BudgetKind::PayloadBytes => fresh_budget()?.limits().payload_bytes,
+                BudgetKind::StagedPayloadBytes => fresh_budget()?.limits().staged_payload_bytes,
+                BudgetKind::ConditionSteps => fresh_budget()?.limits().condition_steps,
+                _ => unreachable!(),
+            };
+            while lower < upper {
+                let middle = lower + (upper - lower) / 2;
+                let mut limits = fresh_budget()?.limits().clone();
+                match kind {
+                    BudgetKind::PayloadBytes => limits.payload_bytes = middle,
+                    BudgetKind::StagedPayloadBytes => limits.staged_payload_bytes = middle,
+                    BudgetKind::ConditionSteps => limits.condition_steps = middle,
+                    _ => unreachable!(),
+                }
+                let mut budget = Budget::new(limits)?;
+                let succeeds = if frozen {
+                    crate::frozen::typed_snapshot(&fixture.base.cas, &request, &policy, &mut budget)
+                        .is_ok()
+                } else {
+                    crate::distribution_known::snapshot(
+                        &fixture.base.cas,
+                        context,
+                        &policy,
+                        &mut budget,
+                    )
+                    .is_ok()
+                };
+                if succeeds {
+                    upper = middle;
+                } else {
+                    lower = middle + 1;
+                }
+            }
+            exact.push((frozen, kind, upper));
+        }
+    }
+
+    let mut hypotheses = Vec::new();
+    let mut terms = Vec::new();
+    for index in 1..=150 {
+        let constant = crate::testing::native::term(
+            &mut fixture.base.cas,
+            &fixture.base.header,
+            Operator::Rational(crate::number::Rational::from_ratio(
+                index,
+                1,
+                &mut fresh_budget()?,
+            )?),
+            &[],
+        )?;
+        let denominator = crate::testing::native::term(
+            &mut fixture.base.cas,
+            &fixture.base.header,
+            Operator::Add,
+            &[fixture.base.x.clone(), constant],
+        )?;
+        let predicate = crate::testing::native::predicate(
+            &mut fixture.base.cas,
+            &fixture.base.header,
+            crate::model::PredicateKind::NonZero,
+            std::slice::from_ref(&denominator),
+        )?;
+        hypotheses.push(crate::graph::AssumptionDraft {
+            key: format!("scalar-guard-{index}"),
+            condition: crate::graph::Reference::Existing(predicate),
+        });
+        let quotient = crate::testing::native::term(
+            &mut fixture.base.cas,
+            &fixture.base.header,
+            Operator::Div,
+            &[fixture.base.one.clone(), denominator],
+        )?;
+        terms.push(quotient);
+    }
+    while terms.len() > 1 {
+        let mut next = Vec::new();
+        for pair in terms.chunks(2) {
+            if let [left, right] = pair {
+                next.push(crate::testing::native::term(
+                    &mut fixture.base.cas,
+                    &fixture.base.header,
+                    Operator::Add,
+                    &[left.clone(), right.clone()],
+                )?);
+            } else {
+                next.push(pair[0].clone());
+            }
+        }
+        terms = next;
+    }
+    let sum = terms.pop().ok_or("missing scalar expression")?;
+    let frame = crate::testing::native::admit(
+        &mut fixture.base.cas,
+        crate::graph::Draft::Context(crate::domain_model::ContextDraft::Local {
+            parent: crate::graph::Reference::Existing(fixture.base.context.clone()),
+            region: crate::graph::Reference::Existing(fixture.base.domain.clone()),
+            hypotheses,
+        }),
+    )?;
+    let domain = fixture
+        .base
+        .cas
+        .admissible_region(&frame, &mut fresh_budget()?)?;
+    let scalar = fixture.base.cas.check_proof(
+        &frame,
+        &[crate::proof_model::ApplicationDraft {
+            rule: crate::rule::Primitive::Reflexivity,
+            context: frame.clone(),
+            conclusion: Statement::Equality {
+                left: sum.clone(),
+                right: sum,
+                domain,
+                domain_contract: crate::proof_model::DomainContract::DefinedAndEqual,
+            },
+            premises: Vec::new(),
+            substitutions: Vec::new(),
+            certificate: Certificate::None,
+        }],
+        &mut fresh_budget()?,
+    )?;
+    let checked = crate::proof_storage::application(
+        &fixture.base.cas,
+        scalar.proof().logical_id(),
+        &mut fresh_budget()?,
+    )?;
+    assert!(!checked.conditions.qualified.is_empty());
+
+    for &(_, kind, boundary) in &exact {
+        let mut limits = fresh_budget()?.limits().clone();
+        match kind {
+            BudgetKind::PayloadBytes => limits.payload_bytes = boundary,
+            BudgetKind::StagedPayloadBytes => limits.staged_payload_bytes = boundary,
+            BudgetKind::ConditionSteps => limits.condition_steps = boundary,
+            _ => unreachable!(),
+        }
+        let mut view_budget = Budget::new(limits)?;
+        let view = crate::proof_view::application_with_charge(
+            &fixture.base.cas,
+            scalar.proof().logical_id(),
+            &mut view_budget,
+            false,
+        );
+        assert!(view.is_err(), "{kind:?} at {boundary} fits the scalar view");
+        let refusal = view.err().ok_or("unrelated scalar view admitted")?;
+        assert!(
+            matches!(refusal.kind, crate::FaultKind::Exhausted { budget, .. } if budget == kind),
+            "{kind:?} at {boundary}: {refusal:?}"
+        );
+    }
+
+    for (frozen, kind, boundary) in exact {
+        let mut limits = fresh_budget()?.limits().clone();
+        match kind {
+            BudgetKind::PayloadBytes => limits.payload_bytes = boundary,
+            BudgetKind::StagedPayloadBytes => limits.staged_payload_bytes = boundary,
+            BudgetKind::ConditionSteps => limits.condition_steps = boundary,
+            _ => unreachable!(),
+        }
+        let mut budget = Budget::new(limits.clone())?;
+        if frozen {
+            let (arcs, manifest) =
+                crate::frozen::typed_snapshot(&fixture.base.cas, &request, &policy, &mut budget)?;
+            assert_eq!(manifest, manifest_before);
+            let fields = |values: Vec<crate::frozen::Arc>| {
+                values
+                    .into_iter()
+                    .map(|arc| (arc.left, arc.right, arc.cost))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(fields(arcs), fields(frozen_before.clone()));
+            assert_eq!(budget.usage().work, frozen_before_budget.usage().work);
+        } else {
+            let known = crate::distribution_known::snapshot(
+                &fixture.base.cas,
+                context,
+                &policy,
+                &mut budget,
+            )?;
+            assert_eq!(known.len(), known_before.len());
+            for (actual, expected) in known.iter().zip(&known_before) {
+                assert_eq!(actual.proof, expected.proof);
+                assert_eq!(actual.encoding, expected.encoding);
+            }
+            assert_eq!(budget.usage().work, known_before_budget.usage().work);
+        }
+        if boundary > 0 {
+            match kind {
+                BudgetKind::PayloadBytes => limits.payload_bytes -= 1,
+                BudgetKind::StagedPayloadBytes => limits.staged_payload_bytes -= 1,
+                BudgetKind::ConditionSteps => limits.condition_steps -= 1,
+                _ => unreachable!(),
+            }
+            let mut short = Budget::new(limits)?;
+            let refusal = if frozen {
+                crate::frozen::typed_snapshot(&fixture.base.cas, &request, &policy, &mut short)
+                    .err()
+            } else {
+                crate::distribution_known::snapshot(&fixture.base.cas, context, &policy, &mut short)
+                    .err()
+            }
+            .ok_or("one-below resource limit admitted")?;
+            assert!(matches!(
+                refusal.kind,
+                crate::FaultKind::Exhausted { budget, .. } if budget == kind
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// A typed frozen projection rejects a later native equality in another space after enumeration.
 /// ´test:crate:distribution-frozen-candidate-class-locality´
 #[test]

@@ -70,6 +70,9 @@ fn snapshot_with_class(
         let Some((proof, shortcut)) = candidate(cas, *id, policy, budget)? else {
             continue;
         };
+        if !candidate_matches_before_view(cas, proof, context, policy, frozen_class, budget)? {
+            continue;
+        }
         let application = crate::proof_view::application_with_charge(cas, proof, budget, false)?;
         if application.judgment.context.logical_id() != context {
             continue;
@@ -120,6 +123,39 @@ fn snapshot_with_class(
         ))
     });
     Ok(result)
+}
+
+/// Inspect graph-owned theorem fields before a candidate-sized view or copy preflight.
+fn candidate_matches_before_view(
+    cas: &Cas,
+    proof: LogicalId,
+    context: LogicalId,
+    policy: &CostPolicy,
+    frozen_class: Option<&Judgment>,
+    budget: &mut Budget,
+) -> Result<bool, Fault> {
+    let Vertex::Proof(application) = cas.state.node(proof, budget)? else {
+        return Err(invalid());
+    };
+    let (judgment, rule) = match cas.state.node(*application, budget)? {
+        Vertex::Application(_) => return Ok(false),
+        Vertex::ScopedApplication(value) => (&value.judgment, value.rule),
+        Vertex::AnonymousLemma(_) => {
+            let value = cas.series_application(*application, budget)?;
+            (&value.judgment, value.rule)
+        }
+        _ => return Err(invalid()),
+    };
+    if judgment.context.logical_id() != context || policy.eligible_weight(rule).is_none() {
+        return Ok(false);
+    }
+    let Statement::Distribution(value) = &judgment.statement else {
+        return Ok(false);
+    };
+    if !matches!(value.as_ref(), DistributionStatement::Equality { .. }) {
+        return Ok(false);
+    }
+    Ok(frozen_class.is_none_or(|class| same_non_endpoint_class(judgment, class)))
 }
 
 /// Resolve a policy-matching proof without using the scalar application projection.
