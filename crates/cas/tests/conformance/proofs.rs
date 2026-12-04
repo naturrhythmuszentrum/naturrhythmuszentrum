@@ -2,11 +2,11 @@
 //! Public-contract checks for proofs.
 
 use nrz_cas::limits::{Budget, BudgetKind, Limits};
-use nrz_cas::proof::{GuardKind, Judgment, Primitive, Statement};
+use nrz_cas::proof::{GuardKind, Judgment, Primitive, Statement, VerifiedWitness};
 use nrz_cas::syntax::{
     AtomicSort, Declaration, Draft, ExpressionDraft, Field, Operator, Sort, Substitution,
 };
-use nrz_cas::{Cas, FaultKind, InvalidCode, Rational, Reference};
+use nrz_cas::{Cas, Fault, FaultKind, InvalidCode, Rational, Reference};
 
 use crate::testing::budgets::proof_budget as budget;
 use crate::testing::builders::at;
@@ -427,6 +427,236 @@ fn derived_shortcut_improvement() -> TestResult {
             .is_err()
     );
     assert_eq!(fixture.cas.canonical_snapshot(&mut budget()?)?, before);
+    Ok(())
+}
+
+fn derived_discovery_fixture(extra: bool) -> TestResult<(Fixture, VerifiedWitness)> {
+    let mut fixture = Fixture::new()?;
+    let sum = fixture.term(Operator::Add, &[fixture.x.clone(), fixture.x.clone()])?;
+    let product = fixture.term(Operator::Mul, &[fixture.two.clone(), fixture.x.clone()])?;
+    let witness = fixture.cas.check_proof(
+        &fixture.context,
+        &[equality(
+            &fixture.context,
+            &fixture.domain,
+            Primitive::Jets,
+            &sum,
+            &product,
+        )],
+        &mut budget()?,
+    )?;
+    fixture
+        .cas
+        .register_derived(&witness, witness.judgment(), 3, &mut budget()?)?;
+    fixture
+        .cas
+        .register_derived(&witness, witness.judgment(), 2, &mut budget()?)?;
+    fixture.cas.admit(
+        &[Draft::Source {
+            key: "derived-capacity-base".into(),
+            text: "x".repeat(8_192),
+        }],
+        &mut budget()?,
+    )?;
+    if extra {
+        let other_sum = fixture.term(Operator::Add, &[fixture.y.clone(), fixture.y.clone()])?;
+        let other_product =
+            fixture.term(Operator::Mul, &[fixture.two.clone(), fixture.y.clone()])?;
+        let other = fixture.cas.check_proof(
+            &fixture.context,
+            &[equality(
+                &fixture.context,
+                &fixture.domain,
+                Primitive::Jets,
+                &other_sum,
+                &other_product,
+            )],
+            &mut budget()?,
+        )?;
+        fixture
+            .cas
+            .register_derived(&other, other.judgment(), 1, &mut budget()?)?;
+        let mut unrelated = fixture.y.clone();
+        for _ in 0..8 {
+            unrelated = fixture.term(Operator::Add, &[unrelated, fixture.zero.clone()])?;
+            fixture.cas.check_proof(
+                &fixture.context,
+                &[equality(
+                    &fixture.context,
+                    &fixture.domain,
+                    Primitive::Reflexivity,
+                    &unrelated,
+                    &unrelated,
+                )],
+                &mut budget()?,
+            )?;
+        }
+        let mut denominator = fixture.y.clone();
+        for _ in 0..12 {
+            denominator = fixture.term(Operator::Add, &[denominator, fixture.x.clone()])?;
+            unrelated = fixture.term(Operator::Div, &[unrelated, denominator.clone()])?;
+        }
+        let large = fixture.cas.check_proof(
+            &fixture.context,
+            &[equality(
+                &fixture.context,
+                &fixture.domain,
+                Primitive::Reflexivity,
+                &unrelated,
+                &unrelated,
+            )],
+            &mut budget()?,
+        )?;
+        assert!(large.judgment().residuals.len() >= 8);
+    }
+    Ok((fixture, witness))
+}
+
+struct DerivedAttempt {
+    admitted: bool,
+    work: u64,
+    before_payload: u64,
+    candidate_increment: u64,
+    registered_adjustment: u64,
+    fault: Option<Fault>,
+}
+
+fn derived_discovery_attempt(extra: bool, stage: u64, work: u64) -> TestResult<DerivedAttempt> {
+    let (mut fixture, witness) = derived_discovery_fixture(extra)?;
+    let before = fixture.cas.counts();
+    let mut limits = budget()?.limits().clone();
+    limits.staged_payload_bytes = stage;
+    limits.work = work;
+    let mut ledger = Budget::new(limits)?;
+    ledger.work(7, nrz_cas::Location::new("derived discovery spent prefix"))?;
+    let result = fixture
+        .cas
+        .register_derived(&witness, witness.judgment(), 1, &mut ledger);
+    let after = fixture.cas.counts();
+    if result.is_err() {
+        assert_eq!(before.vertices, after.vertices);
+        assert_eq!(before.payload_bytes, after.payload_bytes);
+    }
+    Ok(DerivedAttempt {
+        admitted: result.is_ok(),
+        work: ledger.usage().work,
+        before_payload: before.payload_bytes,
+        candidate_increment: after.payload_bytes - before.payload_bytes,
+        registered_adjustment: ledger.registered_judgment_bytes(),
+        fault: result.err(),
+    })
+}
+
+/// Discovery Work is fixed by the requested shortcut after witness recheck.
+/// ´test:integration:derived-shortcut-discovery-work´
+#[test]
+fn derived_shortcut_discovery_work() -> TestResult {
+    let sufficient = 16_777_216;
+    let small = derived_discovery_attempt(false, sufficient, u64::MAX / 2)?;
+    let large = derived_discovery_attempt(true, sufficient, u64::MAX / 2)?;
+    assert!(small.admitted && large.admitted);
+    assert_eq!(small.work, large.work);
+    assert_eq!(small.work, 102_583);
+    assert_eq!(small.candidate_increment, large.candidate_increment);
+    for extra in [false, true] {
+        let exact = derived_discovery_attempt(extra, sufficient, small.work)?;
+        assert!(exact.admitted);
+        assert_eq!(exact.work, small.work);
+        let short = derived_discovery_attempt(extra, sufficient, small.work - 1)?;
+        assert!(!short.admitted);
+        assert!(matches!(
+            short.fault.as_ref().map(|fault| &fault.kind),
+            Some(FaultKind::Exhausted {
+                budget: BudgetKind::Work,
+                ..
+            })
+        ));
+    }
+    Ok(())
+}
+
+/// A shortcut must strictly improve every matching incumbent and retain failed spend.
+/// ´test:integration:derived-shortcut-discovery-refusals´
+#[test]
+fn derived_shortcut_discovery_refusals() -> TestResult {
+    let (mut fixture, witness) = derived_discovery_fixture(true)?;
+    let before = fixture.cas.counts();
+    let mut late = budget()?;
+    late.work(7, nrz_cas::Location::new("derived refusal spent prefix"))?;
+    let fault = fixture
+        .cas
+        .register_derived(&witness, witness.judgment(), 2, &mut late)
+        .err()
+        .ok_or("equal incumbent accepted")?;
+    assert_eq!(fault.kind, FaultKind::Invalid(InvalidCode::Policy));
+    assert!(late.usage().work > 7);
+    for rejected in [3, 0, 1_000_001] {
+        let fault = fixture
+            .cas
+            .register_derived(&witness, witness.judgment(), rejected, &mut budget()?)
+            .err()
+            .ok_or("non-improving or out-of-range shortcut accepted")?;
+        assert_eq!(fault.kind, FaultKind::Invalid(InvalidCode::Policy));
+    }
+    assert_eq!(fixture.cas.counts().vertices, before.vertices);
+    assert_eq!(fixture.cas.counts().payload_bytes, before.payload_bytes);
+    fixture
+        .cas
+        .register_derived(&witness, witness.judgment(), 1, &mut budget()?)?;
+    let after = fixture.cas.counts();
+    let fault = fixture
+        .cas
+        .register_derived(&witness, witness.judgment(), 1, &mut budget()?)
+        .err()
+        .ok_or("equal cheapest shortcut accepted")?;
+    assert_eq!(fault.kind, FaultKind::Invalid(InvalidCode::Policy));
+    assert_eq!(fixture.cas.counts().vertices, after.vertices);
+    assert_eq!(fixture.cas.counts().payload_bytes, after.payload_bytes);
+    Ok(())
+}
+
+/// Each store admits the same candidate increment at its own exact staged boundary.
+/// ´test:integration:derived-shortcut-staged-increment´
+#[test]
+fn derived_shortcut_staged_increment() -> TestResult {
+    let mut increments = Vec::new();
+    let mut exact_work = Vec::new();
+    for extra in [false, true] {
+        let mut low = 0;
+        let mut high = 16_777_216;
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if derived_discovery_attempt(extra, middle, u64::MAX / 2)?.admitted {
+                high = middle;
+            } else {
+                low = middle + 1;
+            }
+        }
+        let exact = derived_discovery_attempt(extra, high, u64::MAX / 2)?;
+        let short = derived_discovery_attempt(extra, high - 1, u64::MAX / 2)?;
+        assert!(exact.admitted);
+        exact_work.push(exact.work);
+        assert_eq!(exact.registered_adjustment, 0);
+        let reservation = if extra { 576 } else { 512 };
+        assert_eq!(
+            high,
+            exact.before_payload + reservation + exact.candidate_increment
+        );
+        assert!(!short.admitted);
+        let fault = short.fault.ok_or("missing staged refusal")?;
+        assert!(matches!(
+            fault.kind,
+            FaultKind::Exhausted {
+                budget: BudgetKind::StagedPayloadBytes,
+                ..
+            }
+        ));
+        assert_eq!(fault.location.operation, "vertex admission");
+        increments.push(exact.candidate_increment);
+    }
+    assert_eq!(increments[0], increments[1]);
+    assert_eq!(exact_work[0], exact_work[1]);
+    assert_eq!(exact_work[0], 102_583);
     Ok(())
 }
 

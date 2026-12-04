@@ -253,8 +253,11 @@ impl Cas {
             }
             cas.recheck_witness(witness, budget)?;
             let mut incumbent = checked.cost;
+            let discovery = size(expected.len(), AT)?
+                .checked_add(1)
+                .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
+            budget.work(discovery, AT)?;
             for id in cas.state.indices.keys() {
-                budget.work(1, AT)?;
                 let (value, weight) = match cas.state.node(*id, budget)? {
                     Vertex::Application(value) => (value, value.cost),
                     Vertex::ScopedApplication(value) => {
@@ -266,10 +269,6 @@ impl Cas {
                     Vertex::Shortcut { proof, cost } => (application(cas, *proof, budget)?, *cost),
                     _ => continue,
                 };
-                let mut out = Encoder::new(budget, AT);
-                encode_application(value, &mut out)?;
-                let bytes = size(out.finish().len(), AT)?;
-                budget.work(bytes, AT)?;
                 if value.context == checked.context
                     && value.left == checked.left
                     && value.right == checked.right
