@@ -1530,7 +1530,11 @@ fn proof_transaction_exact_work_boundary() -> TestResult {
             actual.proof().logical_id().kind,
             expected.proof().logical_id().kind
         );
-        assert!(actual.proof().logical_id().serial > expected.proof().logical_id().serial);
+        // The prepaid one-below refusal occurs before allocating a proof serial.
+        assert_eq!(
+            actual.proof().logical_id().serial,
+            expected.proof().logical_id().serial
+        );
         assert_eq!(
             fixture.cas.export_witness(&actual, &mut budget()?)?,
             control.cas.export_witness(&expected, &mut budget()?)?

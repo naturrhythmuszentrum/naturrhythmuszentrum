@@ -206,7 +206,7 @@ fn supplied_premise_surplus_slots() -> TestResult {
             fault,
             Fault::invalid(InvalidCode::Rule, Location::new("typed proof admission"))
         );
-        assert_eq!(budget.usage().work, 32_195);
+        assert_eq!(budget.usage().work, 39);
         assert_eq!(budget.limits(), &limits);
         assert_eq!(snapshot(&base.cas)?, before);
         let ordinary = base

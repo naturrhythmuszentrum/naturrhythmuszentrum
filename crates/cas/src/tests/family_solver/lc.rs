@@ -54,7 +54,7 @@ fn lc_original_coefficient_equality_replays() -> TestResult {
             replay.usage().work,
             bytes.len()
         ),
-        (102_107, 374_150, 2_479, 2_479)
+        (102_107, 341_145, 2_479, 2_479)
     );
     Ok(())
 }

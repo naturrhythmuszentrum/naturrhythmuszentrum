@@ -112,7 +112,7 @@ impl Numerical {
 /// Measured Work, staged bytes and output bytes for the immutable default-profile live fixture.
 pub(super) const fn profiles() -> [[u64; 3]; 6] {
     [
-        [204_186, 151_973, 57_042],
+        [124_866, 151_973, 57_042],
         [32_137, 57_298, 57_506],
         [29_064, 57_762, 57_970],
         [29_112, 115_252, 115_428],

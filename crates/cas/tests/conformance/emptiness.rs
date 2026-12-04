@@ -8,6 +8,7 @@ use crate::testing::builders::admit;
 use crate::testing::common::TestResult;
 use crate::testing::proofs::Fixture;
 use nrz_cas::domain::{AmbientDomain, Layer, RegionDraft, RegionExpr};
+use nrz_cas::limits::{Budget, BudgetKind, Limits};
 use nrz_cas::proof::{
     ApplicationDraft, Certificate, EmptinessDag, EmptyEvidence, EmptyFact, EmptyFactor,
     EmptyFactorIdentity, EmptyLeaf, EmptyNode, Judgment, Primitive, Statement,
@@ -599,9 +600,29 @@ fn emptiness_resource_measurements() -> TestResult {
             u64::try_from(bytes.len())?,
             fixture.cas.counts().payload_bytes - before
         ],
-        // One Emptiness application prepays its complete check, and one
-        // supplied 789-byte witness prepays the complete fresh replay.
-        [5_016, 39_093, 789, 789, 789, 3_178]
+        // Three supplied drafts prepay the complete batch, and one supplied
+        // 789-byte witness prepays the complete fresh replay.
+        [5_016, 3, 789, 789, 789, 3_178]
     );
+    let (mut short, mut steps, input) = trimming_case()?;
+    let trimmed = short.cas.trim_emptiness(&input, &mut budget()?)?;
+    steps.push(application(&short, trimmed, vec![0, 1])?);
+    let before = short.cas.counts();
+    let mut budget = Budget::new(Limits {
+        work: 2,
+        ..Limits::default()
+    })?;
+    let fault = short
+        .cas
+        .check_proof(&short.context, &steps, &mut budget)
+        .expect_err("one-below draft Work accepted");
+    assert!(matches!(
+        fault.kind,
+        FaultKind::Exhausted {
+            budget: BudgetKind::Work,
+            ..
+        }
+    ));
+    assert_eq!(short.cas.counts(), before);
     Ok(())
 }

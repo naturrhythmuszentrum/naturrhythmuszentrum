@@ -109,7 +109,7 @@ fn lc_root_theorem_separate_ledgers() -> TestResult {
         (
             generation(266_508, 3_346, 2),
             BudgetUsage {
-                work: 704_042,
+                work: 325_716,
                 arithmetic_steps: 15_737,
                 condition_steps: 53,
                 coefficient_ops: 19_626,

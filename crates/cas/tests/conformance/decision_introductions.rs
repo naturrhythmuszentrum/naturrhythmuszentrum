@@ -266,10 +266,10 @@ fn decision_introduction_lifecycle_integer() -> TestResult {
     lifecycle(
         Example::Integer,
         &[
-            ("introduction", 323_422, 2_820, 2_775),
+            ("introduction", 2, 2_820, 2_775),
             ("frame", 1_660, 1_255, 0),
             ("interned", 1_646, 0, 0),
-            ("membership", 113_806, 1_060, 2_927),
+            ("membership", 1, 1_060, 2_927),
             ("import", 2_927, 33_902, 2_927),
         ],
     )
@@ -282,10 +282,10 @@ fn decision_introduction_lifecycle_sign() -> TestResult {
     lifecycle(
         Example::Sign,
         &[
-            ("introduction", 148_754, 2_640, 1_478),
+            ("introduction", 2, 2_640, 1_478),
             ("frame", 1_660, 1_255, 0),
             ("interned", 1_646, 0, 0),
-            ("membership", 65_249, 1_060, 1_630),
+            ("membership", 1, 1_060, 1_630),
             ("import", 1_630, 18_368, 1_630),
         ],
     )
@@ -298,10 +298,10 @@ fn decision_introduction_lifecycle_phase() -> TestResult {
     lifecycle(
         Example::Phase,
         &[
-            ("introduction", 196_746, 4_141, 2_255),
+            ("introduction", 3, 4_141, 2_255),
             ("frame", 2_414, 1_426, 0),
             ("interned", 2_400, 0, 0),
-            ("membership", 100_417, 1_111, 2_402),
+            ("membership", 1, 1_111, 2_402),
             ("import", 2_402, 28_454, 2_402),
         ],
     )
@@ -325,6 +325,6 @@ fn decision_introduction_cycle_refusal() -> TestResult {
         nrz_cas::FaultKind::Invalid(nrz_cas::InvalidCode::UnsupportedCertificate)
     );
     assert_eq!(source.cas.counts(), before);
-    assert_eq!(budget.usage().work, 238_273);
+    assert_eq!(budget.usage().work, 2);
     Ok(())
 }

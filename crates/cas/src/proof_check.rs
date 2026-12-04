@@ -7,14 +7,80 @@ use crate::budget::{Budget, BudgetKind};
 use crate::conditions::{Conditions, Obligation};
 use crate::error::{Fault, InvalidCode, Location};
 use crate::graph::{Cas, LogicalId, size};
+use crate::proof_model::{ApplicationDraft, Certificate};
 use crate::rule::Primitive;
 use crate::rule_check::{mismatch, premise};
 use crate::scalar_model::{
     CheckedStep, Claim, Compiled, Guard, ProofStep, Relation, VerifiedWitness,
 };
+use crate::substitution::Substitution;
 
 /// Static location for proof transactions.
 const AT: Location = Location::new("proof admission");
+
+/// Measure one scalar input through borrowed fields, before any variable-length clone.
+fn measure_fields(
+    cas: &Cas,
+    relation: &Relation,
+    premises: &[u32],
+    path: &[u32],
+    substitutions: &[Substitution],
+    certificate: Option<&crate::multiplicity::SquareFreeCertificate>,
+    budget: &mut Budget,
+) -> Result<u64, Fault> {
+    budget.check(BudgetKind::ProofNodes, size(premises.len(), AT)?, AT)?;
+    budget.check(BudgetKind::Depth, size(path.len(), AT)?, AT)?;
+    budget.check(BudgetKind::Vertices, size(substitutions.len(), AT)?, AT)?;
+    if let Relation::Jacobian { variables } = relation {
+        budget.check(
+            BudgetKind::PolynomialVariables,
+            size(variables.len(), AT)?,
+            AT,
+        )?;
+    }
+    let certificate_bytes = match certificate {
+        Some(value) => value.payload(budget)?,
+        None => 0,
+    };
+    let mut out = crate::encoding::Encoder::new(budget, AT);
+    crate::wire::encode_relation(relation, &mut out)?;
+    if let Some(value) = certificate {
+        value.encode(&mut out)?;
+    }
+    out.count(premises.len())?;
+    for index in premises {
+        crate::wire::index(*index, &mut out)?;
+    }
+    out.count(path.len())?;
+    for index in path {
+        crate::wire::index(*index, &mut out)?;
+    }
+    let mut previous: Option<&str> = None;
+    out.count(substitutions.len())?;
+    for substitution in substitutions {
+        if previous.is_some_and(|key| key >= substitution.key.as_str()) {
+            return Err(mismatch());
+        }
+        previous = Some(&substitution.key);
+        out.name(&substitution.key)?;
+        let id = cas.checked(&substitution.replacement, out.budget())?;
+        crate::graph::encode_id(id, &mut out)?;
+    }
+    size(out.finish().len(), AT)?
+        .checked_add(512)
+        .and_then(|n| n.checked_add(certificate_bytes))
+        .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))
+}
+
+/// Check the same aggregate payload envelope after measuring every borrowed step.
+fn finish_input_measurement(cas: &Cas, total: u64, budget: &mut Budget) -> Result<(), Fault> {
+    let peak = total
+        .checked_mul(4)
+        .and_then(|n| n.checked_add(cas.counts().payload_bytes))
+        .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
+    budget.check(BudgetKind::StagedPayloadBytes, peak, AT)?;
+    budget.work(total, AT)
+}
 
 /// Measure all caller-owned collections before cloning proof payloads or reserving stacks.
 fn measure_input(cas: &Cas, steps: &[ProofStep], budget: &mut Budget) -> Result<(), Fault> {
@@ -22,60 +88,55 @@ fn measure_input(cas: &Cas, steps: &[ProofStep], budget: &mut Budget) -> Result<
         budget.check(BudgetKind::ProofNodes, size(steps.len(), AT)?, AT)?;
         let mut total = 0_u64;
         for step in steps {
-            budget.check(BudgetKind::ProofNodes, size(step.premises.len(), AT)?, AT)?;
-            budget.check(BudgetKind::Depth, size(step.path.len(), AT)?, AT)?;
-            budget.check(
-                BudgetKind::Vertices,
-                size(step.substitutions.len(), AT)?,
-                AT,
-            )?;
-            if let Relation::Jacobian { variables } = &step.relation {
-                budget.check(
-                    BudgetKind::PolynomialVariables,
-                    size(variables.len(), AT)?,
-                    AT,
-                )?;
-            }
-            let certificate_bytes = match &step.certificate {
-                Some(value) => value.payload(budget)?,
-                None => 0,
-            };
-            let mut out = crate::encoding::Encoder::new(budget, AT);
-            crate::wire::encode_relation(&step.relation, &mut out)?;
-            if let Some(value) = &step.certificate {
-                value.encode(&mut out)?;
-            }
-            out.count(step.premises.len())?;
-            for index in &step.premises {
-                crate::wire::index(*index, &mut out)?;
-            }
-            out.count(step.path.len())?;
-            for index in &step.path {
-                crate::wire::index(*index, &mut out)?;
-            }
-            let mut previous: Option<&str> = None;
-            out.count(step.substitutions.len())?;
-            for substitution in &step.substitutions {
-                if previous.is_some_and(|key| key >= substitution.key.as_str()) {
-                    return Err(mismatch());
-                }
-                previous = Some(&substitution.key);
-                out.name(&substitution.key)?;
-                let id = cas.checked(&substitution.replacement, out.budget())?;
-                crate::graph::encode_id(id, &mut out)?;
-            }
             total = total
-                .checked_add(size(out.finish().len(), AT)?)
-                .and_then(|n| n.checked_add(512))
-                .and_then(|n| n.checked_add(certificate_bytes))
+                .checked_add(measure_fields(
+                    cas,
+                    &step.relation,
+                    &step.premises,
+                    &step.path,
+                    &step.substitutions,
+                    step.certificate.as_ref(),
+                    budget,
+                )?)
                 .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
         }
-        let peak = total
-            .checked_mul(4)
-            .and_then(|n| n.checked_add(cas.counts().payload_bytes))
-            .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
-        budget.check(BudgetKind::StagedPayloadBytes, peak, AT)?;
-        budget.work(total, AT)
+        finish_input_measurement(cas, total, budget)
+    })
+}
+
+/// Measure scalar draft fields once before their variable-length payloads are cloned.
+pub(crate) fn measure_drafts(
+    cas: &Cas,
+    steps: &[ApplicationDraft],
+    budget: &mut Budget,
+) -> Result<(), Fault> {
+    crate::work_observation::observe!(budget, AT, {
+        budget.check(BudgetKind::ProofNodes, size(steps.len(), AT)?, AT)?;
+        let mut total = 0_u64;
+        for step in steps {
+            let (relation, _, _) =
+                crate::proof_view::scalar_parts(cas, &step.context, &step.conclusion, budget)?;
+            let path: &[_] = match &step.certificate {
+                Certificate::Congruence(path) => path,
+                _ => &[],
+            };
+            let certificate = match &step.certificate {
+                Certificate::SquareFree(value) => Some(value.as_ref()),
+                _ => None,
+            };
+            total = total
+                .checked_add(measure_fields(
+                    cas,
+                    &relation,
+                    &step.premises,
+                    path,
+                    &step.substitutions,
+                    certificate,
+                    budget,
+                )?)
+                .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
+        }
+        finish_input_measurement(cas, total, budget)
     })
 }
 
@@ -171,7 +232,30 @@ pub(crate) fn compile(
     steps: &[ProofStep],
     budget: &mut Budget,
 ) -> Result<Compiled, Fault> {
-    measure_input(cas, steps, budget)?;
+    compile_with_measurement(cas, context, steps, budget, true)
+}
+
+/// Compile scalar drafts whose complete borrowed input was already measured.
+pub(crate) fn compile_measured(
+    cas: &mut Cas,
+    context: LogicalId,
+    steps: &[ProofStep],
+    budget: &mut Budget,
+) -> Result<Compiled, Fault> {
+    compile_with_measurement(cas, context, steps, budget, false)
+}
+
+/// Keep all schema and publication checks identical across both entry routes.
+fn compile_with_measurement(
+    cas: &mut Cas,
+    context: LogicalId,
+    steps: &[ProofStep],
+    budget: &mut Budget,
+    measure: bool,
+) -> Result<Compiled, Fault> {
+    if measure {
+        measure_input(cas, steps, budget)?;
+    }
     preflight(cas, context, steps, budget)?;
     let mut result = Compiled {
         steps: Vec::new(),
@@ -223,9 +307,34 @@ pub(crate) fn compile_step(
     earlier: &[CheckedStep],
     budget: &mut Budget,
 ) -> Result<CheckedStep, Fault> {
+    compile_step_with_measurement(cas, context, step, earlier, budget, true)
+}
+
+/// Reconstruct one step whose borrowed draft was measured before scalar conversion.
+pub(crate) fn compile_step_measured(
+    cas: &mut Cas,
+    context: LogicalId,
+    step: &ProofStep,
+    earlier: &[CheckedStep],
+    budget: &mut Budget,
+) -> Result<CheckedStep, Fault> {
+    compile_step_with_measurement(cas, context, step, earlier, budget, false)
+}
+
+/// Share step checking while allowing a borrowed draft to supply its measurement.
+fn compile_step_with_measurement(
+    cas: &mut Cas,
+    context: LogicalId,
+    step: &ProofStep,
+    earlier: &[CheckedStep],
+    budget: &mut Budget,
+    measure: bool,
+) -> Result<CheckedStep, Fault> {
     crate::work_observation::observe!(budget, AT, {
         crate::context::require_closed(&cas.state, context, budget)?;
-        measure_input(cas, std::slice::from_ref(step), budget)?;
+        if measure {
+            measure_input(cas, std::slice::from_ref(step), budget)?;
+        }
         preflight_step(cas, context, step, budget)?;
         budget.work(1, AT)?;
         if matches!(step.relation, Relation::SquareFree { .. })

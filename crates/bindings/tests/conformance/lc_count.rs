@@ -129,7 +129,7 @@ fn bindings_lc_count_complete() -> TestResult {
     );
     assert_eq!(model_work, 34_759);
     assert_eq!(physical_work, 81_459);
-    assert_eq!(budget.usage().work, 317_559);
+    assert_eq!(budget.usage().work, 148_843);
     Ok(())
 }
 
@@ -164,7 +164,7 @@ fn bindings_lc_count_physical_boundaries() -> TestResult {
 #[test]
 fn bindings_lc_count_cumulative_boundary() -> TestResult {
     let owner = physical_source("1")?;
-    for (work, accepted) in [(317_576, true), (317_575, false)] {
+    for (work, accepted) in [(148_860, true), (148_859, false)] {
         let mut budget = nrz_bindings::Budget::new(nrz_bindings::Limits {
             work,
             ..nrz_bindings::Limits::default()

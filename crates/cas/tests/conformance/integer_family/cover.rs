@@ -111,8 +111,8 @@ fn integer_family_cover() -> TestResult {
     assert_eq!(
         measured,
         [
-            (false, 67_153, 0, 1_087, 1_010, 1_010, 11_939),
-            (true, 98_265, 0, 1_146, 1_256, 1_256, 14_897),
+            (false, 1, 0, 1_087, 1_010, 1_010, 11_939),
+            (true, 1, 0, 1_146, 1_256, 1_256, 14_897),
         ]
     );
     Ok(())
@@ -405,9 +405,9 @@ fn resource_attempt(
 #[test]
 fn integer_family_resource_boundaries() -> TestResult {
     for (bounded, replay, work, staged, payload) in [
-        (false, false, 67_153, 79_744, 11_939),
+        (false, false, 1, 79_744, 11_939),
         (false, true, 1_010, 79_040, 11_939),
-        (true, false, 98_265, 87_616, 14_897),
+        (true, false, 1, 87_616, 14_897),
         (true, true, 1_256, 86_912, 14_897),
     ] {
         for (kind, amount) in [
@@ -561,9 +561,9 @@ fn lattice_scalar_baseline() -> TestResult {
     assert_eq!(
         measured,
         [
-            (0, 50_981, 1_028, 868, 868, 10_039),
-            (1, 67_153, 1_087, 1_010, 1_010, 11_939),
-            (2, 98_265, 1_146, 1_256, 1_256, 14_897),
+            (0, 1, 1_028, 868, 868, 10_039),
+            (1, 1, 1_087, 1_010, 1_010, 11_939),
+            (2, 1, 1_146, 1_256, 1_256, 14_897),
         ]
     );
     Ok(())
@@ -573,12 +573,13 @@ fn lattice_scalar_baseline() -> TestResult {
 /// ´test:integration:lattice-scalar-baseline-work´
 #[test]
 fn lattice_scalar_baseline_work() -> TestResult {
-    for (replay, needed) in [(false, 50_981), (true, 868)] {
+    for (replay, needed) in [(false, 1), (true, 868)] {
+        let prior = if replay { 37 } else { 1 };
         for (allowance, prior, succeeds) in [
             (needed, 0, true),
             (needed - 1, 0, false),
-            (needed, 37, false),
-            (needed + 37, 37, true),
+            (needed, prior, false),
+            (needed + prior, prior, true),
         ] {
             let mut source = general_fixture(None, None)?;
             let bytes = if replay {

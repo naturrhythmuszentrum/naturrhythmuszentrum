@@ -202,13 +202,14 @@ fn kernel_physical_family_lifecycle() -> TestResult {
     assert_eq!(setup.usage().work, 89_790);
     assert_eq!(captured - 17, 2952);
     assert_eq!(traced - captured, 313_132);
-    assert_eq!(selected - traced, 330_248);
+    assert_eq!(selected - traced, 3);
     assert_eq!(prepared_work - selected, 5371);
     assert_eq!(publication - prepared_work, 193);
     assert_eq!(current - publication, 191);
     assert_eq!(budget.usage().work - current, 35);
-    assert_eq!(budget.usage().work, 652_139);
-    assert_eq!(setup.usage().work + budget.usage().work - 17, 741_912);
+    assert_eq!(budget.usage().work, 321_894);
+    assert_eq!(budget.usage().work - 17, 321_877);
+    assert_eq!(setup.usage().work + budget.usage().work - 17, 411_667);
     assert_eq!(retained, 8672);
     assert_eq!(exported, 2487);
     assert_eq!(bytes.len(), 2487);

@@ -152,14 +152,18 @@ fn reading_proof_cumulative_ledger() -> TestResult {
     let mut measured = ledger()?;
     measured_case.prove(&mut measured)?;
     let needed = measured.usage().work;
+    let mut setup = ledger()?;
+    AffineMap::identity(1, &mut setup)?;
+    let prior = setup.usage().work;
     let mut case = state_case(0)?;
     let before = case.fixture.cas.counts();
     let mut budget = Budget::new(Limits {
-        work: needed,
+        work: prior + needed - 1,
         ..Limits::default()
     })?;
     AffineMap::identity(1, &mut budget)?;
     let spent = budget.usage().work;
+    assert_eq!(spent, prior);
     assert!(matches!(
         case.prove(&mut budget),
         Err(Fault {

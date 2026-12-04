@@ -132,7 +132,7 @@ fn kernel_live_trace_work_boundary() -> TestResult {
 /// ´claim:matrix:kernel-live-selection-work-boundary´
 #[test]
 fn kernel_live_selection_work_boundary() -> TestResult {
-    for work in [255_335, 255_334] {
+    for work in [20, 19] {
         let mut source = Fixture::new()?;
         let trace = source.trace(&mut ledger()?)?;
         let before = source.source.frame.cas.counts();
@@ -148,7 +148,7 @@ fn kernel_live_selection_work_boundary() -> TestResult {
             &source.source.steps,
             &mut budget,
         );
-        if work == 255_335 {
+        if work == 20 {
             let witness = result?;
             citations(&source.source.frame.cas, &witness)?;
             assert_eq!(budget.usage().work, work);
@@ -156,7 +156,7 @@ fn kernel_live_selection_work_boundary() -> TestResult {
             let Err(fault) = result else {
                 panic!("scalar selection must refuse below its full Work boundary");
             };
-            exhausted(&fault, work, 255_335);
+            exhausted(&fault, work, 20);
             assert_eq!(source.source.frame.cas.counts(), before);
             assert!(budget.usage().work >= 17);
         }

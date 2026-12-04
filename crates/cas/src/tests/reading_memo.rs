@@ -171,7 +171,7 @@ fn reading_proof_memo_mode_is_operation_local() -> TestResult {
             .cas
             .prove_reading_equality(&fixture.context, &selected, &selected, &mut plain)?;
     let cold_work = plain.usage().work;
-    assert_eq!(cold_work, 20_423);
+    assert_eq!(cold_work, 291);
     assert_eq!(plain.witness_records.bytes, 0);
     assert!(!plain.witness_records.enabled);
     let before_warm = plain.usage().work;
@@ -319,11 +319,7 @@ fn reading_inventory_unrelated_witness_export() -> TestResult {
 #[test]
 fn reading_proof_memo_work_boundaries() -> TestResult {
     for warm in [false, true] {
-        let required = if warm {
-            17 + 20_423 + 13_665
-        } else {
-            17 + 20_423
-        };
+        let required = if warm { 17 + 291 + 13_665 } else { 17 + 291 };
         for accepted in [true, false] {
             let mut fixture = Fixture::new()?;
             let selected = fixture.cas.define_reading(
@@ -388,7 +384,7 @@ fn reading_proof_restores_enabled_mode() -> TestResult {
             &mut ledger()?,
         )?;
         let mut budget = crate::limits::Budget::new(crate::limits::Limits {
-            work: 20_423 - u64::from(!accepted),
+            work: 291 - u64::from(!accepted),
             ..crate::limits::Limits::default()
         })?;
         budget.with_witness_memo_mode(true, |budget| {
@@ -399,7 +395,7 @@ fn reading_proof_restores_enabled_mode() -> TestResult {
                     .prove_reading_equality(&fixture.context, &selected, &selected, budget);
             if accepted {
                 assert!(result.is_ok());
-                assert_eq!(budget.usage().work, 20_423);
+                assert_eq!(budget.usage().work, 291);
             } else {
                 let fault = result.expect_err("one-below proof Work must refuse");
                 assert!(matches!(

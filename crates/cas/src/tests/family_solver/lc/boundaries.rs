@@ -59,10 +59,10 @@ fn identity_work_boundaries() -> TestResult {
     for short in [0, 1] {
         let (mut source, request) = super::fixture::request([1, 1], true)?;
         let claim = super::expected::identity(&mut source, &request)?;
-        let mut checking = capped(374_150 - short)?;
+        let mut checking = capped(341_145 - short)?;
         let result =
             super::identity::prove(&mut source, &claim, &mut super::ledger()?, &mut checking);
-        checked(result.map(|_| ()), checking.usage().work, 374_150, short)?;
+        checked(result.map(|_| ()), checking.usage().work, 341_145, short)?;
     }
     let (mut source, request) = super::fixture::request([1, 1], true)?;
     let claim = super::expected::identity(&mut source, &request)?;
@@ -178,7 +178,7 @@ fn cold_cache_work_boundary() -> TestResult {
 fn checker_work_boundary() -> TestResult {
     for short in [0, 1] {
         let (mut source, request) = super::fixture::request([1, 1], true)?;
-        let mut checking = capped(704_042 - short)?;
+        let mut checking = capped(325_716 - short)?;
         let result = crate::solving::solve_search::produce(
             &mut source.cas,
             &request,
@@ -193,7 +193,7 @@ fn checker_work_boundary() -> TestResult {
             }
             Err(other) => Err(other.into()),
         };
-        checked(result, checking.usage().work, 704_042, short)?;
+        checked(result, checking.usage().work, 325_716, short)?;
     }
     Ok(())
 }

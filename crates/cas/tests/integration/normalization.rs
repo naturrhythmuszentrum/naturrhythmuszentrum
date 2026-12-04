@@ -6,9 +6,10 @@ use crate::testing::common::{TestResult, real};
 use crate::testing::map_inverses::{constant_map, fixture, ledger};
 use crate::testing::readings::{Fixture, ReadingCase};
 use nrz_cas::domain::{AssumptionDraft, ContextDraft};
+use nrz_cas::limits::{Budget, BudgetKind, Limits};
 use nrz_cas::readings::ExactAffineMap;
 use nrz_cas::syntax::{Draft, Operator, PredicateKind};
-use nrz_cas::{Handle, Rational, Reference};
+use nrz_cas::{FaultKind, Handle, Rational, Reference};
 
 fn positive_family(case: &mut Fixture) -> TestResult {
     let header = case
@@ -239,10 +240,27 @@ fn normalization_resource_measurements() -> TestResult {
         keys.usage().work,
         u64::try_from(key.as_bytes().len())?,
     ];
-    // Proof Work is 573,032 + 24 = 573,056; replay pays the 1,882 supplied bytes.
+    // The complete supplied draft uses 39 Work; replay pays the 1,882 supplied bytes.
     // The reading key loses 2,522 revision-envelope bytes and their encoding
     // Work, plus the 64*113 = 7,232 inventory debit; the union adds 33:
     // 159,516 - 9,754 + 33 = 149,795.
-    assert_eq!(row, [573_056, 1_882, 1_882, 149_795, 1_965]);
+    assert_eq!(row, [39, 1_882, 1_882, 149_795, 1_965]);
+    let mut short = normalization(0)?;
+    let before = short.fixture.cas.counts();
+    let mut budget = Budget::new(Limits {
+        work: 38,
+        ..Limits::default()
+    })?;
+    let fault = short
+        .prove(&mut budget)
+        .expect_err("one-below proof Work accepted");
+    assert!(matches!(
+        fault.kind,
+        FaultKind::Exhausted {
+            budget: BudgetKind::Work,
+            ..
+        }
+    ));
+    assert_eq!(short.fixture.cas.counts(), before);
     Ok(())
 }

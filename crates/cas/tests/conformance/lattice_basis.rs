@@ -435,9 +435,9 @@ fn lattice_basis_costs() -> TestResult {
     assert_eq!(
         measured,
         [
-            (1, 478_333, 721, 997, 997, 20_963),
-            (2, 493_699, 821, 1_147, 1_147, 25_052),
-            (3, 281_547, 688, 971, 971, 13_405),
+            (1, 94_807, 721, 997, 997, 20_963),
+            (2, 98_788, 821, 1_147, 1_147, 25_052),
+            (3, 49_394, 688, 971, 971, 13_405),
         ]
     );
     Ok(())
@@ -498,7 +498,7 @@ fn resource_attempt(
 /// ´test:integration:lattice-basis-work´
 #[test]
 fn lattice_basis_work() -> TestResult {
-    for (kind, needed) in [(1, 478_333), (2, 493_699), (3, 281_547)] {
+    for (kind, needed) in [(1, 94_807), (2, 98_788), (3, 49_394)] {
         assert!(resource_attempt(kind, BudgetKind::Work, needed, 0, 0)?);
         assert!(!resource_attempt(kind, BudgetKind::Work, needed - 1, 0, 0)?);
         assert!(!resource_attempt(kind, BudgetKind::Work, needed, 37, 0)?);

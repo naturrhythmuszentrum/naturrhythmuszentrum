@@ -67,6 +67,13 @@ pub(crate) fn scalar_parts(
     statement: &Statement,
     budget: &mut crate::budget::Budget,
 ) -> Result<(Relation, Handle, Handle), Fault> {
+    if let Statement::Jacobian { variables, .. } = statement {
+        budget.check(
+            BudgetKind::PolynomialVariables,
+            size(variables.len(), AT)?,
+            AT,
+        )?;
+    }
     let (relation, left, right, domain) = match statement {
         Statement::Equality {
             left,
@@ -720,6 +727,12 @@ pub(crate) fn measure(
         }
         crate::boundary_measure::statement(&value.conclusion, budget)?;
         crate::boundary_measure::certificate(cas, &value.certificate, budget)?;
+        let mut out = crate::encoding::Encoder::new(budget, AT);
+        crate::statement::encode(&value.conclusion, &mut out, crate::statement::handle)?;
+        crate::statement::certificate(&value.certificate, &mut out, crate::statement::handle)?;
+        let encoded_bytes = size(out.finish().len(), AT)?;
+        budget.check(BudgetKind::StagedPayloadBytes, encoded_bytes, AT)?;
+        budget.work(encoded_bytes, AT)?;
         if let Certificate::Solve(certificate) = &value.certificate {
             for object in certificate.objects() {
                 cas.checked(object, budget)?;
@@ -786,12 +799,7 @@ pub(crate) fn measure(
                 }
             }
         }
-        let mut out = crate::encoding::Encoder::new(budget, AT);
-        crate::statement::encode(&value.conclusion, &mut out, crate::statement::handle)?;
-        crate::statement::certificate(&value.certificate, &mut out, crate::statement::handle)?;
-        let bytes = size(out.finish().len(), AT)?;
-        budget.check(BudgetKind::StagedPayloadBytes, bytes, AT)?;
-        budget.work(bytes, AT)
+        Ok(())
     })
 }
 

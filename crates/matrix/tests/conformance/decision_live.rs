@@ -34,7 +34,7 @@ fn decision_live_lc_costs() -> TestResult {
         .cas
         .check_proof(&source.context, &source.steps, &mut budget)?;
     let selection = budget.usage().work;
-    assert_eq!(selection - capture, 168_719);
+    assert_eq!(selection - capture, 3);
     let prepared = heap.prepare_ratio_decision(
         frozen,
         Arc::new(Mutex::new(source.frame.cas)),
@@ -85,8 +85,8 @@ fn decision_live_lc_costs() -> TestResult {
     assert_eq!(publication - admission, 193);
     assert_eq!(materialization - publication, 125);
     assert_eq!(current - materialization, 66);
-    assert_eq!(materialization, 174_480);
-    assert_eq!(current, 174_546);
+    assert_eq!(materialization, 5_764);
+    assert_eq!(current, 5_830);
     Ok(())
 }
 
@@ -399,13 +399,12 @@ fn decision_live_admission_work_boundaries() -> TestResult {
 
 /// Physical source, case, association and every live stage share the original caller allowance.
 /// ´test:integration:decision-live-complete-lc-work-boundaries´
-/// ´claim:matrix:decision-live-complete-lc-work-boundaries´ Frozen input environments and exact count-sign admission measure complete cumulative LC Work at `277_385` with atomic one-below refusal.
+/// ´claim:matrix:decision-live-complete-lc-work-boundaries´ Frozen input environments and exact count-sign admission measure complete cumulative LC Work at `108_669` with atomic one-below refusal.
 #[test]
 fn decision_live_complete_lc_work_boundaries() -> TestResult {
-    // The complete allowance moves from 277_287 to 277_385: 27 first-kind
-    // retentions and one cold Machin probe add 27+71 Work on the same ledger,
-    // including 17 prior Work.
-    for (work, accepted) in [(277_385, true), (277_384, false)] {
+    // The complete allowance includes 27 first-kind retentions, one cold
+    // Machin probe (71 Work), and 17 prior Work on the same ledger.
+    for (work, accepted) in [(108_669, true), (108_668, false)] {
         let mut budget = nrz_bindings::Budget::new(nrz_bindings::Limits {
             work,
             ..nrz_bindings::Limits::default()
@@ -436,7 +435,8 @@ fn decision_live_complete_lc_work_boundaries() -> TestResult {
         let result = published.count(&heap, 3, &mut budget);
         if accepted {
             assert_eq!(result?.current(&heap, &mut ledger()?)?.value(), 3);
-            assert_eq!(budget.usage().work, 277_385);
+            assert_eq!(budget.usage().work, 108_669);
+            assert_eq!(budget.usage().work - 17, 108_652);
         } else {
             let Err(LiveDecisionError::Admission(error)) = result else {
                 panic!("one-below complete LC Work must refuse");
@@ -515,14 +515,14 @@ fn lattice_live_scalar_baseline() -> TestResult {
     assert_eq!(heap.provenance_usage(), records);
     assert_eq!(originals, 102_888);
     assert_eq!(captured - originals, 2952);
-    assert_eq!(selected - captured, 168_719);
+    assert_eq!(selected - captured, 3);
     assert_eq!(admitted - selected, 2491);
     assert_eq!(attached - admitted, 193);
     assert_eq!(materialized - attached, 125);
     assert_eq!(current - materialized, 66);
     assert_eq!(retired - current, 34);
     assert_eq!(budget.usage().work - retired, 1);
-    assert_eq!(budget.usage().work, 277_469);
+    assert_eq!(budget.usage().work, 108_753);
     assert_eq!(graph_records.vertices, 36);
     assert_eq!(graph_records.edges, 96);
     assert_eq!(records.records(), 0);

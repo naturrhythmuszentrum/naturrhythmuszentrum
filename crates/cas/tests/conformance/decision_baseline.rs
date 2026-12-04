@@ -289,7 +289,7 @@ struct Costs {
 const COSTS: [Costs; 3] = [
     Costs {
         example: Example::Integer,
-        admission: 29_324,
+        admission: 1_095,
         generation: 893_364,
         checking: 905_199,
         selection_replay: 905_199,
@@ -300,7 +300,7 @@ const COSTS: [Costs; 3] = [
     },
     Costs {
         example: Example::Sign,
-        admission: 29_364,
+        admission: 1_095,
         generation: 684_463,
         checking: 690_159,
         selection_replay: 690_159,
@@ -311,7 +311,7 @@ const COSTS: [Costs; 3] = [
     },
     Costs {
         example: Example::Phase,
-        admission: 43_810,
+        admission: 1_127,
         generation: 208_764,
         checking: 0,
         selection_replay: 0,

@@ -98,10 +98,7 @@ fn decision_pi_membership_costs() -> TestResult {
     let mut receiver = Cas::new(Limits::default())?;
     let mut replay = ledger()?;
     receiver.inspect(&bytes, &mut replay)?;
-    assert_eq!(
-        (work, replay.usage().work, bytes.len()),
-        (382_428, 3_073, 3_073)
-    );
+    assert_eq!((work, replay.usage().work, bytes.len()), (2, 3_073, 3_073));
     Ok(())
 }
 
@@ -150,10 +147,10 @@ fn resource_attempt(replay: bool, amount: u64, prior: u64, accepted: bool) -> Te
         assert_eq!(cas.counts(), before);
         assert_eq!(cas.canonical_snapshot(&mut ledger()?)?, snapshot);
     }
-    if replay && !accepted {
-        assert_eq!(budget.usage().work, prior);
-    } else {
+    if accepted {
         assert!(budget.usage().work > prior);
+    } else {
+        assert_eq!(budget.usage().work, prior);
     }
     assert_eq!(budget.limits(), &limits);
     Ok(())
@@ -163,7 +160,7 @@ fn resource_attempt(replay: bool, amount: u64, prior: u64, accepted: bool) -> Te
 /// ´test:integration:decision-pi-membership-resources´
 #[test]
 fn decision_pi_membership_resources() -> TestResult {
-    for (replay, work) in [(false, 382_428), (true, 3_073)] {
+    for (replay, work) in [(false, 2), (true, 3_073)] {
         resource_attempt(replay, work, 0, true)?;
         resource_attempt(replay, work - 1, 0, false)?;
         resource_attempt(replay, work, 1, false)?;

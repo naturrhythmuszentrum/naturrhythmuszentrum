@@ -122,6 +122,10 @@ fn scalar(
     budget: &mut Budget,
 ) -> Result<(ScopedConditions, crate::scalar_model::CheckedStep), Fault> {
     let context = cas.checked(&draft.context, budget)?;
+    let measured_draft = budget.work_prepaid();
+    if measured_draft {
+        crate::proof_check::measure_drafts(cas, std::slice::from_ref(draft), budget)?;
+    }
     let mut step = crate::proof_view::scalar_step(cas, draft, budget)?;
     if draft.rule == Primitive::Substitute {
         for previous in premises {
@@ -151,7 +155,11 @@ fn scalar(
         let slot = step.premises.get_mut(index).ok_or_else(invalid)?;
         *slot = u32::try_from(index).map_err(|_| invalid())?;
     }
-    let checked = crate::proof_check::compile_step(cas, context, &step, &earlier, budget)?;
+    let checked = if measured_draft {
+        crate::proof_check::compile_step_measured(cas, context, &step, &earlier, budget)?
+    } else {
+        crate::proof_check::compile_step(cas, context, &step, &earlier, budget)?
+    };
     let mut result = crate::proof_view::scalar_conditions(cas, &checked, budget)?;
     if draft.rule != Primitive::Substitute {
         for previous in premises {
@@ -506,43 +514,48 @@ impl Cas {
         budget: &mut Budget,
     ) -> Result<VerifiedWitness, Fault> {
         self.proof_limits(budget, |cas, budget| {
-            preflight(cas, steps, budget)?;
-            if steps.last().ok_or_else(invalid)?.context != *context {
-                return Err(invalid());
-            }
-            cas.transaction(budget, |candidate, budget| {
-                if steps
-                    .iter()
-                    .all(|step| step.context == *context && !step.rule.native())
-                {
-                    let mut scalar = Vec::new();
-                    scalar
+            let count = size(steps.len(), AT)?.max(1);
+            budget.with_prepaid_work_at_limit(count, cas.limits.work, AT, |budget| {
+                preflight(cas, steps, budget)?;
+                if steps.last().ok_or_else(invalid)?.context != *context {
+                    return Err(invalid());
+                }
+                cas.transaction(budget, |candidate, budget| {
+                    if steps
+                        .iter()
+                        .all(|step| step.context == *context && !step.rule.native())
+                    {
+                        crate::proof_check::measure_drafts(candidate, steps, budget)?;
+                        let mut scalar = Vec::new();
+                        scalar
+                            .try_reserve_exact(steps.len())
+                            .map_err(|_| Fault::allocation(AT))?;
+                        for step in steps {
+                            scalar.push(crate::proof_view::scalar_step(candidate, step, budget)?);
+                        }
+                        let context_id = candidate.checked(context, budget)?;
+                        let compiled = crate::proof_check::compile_measured(
+                            candidate, context_id, &scalar, budget,
+                        )?;
+                        let witness = candidate.finish_proof(&compiled, budget)?;
+                        let witness = crate::proof_view::native_witness(candidate, witness, budget)?;
+                        return Ok(witness);
+                    }
+                    let mut proofs: Vec<Handle> = Vec::new();
+                    proofs
                         .try_reserve_exact(steps.len())
                         .map_err(|_| Fault::allocation(AT))?;
                     for step in steps {
-                        scalar.push(crate::proof_view::scalar_step(candidate, step, budget)?);
+                        if matches!(&step.conclusion, Statement::Series(value) if matches!(value.as_ref(), crate::series::SeriesStatement::Source(_))) {
+                            proofs.push(check_source_step(candidate, step, &proofs, budget)?);
+                            continue;
+                        }
+                        let proof = check_supplied(candidate, step, &proofs, budget)?;
+                        proofs.push(proof);
                     }
-                    let context_id = candidate.checked(context, budget)?;
-                    let compiled =
-                        crate::proof_check::compile(candidate, context_id, &scalar, budget)?;
-                    let witness = candidate.finish_proof(&compiled, budget)?;
-                    let witness = crate::proof_view::native_witness(candidate, witness, budget)?;
-                    return Ok(witness);
-                }
-                let mut proofs: Vec<Handle> = Vec::new();
-                proofs
-                    .try_reserve_exact(steps.len())
-                    .map_err(|_| Fault::allocation(AT))?;
-                for step in steps {
-                    if matches!(&step.conclusion, Statement::Series(value) if matches!(value.as_ref(), crate::series::SeriesStatement::Source(_))) {
-                        proofs.push(check_source_step(candidate, step, &proofs, budget)?);
-                        continue;
-                    }
-                    let proof = check_supplied(candidate, step, &proofs, budget)?;
-                    proofs.push(proof);
-                }
-                let witness = candidate.seal_scoped(proofs.last().ok_or_else(invalid)?, budget)?;
-                Ok(witness)
+                    let witness = candidate.seal_scoped(proofs.last().ok_or_else(invalid)?, budget)?;
+                    Ok(witness)
+                })
             })
         })
     }
@@ -767,6 +780,195 @@ mod expected_preflight_tests {
                 assert_eq!(cas.counts(), before);
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one owner control covers entry, refusal, reuse and borrowed measurement"
+    )]
+    fn supplied_draft_entry_pays_full_slice_and_nested_owner_borrows() -> TestResult {
+        use crate::proof_model::{ApplicationDraft, Certificate, DomainContract};
+        use crate::rule::Primitive;
+
+        let mut fixture = crate::testing::native::Fixture::new()?;
+        let step = ApplicationDraft {
+            rule: Primitive::Reflexivity,
+            context: fixture.context.clone(),
+            conclusion: Statement::Equality {
+                left: fixture.x.clone(),
+                right: fixture.x.clone(),
+                domain: fixture.domain.clone(),
+                domain_contract: DomainContract::DefinedAndEqual,
+            },
+            premises: Vec::new(),
+            substitutions: Vec::new(),
+            certificate: Certificate::None,
+        };
+        let before = fixture.cas.counts();
+        let mut empty = Budget::new(Limits {
+            work: 1,
+            ..Limits::default()
+        })?;
+        let failure = fixture
+            .cas
+            .check_proof(&fixture.context, &[], &mut empty)
+            .expect_err("empty batch must refuse after entry payment");
+        assert!(matches!(failure.kind, FaultKind::Invalid(_)));
+        assert_eq!(empty.usage().work, 1);
+        assert_eq!(fixture.cas.counts(), before);
+
+        let two = [step.clone(), step.clone()];
+        let mut exact = Budget::new(Limits {
+            work: 2,
+            ..Limits::default()
+        })?;
+        let failure = fixture
+            .cas
+            .check_proof(&fixture.context, &two, &mut exact)
+            .expect_err("unlinked prefix must refuse");
+        assert!(matches!(failure.kind, FaultKind::Invalid(_)));
+        assert_eq!(exact.usage().work, 2);
+        assert_eq!(fixture.cas.counts(), before);
+        let mut below = Budget::new(Limits {
+            work: 1,
+            ..Limits::default()
+        })?;
+        let failure = fixture
+            .cas
+            .check_proof(&fixture.context, &two, &mut below)
+            .expect_err("one below must refuse before checking drafts");
+        assert!(matches!(
+            failure.kind,
+            FaultKind::Exhausted {
+                budget: BudgetKind::Work,
+                ..
+            }
+        ));
+        assert_eq!(below.usage().work, 0);
+        assert_eq!(fixture.cas.counts(), before);
+
+        let mut prior = Budget::new(Limits {
+            work: 3,
+            ..Limits::default()
+        })?;
+        prior.work(1, super::AT)?;
+        let failure = fixture
+            .cas
+            .check_proof(&fixture.context, &two, &mut prior)
+            .expect_err("unlinked prefix must retain entry after prior spend");
+        assert!(matches!(failure.kind, FaultKind::Invalid(_)));
+        assert_eq!(prior.usage().work, 3);
+        let mut prior_below = Budget::new(Limits {
+            work: 2,
+            ..Limits::default()
+        })?;
+        prior_below.work(1, super::AT)?;
+        let failure = fixture
+            .cas
+            .check_proof(&fixture.context, &two, &mut prior_below)
+            .expect_err("one below with prior spend must refuse at entry");
+        assert!(matches!(
+            failure.kind,
+            FaultKind::Exhausted {
+                budget: BudgetKind::Work,
+                ..
+            }
+        ));
+        assert_eq!(prior_below.usage().work, 1);
+        assert_eq!(fixture.cas.counts(), before);
+
+        let mut nonwork = Budget::new(Limits {
+            work: 1,
+            proof_nodes: 0,
+            ..Limits::default()
+        })?;
+        let failure = fixture
+            .cas
+            .check_proof(&fixture.context, std::slice::from_ref(&step), &mut nonwork)
+            .expect_err("proof-node failure must retain the draft entry");
+        assert!(matches!(
+            failure.kind,
+            FaultKind::Exhausted {
+                budget: BudgetKind::ProofNodes,
+                ..
+            }
+        ));
+        assert_eq!(nonwork.usage().work, 1);
+        assert_eq!(fixture.cas.counts(), before);
+
+        let mut single = Budget::new(Limits {
+            work: 1,
+            ..Limits::default()
+        })?;
+        fixture
+            .cas
+            .check_proof(&fixture.context, std::slice::from_ref(&step), &mut single)?;
+        assert_eq!(single.usage().work, 1);
+        let mut retained = Budget::new(Limits {
+            work: 1,
+            ..Limits::default()
+        })?;
+        fixture
+            .cas
+            .check_proof(&fixture.context, std::slice::from_ref(&step), &mut retained)?;
+        assert_eq!(retained.usage().work, 1);
+        let native = ApplicationDraft {
+            rule: Primitive::RegionConstruct,
+            context: fixture.context.clone(),
+            conclusion: Statement::Subset {
+                subset: fixture.domain.clone(),
+                superset: fixture.domain.clone(),
+            },
+            premises: Vec::new(),
+            substitutions: Vec::new(),
+            certificate: Certificate::None,
+        };
+        let mut native_budget = Budget::new(Limits {
+            work: 1,
+            ..Limits::default()
+        })?;
+        fixture.cas.check_proof(
+            &fixture.context,
+            std::slice::from_ref(&native),
+            &mut native_budget,
+        )?;
+        assert_eq!(native_budget.usage().work, 1);
+
+        let mut oversized = step.clone();
+        oversized
+            .substitutions
+            .push(crate::substitution::Substitution {
+                key: "z".into(),
+                replacement: fixture.x.clone(),
+            });
+        let before_oversized = fixture.cas.counts();
+        let mut bounded = Budget::new(Limits {
+            work: 1,
+            vertices: 0,
+            ..Limits::default()
+        })?;
+        let failure = fixture
+            .cas
+            .check_proof(&fixture.context, &[oversized], &mut bounded)
+            .expect_err("oversized scalar substitutions must refuse before cloning");
+        assert!(matches!(
+            failure.kind,
+            FaultKind::Exhausted {
+                budget: BudgetKind::Vertices,
+                ..
+            }
+        ));
+        assert_eq!(bounded.usage().work, 1);
+        assert_eq!(fixture.cas.counts(), before_oversized);
+
+        let mut nested = Budget::new(Limits::default())?;
+        nested.with_prepaid_work_at_limit(1, Limits::default().work, super::AT, |budget| {
+            fixture.cas.check_proof(&fixture.context, &[step], budget)?;
+            Ok::<(), Fault>(())
+        })?;
+        assert_eq!(nested.usage().work, 1);
         Ok(())
     }
 

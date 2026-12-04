@@ -1025,25 +1025,23 @@ fn residual_supplied_row_prepayment() -> TestResult {
         ));
         let steps = [draft(&compose), draft(&application)];
         let before = f.cas.canonical_snapshot(&mut default_budget()?)?;
+        let mut budget = Budget::new(Limits {
+            work: 100_000,
+            ..Limits::default()
+        })?;
         let fault = f
             .cas
-            .check_proof(
-                &f.context,
-                &steps,
-                &mut Budget::new(Limits {
-                    work: 100_000,
-                    ..Limits::default()
-                })?,
-            )
-            .expect_err("row scan must be prepaid");
-        // The large supplied-row refusal reaches one first schedule key.
+            .check_proof(&f.context, &steps, &mut budget)
+            .expect_err("oversized supplied rows must refuse");
+        // The two-draft entry remains spent when staged payload refuses.
+        assert_eq!(budget.usage().work, 2);
         assert_eq!(
             fault.kind,
             FaultKind::Exhausted {
                 reason: crate::error::Exhaustion::Limit,
-                budget: BudgetKind::Work,
-                limit: 100_000,
-                needed: 1_048_587,
+                budget: BudgetKind::StagedPayloadBytes,
+                limit: 16_777_216,
+                needed: 25_165_845,
             }
         );
         assert_eq!(before, f.cas.canonical_snapshot(&mut default_budget()?)?);

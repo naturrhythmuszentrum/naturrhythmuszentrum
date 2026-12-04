@@ -15,17 +15,17 @@ fn lc_acceptance_vector_covariance_costs_are_pinned() -> TestResult {
     assert_eq!(
         complete(crate::phasor_solve_testing::policy(), 0)?,
         (
-            [441_324, 1_677_368, 2_579_450, 2_624_916],
+            [441_324, 1_677_368, 1_857_026, 1_902_492],
             17_072,
             2727,
             vec![[396, 49, 199_286], [408, 49, 355_537], [396, 49, 199_316]],
-            2_646_062
+            1_923_638
         )
     );
     for (work, prior, success) in [
-        (2_646_062, 0, true),
-        (2_646_061, 0, false),
-        (2_646_062, 1, false),
+        (1_923_638, 0, true),
+        (1_923_637, 0, false),
+        (1_923_638, 1, false),
     ] {
         let limits = Limits {
             work,

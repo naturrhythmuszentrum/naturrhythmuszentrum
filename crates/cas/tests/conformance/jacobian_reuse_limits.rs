@@ -116,9 +116,8 @@ fn reading_jacobian_cache_work_and_payload_boundaries() -> TestResult {
 }
 
 /// Exact pins expose each operation's measured Work and retained payload capacities.
-/// The measured miss, retained hit and composition cost 614,787, 447 and
-/// 753,788 Work. The miss stages 50,456 payload bytes; the table below
-/// records each independent capacity.
+/// The table pins measured miss, retained-hit and composition Work alongside
+/// each independent payload capacity.
 /// ´test:integration:reading-jacobian-reuse-resource-measurements´
 #[test]
 fn reading_jacobian_reuse_resource_measurements() -> TestResult {
@@ -146,7 +145,7 @@ fn reading_jacobian_reuse_resource_measurements() -> TestResult {
         [
             [0, 353_317, 780, 155, 50_456, 21_558, 17_080],
             [1, 447, 0, 0, 17_080, 0, 17_080],
-            [2, 475_089, 1_428, 171, 60_832, 20_714, 25_042],
+            [2, 373_725, 1_428, 171, 60_832, 20_714, 25_042],
         ]
     );
     Ok(())

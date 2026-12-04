@@ -104,9 +104,8 @@ fn source_jacobian_work_and_payload_boundaries() -> TestResult {
 }
 
 /// Record new operation costs without relying on numerical timing as proof authority.
-/// Key: 60,448 Work is measured below; this fixture does not isolate its
-/// operation and interning contributions. Derivative: current operation Work 614,112 +128 retained counts
-/// +7 first-kind insertions +142 identity insertions +142 admissions = 614,531.
+/// Key creation costs 30,105 Work after the complete supplied draft is prepaid.
+/// Derivative construction costs 352,614 Work on its separate ledger.
 /// ´test:integration:source-jacobian-resource-measurements´
 #[test]
 fn source_jacobian_resource_measurements() -> TestResult {
@@ -127,7 +126,7 @@ fn source_jacobian_resource_measurements() -> TestResult {
     assert_eq!(
         measurements,
         [
-            [0, 46_138, 0, 12, 12_284, 5_537, 2_683],
+            [0, 30_105, 0, 12, 12_284, 5_537, 2_683],
             [1, 352_614, 780, 155, 50_008, 21_558, 9_304],
         ]
     );

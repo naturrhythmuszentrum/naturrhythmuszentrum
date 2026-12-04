@@ -11,7 +11,7 @@ use nrz_matrix::{Binding, ExecutionLimits};
 /// ´test:integration:lc-native-reciprocal-cumulative-work-boundary´
 #[test]
 fn lc_native_reciprocal_cumulative_work_boundary() -> TestResult {
-    const REQUIRED: u64 = 3_669_066;
+    const REQUIRED: u64 = 2_986_970;
     for (work, prior, success) in [
         (REQUIRED, 0, true),
         (REQUIRED - 1, 0, false),
@@ -39,11 +39,11 @@ fn pipeline(budget: &mut Budget) -> TestResult {
     let contract = transport::derivative(&mut fixture, budget)?;
     assert_eq!(
         contract.exact().key().usage().after.work - contract.exact().key().usage().before.work,
-        383_621
+        295_398
     );
     assert_eq!(
         contract.exact().usage().after.work - contract.exact().usage().before.work,
-        3_269_613
+        2_675_740
     );
     assert_eq!(
         contract.usage().after.work - contract.usage().before.work,

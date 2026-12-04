@@ -7,10 +7,10 @@ use nrz_cas::{Cas, FaultKind, Location};
 
 /// Kind, output construction Work, fresh identity inspection Work and identity witness bytes.
 const COSTS: [(u32, u64, u64, usize); 4] = [
-    (1, 117_712, 1_426, 1_426),
-    (2, 78_783, 1_255, 1_255),
-    (4, 76_095, 1_208, 1_208),
-    (5, 99_485, 1_389, 1_389),
+    (1, 12_916, 1_426, 1_426),
+    (2, 6_737, 1_255, 1_255),
+    (4, 6_880, 1_208, 1_208),
+    (5, 12_916, 1_389, 1_389),
 ];
 
 fn fresh_budget(owner: BudgetKind, amount: u64) -> TestResult<Budget> {

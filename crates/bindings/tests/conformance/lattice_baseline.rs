@@ -36,11 +36,11 @@ fn selected(budget: &mut Budget) -> TestResult<SelectedDecision> {
         .frame
         .cas
         .check_proof(&source.context, &source.steps, budget)?;
-    assert_eq!(budget.usage().work - start, 317_292);
+    assert_eq!(budget.usage().work - start, 148_576);
     let graph = Arc::new(Mutex::new(source.frame.cas));
     let before = graph.lock().map_err(|_| "graph owner poisoned")?.counts();
     let result = case.admit(Arc::clone(&graph), witness, case.attachment(), budget)?;
-    assert_eq!(budget.usage().work - start, 317_500);
+    assert_eq!(budget.usage().work - start, 148_784);
     assert_eq!(
         graph.lock().map_err(|_| "graph owner poisoned")?.counts(),
         before
@@ -50,19 +50,19 @@ fn selected(budget: &mut Budget) -> TestResult<SelectedDecision> {
 
 /// The lattice implementation remeasures the scalar lifecycle, record closure and original-input association.
 /// ´test:integration:bindings-lattice-scalar-baseline´
-/// ´claim:bindings:lattice-scalar-baseline´ Four shared-signature symbol graphs and supplied-premise sizing account for `353_155` Work through association, with unchanged authentication and witness bytes.
+/// ´claim:bindings:lattice-scalar-baseline´ Four shared-signature symbol graphs and supplied-premise sizing account for `184_439` Work through association, with unchanged authentication and witness bytes.
 #[test]
 fn bindings_lattice_scalar_baseline() -> TestResult {
     let mut budget = ledger()?;
     let selected = selected(&mut budget)?;
     let count = selected.count(3, &mut budget)?;
     assert_eq!(count.value(), 3);
-    assert_eq!(budget.usage().work, 317_559);
+    assert_eq!(budget.usage().work, 148_843);
     assert_eq!(selected.retained_payload_bytes(), 13_842);
     assert_eq!(count.retained_payload_bytes(), 2_068);
     let case = selected.case();
     let associated = case.associate_inputs(&mut budget)?;
-    assert_eq!(budget.usage().work, 353_155);
+    assert_eq!(budget.usage().work, 184_439);
     assert_eq!(associated.retained_payload_bytes(), 17_858);
     let originals = associated
         .operands()
@@ -76,7 +76,7 @@ fn bindings_lattice_scalar_baseline() -> TestResult {
         .map(DecisionOperand::symbols)
         .collect::<Vec<_>>();
     associated.authenticate(case, &symbols, &mut budget)?;
-    assert_eq!(budget.usage().work, 353_169);
+    assert_eq!(budget.usage().work, 184_453);
     let graph = selected.cas()?;
     let before = graph.counts();
     let bytes = graph.export_witness(selected.witness(), &mut ledger()?)?;
@@ -158,10 +158,10 @@ fn bindings_lattice_scalar_association_work() -> TestResult {
 
 /// Complete lifecycle exhaustion and fresh replay publish no partial physical or CAS result.
 /// ´test:integration:bindings-lattice-scalar-cumulative-work´
-/// ´claim:bindings:lattice-scalar-cumulative-work´ Against the 364597-Work pre-sharing baseline, shared-signature graphs and supplied-premise sizing require `353_186` Work with intact evidence and atomic one-below refusal.
+/// ´claim:bindings:lattice-scalar-cumulative-work´ The complete supplied-draft owner and shared-signature graphs require `184_470` Work with intact evidence and atomic one-below refusal.
 #[test]
 fn bindings_lattice_scalar_cumulative_work() -> TestResult {
-    for (work, accepted) in [(353_186, true), (353_185, false)] {
+    for (work, accepted) in [(184_470, true), (184_469, false)] {
         let mut budget = prior(work)?;
         let selected = selected(&mut budget)?;
         let before = selected.cas()?.counts();

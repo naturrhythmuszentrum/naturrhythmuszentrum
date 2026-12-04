@@ -91,7 +91,8 @@ fn attempt(operation: Operation, kind: BudgetKind, amount: u64) -> TestResult<(b
 /// Expectations are sums of independently specified visits, byte lengths and copy allowances.
 /// The supplied operation ledger adds only local receiving-store entries:
 /// Produce adds 15 Work: 3 first-kind entries +6 identity entries +6 vertex
-/// admissions; Check adds 10 = 2+4+4; Replay adds 10 = 2+4+4.
+/// admissions. The complete supplied Check pays its one draft step;
+/// Replay pays its supplied bytes once.
 /// Export performs a zero-cost private node lookup and has unchanged Work. Old
 /// interning lookup floors equal the new map floors (119/90/373 respectively).
 #[test]
@@ -105,11 +106,10 @@ fn defined_total_independent_charge_inventory() -> TestResult {
         + checker
         + inventory::PUBLICATION
         + seal;
-    let check = 1 + inventory::MEASURE + 256 + checker + inventory::PUBLICATION + seal;
     let bytes = inventory::ENVELOPE + inventory::PAYLOADS.iter().sum::<u64>() + 10 * 11;
     for (operation, cost) in [
         (Operation::Produce, produce + 18),
-        (Operation::Check, check + 12),
+        (Operation::Check, 1),
         (Operation::Export, bytes),
         (Operation::Replay, bytes),
     ] {
@@ -119,7 +119,8 @@ fn defined_total_independent_charge_inventory() -> TestResult {
             "{operation:?} derived Work"
         );
         let final_charge = match operation {
-            Operation::Produce | Operation::Check => 4,
+            Operation::Produce => 4,
+            Operation::Check => 1,
             Operation::Export | Operation::Replay => bytes,
         };
         assert_eq!(
@@ -264,25 +265,13 @@ fn depth_boundary(case: DepthCase, needed: u64) -> TestResult {
                         needed,
                     }
                 );
-                // Scope refusal precedes retained-map maintenance: only the checkpoint and,
-                // for supplied checking, reachability, two measures and five checks.
+                // A supplied Check retains its one prepaid step before either depth refusal.
                 match (operation, case) {
                     (Operation::Produce, DepthCase::Scope) => {
                         assert_eq!(budget.usage().work, 37 + 256);
                     }
-                    (Operation::Check, DepthCase::Scope) => {
-                        assert_eq!(
-                            budget.usage().work,
-                            37 + 1 + 2 * inventory::MEASURE + 256 + 5
-                        );
-                    }
-                    (Operation::Check, DepthCase::Syntax) => {
-                        // Neg: one operator byte, three sort bytes, four scope bytes,
-                        // one binding byte, encoded and compared before five checks.
-                        assert_eq!(
-                            budget.usage().work,
-                            37 + 1 + 2 * inventory::MEASURE + 256 + 5 + 2 * 9 + 5
-                        );
+                    (Operation::Check, DepthCase::Scope | DepthCase::Syntax) => {
+                        assert_eq!(budget.usage().work, 38);
                     }
                     _ => {}
                 }

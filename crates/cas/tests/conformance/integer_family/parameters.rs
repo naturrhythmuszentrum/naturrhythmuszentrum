@@ -174,11 +174,11 @@ fn finish(
     })
 }
 
-/// The unchanged unbound contract retains its exact unsupported-endpoint refusal and atomicity.
+/// The unbound contract retains its exact unsupported-endpoint refusal and atomicity.
 /// ´test:integration:integer-family-parameter-unbound´
 #[test]
 fn integer_family_parameter_unbound() -> TestResult {
-    for amount in [2_034, 2_033] {
+    for amount in [1, 0] {
         let mut source = fixture(2, 5)?;
         let mut application = source.steps.pop().ok_or("missing family")?;
         application.premises.clear();
@@ -197,12 +197,12 @@ fn integer_family_parameter_unbound() -> TestResult {
             .check_proof(&source.context, &[application], &mut budget)
             .err()
             .ok_or("unbound parameter range admitted")?;
-        if amount == 2_034 {
+        if amount == 1 {
             assert_eq!(
                 fault.kind,
                 FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
             );
-            assert_eq!(budget.usage().work, 2_034);
+            assert_eq!(budget.usage().work, 1);
         } else {
             assert!(matches!(
                 fault.kind,
@@ -268,8 +268,8 @@ fn integer_family_parameter_cover() -> TestResult {
     assert_eq!(
         measured,
         [
-            (2, 204_663, 0, 3_479, 1_896, 1_896, 22_810),
-            (-2, 204_567, 0, 3_479, 1_896, 1_896, 22_810),
+            (2, 3, 0, 3_479, 1_896, 1_896, 22_810),
+            (-2, 3, 0, 3_479, 1_896, 1_896, 22_810),
         ]
     );
     Ok(())
@@ -323,10 +323,9 @@ fn resource_attempt(replay: bool, kind: BudgetKind, amount: u64, prior: u64) -> 
 /// ´test:integration:integer-family-parameter-resource-boundaries´
 #[test]
 fn integer_family_parameter_resource_boundaries() -> TestResult {
-    for (replay, work, staged, payload) in [
-        (false, 204_663, 110_680, 22_810),
-        (true, 1_896, 109_976, 22_810),
-    ] {
+    for (replay, work, staged, payload) in
+        [(false, 3, 110_680, 22_810), (true, 1_896, 109_976, 22_810)]
+    {
         for (kind, amount) in [
             (BudgetKind::Work, work),
             (BudgetKind::StagedPayloadBytes, staged),

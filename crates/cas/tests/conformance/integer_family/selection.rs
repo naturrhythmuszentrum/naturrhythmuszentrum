@@ -277,8 +277,8 @@ fn integer_family_selection() -> TestResult {
     assert_eq!(
         measured,
         [
-            (false, 110_127, 0, 3_767, 1_416, 1_416, 16_693, 16_181, 37),
-            (true, 142_952, 0, 3_885, 1_666, 1_666, 19_710, 19_198, 37),
+            (false, 3, 0, 3_767, 1_416, 1_416, 16_693, 16_181, 37),
+            (true, 3, 0, 3_885, 1_666, 1_666, 19_710, 19_198, 37),
         ]
     );
     Ok(())
@@ -613,9 +613,9 @@ fn resource_attempt(
 #[test]
 fn integer_family_selection_resource_boundaries() -> TestResult {
     for (bounded, replay, work, staged, payload) in [
-        (false, false, 110_127, 79_744, 16_693),
+        (false, false, 3, 79_744, 16_693),
         (false, true, 1_416, 79_040, 16_181),
-        (true, false, 142_952, 87_616, 19_710),
+        (true, false, 3, 87_616, 19_710),
         (true, true, 1_666, 86_912, 19_198),
     ] {
         for (kind, amount) in [

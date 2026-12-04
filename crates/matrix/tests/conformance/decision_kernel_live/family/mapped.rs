@@ -149,13 +149,18 @@ fn kernel_mapped_family_lifecycle() -> TestResult {
     assert_eq!(setup.usage().work, 91_103);
     assert_eq!(captured - 17, 2952);
     assert_eq!(traced - captured, 351_791);
-    assert_eq!(selected - traced, 367_070);
+    assert_eq!(selected - traced, 3);
     assert_eq!(prepared_work - selected, 6984);
     assert_eq!(publication - prepared_work, 193);
     assert_eq!(current - publication, 191);
     assert_eq!(budget.usage().work - current, 35);
-    assert_eq!(budget.usage().work, 729_233);
-    assert_eq!(setup.usage().work + budget.usage().work - 17, 820_319);
+    assert_eq!(budget.usage().work, 362_166);
+    assert_eq!(budget.usage().work - 17, 362_149);
+    assert_eq!(setup.usage().work + budget.usage().work - 17, 453_252);
+    assert_eq!(
+        setup.usage().work + budget.usage().work - 17 - 411_667,
+        41_585
+    );
     assert_eq!(retained, 10_408);
     assert_eq!(exported, 2877);
     assert_eq!(bytes.len(), 2877);

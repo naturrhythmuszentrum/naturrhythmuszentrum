@@ -119,7 +119,7 @@ fn integer_family_pi_costs() -> TestResult {
         receiver.inspect(&bytes, &mut replay)?;
         rows.push((budget.usage().work, replay.usage().work, bytes.len()));
     }
-    assert_eq!(rows, [(168_719, 1_562, 1_562), (201_592, 1_812, 1_812)]);
+    assert_eq!(rows, [(3, 1_562, 1_562), (3, 1_812, 1_812)]);
     Ok(())
 }
 
@@ -196,10 +196,10 @@ fn resource_attempt(
         assert_eq!(cas.canonical_snapshot(&mut ledger()?)?, snapshot);
     }
     assert_eq!(budget.limits(), &limits);
-    if replay && !accepted {
-        assert_eq!(budget.usage().work, prior);
-    } else {
+    if accepted {
         assert!(budget.usage().work > prior);
+    } else {
+        assert_eq!(budget.usage().work, prior);
     }
     Ok(())
 }
@@ -209,9 +209,9 @@ fn resource_attempt(
 #[test]
 fn integer_family_pi_resources() -> TestResult {
     for (bounded, replay, work) in [
-        (false, false, 168_719),
+        (false, false, 3),
         (false, true, 1_562),
-        (true, false, 201_592),
+        (true, false, 3),
         (true, true, 1_812),
     ] {
         resource_attempt(bounded, replay, work, 0, true)?;

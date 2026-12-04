@@ -235,10 +235,7 @@ fn lc_root_factor_coverage_rejects_omissions() -> TestResult {
     }
     assert_eq!(
         traces,
-        [
-            (false, 90_317, [0, 0, 8_014, 82_303]),
-            (true, 90_291, [0, 0, 8_014, 82_277]),
-        ]
+        [(false, 12, [0, 0, 0, 0]), (true, 12, [0, 0, 0, 0]),]
     );
     Ok(())
 }

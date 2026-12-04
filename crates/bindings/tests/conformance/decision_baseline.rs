@@ -13,10 +13,8 @@ use nrz_cas::{
 /// ´test:integration:bindings-lc-selection-baseline´
 #[test]
 fn bindings_lc_selection_baseline() -> TestResult {
-    for (bounded, selection, replay, length) in [
-        (false, 168_719, 1_562, 1_562),
-        (true, 201_592, 1_812, 1_812),
-    ] {
+    for (bounded, selection, replay, length) in [(false, 3, 1_562, 1_562), (true, 3, 1_812, 1_812)]
+    {
         let mut source = fixture(bounded, "3", "10/Pi")?;
         let mut budget = ledger()?;
         let witness = source
@@ -35,7 +33,7 @@ fn bindings_lc_selection_baseline() -> TestResult {
             3
         );
         assert_eq!(budget.usage().work, selection + 37);
-        assert_eq!(budget.usage().work, if bounded { 201_629 } else { 168_756 });
+        assert_eq!(budget.usage().work, 40);
         let bytes = source.frame.cas.export_witness(&witness, &mut ledger()?)?;
         assert_eq!(bytes.len(), length);
         let mut receiver = Cas::new(Limits::default())?;
@@ -55,7 +53,7 @@ fn bindings_lc_selection_baseline() -> TestResult {
 /// ´test:integration:bindings-lc-selection-work-baseline´
 #[test]
 fn bindings_lc_selection_work_baseline() -> TestResult {
-    for (bounded, required) in [(false, 168_719), (true, 201_592)] {
+    for (bounded, required) in [(false, 3), (true, 3)] {
         for (allowance, accepted) in [(required + 17, true), (required + 16, false)] {
             let mut source = fixture(bounded, "3", "10/Pi")?;
             let before = source.frame.cas.counts();

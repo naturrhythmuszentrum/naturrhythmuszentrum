@@ -44,7 +44,7 @@ fn lc_spectral_reference_enclosures() -> TestResult {
             fixture.input_construction_work,
             storage.usage().work
         ),
-        (122_818, 358, 776, 164_973, 1486)
+        (122_818, 358, 776, 51_303, 1486)
     );
     Ok(())
 }

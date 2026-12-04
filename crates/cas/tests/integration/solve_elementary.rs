@@ -522,8 +522,8 @@ fn positive_cofactor_work_boundary() -> TestResult {
         .cas
         .check_proof(&baseline.base.context, &baseline.steps, &mut measured)?;
     let required = measured.usage().work;
-    // Selected solving applications each pay their bounded entry instead of internal Work.
-    assert_eq!(required, 108_310);
+    // The complete supplied draft pays once for each of its six steps.
+    assert_eq!(required, 6);
     for cap in [
         required,
         required.checked_sub(1).ok_or("empty positive ledger")?,
@@ -597,8 +597,8 @@ fn real_witness_work_boundary() -> TestResult {
         .cas
         .check_proof(&fixture.base.context, &fixture.steps, &mut measured)?;
     let required = measured.usage().work;
-    // Selected solving applications each pay their bounded entry instead of internal Work.
-    assert_eq!(required, 62_560);
+    // The complete supplied draft pays once for each of its three steps.
+    assert_eq!(required, 3);
     for cap in [
         required,
         required.checked_sub(1).ok_or("empty inclusion ledger")?,

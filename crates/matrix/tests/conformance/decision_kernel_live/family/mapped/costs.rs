@@ -116,7 +116,7 @@ fn kernel_mapped_family_trace_work_boundary() -> TestResult {
 /// ´claim:matrix:kernel-mapped-family-selection-work-boundary´
 #[test]
 fn kernel_mapped_family_selection_work_boundary() -> TestResult {
-    for work in [367_087, 367_086] {
+    for work in [20, 19] {
         let mut source = Fixture::new()?;
         let trace = source.trace(&mut ledger()?)?;
         let before = source.source.frame.cas.counts();
@@ -132,7 +132,7 @@ fn kernel_mapped_family_selection_work_boundary() -> TestResult {
             &source.source.steps,
             &mut budget,
         );
-        if work == 367_087 {
+        if work == 20 {
             let witness = result?;
             assert_eq!(witness.hypotheses().len(), 3);
             assert_eq!(budget.usage().work, work);
@@ -140,7 +140,7 @@ fn kernel_mapped_family_selection_work_boundary() -> TestResult {
             let Err(fault) = result else {
                 panic!("scalar selection must refuse below its full Work boundary");
             };
-            exhausted(&fault, work, 367_087);
+            exhausted(&fault, work, 20);
             assert_eq!(source.source.frame.cas.counts(), before);
             assert!(budget.usage().work >= 17);
         }

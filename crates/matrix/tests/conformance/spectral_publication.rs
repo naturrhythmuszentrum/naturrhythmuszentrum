@@ -156,9 +156,9 @@ fn attempt(
 fn lc_spectral_construction_phase_boundaries() -> TestResult {
     use crate::spectral_testing::construction;
     let expected = [
-        [102_986, 413_065, 442_529, 989_800, 0, 4_945, 1_948_380],
-        [33_439, 330_199, 359_663, 861_555, 54_245, 2_972, 1_639_101],
-        [33_439, 330_199, 359_663, 861_555, 54_245, 2_972, 1_639_101],
+        [102_986, 95_458, 122_122, 335_855, 0, 4_945, 656_421],
+        [33_439, 91_512, 118_176, 247_070, 54_245, 2_972, 544_442],
+        [33_439, 91_512, 118_176, 247_070, 54_245, 2_972, 544_442],
     ];
     for (mode, row) in expected.into_iter().enumerate() {
         assert_eq!(construction(mode, [Limits::default().work; 5])?, row);
@@ -228,7 +228,7 @@ fn lc_spectral_result_definition_boundaries() -> TestResult {
 /// ´test:integration:lc-spectral-complete-construction-work-boundaries´
 #[test]
 fn lc_spectral_complete_construction_work_boundaries() {
-    for (phase, required) in [1_584_856, 1_326_715].into_iter().enumerate() {
+    for (phase, required) in [490_197, 505_004].into_iter().enumerate() {
         for work in [required, required - 1] {
             let mut limits = [Limits::default().work; 2];
             limits[phase] = work;
@@ -292,21 +292,16 @@ fn lc_spectral_output_construction_costs() -> TestResult {
             &crate::spectral_testing::Costs {
                 setup: 62_292,
                 views: [
-                    [94_585, 84_380],
-                    [94_500, 84_444],
-                    [85_177, 78_819],
-                    [85_177, 78_819],
-                    [84_348, 76_515],
-                    [84_444, 76_579]
+                    [15_148, 4_943],
+                    [15_031, 4_975],
+                    [13_891, 7_533],
+                    [13_891, 7_533],
+                    [11_914, 4_081],
+                    [11_978, 4_113]
                 ],
-                components: [
-                    [80_893, 79_891],
-                    [81_050, 80_048],
-                    [80_925, 79_923],
-                    [81_114, 80_112]
-                ],
+                components: [[1_306, 304], [1_306, 304], [1_306, 304], [1_306, 304]],
                 overlaps: [
-                    [59_131, 56_879],
+                    [2_556, 304],
                     [54_774, 52_522],
                     [54_774, 52_522],
                     [54_774, 52_522],
@@ -327,6 +322,18 @@ fn lc_spectral_output_construction_costs() -> TestResult {
             },
             vec![2741, 2741, 2644, 2644, 2651, 2651, 2768, 2774, 2768, 2774]
         )
+    );
+    assert_eq!(
+        (
+            outputs.costs.views.iter().map(|cost| cost[0]).sum::<u64>(),
+            outputs
+                .costs
+                .overlaps
+                .iter()
+                .map(|cost| cost[0])
+                .sum::<u64>(),
+        ),
+        (81_853, 276_426)
     );
     Ok(())
 }
