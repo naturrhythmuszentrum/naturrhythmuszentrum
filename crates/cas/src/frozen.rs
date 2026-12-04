@@ -329,8 +329,15 @@ pub(crate) fn typed_snapshot(
     let known = crate::known::typed_snapshot(cas, judgment.context.logical_id(), policy, budget)?;
     let mut arcs = Vec::new();
     let mut records = Vec::new();
+    let mut desired_key = None;
     for value in known {
-        if !crate::distribution_known::same_class(cas, &value.judgment, judgment, budget)? {
+        if !crate::distribution_known::same_class(
+            cas,
+            &value.judgment,
+            judgment,
+            &mut desired_key,
+            budget,
+        )? {
             continue;
         }
         let bytes = value.encoding;
@@ -344,7 +351,10 @@ pub(crate) fn typed_snapshot(
         records.push((bytes, value.cost));
     }
     records.sort();
-    let key = crate::wire_build::judgment_key(cas, judgment, budget)?;
+    let key = match desired_key {
+        Some(key) => key,
+        None => crate::wire_build::judgment_key(cas, judgment, budget)?,
+    };
     let mut out = Encoder::output(budget, AT);
     out.raw(b"NRZDCOST")?;
     policy.encode(&mut out)?;

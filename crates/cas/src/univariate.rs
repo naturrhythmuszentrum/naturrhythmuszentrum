@@ -253,12 +253,23 @@ impl Polynomial {
 
 /// Validate canonical zero, degree, nonzero-term count and exact component limits.
 pub(crate) fn validate(values: &[Rational], budget: &mut Budget) -> Result<(), Fault> {
+    validate_with_charge(values, budget, true)
+}
+
+/// Validate the same polynomial fields with the selected discovery Work mode.
+pub(crate) fn validate_with_charge(
+    values: &[Rational],
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<(), Fault> {
     let degree = values.len().saturating_sub(1);
     budget.check(BudgetKind::PolynomialDegree, size(degree, AT)?, AT)?;
     if values.last().is_some_and(Rational::is_zero) {
         return Err(invalid());
     }
-    budget.work(size(values.len(), AT)?, AT)?;
+    if charge_work {
+        budget.work(size(values.len(), AT)?, AT)?;
+    }
     let mut nonzero = 0_u64;
     for value in values {
         value.check(budget, AT)?;
@@ -272,7 +283,18 @@ pub(crate) fn validate(values: &[Rational], budget: &mut Budget) -> Result<(), F
 
 /// Include coefficient records and measured bigint components, not just encoded magnitude bytes.
 pub(crate) fn payload(values: &[Rational], budget: &mut Budget) -> Result<u64, Fault> {
-    budget.work(size(values.len(), AT)?, AT)?;
+    payload_with_charge(values, budget, true)
+}
+
+/// Measure the same coefficient payload with the selected discovery Work mode.
+pub(crate) fn payload_with_charge(
+    values: &[Rational],
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<u64, Fault> {
+    if charge_work {
+        budget.work(size(values.len(), AT)?, AT)?;
+    }
     let mut total = 64_u64;
     for value in values {
         let (numerator, denominator) = value.component_bits();

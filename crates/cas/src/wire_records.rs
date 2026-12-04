@@ -35,19 +35,33 @@ fn object(
 }
 
 /// Build one reachable record without admitting any new mathematics.
+#[cfg(test)]
 pub(crate) fn describe(cas: &Cas, value: &Entity, budget: &mut Budget) -> Result<Record, Fault> {
+    describe_with_charge(cas, value, budget, true)
+}
+
+/// Candidate-only record description retains graph checks and checked byte sinks.
+pub(crate) fn describe_with_charge(
+    cas: &Cas,
+    value: &Entity,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<Record, Fault> {
     let series = series_entity(cas, value, budget)?;
     if series {
-        return crate::series::portable::describe(cas, value, budget);
+        return crate::series::portable::describe_with_charge(cas, value, budget, charge_work);
     }
     let application = match value {
-        Entity::Object(id) if matches!(cas.state.node(*id, budget)?, Vertex::Proof(_)) => {
-            Some(crate::proof_view::application(cas, *id, budget)?)
-        }
+        Entity::Object(id) if matches!(cas.state.node(*id, budget)?, Vertex::Proof(_)) => Some(
+            crate::proof_view::application_with_charge(cas, *id, budget, charge_work)?,
+        ),
         _ => None,
     };
-    let selection_cover = selection_cover(value, budget)?;
+    let selection_cover = selection_cover(value, budget, charge_work)?;
     let mut out = Encoder::witness(budget, AT);
+    if !charge_work {
+        out = out.for_discovery();
+    }
     let mut record = Record {
         tag: 0,
         layer: Layer::Logic,
@@ -148,6 +162,7 @@ fn series_entity(cas: &Cas, value: &Entity, budget: &mut Budget) -> Result<bool,
 fn selection_cover(
     entity: &Entity,
     budget: &mut Budget,
+    charge_work: bool,
 ) -> Result<Option<crate::proof_model::Judgment>, Fault> {
     let Entity::Statement(judgment) = entity else {
         return Ok(None);
@@ -159,7 +174,9 @@ fn selection_cover(
     };
     let bytes = crate::lattice::cover::check::payload(&selection.cover, budget)?;
     budget.check(BudgetKind::StagedPayloadBytes, bytes, AT)?;
-    budget.work(bytes, AT)?;
+    if charge_work {
+        budget.work(bytes, AT)?;
+    }
     Ok(Some(crate::proof_model::Judgment {
         context: selection.cover.index.basis.context.clone(),
         layer: Layer::Logic,

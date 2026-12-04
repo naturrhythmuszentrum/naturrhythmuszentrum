@@ -120,8 +120,16 @@ impl PendingRecord {
 }
 
 /// Construct bounded local lookup keys without using them as canonical order keys.
-pub(crate) fn key(cas: &Cas, value: &Entity, budget: &mut Budget) -> Result<Key, Fault> {
+fn key_with_charge(
+    cas: &Cas,
+    value: &Entity,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<Key, Fault> {
     let mut out = Encoder::new(budget, AT);
+    if !charge_work {
+        out = out.for_discovery();
+    }
     Ok(match value {
         Entity::SeriesStatement(id) => Key::SeriesStatement(*id),
         Entity::SeriesCertificate(id) => Key::SeriesCertificate(*id),
@@ -167,13 +175,14 @@ fn gather(
     cas: &Cas,
     root: Entity,
     budget: &mut Budget,
+    charge_work: bool,
 ) -> Result<BTreeMap<Key, PendingRecord>, Fault> {
     crate::wire_memo::prepare(cas, budget);
     let mut records = BTreeMap::new();
     let mut pending = vec![root];
     let mut retained = 0_u64;
     while let Some(entity) = pending.pop() {
-        let id = key(cas, &entity, budget)?;
+        let id = key_with_charge(cas, &entity, budget, charge_work)?;
         if records.contains_key(&id) {
             continue;
         }
@@ -184,7 +193,7 @@ fn gather(
                 .ok_or_else(invalid)?,
             AT,
         )?;
-        let record = crate::wire_memo::record(cas, &entity, &id, budget)?;
+        let record = crate::wire_memo::record_with_charge(cas, &entity, &id, budget, charge_work)?;
         let footprint = if budget.witness_records.enabled {
             crate::wire_memo::key_bytes(&id)?
                 .checked_add(128)
@@ -194,7 +203,7 @@ fn gather(
         };
         retained = retained.checked_add(footprint).ok_or_else(invalid)?;
         budget.check(BudgetKind::StagedPayloadBytes, retained, AT)?;
-        if budget.witness_records.enabled {
+        if charge_work && budget.witness_records.enabled {
             budget.work(1, AT)?;
         }
         let count = record
@@ -223,6 +232,7 @@ fn gather(
 }
 
 /// Patch one ready descriptor using assigned child indices and structural set-member order.
+#[cfg(test)]
 fn ready(
     cas: &Cas,
     record: &Record,
@@ -230,27 +240,42 @@ fn ready(
     rule_index: Option<u32>,
     budget: &mut Budget,
 ) -> Result<Option<Vec<u8>>, Fault> {
+    ready_with_charge(cas, record, assigned, rule_index, budget, true)
+}
+
+/// Resolve one ready record with the selected discovery Work mode.
+fn ready_with_charge(
+    cas: &Cas,
+    record: &Record,
+    assigned: &BTreeMap<Key, (u32, Vec<u8>)>,
+    rule_index: Option<u32>,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<Option<Vec<u8>>, Fault> {
     crate::work_observation::observe!(budget, AT, {
         let mut indices = Vec::new();
         indices
             .try_reserve_exact(record.references.len())
             .map_err(|_| Fault::allocation(AT))?;
         for (_, entity) in &record.references {
-            let id = key(cas, entity, budget)?;
+            let id = key_with_charge(cas, entity, budget, charge_work)?;
             let Some(value) = assigned.get(&id) else {
                 return Ok(None);
             };
             indices.push(value);
         }
         let space = if let Some(space) = &record.space {
-            let Some(value) = assigned.get(&key(cas, space, budget)?) else {
+            let Some(value) = assigned.get(&key_with_charge(cas, space, budget, charge_work)?)
+            else {
                 return Ok(None);
             };
             Some(value.0)
         } else {
             None
         };
-        budget.work(size(record.payload.len(), AT)?, AT)?;
+        if charge_work {
+            budget.work(size(record.payload.len(), AT)?, AT)?;
+        }
         let mut payload = Vec::new();
         payload
             .try_reserve_exact(record.payload.len())
@@ -270,12 +295,14 @@ fn ready(
             for position in positions {
                 values.push(*indices.get(*position).ok_or_else(invalid)?);
             }
-            budget.work(
-                size(values.len(), AT)?
-                    .checked_mul(size(payload.len(), AT)?)
-                    .ok_or_else(invalid)?,
-                AT,
-            )?;
+            if charge_work {
+                budget.work(
+                    size(values.len(), AT)?
+                        .checked_mul(size(payload.len(), AT)?)
+                        .ok_or_else(invalid)?,
+                    AT,
+                )?;
+            }
             values.sort_by(|left, right| left.1.cmp(&right.1));
             for (position, value) in positions.iter().zip(values) {
                 *indices.get_mut(*position).ok_or_else(invalid)? = value;
@@ -288,8 +315,11 @@ fn ready(
                 .ok_or_else(invalid)?
                 .copy_from_slice(&index.to_le_bytes());
         }
-        reorder_rows(cas, record, assigned, &mut payload, budget)?;
+        reorder_rows(cas, record, assigned, &mut payload, budget, charge_work)?;
         let mut out = Encoder::witness(budget, AT);
+        if !charge_work {
+            out = out.for_discovery();
+        }
         out.byte(record.tag)?;
         let length = payload
             .len()
@@ -318,7 +348,13 @@ pub(crate) type IndexedTable = (Vec<Vec<u8>>, u32, BTreeSet<Primitive>, Assignme
 
 /// Preserve the ordinary export cost while exposing indices to inventory callers.
 fn table(cas: &Cas, root: Entity, budget: &mut Budget) -> Result<CanonicalTable, Fault> {
-    let (records, root, rules, _) = indexed_table(cas, root, budget)?;
+    let (records, root, rules, _) = indexed_table_with_charge(cas, root, budget, true)?;
+    Ok((records, root, rules))
+}
+
+/// Build the same canonical table under a discovery prepayment.
+fn table_discovery(cas: &Cas, root: Entity, budget: &mut Budget) -> Result<CanonicalTable, Fault> {
+    let (records, root, rules, _) = indexed_table_with_charge(cas, root, budget, false)?;
     Ok((records, root, rules))
 }
 
@@ -328,8 +364,18 @@ pub(crate) fn indexed_table(
     root: Entity,
     budget: &mut Budget,
 ) -> Result<IndexedTable, Fault> {
-    let root_key = key(cas, &root, budget)?;
-    let mut records = gather(cas, root, budget)?;
+    indexed_table_with_charge(cas, root, budget, true)
+}
+
+/// Index the canonical table with the selected discovery Work mode.
+fn indexed_table_with_charge(
+    cas: &Cas,
+    root: Entity,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<IndexedTable, Fault> {
+    let root_key = key_with_charge(cas, &root, budget, charge_work)?;
+    let mut records = gather(cas, root, budget, charge_work)?;
     let rules: BTreeSet<_> = records
         .values()
         .filter_map(|record| record.source.rule)
@@ -346,26 +392,47 @@ pub(crate) fn indexed_table(
             record.rule_index = Some(index);
         }
     }
-    let (bytes, assigned) = order(cas, records, budget)?;
+    let (bytes, assigned) = order_with_charge(cas, records, budget, charge_work)?;
     let root = assigned.get(&root_key).ok_or_else(invalid)?.0;
     Ok((bytes, root, rules, assigned))
 }
 
 /// Reuse complete ready descriptors and collect every key tied for the minimum.
 /// Assigning the whole content class together makes parent readiness independent of serials.
+#[cfg(test)]
 fn take_ready(
     cas: &Cas,
     records: &mut BTreeMap<Key, PendingRecord>,
     assigned: &Assignments,
     budget: &mut Budget,
 ) -> Result<(Vec<Key>, Vec<u8>), Fault> {
+    take_ready_with_charge(cas, records, assigned, budget, true)
+}
+
+/// Select the same ready record with the selected discovery Work mode.
+fn take_ready_with_charge(
+    cas: &Cas,
+    records: &mut BTreeMap<Key, PendingRecord>,
+    assigned: &Assignments,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<(Vec<Key>, Vec<u8>), Fault> {
     crate::work_observation::observe!(budget, AT, {
         let mut least: Option<&Vec<u8>> = None;
         let mut keys = Vec::new();
         for (id, record) in records.iter_mut() {
-            budget.work(1, AT)?;
+            if charge_work {
+                budget.work(1, AT)?;
+            }
             if record.canonical.is_none() {
-                record.canonical = ready(cas, &record.source, assigned, record.rule_index, budget)?;
+                record.canonical = ready_with_charge(
+                    cas,
+                    &record.source,
+                    assigned,
+                    record.rule_index,
+                    budget,
+                    charge_work,
+                )?;
             }
             let Some(candidate) = &record.canonical else {
                 continue;
@@ -393,9 +460,29 @@ fn take_ready(
 
 /// Encode a theorem DAG with a sorted manifest; table-local framing patches primitive indices.
 pub(crate) fn encode(cas: &Cas, proof: LogicalId, budget: &mut Budget) -> Result<Vec<u8>, Fault> {
+    encode_with_charge(cas, proof, budget, true)
+}
+
+/// Candidate-only portable bytes retain every non-Work proof and byte check.
+pub(crate) fn encode_discovery(
+    cas: &Cas,
+    proof: LogicalId,
+    budget: &mut Budget,
+) -> Result<Vec<u8>, Fault> {
+    encode_with_charge(cas, proof, budget, false)
+}
+
+/// Encode a checked proof with the selected discovery Work mode.
+fn encode_with_charge(
+    cas: &Cas,
+    proof: LogicalId,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<Vec<u8>, Fault> {
     let _attribution = crate::work_observation::Scope::phase("witness encoding");
     crate::work_observation::observe!(budget, crate::error::Location::new(""), {
-        let application = crate::proof_view::application(cas, proof, budget)?;
+        let application =
+            crate::proof_view::application_with_charge(cas, proof, budget, charge_work)?;
         let root = if matches!(
             application.judgment.statement,
             crate::proof_model::Statement::Series(_)
@@ -408,8 +495,19 @@ pub(crate) fn encode(cas: &Cas, proof: LogicalId, budget: &mut Budget) -> Result
                 application.conditions.hypotheses,
             )
         };
-        let (records, root, rules) = table(cas, root, budget)?;
-        envelope(records, root, &rules, crate::wire::MAGIC, budget)
+        let (records, root, rules) = if charge_work {
+            table(cas, root, budget)?
+        } else {
+            table_discovery(cas, root, budget)?
+        };
+        envelope_with_charge(
+            records,
+            root,
+            &rules,
+            crate::wire::MAGIC,
+            budget,
+            charge_work,
+        )
     })
 }
 
@@ -419,11 +517,34 @@ pub(crate) fn judgment_key(
     judgment: &Judgment,
     budget: &mut Budget,
 ) -> Result<Vec<u8>, Fault> {
+    judgment_key_with_charge(cas, judgment, budget, true)
+}
+
+/// Candidate-only judgment comparison under the snapshot entry prepayment.
+pub(crate) fn judgment_key_discovery(
+    cas: &Cas,
+    judgment: &Judgment,
+    budget: &mut Budget,
+) -> Result<Vec<u8>, Fault> {
+    judgment_key_with_charge(cas, judgment, budget, false)
+}
+
+/// Encode a complete judgment key with the selected discovery Work mode.
+fn judgment_key_with_charge(
+    cas: &Cas,
+    judgment: &Judgment,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<Vec<u8>, Fault> {
     let _attribution = crate::work_observation::Scope::phase("judgment comparison");
     crate::work_observation::observe!(budget, crate::error::Location::new(""), {
         let root = Entity::conclusion(None, judgment.clone(), Vec::new());
-        let (records, root, rules) = table(cas, root, budget)?;
-        envelope(records, root, &rules, b"NRZJDG04", budget)
+        let (records, root, rules) = if charge_work {
+            table(cas, root, budget)?
+        } else {
+            table_discovery(cas, root, budget)?
+        };
+        envelope_with_charge(records, root, &rules, b"NRZJDG04", budget, charge_work)
     })
 }
 
@@ -446,10 +567,30 @@ where
     I::IntoIter: ExactSizeIterator,
     I::Item: AsRef<[u8]>,
 {
+    envelope_with_charge(records, root, rules, magic, budget, true)
+}
+
+/// Frame canonical records with the selected discovery Work mode.
+fn envelope_with_charge<I>(
+    records: I,
+    root: u32,
+    rules: &BTreeSet<Primitive>,
+    magic: &[u8],
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<Vec<u8>, Fault>
+where
+    I: IntoIterator,
+    I::IntoIter: ExactSizeIterator,
+    I::Item: AsRef<[u8]>,
+{
     let records = records.into_iter();
     let mut manifest: Vec<_> = rules.iter().map(|rule| rule.specification()).collect();
     manifest.sort_by_key(|rule| rule.key);
     let mut out = Encoder::witness(budget, AT);
+    if !charge_work {
+        out = out.for_discovery();
+    }
     out.raw(magic)?;
     out.count(manifest.len())?;
     for rule in &manifest {
@@ -471,17 +612,20 @@ fn reorder_rows(
     assigned: &BTreeMap<Key, (u32, Vec<u8>)>,
     payload: &mut [u8],
     budget: &mut Budget,
+    charge_work: bool,
 ) -> Result<(), Fault> {
     for (start, width, members) in &record.row_sets {
         let length = width.checked_mul(members.len()).ok_or_else(invalid)?;
         let end = start.checked_add(length).ok_or_else(invalid)?;
         budget.check(BudgetKind::StagedPayloadBytes, size(length, AT)?, AT)?;
-        budget.work(
-            size(length, AT)?
-                .checked_mul(size(members.len(), AT)?)
-                .ok_or_else(invalid)?,
-            AT,
-        )?;
+        if charge_work {
+            budget.work(
+                size(length, AT)?
+                    .checked_mul(size(members.len(), AT)?)
+                    .ok_or_else(invalid)?,
+                AT,
+            )?;
+        }
         let source = payload.get(*start..end).ok_or_else(invalid)?.to_vec();
         let mut order = Vec::new();
         order
@@ -489,7 +633,7 @@ fn reorder_rows(
             .map_err(|_| Fault::allocation(AT))?;
         for (position, member) in members.iter().enumerate() {
             let descriptor = &assigned
-                .get(&key(cas, member, budget)?)
+                .get(&key_with_charge(cas, member, budget, charge_work)?)
                 .ok_or_else(invalid)?
                 .1;
             order.push((descriptor, position));
@@ -512,16 +656,28 @@ fn reorder_rows(
 }
 
 /// Assign canonical indices in structural Kahn order, coalescing byte-identical records.
+#[cfg(test)]
 fn order(
+    cas: &Cas,
+    records: BTreeMap<Key, PendingRecord>,
+    budget: &mut Budget,
+) -> Result<(Vec<Vec<u8>>, Assignments), Fault> {
+    order_with_charge(cas, records, budget, true)
+}
+
+/// Order the same canonical records with the selected discovery Work mode.
+fn order_with_charge(
     cas: &Cas,
     mut records: BTreeMap<Key, PendingRecord>,
     budget: &mut Budget,
+    charge_work: bool,
 ) -> Result<(Vec<Vec<u8>>, Assignments), Fault> {
     let mut assigned = BTreeMap::new();
     let mut unique = BTreeMap::new();
     let mut bytes = Vec::new();
     while !records.is_empty() {
-        let (keys, descriptor) = take_ready(cas, &mut records, &assigned, budget)?;
+        let (keys, descriptor) =
+            take_ready_with_charge(cas, &mut records, &assigned, budget, charge_work)?;
         let index = if let Some(index) = unique.get(&descriptor) {
             *index
         } else {

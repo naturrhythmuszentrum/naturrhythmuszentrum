@@ -42,12 +42,19 @@ pub(crate) fn is_series(cas: &Cas, proof: LogicalId, budget: &mut Budget) -> Res
 }
 
 /// Full used-rule closure reconstructed from checked graph citations.
-fn rules(cas: &Cas, proof: LogicalId, budget: &mut Budget) -> Result<Vec<Primitive>, Fault> {
+fn rules(
+    cas: &Cas,
+    proof: LogicalId,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<Vec<Primitive>, Fault> {
     let citations = cas.proof_citations(&cas.handle(proof), budget)?;
     let count = crate::graph::size(citations.len(), AT)?;
     // The closed registry bounds comparison depth and schema-key length. This
     // per-entry allowance covers insertion, sorting and the returned rule vector.
-    budget.work(count.saturating_mul(512), AT)?;
+    if charge_work {
+        budget.work(count.saturating_mul(512), AT)?;
+    }
     let previous = budget.reserve_temporary(count.saturating_mul(128), AT)?;
     let mut unique = BTreeSet::new();
     for citation in citations {
@@ -117,13 +124,29 @@ fn encode_claim(
 }
 
 /// Describe only the additive series language; existing ordinary records keep their exact bytes.
+#[cfg(test)]
 pub(crate) fn describe(cas: &Cas, entity: &Entity, budget: &mut Budget) -> Result<Record, Fault> {
+    describe_with_charge(cas, entity, budget, true)
+}
+
+/// Describe a series record with the selected discovery Work mode.
+pub(crate) fn describe_with_charge(
+    cas: &Cas,
+    entity: &Entity,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<Record, Fault> {
     let bytes = match entity {
         Entity::SeriesStatement(proof)
         | Entity::SeriesCertificate(proof)
-        | Entity::Object(proof) => crate::proof_view::application_bytes(cas, *proof, budget)?,
+        | Entity::Object(proof) => {
+            crate::proof_view::application_bytes_with_charge(cas, *proof, budget, charge_work)?
+        }
         Entity::Statement(judgment) => {
             let mut out = Encoder::new(budget, AT);
+            if !charge_work {
+                out = out.for_discovery();
+            }
             crate::statement::judgment(judgment, &mut out)?;
             crate::graph::size(out.finish().len(), AT)?
                 .checked_mul(4)
@@ -133,12 +156,21 @@ pub(crate) fn describe(cas: &Cas, entity: &Entity, budget: &mut Budget) -> Resul
         _ => return Err(invalid()),
     };
     let bytes = bytes.checked_mul(2).ok_or_else(invalid)?;
-    budget.work(bytes, AT)?;
-    budget.with_retained_payload(bytes, AT, |budget| describe_inner(cas, entity, budget))
+    if charge_work {
+        budget.work(bytes, AT)?;
+    }
+    budget.with_retained_payload(bytes, AT, |budget| {
+        describe_inner(cas, entity, budget, charge_work)
+    })
 }
 
 /// Retain the checked payload beside the encoded descriptor and copied guarded dependencies.
-fn describe_inner(cas: &Cas, entity: &Entity, budget: &mut Budget) -> Result<Record, Fault> {
+fn describe_inner(
+    cas: &Cas,
+    entity: &Entity,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<Record, Fault> {
     let proof = match entity {
         Entity::SeriesStatement(proof)
         | Entity::SeriesCertificate(proof)
@@ -146,10 +178,10 @@ fn describe_inner(cas: &Cas, entity: &Entity, budget: &mut Budget) -> Result<Rec
         _ => None,
     };
     let application = proof
-        .map(|proof| crate::proof_view::application(cas, proof, budget))
+        .map(|proof| crate::proof_view::application_with_charge(cas, proof, budget, charge_work))
         .transpose()?;
     let closure = proof
-        .map(|proof| rules(cas, proof, budget))
+        .map(|proof| rules(cas, proof, budget, charge_work))
         .transpose()?
         .unwrap_or_default();
     let mut record = Record {
@@ -163,6 +195,9 @@ fn describe_inner(cas: &Cas, entity: &Entity, budget: &mut Budget) -> Result<Rec
         rule: None,
     };
     let mut out = Encoder::witness(budget, AT);
+    if !charge_work {
+        out = out.for_discovery();
+    }
     match entity {
         Entity::Statement(judgment) => encode_claim(
             cas,
@@ -486,7 +521,7 @@ fn decode_conclusion(
     if application.judgment != claim.judgment
         || application.conditions.hypotheses != claim.hypotheses
         || declared != claim.rules
-        || declared != rules(cas, proof.logical_id(), reader.budget)?
+        || declared != rules(cas, proof.logical_id(), reader.budget, true)?
     {
         return Err(invalid());
     }
@@ -539,7 +574,7 @@ fn source_conclusion(
     if application.judgment != claim.judgment
         || application.conditions.hypotheses != claim.hypotheses
         || declared != claim.rules
-        || declared != rules(cas, proof.logical_id(), reader.budget)?
+        || declared != rules(cas, proof.logical_id(), reader.budget, true)?
     {
         return Err(invalid());
     }

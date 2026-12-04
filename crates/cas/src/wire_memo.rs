@@ -49,22 +49,45 @@ pub(crate) fn prepare(cas: &Cas, budget: &mut Budget) {
 }
 
 /// Retain exactly the record that ordinary canonical discovery describes, including evidence edges.
+#[cfg(test)]
 pub(crate) fn record(
     cas: &Cas,
     entity: &Entity,
     key: &Key,
     budget: &mut Budget,
 ) -> Result<Arc<Record>, Fault> {
+    record_with_charge(cas, entity, key, budget, true)
+}
+
+/// Candidate discovery uses the same retained records and byte checks after its entry prepayment.
+pub(crate) fn record_with_charge(
+    cas: &Cas,
+    entity: &Entity,
+    key: &Key,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<Arc<Record>, Fault> {
     if !budget.witness_records.enabled {
         return crate::work_observation::observe!(budget, Location::new("typed witness DAG"), {
-            let value = Arc::new(crate::wire_records::describe(cas, entity, budget)?);
-            budget.work(footprint(&value)?, Location::new("typed witness DAG"))?;
+            let value = Arc::new(crate::wire_records::describe_with_charge(
+                cas,
+                entity,
+                budget,
+                charge_work,
+            )?);
+            if charge_work {
+                budget.work(footprint(&value)?, Location::new("typed witness DAG"))?;
+            }
             Ok(value)
         });
     }
-    budget.work(key_bytes(key)?.saturating_add(1), AT)?;
+    if charge_work {
+        budget.work(key_bytes(key)?.saturating_add(1), AT)?;
+    }
     if let Some(value) = budget.witness_records.entries.get(key).map(Arc::clone) {
-        budget.work(edge_copies(&value)?, AT)?;
+        if charge_work {
+            budget.work(edge_copies(&value)?, AT)?;
+        }
         #[cfg(test)]
         {
             budget.witness_records.hits += 1;
@@ -75,10 +98,17 @@ pub(crate) fn record(
     {
         budget.witness_records.misses += 1;
     }
-    let value = Arc::new(crate::wire_records::describe(cas, entity, budget)?);
+    let value = Arc::new(crate::wire_records::describe_with_charge(
+        cas,
+        entity,
+        budget,
+        charge_work,
+    )?);
     let bytes = footprint(&value)?;
     budget.check(BudgetKind::StagedPayloadBytes, bytes, AT)?;
-    budget.work(bytes, AT)?;
+    if charge_work {
+        budget.work(bytes, AT)?;
+    }
     if cas.memo_epoch != u64::MAX {
         budget.witness_records.bytes = budget
             .witness_records

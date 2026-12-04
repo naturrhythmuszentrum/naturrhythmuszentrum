@@ -70,11 +70,24 @@ pub(crate) fn pending_bytes(
     premises: usize,
     budget: &mut Budget,
 ) -> Result<u64, Fault> {
+    pending_bytes_with_charge(step, premises, budget, true)
+}
+
+/// Discovery copies retain the ordinary payload preflight under the entry charge.
+pub(crate) fn pending_bytes_with_charge(
+    step: &CheckedStep,
+    premises: usize,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<u64, Fault> {
     let retained = match &step.certificate {
-        Some(value) => value.payload(budget)?,
+        Some(value) => value.payload_with_charge(budget, charge_work)?,
         None => 0,
     };
     let mut out = Encoder::new(budget, AT);
+    if !charge_work {
+        out = out.for_discovery();
+    }
     encode_application(step, &mut out)?;
     let bytes = size(out.finish().len(), AT)?
         .checked_mul(3)

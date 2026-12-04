@@ -98,12 +98,21 @@ impl GcdCertificate {
     }
 
     /// Bound every polynomial component and all retained coefficient records before copying.
-    pub(crate) fn payload(&self, budget: &mut Budget) -> Result<u64, Fault> {
+    /// Keep every certificate capacity check while selecting its Work mode.
+    pub(crate) fn payload_with_charge(
+        &self,
+        budget: &mut Budget,
+        charge_work: bool,
+    ) -> Result<u64, Fault> {
         let mut bytes = 128_u64;
         for values in self.polynomials() {
-            univariate::validate(values, budget)?;
+            univariate::validate_with_charge(values, budget, charge_work)?;
             bytes = bytes
-                .checked_add(univariate::payload(values, budget)?)
+                .checked_add(univariate::payload_with_charge(
+                    values,
+                    budget,
+                    charge_work,
+                )?)
                 .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
         }
         budget.check(BudgetKind::StagedPayloadBytes, bytes, AT)?;
@@ -133,6 +142,15 @@ impl GcdCertificate {
 impl SquareFreeCertificate {
     /// Measure and bound all caller-owned certificate data before clone or arithmetic.
     pub(crate) fn payload(&self, budget: &mut Budget) -> Result<u64, Fault> {
+        self.payload_with_charge(budget, true)
+    }
+
+    /// Keep every certificate capacity check while selecting its Work mode.
+    pub(crate) fn payload_with_charge(
+        &self,
+        budget: &mut Budget,
+        charge_work: bool,
+    ) -> Result<u64, Fault> {
         self.scalar.check(budget, AT)?;
         budget.check(
             BudgetKind::PolynomialDegree,
@@ -150,15 +168,23 @@ impl SquareFreeCertificate {
             AT,
         )?;
         budget.check(BudgetKind::ProofNodes, size(self.coprime.len(), AT)?, AT)?;
-        let mut bytes = univariate::payload(std::slice::from_ref(&self.scalar), budget)?;
+        let mut bytes = univariate::payload_with_charge(
+            std::slice::from_ref(&self.scalar),
+            budget,
+            charge_work,
+        )?;
         bytes = bytes
-            .checked_add(self.initial_gcd.payload(budget)?)
+            .checked_add(self.initial_gcd.payload_with_charge(budget, charge_work)?)
             .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
         for layer in &self.layers {
             budget.check(BudgetKind::PolynomialDegree, layer.multiplicity, AT)?;
-            univariate::validate(&layer.coefficients, budget)?;
+            univariate::validate_with_charge(&layer.coefficients, budget, charge_work)?;
             bytes = bytes
-                .checked_add(univariate::payload(&layer.coefficients, budget)?)
+                .checked_add(univariate::payload_with_charge(
+                    &layer.coefficients,
+                    budget,
+                    charge_work,
+                )?)
                 .and_then(|n| n.checked_add(64))
                 .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
         }
@@ -169,14 +195,16 @@ impl SquareFreeCertificate {
             .chain(&self.coprime)
         {
             bytes = bytes
-                .checked_add(certificate.payload(budget)?)
+                .checked_add(certificate.payload_with_charge(budget, charge_work)?)
                 .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
         }
         let peak = bytes
             .checked_mul(2)
             .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
         budget.check(BudgetKind::StagedPayloadBytes, peak, AT)?;
-        budget.work(bytes, AT)?;
+        if charge_work {
+            budget.work(bytes, AT)?;
+        }
         Ok(bytes)
     }
 

@@ -343,11 +343,26 @@ fn substitute(
 
 /// Form the public claim after all rule and condition checks succeed.
 pub(crate) fn claim(cas: &Cas, step: &CheckedStep, budget: &mut Budget) -> Result<Claim, Fault> {
+    claim_with_charge(cas, step, budget, true)
+}
+
+/// Candidate view of the same validated claim under the enclosing discovery prepayment.
+pub(crate) fn claim_with_charge(
+    cas: &Cas,
+    step: &CheckedStep,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<Claim, Fault> {
     crate::work_observation::observe!(budget, AT, {
         let mut out = crate::encoding::Encoder::new(budget, AT);
+        if !charge_work {
+            out = out.for_discovery();
+        }
         crate::wire::encode_relation(&step.relation, &mut out)?;
         let bytes = size(out.finish().len(), AT)?;
-        budget.work(bytes, AT)?;
+        if charge_work {
+            budget.work(bytes, AT)?;
+        }
         let mut residuals = Vec::new();
         residuals
             .try_reserve_exact(step.conditions.residuals.len())

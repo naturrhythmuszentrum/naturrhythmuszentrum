@@ -583,6 +583,11 @@ impl Rational {
         self.encode_magnitudes(budget, BudgetKind::PayloadBytes)
     }
 
+    /// Candidate-only structural bytes retain component and byte ceilings.
+    pub(crate) fn structural_bytes_discovery(&self, budget: &mut Budget) -> Result<Vec<u8>, Fault> {
+        self.encode_magnitudes_with_charge(budget, BudgetKind::PayloadBytes, false)
+    }
+
     /// Borrow the complete canonical byte stream without allocating a second magnitude buffer.
     /// The caller prepays every inspected byte; this constructor only checks fixed-size lengths.
     pub(crate) fn canonical_byte_iter(&self) -> Result<impl Iterator<Item = u8> + '_, Fault> {
@@ -614,15 +619,27 @@ impl Rational {
 
     /// Share the exact magnitude layout while keeping admission and export limits distinct.
     fn encode_magnitudes(&self, budget: &mut Budget, limit: BudgetKind) -> Result<Vec<u8>, Fault> {
+        self.encode_magnitudes_with_charge(budget, limit, true)
+    }
+
+    /// Encode exact magnitudes with the selected discovery Work mode.
+    fn encode_magnitudes_with_charge(
+        &self,
+        budget: &mut Budget,
+        limit: BudgetKind,
+        charge_work: bool,
+    ) -> Result<Vec<u8>, Fault> {
         let at = Location::new("rational encoding");
         crate::work_observation::observe!(budget, at, {
             self.check(budget, at)?;
-            charge(
-                self.numerator().bits(),
-                self.denominator().bits(),
-                budget,
-                at,
-            )?;
+            if charge_work {
+                charge(
+                    self.numerator().bits(),
+                    self.denominator().bits(),
+                    budget,
+                    at,
+                )?;
+            }
             for bits in [self.numerator().bits(), self.denominator().bits()] {
                 u32::try_from(bits.div_ceil(8)).map_err(|_| Fault::capacity(limit, at))?;
             }

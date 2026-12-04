@@ -2364,11 +2364,33 @@ pub(crate) fn position_u32(position: usize) -> Result<u32, Fault> {
 /// Reconstruct a complete canonical record key from graph-owned weights.
 pub(crate) fn vertex_key(
     vertex: &Vertex,
+    state: &State,
+    budget: &mut Budget,
+) -> Result<(VertexKind, Vec<u8>), Fault> {
+    vertex_key_with_charge(vertex, state, budget, true)
+}
+
+/// Candidate-only structural key with unchanged bounded encoding and validation.
+pub(crate) fn vertex_key_discovery(
+    vertex: &Vertex,
+    state: &State,
+    budget: &mut Budget,
+) -> Result<(VertexKind, Vec<u8>), Fault> {
+    vertex_key_with_charge(vertex, state, budget, false)
+}
+
+/// Build the same vertex key with the selected discovery Work mode.
+fn vertex_key_with_charge(
+    vertex: &Vertex,
     _state: &State,
     budget: &mut Budget,
+    charge_work: bool,
 ) -> Result<(VertexKind, Vec<u8>), Fault> {
     let kind = vertex_kind(vertex);
     let mut out = Encoder::new(budget, Location::new("structural key"));
+    if !charge_work {
+        out = out.for_discovery();
+    }
     out.byte(kind.tag())?;
     match vertex {
         Vertex::SeriesObject(value) => value.encode(&mut out, &mut crate::statement::handle)?,

@@ -174,12 +174,35 @@ pub(crate) fn embeds(
     target: LogicalId,
     budget: &mut Budget,
 ) -> Result<bool, Fault> {
+    embeds_with_charge(state, actual, target, budget, true)
+}
+
+/// Candidate-only embedding validation under a discovery entry charge.
+pub(crate) fn embeds_discovery(
+    state: &State,
+    actual: LogicalId,
+    target: LogicalId,
+    budget: &mut Budget,
+) -> Result<bool, Fault> {
+    embeds_with_charge(state, actual, target, budget, false)
+}
+
+/// Compare embeddings with the selected discovery Work mode.
+fn embeds_with_charge(
+    state: &State,
+    actual: LogicalId,
+    target: LogicalId,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<bool, Fault> {
     crate::work_observation::observe!(budget, AT, {
         state.header(actual, budget)?;
         let mut current = target;
         let mut depth = 0_u64;
         loop {
-            budget.work(1, AT)?;
+            if charge_work {
+                budget.work(1, AT)?;
+            }
             budget.check(BudgetKind::Depth, depth, AT)?;
             if current == actual {
                 return Ok(true);

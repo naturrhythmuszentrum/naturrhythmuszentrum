@@ -21,6 +21,8 @@ pub(crate) struct Encoder<'a> {
     limit: BudgetKind,
     /// Largest checked name, retained with a frozen canonical signature.
     name_bytes: usize,
+    /// Candidate discovery keeps byte checks while its enclosing entry prepayment funds writes.
+    charge_work: bool,
 }
 
 impl<'a> Encoder<'a> {
@@ -37,6 +39,7 @@ impl<'a> Encoder<'a> {
             at,
             limit: BudgetKind::PayloadBytes,
             name_bytes: 0,
+            charge_work: true,
         }
     }
 
@@ -48,6 +51,7 @@ impl<'a> Encoder<'a> {
             at,
             limit: BudgetKind::OutputBytes,
             name_bytes: 0,
+            charge_work: true,
         }
     }
 
@@ -59,7 +63,14 @@ impl<'a> Encoder<'a> {
             at,
             limit: BudgetKind::WitnessBytes,
             name_bytes: 0,
+            charge_work: true,
         }
+    }
+
+    /// Use the same bounded sink inside an explicitly prepaid private discovery helper.
+    pub(crate) const fn for_discovery(mut self) -> Self {
+        self.charge_work = false;
+        self
     }
 
     /// Share the encoder's call ledger with graph lookups during encoding.
@@ -83,10 +94,15 @@ impl<'a> Encoder<'a> {
             encoder
                 .budget
                 .check(BudgetKind::StagedPayloadBytes, size, at)?;
-            encoder.budget.work_lazy(
-                || u64::try_from(bytes.len()).map_err(|_| Fault::capacity(BudgetKind::Work, at)),
-                at,
-            )?;
+            if encoder.charge_work {
+                encoder.budget.work_lazy(
+                    || {
+                        u64::try_from(bytes.len())
+                            .map_err(|_| Fault::capacity(BudgetKind::Work, at))
+                    },
+                    at,
+                )?;
+            }
             encoder
                 .bytes
                 .try_reserve(bytes.len())
@@ -150,7 +166,11 @@ impl<'a> Encoder<'a> {
 
     /// Encode an exact number using the same canonical magnitude representation.
     pub(crate) fn number(&mut self, value: &crate::number::Rational) -> Result<(), Fault> {
-        let bytes = value.structural_bytes(self.budget)?;
+        let bytes = if self.charge_work {
+            value.structural_bytes(self.budget)?
+        } else {
+            value.structural_bytes_discovery(self.budget)?
+        };
         self.raw(&bytes)
     }
 }

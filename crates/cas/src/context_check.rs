@@ -27,9 +27,30 @@ pub(crate) fn ancestor(
     context: LogicalId,
     budget: &mut Budget,
 ) -> Result<bool, Fault> {
+    ancestor_with_charge(cas, introducing, context, budget, true)
+}
+
+/// Discovery candidate ancestry retains depth checks without candidate Work.
+pub(crate) fn ancestor_discovery(
+    cas: &Cas,
+    introducing: LogicalId,
+    context: LogicalId,
+    budget: &mut Budget,
+) -> Result<bool, Fault> {
+    ancestor_with_charge(cas, introducing, context, budget, false)
+}
+
+/// Walk checked parents with the selected Work mode.
+fn ancestor_with_charge(
+    cas: &Cas,
+    introducing: LogicalId,
+    context: LogicalId,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<bool, Fault> {
     let mut current = Some(context);
     while let Some(id) = current {
-        budget.condition(1, AT)?;
+        budget.condition(u64::from(charge_work), AT)?;
         let frame = cas.state.context(id, budget)?;
         budget.check(BudgetKind::HypothesisDepth, frame.depth, AT)?;
         if id == introducing {

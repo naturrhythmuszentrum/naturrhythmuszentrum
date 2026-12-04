@@ -11,6 +11,37 @@ use crate::testing::common::TestResult;
 use crate::testing::distribution_native::{Fixture, evidence};
 use crate::testing::native::fresh_budget;
 
+fn alternate_space(fixture: &mut Fixture) -> TestResult<crate::graph::Handle> {
+    let predicate = crate::testing::native::predicate(
+        &mut fixture.base.cas,
+        &fixture.base.header,
+        crate::model::PredicateKind::Positive,
+        std::slice::from_ref(&fixture.base.x),
+    )?;
+    let region = crate::testing::native::admit(
+        &mut fixture.base.cas,
+        crate::graph::Draft::Region(crate::domain_model::RegionDraft {
+            header: crate::graph::Reference::Existing(fixture.base.header.clone()),
+            scope: Vec::new(),
+            ambient: crate::domain_model::AmbientDomain::Real("x".into()),
+            expression: crate::domain_model::RegionExpr::GuardTrue {
+                base: crate::graph::Reference::Existing(fixture.base.domain.clone()),
+                predicate: crate::graph::Reference::Existing(predicate),
+            },
+        }),
+    )?;
+    crate::testing::native::admit(
+        &mut fixture.base.cas,
+        crate::graph::Draft::Space(crate::domain_model::SpaceDraft {
+            header: crate::graph::Reference::Existing(fixture.base.header.clone()),
+            domain: crate::graph::Reference::Existing(region),
+            coordinate: "x".into(),
+            field: crate::model::Field::Real,
+            test_family: "CompactSmooth".into(),
+        }),
+    )
+}
+
 /// Both explicitly selected producers prove the hand-specified second derivative of absolute value.
 /// ´test:crate:distribution-both-derivative-routes´
 #[test]
@@ -259,6 +290,329 @@ fn distribution_omitted_root_snapshot() -> TestResult {
         &mut fresh_budget()?,
     )?;
     assert_eq!(certificate.shortest_cost(), None);
+    Ok(())
+}
+
+/// A typed projection retains complete bytes while unrelated identities add no Work.
+/// ´test:crate:distribution-known-discovery-entry-work´
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one locality fixture holds the fixed proof projection"
+)]
+fn distribution_known_discovery_entry_work() -> TestResult {
+    let empty = Fixture::new()?;
+    let mut empty_ledger = fresh_budget()?;
+    assert!(
+        crate::distribution_known::snapshot(
+            &empty.base.cas,
+            empty.base.context.logical_id(),
+            &crate::cost::CostPolicy::default(),
+            &mut empty_ledger,
+        )?
+        .is_empty()
+    );
+    assert_eq!(empty_ledger.usage().work, 1);
+
+    let mut fixture = Fixture::new()?;
+    let input = fixture.absolute()?;
+    let formal = fixture.node(Operator::DistributionDerivative { order: 2 }, &[input])?;
+    let selected = fixture.route(Task::Simplify, &[formal], false)?;
+    let context = fixture.base.context.logical_id();
+    let policy = crate::cost::CostPolicy::default();
+    let mut small = fresh_budget()?;
+    let before =
+        crate::distribution_known::snapshot(&fixture.base.cas, context, &policy, &mut small)?;
+    assert!(!before.is_empty());
+    assert_eq!(small.usage().work, 1);
+    let alternate_policy = fixture.base.cas.admit_cost_policy(
+        "distribution-discovery-alternate".into(),
+        1,
+        crate::cost::CostPolicy::default().rules(),
+        &mut fresh_budget()?,
+    )?;
+    fixture.base.cas.register_derived_with_policy(
+        &selected.witness,
+        selected.witness.judgment(),
+        &alternate_policy,
+        1,
+        &mut fresh_budget()?,
+    )?;
+    let mut alternate_small = fresh_budget()?;
+    let alternate_before = crate::distribution_known::snapshot(
+        &fixture.base.cas,
+        context,
+        &alternate_policy,
+        &mut alternate_small,
+    )?;
+    assert_eq!(alternate_small.usage().work, 1);
+
+    let quotient = crate::testing::native::term(
+        &mut fixture.base.cas,
+        &fixture.base.header,
+        Operator::Div,
+        &[fixture.base.one.clone(), fixture.base.x.clone()],
+    )?;
+    fixture.base.cas.check_proof(
+        &fixture.base.context,
+        &[crate::proof_model::ApplicationDraft {
+            rule: crate::rule::Primitive::Reflexivity,
+            context: fixture.base.context.clone(),
+            conclusion: Statement::Equality {
+                left: quotient.clone(),
+                right: quotient.clone(),
+                domain: fixture.base.domain.clone(),
+                domain_contract: crate::proof_model::DomainContract::DefinedAndEqual,
+            },
+            premises: Vec::new(),
+            substitutions: Vec::new(),
+            certificate: Certificate::None,
+        }],
+        &mut fresh_budget()?,
+    )?;
+    let mut scalar_probe = fresh_budget()?;
+    crate::distribution_known::snapshot(&fixture.base.cas, context, &policy, &mut scalar_probe)?;
+    assert_eq!(scalar_probe.usage().work, 1);
+    let predicate = crate::testing::native::predicate(
+        &mut fixture.base.cas,
+        &fixture.base.header,
+        crate::model::PredicateKind::NonZero,
+        std::slice::from_ref(&fixture.base.x),
+    )?;
+    let frame = crate::testing::native::admit(
+        &mut fixture.base.cas,
+        crate::graph::Draft::Context(crate::domain_model::ContextDraft::Local {
+            parent: crate::graph::Reference::Existing(fixture.base.context.clone()),
+            region: crate::graph::Reference::Existing(fixture.base.domain.clone()),
+            hypotheses: vec![crate::graph::AssumptionDraft {
+                key: "qualified-nonzero".into(),
+                condition: crate::graph::Reference::Existing(predicate),
+            }],
+        }),
+    )?;
+    let frame_domain = fixture
+        .base
+        .cas
+        .admissible_region(&frame, &mut fresh_budget()?)?;
+    let qualified = fixture.base.cas.check_proof(
+        &frame,
+        &[crate::proof_model::ApplicationDraft {
+            rule: crate::rule::Primitive::Reflexivity,
+            context: frame.clone(),
+            conclusion: Statement::Equality {
+                left: quotient.clone(),
+                right: quotient,
+                domain: frame_domain,
+                domain_contract: crate::proof_model::DomainContract::DefinedAndEqual,
+            },
+            premises: Vec::new(),
+            substitutions: Vec::new(),
+            certificate: Certificate::None,
+        }],
+        &mut fresh_budget()?,
+    )?;
+    let scalar = crate::proof_storage::application(
+        &fixture.base.cas,
+        qualified.proof().logical_id(),
+        &mut fresh_budget()?,
+    )?;
+    assert!(!scalar.conditions.qualified.is_empty());
+    let mut qualified_probe = fresh_budget()?;
+    crate::distribution_known::snapshot(&fixture.base.cas, context, &policy, &mut qualified_probe)?;
+    assert_eq!(qualified_probe.usage().work, 1);
+    fixture.route(
+        Task::EmbedRegular {
+            space: fixture.space.clone(),
+        },
+        &[fixture.base.x.clone()],
+        false,
+    )?;
+    let mut native_probe = fresh_budget()?;
+    crate::distribution_known::snapshot(&fixture.base.cas, context, &policy, &mut native_probe)?;
+    assert_eq!(native_probe.usage().work, 1);
+    let original_space = fixture.space.clone();
+    fixture.space = alternate_space(&mut fixture)?;
+    fixture.route(
+        Task::EmbedRegular {
+            space: fixture.space.clone(),
+        },
+        &[fixture.base.x.clone()],
+        false,
+    )?;
+    fixture.space = original_space;
+
+    for index in 0..32 {
+        crate::testing::native::admit(
+            &mut fixture.base.cas,
+            crate::graph::Draft::Source {
+                key: format!("distribution-unrelated-{index}"),
+                text: "unrelated".into(),
+            },
+        )?;
+    }
+    let mut large = fresh_budget()?;
+    let after =
+        crate::distribution_known::snapshot(&fixture.base.cas, context, &policy, &mut large)?;
+    assert_eq!(large.usage().work, 1);
+    let mut alternate_large = fresh_budget()?;
+    let alternate_after = crate::distribution_known::snapshot(
+        &fixture.base.cas,
+        context,
+        &alternate_policy,
+        &mut alternate_large,
+    )?;
+    assert_eq!(alternate_large.usage().work, 1);
+    assert_eq!(alternate_before.len(), alternate_after.len());
+    for (first, second) in alternate_before.iter().zip(&alternate_after) {
+        assert_eq!(first.proof, second.proof);
+        assert_eq!(first.judgment, second.judgment);
+        assert_eq!(first.encoding, second.encoding);
+    }
+    assert_eq!(before.len(), after.len());
+    for (first, second) in before.iter().zip(&after) {
+        assert_eq!(first.proof, second.proof);
+        assert_eq!(first.judgment, second.judgment);
+        assert_eq!(first.encoding, second.encoding);
+    }
+
+    let mut encoding_limits = fresh_budget()?.limits().clone();
+    encoding_limits.witness_bytes = 0;
+    let mut encoding_ledger = crate::budget::Budget::new(encoding_limits)?;
+    let encoding_fault = crate::distribution_known::snapshot(
+        &fixture.base.cas,
+        context,
+        &policy,
+        &mut encoding_ledger,
+    )
+    .err()
+    .ok_or("candidate encoding bypassed witness capacity")?;
+    assert!(matches!(
+        encoding_fault.kind,
+        crate::FaultKind::Exhausted {
+            budget: crate::budget::BudgetKind::WitnessBytes,
+            ..
+        }
+    ));
+    assert_eq!(encoding_ledger.usage().work, 1);
+
+    let mut storage_limits = fresh_budget()?.limits().clone();
+    storage_limits.transitions = 0;
+    let mut storage_ledger = crate::budget::Budget::new(storage_limits)?;
+    let storage_fault = crate::distribution_known::snapshot(
+        &fixture.base.cas,
+        context,
+        &policy,
+        &mut storage_ledger,
+    )
+    .err()
+    .ok_or("candidate storage bypassed transition capacity")?;
+    assert!(matches!(
+        storage_fault.kind,
+        crate::FaultKind::Exhausted {
+            budget: crate::budget::BudgetKind::Transitions,
+            ..
+        }
+    ));
+    assert_eq!(storage_ledger.usage().work, 1);
+
+    let at = crate::error::Location::new("typed snapshot control");
+    for short in [0, 1] {
+        let mut limits = fresh_budget()?.limits().clone();
+        limits.work = 8 - short;
+        let mut ledger = crate::budget::Budget::new(limits)?;
+        ledger.work(7, at)?;
+        let result =
+            crate::distribution_known::snapshot(&fixture.base.cas, context, &policy, &mut ledger);
+        if short == 0 {
+            assert_eq!(result?.len(), before.len());
+            assert_eq!(ledger.usage().work, 8);
+        } else {
+            assert!(matches!(
+                result,
+                Err(crate::Fault {
+                    kind: crate::FaultKind::Exhausted {
+                        budget: crate::budget::BudgetKind::Work,
+                        needed: 8,
+                        ..
+                    },
+                    ..
+                })
+            ));
+            assert_eq!(ledger.usage().work, 7);
+        }
+    }
+    Ok(())
+}
+
+/// A typed frozen projection rejects a later native equality in another space after enumeration.
+/// ´test:crate:distribution-frozen-candidate-class-locality´
+#[test]
+fn distribution_frozen_candidate_class_locality() -> TestResult {
+    let mut fixture = Fixture::new()?;
+    let input = fixture.absolute()?;
+    let formal = fixture.node(Operator::DistributionDerivative { order: 2 }, &[input])?;
+    let selected = fixture.route(Task::Simplify, std::slice::from_ref(&formal), false)?;
+    let request = selected.witness.judgment().clone();
+    let policy = crate::cost::CostPolicy::default();
+    let mut small = fresh_budget()?;
+    let (before_arcs, before_manifest) =
+        crate::frozen::typed_snapshot(&fixture.base.cas, &request, &policy, &mut small)?;
+    assert!(!before_arcs.is_empty());
+
+    fixture.space = alternate_space(&mut fixture)?;
+    let other_input = fixture.absolute()?;
+    let other_formal = fixture.node(
+        Operator::DistributionDerivative { order: 2 },
+        &[other_input],
+    )?;
+    let other = fixture.route(Task::Simplify, &[other_formal], false)?;
+    let other_judgment = other.witness.judgment();
+    assert_ne!(request, *other_judgment);
+    let mut desired_key = None;
+    assert!(!crate::distribution_known::same_class(
+        &fixture.base.cas,
+        other_judgment,
+        &request,
+        &mut desired_key,
+        &mut fresh_budget()?,
+    )?);
+    let mut large = fresh_budget()?;
+    let (after_arcs, after_manifest) =
+        crate::frozen::typed_snapshot(&fixture.base.cas, &request, &policy, &mut large)?;
+    assert_eq!(small.usage().work, large.usage().work);
+    assert_eq!(before_manifest, after_manifest);
+    let arc_fields = |arcs: Vec<crate::frozen::Arc>| {
+        arcs.into_iter()
+            .map(|arc| (arc.left, arc.right, arc.cost))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(arc_fields(before_arcs), arc_fields(after_arcs));
+    let needed = large.usage().work;
+    let at = crate::error::Location::new("typed frozen control");
+    for short in [0, 1] {
+        let mut limits = fresh_budget()?.limits().clone();
+        limits.work = needed + 7 - short;
+        let mut ledger = crate::budget::Budget::new(limits)?;
+        ledger.work(7, at)?;
+        let result =
+            crate::frozen::typed_snapshot(&fixture.base.cas, &request, &policy, &mut ledger);
+        if short == 0 {
+            assert_eq!(result?.1, after_manifest);
+            assert_eq!(ledger.usage().work, needed + 7);
+        } else {
+            assert!(matches!(
+                result,
+                Err(crate::Fault {
+                    kind: crate::FaultKind::Exhausted {
+                        budget: crate::budget::BudgetKind::Work,
+                        ..
+                    },
+                    ..
+                })
+            ));
+            assert!(ledger.usage().work >= 8);
+        }
+    }
     Ok(())
 }
 

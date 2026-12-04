@@ -56,6 +56,16 @@ pub(crate) fn validate_guard(
     value: &GuardedObligation,
     budget: &mut Budget,
 ) -> Result<(), Fault> {
+    validate_guard_with_charge(cas, value, budget, true)
+}
+
+/// Validate a guard with the selected discovery Work mode.
+fn validate_guard_with_charge(
+    cas: &Cas,
+    value: &GuardedObligation,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<(), Fault> {
     let home = cas
         .state
         .context(cas.checked(&value.home, budget)?, budget)?;
@@ -69,8 +79,16 @@ pub(crate) fn validate_guard(
     )?;
     if scope != &value.scope
         || (!region.scope.is_empty() && region.scope != value.scope)
-        || !crate::header::embeds(&cas.state, header, home.header_id, budget)?
-        || !crate::header::embeds(&cas.state, region.header, home.header_id, budget)?
+        || !(if charge_work {
+            crate::header::embeds(&cas.state, header, home.header_id, budget)?
+        } else {
+            crate::header::embeds_discovery(&cas.state, header, home.header_id, budget)?
+        })
+        || !(if charge_work {
+            crate::header::embeds(&cas.state, region.header, home.header_id, budget)?
+        } else {
+            crate::header::embeds_discovery(&cas.state, region.header, home.header_id, budget)?
+        })
     {
         return Err(Fault::invalid(InvalidCode::Context, AT));
     }
@@ -89,13 +107,35 @@ pub(crate) fn union(
     values: &[GuardedObligation],
     budget: &mut Budget,
 ) -> Result<Vec<GuardedObligation>, Fault> {
+    union_with_charge(cas, values, budget, true)
+}
+
+/// Candidate judgment materialization retains validation and condition ceilings.
+pub(crate) fn union_discovery(
+    cas: &Cas,
+    values: &[GuardedObligation],
+    budget: &mut Budget,
+) -> Result<Vec<GuardedObligation>, Fault> {
+    union_with_charge(cas, values, budget, false)
+}
+
+/// Union the same qualified conditions with the selected discovery Work mode.
+fn union_with_charge(
+    cas: &Cas,
+    values: &[GuardedObligation],
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<Vec<GuardedObligation>, Fault> {
     let supplied = size(values.len(), AT)?;
     budget.check(BudgetKind::ConditionAtoms, supplied, AT)?;
     let mut ordered = BTreeMap::new();
     let mut retained = 0_u64;
     for value in values {
-        validate_guard(cas, value, budget)?;
+        validate_guard_with_charge(cas, value, budget, charge_work)?;
         let mut out = Encoder::new(budget, AT);
+        if !charge_work {
+            out = out.for_discovery();
+        }
         guard(value, &mut out, handle)?;
         let key = out.finish();
         let bytes = size(key.len(), AT)?;
@@ -103,14 +143,18 @@ pub(crate) fn union(
             .checked_add(bytes)
             .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
         budget.check(BudgetKind::StagedPayloadBytes, retained, AT)?;
-        budget.condition_lazy(
-            || {
-                bytes
-                    .checked_mul(supplied)
-                    .ok_or_else(|| Fault::capacity(BudgetKind::ConditionSteps, AT))
-            },
-            AT,
-        )?;
+        if charge_work {
+            budget.condition_lazy(
+                || {
+                    bytes
+                        .checked_mul(supplied)
+                        .ok_or_else(|| Fault::capacity(BudgetKind::ConditionSteps, AT))
+                },
+                AT,
+            )?;
+        } else {
+            budget.condition(0, AT)?;
+        }
         ordered.entry(key).or_insert_with(|| value.clone());
     }
     Ok(ordered.into_values().collect())
@@ -160,17 +204,40 @@ pub(crate) fn canonical_hypotheses(
     values: &mut Vec<HypothesisRef>,
     budget: &mut Budget,
 ) -> Result<(), Fault> {
+    canonical_hypotheses_with_charge(cas, values, budget, true)
+}
+
+/// Candidate-only qualified reference ordering under discovery prepayment.
+pub(crate) fn canonical_hypotheses_discovery(
+    cas: &Cas,
+    values: &mut Vec<HypothesisRef>,
+    budget: &mut Budget,
+) -> Result<(), Fault> {
+    canonical_hypotheses_with_charge(cas, values, budget, false)
+}
+
+/// Apply the same non-Work checks and ordering with the selected Work mode.
+fn canonical_hypotheses_with_charge(
+    cas: &Cas,
+    values: &mut Vec<HypothesisRef>,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<(), Fault> {
     crate::work_observation::observe!(budget, AT, {
         let count = size(values.len(), AT)?;
         budget.check(BudgetKind::ConditionAtoms, count, AT)?;
-        budget.condition_lazy(
-            || {
-                count
-                    .checked_mul(count)
-                    .ok_or_else(|| Fault::capacity(BudgetKind::ConditionSteps, AT))
-            },
-            AT,
-        )?;
+        if charge_work {
+            budget.condition_lazy(
+                || {
+                    count
+                        .checked_mul(count)
+                        .ok_or_else(|| Fault::capacity(BudgetKind::ConditionSteps, AT))
+                },
+                AT,
+            )?;
+        } else {
+            budget.condition(0, AT)?;
+        }
         for value in values.iter() {
             cas.state
                 .context(cas.checked(&value.context, budget)?, budget)?;

@@ -163,16 +163,22 @@ pub(crate) fn scalar_step(
 }
 
 /// Resolve the exact predicate node already retained by scalar proof publication.
-fn predicate(
+fn predicate_with_charge(
     cas: &Cas,
     context: LogicalId,
     guard: &Guard,
     budget: &mut Budget,
+    charge_work: bool,
 ) -> Result<Handle, Fault> {
     let term = cas.checked(&guard.term, budget)?;
     let expression = cas.state.expression(term, budget)?;
     let header = cas.state.context(context, budget)?.header_id;
-    if !crate::header::embeds(&cas.state, expression.header, header, budget)? {
+    let embedded = if charge_work {
+        crate::header::embeds(&cas.state, expression.header, header, budget)?
+    } else {
+        crate::header::embeds_discovery(&cas.state, expression.header, header, budget)?
+    };
+    if !embedded {
         return Err(Fault::invalid(InvalidCode::Context, AT));
     }
     let value = Vertex::Condition(Condition {
@@ -181,7 +187,11 @@ fn predicate(
         scope: expression.scope.clone(),
         arguments: vec![term],
     });
-    let (_, key) = vertex_key(&value, &cas.state, budget)?;
+    let (_, key) = if charge_work {
+        vertex_key(&value, &cas.state, budget)?
+    } else {
+        crate::graph::vertex_key_discovery(&value, &cas.state, budget)?
+    };
     let id = cas
         .state
         .intern
@@ -198,6 +208,17 @@ fn guarded(
     guard: &Guard,
     budget: &mut Budget,
 ) -> Result<GuardedObligation, Fault> {
+    guarded_with_charge(cas, context, guard, budget, true)
+}
+
+/// Copy a guarded claim with the selected discovery Work mode.
+fn guarded_with_charge(
+    cas: &Cas,
+    context: LogicalId,
+    guard: &Guard,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<GuardedObligation, Fault> {
     let term = cas
         .state
         .expression(cas.checked(&guard.term, budget)?, budget)?;
@@ -207,7 +228,7 @@ fn guarded(
         layer: Layer::Pointwise,
         space: None,
         region: cas.handle(cas.state.context(context, budget)?.admissible),
-        predicate: predicate(cas, context, guard, budget)?,
+        predicate: predicate_with_charge(cas, context, guard, budget, charge_work)?,
     })
 }
 
@@ -217,13 +238,29 @@ pub(crate) fn typed_claim(
     value: &Claim,
     budget: &mut Budget,
 ) -> Result<Judgment, Fault> {
+    typed_claim_with_charge(cas, value, budget, true)
+}
+
+/// Copy a typed claim with the selected discovery Work mode.
+fn typed_claim_with_charge(
+    cas: &Cas,
+    value: &Claim,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<Judgment, Fault> {
     let context = cas.checked(&value.context, budget)?;
     let mut residuals = Vec::new();
     residuals
         .try_reserve_exact(value.residuals.len())
         .map_err(|_| Fault::allocation(AT))?;
     for residual in &value.residuals {
-        residuals.push(guarded(cas, context, residual, budget)?);
+        residuals.push(guarded_with_charge(
+            cas,
+            context,
+            residual,
+            budget,
+            charge_work,
+        )?);
     }
     Ok(Judgment {
         context: value.context.clone(),
@@ -237,7 +274,11 @@ pub(crate) fn typed_claim(
             value.right.clone(),
             budget,
         )?,
-        residuals: crate::statement::union(cas, &residuals, budget)?,
+        residuals: if charge_work {
+            crate::statement::union(cas, &residuals, budget)?
+        } else {
+            crate::statement::union_discovery(cas, &residuals, budget)?
+        },
     })
 }
 
@@ -319,29 +360,39 @@ pub(crate) fn application(
     proof: LogicalId,
     budget: &mut Budget,
 ) -> Result<CheckedApplication, Fault> {
+    application_with_charge(cas, proof, budget, true)
+}
+
+/// Candidate-only view; the entry tariff funds its Work while all checks remain.
+pub(crate) fn application_with_charge(
+    cas: &Cas,
+    proof: LogicalId,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<CheckedApplication, Fault> {
     let Vertex::Proof(id) = cas.state.node(proof, budget)? else {
         return Err(invalid());
     };
     match cas.state.node(*id, budget)? {
         Vertex::AnonymousLemma(_) => {
             let value = cas.series_application(*id, budget)?;
-            prepay_scoped_copy(value, budget)?;
+            prepay_scoped_copy_with_charge(value, budget, charge_work)?;
             #[cfg(test)]
             COPIES.with(|copies| copies.set(copies.get().saturating_add(1)));
             Ok(value.clone())
         }
         Vertex::ScopedApplication(value) => {
-            prepay_scoped_copy(value, budget)?;
+            prepay_scoped_copy_with_charge(value, budget, charge_work)?;
             #[cfg(test)]
             COPIES.with(|copies| copies.set(copies.get().saturating_add(1)));
             Ok(value.as_ref().clone())
         }
         Vertex::Application(value) => {
-            prepay_scalar_copy(value, budget)?;
+            prepay_scalar_copy_with_charge(value, budget, charge_work)?;
             #[cfg(test)]
             COPIES.with(|copies| copies.set(copies.get().saturating_add(1)));
-            let claim = crate::proof_check::claim(cas, value, budget)?;
-            let judgment = typed_claim(cas, &claim, budget)?;
+            let claim = crate::proof_check::claim_with_charge(cas, value, budget, charge_work)?;
+            let judgment = typed_claim_with_charge(cas, &claim, budget, charge_work)?;
             let mut conditions = ScopedConditions {
                 residuals: judgment.residuals.clone(),
                 ..ScopedConditions::default()
@@ -351,7 +402,7 @@ pub(crate) fn application(
                     .requirements
                     .try_reserve(1)
                     .map_err(|_| Fault::allocation(AT))?;
-                conditions.requirements.push(guarded(
+                conditions.requirements.push(guarded_with_charge(
                     cas,
                     value.context,
                     &Guard {
@@ -359,11 +410,12 @@ pub(crate) fn application(
                         term: cas.handle(required.term),
                     },
                     budget,
+                    charge_work,
                 )?);
             }
             let mut root = value.context;
             while let Some(parent) = cas.state.context(root, budget)?.parent {
-                budget.condition(1, AT)?;
+                budget.condition(u64::from(charge_work), AT)?;
                 root = parent;
             }
             let assumptions = &cas.state.context(root, budget)?.assumptions;
@@ -378,17 +430,8 @@ pub(crate) fn application(
                         .map_err(|_| Fault::capacity(BudgetKind::ConditionAtoms, AT))?,
                 });
             }
-            local_hypotheses(cas, value, &mut conditions, budget)?;
-            let certificate = value.certificate.as_ref().map_or_else(
-                || {
-                    if value.path.is_empty() {
-                        Certificate::None
-                    } else {
-                        Certificate::Congruence(value.path.clone())
-                    }
-                },
-                |certificate| Certificate::SquareFree(Box::new(certificate.clone())),
-            );
+            local_hypotheses_with_charge(cas, value, &mut conditions, budget, charge_work)?;
+            let certificate = scalar_certificate(value);
             let mut substitutions = Vec::new();
             substitutions
                 .try_reserve_exact(value.substitutions.len())
@@ -399,7 +442,15 @@ pub(crate) fn application(
                     replacement: cas.handle(*replacement),
                 });
             }
-            crate::statement::canonical_hypotheses(cas, &mut conditions.hypotheses, budget)?;
+            if charge_work {
+                crate::statement::canonical_hypotheses(cas, &mut conditions.hypotheses, budget)?;
+            } else {
+                crate::statement::canonical_hypotheses_discovery(
+                    cas,
+                    &mut conditions.hypotheses,
+                    budget,
+                )?;
+            }
             Ok(CheckedApplication {
                 scalar: Some(value.clone()),
                 rule: value.primitive,
@@ -415,33 +466,69 @@ pub(crate) fn application(
     }
 }
 
+/// Copy the scalar witness certificate into its typed view.
+fn scalar_certificate(value: &crate::scalar_model::CheckedStep) -> Certificate {
+    value.certificate.as_ref().map_or_else(
+        || {
+            if value.path.is_empty() {
+                Certificate::None
+            } else {
+                Certificate::Congruence(value.path.clone())
+            }
+        },
+        |certificate| Certificate::SquareFree(Box::new(certificate.clone())),
+    )
+}
+
 /// Reserve only the scalar application being copied, including its owned certificate.
 fn prepay_scalar_copy(
     value: &crate::scalar_model::CheckedStep,
     budget: &mut Budget,
 ) -> Result<u64, Fault> {
+    prepay_scalar_copy_with_charge(value, budget, true)
+}
+
+/// Preflight a scalar copy with the selected discovery Work mode.
+fn prepay_scalar_copy_with_charge(
+    value: &crate::scalar_model::CheckedStep,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<u64, Fault> {
     crate::work_observation::observe!(budget, AT, {
-        let bytes = crate::proof_storage::pending_bytes(value, value.premises.len(), budget)?;
-        budget.work(bytes, AT)?;
+        let bytes = crate::proof_storage::pending_bytes_with_charge(
+            value,
+            value.premises.len(),
+            budget,
+            charge_work,
+        )?;
+        if charge_work {
+            budget.work(bytes, AT)?;
+        }
         Ok(bytes)
     })
 }
 
 /// Native payload and its optional scalar cache are bounded before either is cloned.
-fn prepay_scoped_copy(value: &CheckedApplication, budget: &mut Budget) -> Result<u64, Fault> {
+fn prepay_scoped_copy_with_charge(
+    value: &CheckedApplication,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<u64, Fault> {
     crate::work_observation::observe!(budget, AT, {
         let mut out = crate::encoding::Encoder::new(budget, AT);
+        if !charge_work {
+            out = out.for_discovery();
+        }
         crate::statement::application(value, &mut out)?;
         let bytes = size(out.finish().len(), AT)?
             .checked_mul(4)
             .and_then(|n| n.checked_add(256))
             .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
-        let scalar = value
-            .scalar
-            .as_ref()
-            .map_or(Ok(0), |value| prepay_scalar_copy(value, budget))?;
+        let scalar = value.scalar.as_ref().map_or(Ok(0), |value| {
+            prepay_scalar_copy_with_charge(value, budget, charge_work)
+        })?;
         let retained = match &value.certificate {
-            Certificate::SquareFree(value) => value.payload(budget)?,
+            Certificate::SquareFree(value) => value.payload_with_charge(budget, charge_work)?,
             _ => 0,
         };
         let total = bytes
@@ -449,14 +536,16 @@ fn prepay_scoped_copy(value: &CheckedApplication, budget: &mut Budget) -> Result
             .and_then(|n| n.checked_add(retained))
             .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
         budget.check(BudgetKind::StagedPayloadBytes, total, AT)?;
-        budget.work_lazy(
-            || {
-                bytes
-                    .checked_add(retained)
-                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
-            },
-            AT,
-        )?;
+        if charge_work {
+            budget.work_lazy(
+                || {
+                    bytes
+                        .checked_add(retained)
+                        .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+                },
+                AT,
+            )?;
+        }
         Ok(total)
     })
 }
@@ -467,15 +556,29 @@ pub(crate) fn application_bytes(
     proof: LogicalId,
     budget: &mut Budget,
 ) -> Result<u64, Fault> {
+    application_bytes_with_charge(cas, proof, budget, true)
+}
+
+/// Preflight a checked application with the selected discovery Work mode.
+pub(crate) fn application_bytes_with_charge(
+    cas: &Cas,
+    proof: LogicalId,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<u64, Fault> {
     let Vertex::Proof(id) = cas.state.node(proof, budget)? else {
         return Err(invalid());
     };
     match cas.state.node(*id, budget)? {
-        Vertex::AnonymousLemma(_) => {
-            prepay_scoped_copy(cas.series_application(*id, budget)?, budget)
+        Vertex::AnonymousLemma(_) => prepay_scoped_copy_with_charge(
+            cas.series_application(*id, budget)?,
+            budget,
+            charge_work,
+        ),
+        Vertex::ScopedApplication(value) => {
+            prepay_scoped_copy_with_charge(value, budget, charge_work)
         }
-        Vertex::ScopedApplication(value) => prepay_scoped_copy(value, budget),
-        Vertex::Application(value) => prepay_scalar_copy(value, budget),
+        Vertex::Application(value) => prepay_scalar_copy_with_charge(value, budget, charge_work),
         _ => Err(invalid()),
     }
 }
@@ -931,20 +1034,38 @@ fn local_hypotheses(
     result: &mut ScopedConditions,
     budget: &mut Budget,
 ) -> Result<(), Fault> {
+    local_hypotheses_with_charge(cas, value, result, budget, true)
+}
+
+/// Copy local hypotheses with the selected discovery Work mode.
+fn local_hypotheses_with_charge(
+    cas: &Cas,
+    value: &crate::scalar_model::CheckedStep,
+    result: &mut ScopedConditions,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<(), Fault> {
     if !value.conditions.qualified.is_empty() {
         let bytes = size(value.conditions.qualified.len(), AT)?
             .checked_mul(96)
             .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
         budget.check(BudgetKind::StagedPayloadBytes, bytes, AT)?;
-        budget.work(bytes, AT)?;
+        if charge_work {
+            budget.work(bytes, AT)?;
+        }
         result
             .hypotheses
             .try_reserve_exact(value.conditions.qualified.len())
             .map_err(|_| Fault::allocation(AT))?;
     }
     for (frame, slot) in &value.conditions.qualified {
-        budget.condition(1, AT)?;
-        if *slot == 0 || !crate::context_check::ancestor(cas, *frame, value.context, budget)? {
+        budget.condition(u64::from(charge_work), AT)?;
+        let is_ancestor = if charge_work {
+            crate::context_check::ancestor(cas, *frame, value.context, budget)?
+        } else {
+            crate::context_check::ancestor_discovery(cas, *frame, value.context, budget)?
+        };
+        if *slot == 0 || !is_ancestor {
             return Err(invalid());
         }
         let reference = HypothesisRef {

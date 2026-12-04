@@ -36,14 +36,14 @@ pub(crate) fn snapshot(
     policy: &CostPolicy,
     budget: &mut Budget,
 ) -> Result<Vec<Known>, Fault> {
+    budget.work(1, AT)?;
     let mut result = Vec::new();
     let mut retained = 0_u64;
     for id in cas.state.indices.keys() {
-        budget.work(1, AT)?;
         let Some((proof, shortcut)) = candidate(cas, *id, policy, budget)? else {
             continue;
         };
-        let application = crate::proof_view::application(cas, proof, budget)?;
+        let application = crate::proof_view::application_with_charge(cas, proof, budget, false)?;
         if application.judgment.context.logical_id() != context {
             continue;
         }
@@ -61,7 +61,7 @@ pub(crate) fn snapshot(
             size(result.len().saturating_add(1), AT)?,
             AT,
         )?;
-        let encoding = crate::wire::encode(cas, proof, budget)?;
+        let encoding = crate::wire_build::encode_discovery(cas, proof, budget)?;
         retained = retained
             .checked_add(size(encoding.len(), AT)?)
             .and_then(|bytes| bytes.checked_add(256))
@@ -150,6 +150,7 @@ pub(crate) fn same_class(
     cas: &Cas,
     first: &Judgment,
     second: &Judgment,
+    desired_key: &mut Option<Vec<u8>>,
     budget: &mut Budget,
 ) -> Result<bool, Fault> {
     let mut actual = first.clone();
@@ -172,6 +173,11 @@ pub(crate) fn same_class(
     };
     left.clone_from(target_left);
     right.clone_from(target_right);
-    Ok(crate::wire_build::judgment_key(cas, &actual, budget)?
-        == crate::wire_build::judgment_key(cas, second, budget)?)
+    let actual_key = crate::wire_build::judgment_key_discovery(cas, &actual, budget)?;
+    if desired_key.is_none() {
+        *desired_key = Some(crate::wire_build::judgment_key(cas, second, budget)?);
+    }
+    Ok(desired_key
+        .as_ref()
+        .is_some_and(|key| actual_key.as_slice() == key.as_slice()))
 }
