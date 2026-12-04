@@ -6,6 +6,7 @@
 //! | `retained_dyadic_power_measurement_boundaries` | Constructor and bindings timing reads follow setup and reset; complete consumption precedes stop. |
 //! | `retained_dyadic_power_measurement_receipts` | Observer mode preserves results and Work; loss refuses complete counts. |
 //! | `retained_dyadic_power_measurement_cases` | Full, sparse, empty and refused recipes retain original associations. |
+//! | `retained_dyadic_power_measurement_schedule` | Every admitted sampled population fits the finite schedule caps at the stated short-block model. |
 
 use super::{Clock, EVENTS, Row, require_complete, run};
 
@@ -17,6 +18,41 @@ type ComparableRow = (
 );
 use super::{phases::Mask, trace};
 use std::time::Duration;
+
+/// A 2 ns per cell block is a deliberately short schedule model, not a live
+/// duration assertion.
+/// # Panics
+/// Panics only if an admitted population's configured warm-up or linear schedule
+/// exceeds its iteration caps under the stated short-block model.
+/// ´test:integration:retained-dyadic-power-measurement-schedule´
+#[test]
+fn retained_dyadic_power_measurement_schedule() -> Result<(), Box<dyn std::error::Error>> {
+    // Scan the bounded domain of support::inputs and keep its admitted counts.
+    assert!(super::support::inputs(4097).is_err());
+    for count in (0..=4096).filter(|&count| super::support::inputs(count).is_ok()) {
+        if !super::sampling::enabled(count) {
+            continue;
+        }
+        let settings = super::sampling::settings(count)?;
+        let minimum_block_ns = u128::try_from(count)? * 2;
+        let mut warm_up_total = 0_u128;
+        let mut group = 1_u128;
+        while warm_up_total * minimum_block_ns < settings.warm_up.as_nanos() {
+            warm_up_total += group;
+            assert!(group <= u128::from(settings.max_iterations_per_sample));
+            group *= 2;
+        }
+        let samples = u128::from(settings.analysis.samples());
+        let triangular = samples * (samples + 1) / 2;
+        let step = settings
+            .measurement
+            .as_nanos()
+            .div_ceil(minimum_block_ns * triangular);
+        assert!(samples * step <= u128::from(settings.max_iterations_per_sample));
+        assert!(warm_up_total + triangular * step <= u128::from(settings.max_total_iterations));
+    }
+    Ok(())
+}
 
 struct ScriptedClock<const N: usize> {
     reads: [Duration; N],
