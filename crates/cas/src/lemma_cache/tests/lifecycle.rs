@@ -69,18 +69,18 @@ fn lemma_cache_owner_refusal() -> TestResult {
     assert_eq!(second.counts(), before);
     assert_eq!(cache.len(), 1);
     drop(first);
+    let mut spent = ledger()?;
     let (result, rows) = crate::testing::work_trace::measured(|| {
         cache
-            .replay(
-                &mut second,
-                &original.bytes,
-                local.judgment(),
-                &mut ledger().expect("ledger"),
-            )
+            .replay(&mut second, &original.bytes, local.judgment(), &mut spent)
             .map(|witness| witness.proof().clone())
     })?;
     second.checked(&result?, &mut budget)?;
-    assert!(rows.iter().any(|row| row.rule != "replay"));
+    assert!(rows.iter().all(|row| row.rule == "replay"));
+    assert_eq!(
+        rows.iter().map(|row| row.work).sum::<u64>(),
+        spent.usage().work
+    );
     assert_eq!(cache.len(), 2);
     assert_eq!(cache.retained_bytes(), 11_728);
     Ok(())
@@ -190,7 +190,11 @@ fn rechecked(
     })?;
     assert_eq!(&result?.bytes, &witness.bytes);
     assert!(spent.usage().work > 7_784);
-    assert!(rows.iter().any(|row| row.rule != "replay"));
+    assert!(rows.iter().all(|row| row.rule == "replay"));
+    assert_eq!(
+        rows.iter().map(|row| row.work).sum::<u64>(),
+        spent.usage().work
+    );
     assert_eq!(cas.counts(), before);
     Ok(())
 }

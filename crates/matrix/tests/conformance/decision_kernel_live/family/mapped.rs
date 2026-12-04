@@ -159,7 +159,7 @@ fn kernel_mapped_family_lifecycle() -> TestResult {
     assert_eq!(retained, 10_408);
     assert_eq!(exported, 2877);
     assert_eq!(bytes.len(), 2877);
-    assert_eq!(replayed, 547_366);
+    assert_eq!(replayed, 2_877);
     Ok(())
 }
 

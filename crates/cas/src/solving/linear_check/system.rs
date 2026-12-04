@@ -22,7 +22,7 @@ fn equations(
     pending.push(root);
     let mut result = vector(0, budget)?;
     while let Some(id) = pending.pop() {
-        budget.work(1, AT)?;
+        budget.ordered_occurrence(AT)?;
         match crate::solving::elementary::evidence::predicate(evaluation.cas, id, budget)? {
             (PredicateKind::And, arguments) => {
                 reserve(&mut pending, arguments.len(), budget)?;

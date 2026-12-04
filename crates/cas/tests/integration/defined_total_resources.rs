@@ -111,7 +111,7 @@ fn defined_total_independent_charge_inventory() -> TestResult {
         (Operation::Produce, produce + 18),
         (Operation::Check, check + 12),
         (Operation::Export, bytes),
-        (Operation::Replay, inventory::replay_work() + 12),
+        (Operation::Replay, bytes),
     ] {
         assert_eq!(
             attempt(operation, BudgetKind::Work, cost + 37)?,
@@ -120,8 +120,7 @@ fn defined_total_independent_charge_inventory() -> TestResult {
         );
         let final_charge = match operation {
             Operation::Produce | Operation::Check => 4,
-            Operation::Export => bytes,
-            Operation::Replay => 34,
+            Operation::Export | Operation::Replay => bytes,
         };
         assert_eq!(
             attempt(operation, BudgetKind::Work, cost + 36)?,
@@ -168,14 +167,14 @@ fn defined_total_other_existing_ceilings() -> TestResult {
     assert!(!attempt(Operation::Export, BudgetKind::OutputBytes, bytes - 1)?.0);
     assert!(attempt(Operation::Export, BudgetKind::Depth, 0)?.0);
     assert!(attempt(Operation::Export, BudgetKind::ConditionSteps, 0)?.0);
-    let replay = inventory::replay_work() + 12;
+    let replay = bytes;
     assert_eq!(
         attempt(Operation::Replay, BudgetKind::ReplayWork, replay)?,
         (true, replay + 37)
     );
     assert_eq!(
         attempt(Operation::Replay, BudgetKind::ReplayWork, replay - 1)?,
-        (false, replay + 37 - 34)
+        (false, 37)
     );
     Ok(())
 }

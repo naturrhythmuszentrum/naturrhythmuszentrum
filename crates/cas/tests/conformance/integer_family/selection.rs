@@ -277,8 +277,8 @@ fn integer_family_selection() -> TestResult {
     assert_eq!(
         measured,
         [
-            (false, 110_127, 0, 3_767, 1_416, 182_870, 16_693, 16_181, 37),
-            (true, 142_952, 0, 3_885, 1_666, 234_533, 19_710, 19_198, 37),
+            (false, 110_127, 0, 3_767, 1_416, 1_416, 16_693, 16_181, 37),
+            (true, 142_952, 0, 3_885, 1_666, 1_666, 19_710, 19_198, 37),
         ]
     );
     Ok(())
@@ -593,10 +593,13 @@ fn resource_attempt(
         cas.check_proof(&source.context, &source.steps, &mut budget)
     };
     assert_eq!(budget.limits(), &limits);
-    assert!(budget.usage().work > prior);
     match result {
-        Ok(_) => Ok(true),
+        Ok(_) => {
+            assert!(budget.usage().work > prior);
+            Ok(true)
+        }
         Err(fault) => {
+            assert!(budget.usage().work >= prior);
             assert!(matches!(fault.kind, FaultKind::Exhausted { budget, .. } if budget == kind));
             assert_eq!(cas.counts(), before);
             assert_eq!(cas.canonical_snapshot(&mut ledger()?)?, snapshot);
@@ -611,9 +614,9 @@ fn resource_attempt(
 fn integer_family_selection_resource_boundaries() -> TestResult {
     for (bounded, replay, work, staged, payload) in [
         (false, false, 110_127, 79_744, 16_693),
-        (false, true, 182_870, 79_040, 16_181),
+        (false, true, 1_416, 79_040, 16_181),
         (true, false, 142_952, 87_616, 19_710),
-        (true, true, 234_533, 86_912, 19_198),
+        (true, true, 1_666, 86_912, 19_198),
     ] {
         for (kind, amount) in [
             (BudgetKind::Work, work),

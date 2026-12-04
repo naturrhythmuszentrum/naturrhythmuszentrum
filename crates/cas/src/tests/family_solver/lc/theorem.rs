@@ -24,7 +24,7 @@ fn generation(work: u64, arithmetic_steps: u64, denominator_factors: u64) -> Bud
 
 fn replay() -> BudgetUsage {
     BudgetUsage {
-        work: 1_416_371,
+        work: 6_140,
         arithmetic_steps: 15_507,
         condition_steps: 43,
         case_arms: 1,
@@ -98,18 +98,18 @@ fn lc_root_theorem_separate_ledgers() -> TestResult {
             )
         })
         .collect();
+    assert!(rules.iter().all(|(_, work)| *work == 0));
     assert_eq!(
         (
             proposal.usage(),
             checking.usage(),
             imported.usage(),
-            bytes.len(),
-            rules
+            bytes.len()
         ),
         (
             generation(266_508, 3_346, 2),
             BudgetUsage {
-                work: 1_081_550,
+                work: 704_042,
                 arithmetic_steps: 15_737,
                 condition_steps: 53,
                 coefficient_ops: 19_626,
@@ -122,21 +122,7 @@ fn lc_root_theorem_separate_ledgers() -> TestResult {
                 ..BudgetUsage::default()
             },
             replay(),
-            6_140,
-            vec![
-                ("real.sign", 1_511),
-                ("extension.unit", 9_523),
-                ("real.sign", 5_261),
-                ("real.sign", 1_026),
-                ("extension.unit", 9_529),
-                ("extension.adjoin", 1_604),
-                ("region.construct", 556),
-                ("ctx.weaken", 3_385),
-                ("ctx.weaken", 4_073),
-                ("root.select", 191_817),
-                ("coeff.identity", 49_564),
-                ("solve.product", 96_071),
-            ]
+            6_140
         )
     );
     Ok(())

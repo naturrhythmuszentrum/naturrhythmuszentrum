@@ -14,13 +14,11 @@ enum Recipe {
     Root,
 }
 
-/// Minimum cold allowance, actual charge and warm charge for each recipe.
-const COSTS: [(Recipe, u64, u64, u64); 2] = [
-    // The registry public entry adds one to each cold quotient and root ledger.
-    // The supplied-count union adds 1,881 to quotient allowance and 1,485 to
-    // quotient charge. Warm reuse skips the proof constructor.
-    (Recipe::Quotient, 1_905_369, 1_661_985, 8_803),
-    (Recipe::Root, 1_343_468, 1_236_595, 7_446),
+/// Minimum cold allowance, actual charge, one-below prefix and warm charge for each recipe.
+const COSTS: [(Recipe, u64, u64, u64, u64); 2] = [
+    // Warm reuse skips the proof constructor.
+    (Recipe::Quotient, 1_056_688, 1_015_334, 1_002_015, 8_803),
+    (Recipe::Root, 767_268, 767_268, 766_010, 7_446),
 ];
 
 /// Literal cold and warm retained provenance totals.
@@ -61,7 +59,7 @@ fn execute(
 /// ´claim:matrix:quantity-nonlinear-covariance-work-boundaries´ Quotient and positive-root covariance accepts literal cold and warm Work allowances, preserves the measured charges and refuses one below with named exhaustion, unchanged input versions and no publication.
 #[test]
 fn quantity_nonlinear_covariance_work_boundaries() -> TestResult {
-    for (recipe, cold, charge, hot) in COSTS {
+    for (recipe, cold, charge, refused, hot) in COSTS {
         for warm in [false, true] {
             let (required, charged) = if warm { (hot, hot) } else { (cold, charge) };
             for accepted in [true, false] {
@@ -80,9 +78,13 @@ fn quantity_nonlinear_covariance_work_boundaries() -> TestResult {
                     let Err(fault) = result else {
                         panic!("one-below quantity nonlinear Work must refuse");
                     };
-                    exhaustion(fault, warm, required);
-                    assert!(budget.usage().work > 0);
-                    assert!(budget.usage().work < required);
+                    exhaustion(fault, recipe, warm, required);
+                    if warm {
+                        assert!(budget.usage().work > 0);
+                        assert!(budget.usage().work < required);
+                    } else {
+                        assert_eq!(budget.usage().work, refused);
+                    }
                     assert_eq!(case.heap.provenance_usage(), before);
                 }
                 assert_eq!(case.values[0].view(&case.heap)?.stamp(), stamp);
@@ -93,11 +95,11 @@ fn quantity_nonlinear_covariance_work_boundaries() -> TestResult {
 }
 
 /// Preserve the named owner of a disjoint symbolic reservation or final caller charge.
-fn exhaustion(fault: QuantityError<f64>, warm: bool, required: u64) {
+fn exhaustion(fault: QuantityError<f64>, recipe: Recipe, warm: bool, required: u64) {
     use nrz_bindings::readings::algebra::{FaultKind, limits::BudgetKind};
-    if warm {
+    if warm || matches!(recipe, Recipe::Root) {
         let QuantityError::Resources(fault) = fault else {
-            panic!("warm nonlinear must retain caller exhaustion");
+            panic!("caller nonlinear Work shortfall must remain a resource refusal");
         };
         let FaultKind::Exhausted {
             budget: BudgetKind::Work,
@@ -106,7 +108,7 @@ fn exhaustion(fault: QuantityError<f64>, warm: bool, required: u64) {
             ..
         } = fault.kind
         else {
-            panic!("warm nonlinear must exhaust Work");
+            panic!("caller nonlinear must exhaust Work");
         };
         assert_eq!(limit, required - 1);
         assert_eq!(needed, required);

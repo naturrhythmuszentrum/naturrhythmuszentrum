@@ -49,7 +49,7 @@ fn lc_acceptance_overlap_replay_costs_and_boundaries() -> TestResult {
         assert_eq!((bytes.len(), budget.usage().work), (710, 710));
         let mut budget = ledger()?;
         replay(&bytes, &mut budget)?;
-        assert_eq!(budget.usage().work, 55_868);
+        assert_eq!(budget.usage().work, 710);
         for (limit, prior, success) in [(710, 0, true), (709, 0, false), (710, 1, false)] {
             assert_eq!(
                 relation
@@ -58,7 +58,7 @@ fn lc_acceptance_overlap_replay_costs_and_boundaries() -> TestResult {
                 success
             );
         }
-        for (limit, prior, success) in [(55_868, 0, true), (55_867, 0, false), (55_868, 1, false)] {
+        for (limit, prior, success) in [(710, 0, true), (709, 0, false), (710, 1, false)] {
             assert_eq!(
                 replay(&bytes, &mut policy(0, limit, prior)?).is_ok(),
                 success

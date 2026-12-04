@@ -21,29 +21,29 @@ fn scalar_transport_replay_nonwork_boundaries() -> TestResult {
     for (depth, work, rows) in [
         (
             1,
-            104_832,
+            932,
             [
-                (StagedPayloadBytes, 24_435, 98_643),
-                (Depth, 3, 58_256),
-                (ConditionSteps, 65, 104_652),
+                (StagedPayloadBytes, 24_435, 932),
+                (Depth, 3, 932),
+                (ConditionSteps, 65, 932),
             ],
         ),
         (
             2,
-            140_640,
+            1_160,
             [
-                (StagedPayloadBytes, 32_227, 130_976),
-                (Depth, 4, 80_615),
-                (ConditionSteps, 102, 140_460),
+                (StagedPayloadBytes, 32_227, 1_160),
+                (Depth, 4, 1_160),
+                (ConditionSteps, 102, 1_160),
             ],
         ),
         (
             3,
-            179_076,
+            1_388,
             [
-                (StagedPayloadBytes, 40_019, 165_158),
-                (Depth, 5, 104_823),
-                (ConditionSteps, 149, 178_896),
+                (StagedPayloadBytes, 40_019, 1_388),
+                (Depth, 5, 1_388),
+                (ConditionSteps, 149, 1_388),
             ],
         ),
     ] {
@@ -216,9 +216,9 @@ fn scalar_transport_portable_resource_boundaries() -> TestResult {
     use crate::testing::scalar_transport_work::{Operation, attempt};
     // Totals include 37 prior Work and retain 19 caller payload bytes throughout.
     for (depth, export, export_prefix, replay, prefix) in [
-        (0, 596, 37, 63_595, 63_518),
-        (1, 932, 37, 104_832, 104_722),
-        (3, 1_388, 37, 179_076, 178_966),
+        (0, 596, 37, 596, 37),
+        (1, 932, 37, 932, 37),
+        (3, 1_388, 37, 1_388, 37),
     ] {
         assert_eq!(attempt(depth, Operation::Export, export)?, (true, export));
         assert_eq!(

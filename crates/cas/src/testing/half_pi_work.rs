@@ -120,9 +120,9 @@ pub(crate) fn attempt(
 /// Successful receipts at narrowed ceilings differ where existing charges use policy bounds.
 /// The literal checker charges the component ceiling; declaration comparison and admission charge the name ceiling.
 /// Each cold and warm entry was measured separately, including the coupled intermediate policy.
-/// The cold Guarded narrowed successes add 22+4+26+26 = 78 local-entry
-/// Work; cold `Replay` `NameBytes` adds 8+4+12+12 = 36. Warm receipts stay at unchanged operation Work.
-const RECEIPTS: [(Operation, bool, BudgetKind, u64); 8] = [
+/// The cold Guarded narrowed successes add 22+4+26+26 = 78 local-entry Work.
+/// Replay pays the supplied bytes at every successful resource ceiling.
+const RECEIPTS: [(Operation, bool, BudgetKind, u64); 6] = [
     (Operation::Guarded, false, BudgetKind::NameBytes, 104_032),
     (Operation::Guarded, true, BudgetKind::NameBytes, 103_954),
     (Operation::Guarded, false, BudgetKind::ComponentBits, 90_016),
@@ -139,8 +139,6 @@ const RECEIPTS: [(Operation, bool, BudgetKind, u64); 8] = [
         BudgetKind::IntermediateBits,
         89_938,
     ),
-    (Operation::Replay, false, BudgetKind::NameBytes, 66_641),
-    (Operation::Replay, true, BudgetKind::NameBytes, 66_605),
 ];
 
 pub(crate) fn success(operation: Operation, warm: bool, kind: BudgetKind, ordinary: u64) -> u64 {

@@ -59,10 +59,10 @@ fn identity_work_boundaries() -> TestResult {
     for short in [0, 1] {
         let (mut source, request) = super::fixture::request([1, 1], true)?;
         let claim = super::expected::identity(&mut source, &request)?;
-        let mut checking = capped(748_629 - short)?;
+        let mut checking = capped(374_150 - short)?;
         let result =
             super::identity::prove(&mut source, &claim, &mut super::ledger()?, &mut checking);
-        checked(result.map(|_| ()), checking.usage().work, 748_629, short)?;
+        checked(result.map(|_| ()), checking.usage().work, 374_150, short)?;
     }
     let (mut source, request) = super::fixture::request([1, 1], true)?;
     let claim = super::expected::identity(&mut source, &request)?;
@@ -76,12 +76,12 @@ fn identity_work_boundaries() -> TestResult {
     for short in [0, 1] {
         let (mut target, request) = super::fixture::request([1, 1], true)?;
         let claim = super::expected::identity(&mut target, &request)?;
-        let mut budget = capped(373_659 - short)?;
+        let mut budget = capped(2_479 - short)?;
         let result = target.cas.replay(&bytes, &claim, &mut budget);
         checked(
             result.map(|_| ()).map_err(Into::into),
             budget.usage().work,
-            373_659,
+            2_479,
             short,
         )?;
     }
@@ -157,12 +157,12 @@ fn cold_cache_work_boundary() -> TestResult {
                     cache.replay(&mut foreign.cas, &bytes, &expected, &mut super::ledger()?)?;
                 }
             }
-            let mut budget = capped(1_607_394 - short)?;
+            let mut budget = capped(197_163 - short)?;
             let result = cache.replay(&mut target.cas, &bytes, &expected, &mut budget);
             checked(
                 result.map(|_| ()).map_err(Into::into),
                 budget.usage().work,
-                1_607_394,
+                197_163,
                 short,
             )?;
             if short == 1 {
@@ -178,7 +178,7 @@ fn cold_cache_work_boundary() -> TestResult {
 fn checker_work_boundary() -> TestResult {
     for short in [0, 1] {
         let (mut source, request) = super::fixture::request([1, 1], true)?;
-        let mut checking = capped(1_081_550 - short)?;
+        let mut checking = capped(704_042 - short)?;
         let result = crate::solving::solve_search::produce(
             &mut source.cas,
             &request,
@@ -193,7 +193,7 @@ fn checker_work_boundary() -> TestResult {
             }
             Err(other) => Err(other.into()),
         };
-        checked(result, checking.usage().work, 1_081_550, short)?;
+        checked(result, checking.usage().work, 704_042, short)?;
     }
     Ok(())
 }

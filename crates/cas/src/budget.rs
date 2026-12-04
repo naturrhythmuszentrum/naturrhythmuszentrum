@@ -1052,10 +1052,16 @@ pub struct Budget {
     pub(crate) observation: crate::work_observation::Identity,
     /// Resolved ceilings.
     limits: Limits,
+    /// Request Work ceiling before temporary usage-derived restrictions.
+    configured_work_limit: u64,
     /// Monotone measured consumption.
     usage: BudgetUsage,
     /// A complete owner has paid for Work on this ledger.
     work_phase: bool,
+    /// Ordered operand and equation occurrences in the active outer owner.
+    work_occurrences: u64,
+    /// Full effective Work ceiling captured before any replay restriction.
+    work_occurrence_limit: u64,
     /// Independently reconstructed exact partitions shared by this ledger only.
     pub(crate) region_partitions: crate::region_cache::Cache,
     /// Canonical typed records shared by this request, with complete immutable graph dependencies.
@@ -1067,17 +1073,24 @@ pub struct Budget {
 }
 
 /// Restores the ledger's previous phase mode on every exit path.
-#[allow(dead_code)] // No production owner calls this guard yet.
 struct WorkPhaseGuard<'a> {
     /// Ledger borrowed for the complete operation.
     budget: &'a mut Budget,
     /// Mode to restore on Drop.
     previous: bool,
+    /// Previous outer-owner occurrence state.
+    previous_occurrences: u64,
+    /// Previous outer-owner full Work ceiling.
+    previous_limit: u64,
 }
 
 impl Drop for WorkPhaseGuard<'_> {
     fn drop(&mut self) {
         self.budget.work_phase = self.previous;
+        self.budget.work_occurrence_limit = self.previous_limit;
+        if !self.previous {
+            self.budget.work_occurrences = self.previous_occurrences;
+        }
     }
 }
 
@@ -1165,9 +1178,12 @@ impl Budget {
         limits.validate()?;
         let budget = Self {
             observation: crate::work_observation::Identity::default(),
+            configured_work_limit: limits.work,
             limits,
             usage: BudgetUsage::default(),
             work_phase: false,
+            work_occurrences: 0,
+            work_occurrence_limit: 0,
             region_partitions: crate::region_cache::Cache::default(),
             witness_records: crate::wire_memo::Cache::default(),
             reading_proofs: crate::reading_memo::Cache::default(),
@@ -1376,6 +1392,24 @@ impl Budget {
         self.work_phase
     }
 
+    /// Bound both ordered walks under one paid owner without another Work debit.
+    pub(crate) fn ordered_occurrence(&mut self, at: Location) -> Result<(), Fault> {
+        if !self.work_phase {
+            return self.work(1, at);
+        }
+        let limit = self.work_occurrence_limit;
+        if self.work_occurrences >= limit {
+            return Err(Fault::exhausted(
+                BudgetKind::Work,
+                limit,
+                self.work_occurrences.saturating_add(1),
+                at,
+            ));
+        }
+        self.work_occurrences += 1;
+        Ok(())
+    }
+
     /// Charge the complete owner's entry before suppressing internal tariffs.
     fn pay_work(&mut self, amount: u64, at: Location) -> Result<(), Fault> {
         let next =
@@ -1388,10 +1422,25 @@ impl Budget {
     }
 
     /// Own a prepaid Work phase through return, error, and unwinding.
-    #[allow(dead_code)] // No production owner calls this entry yet.
+    #[cfg(test)]
     pub(crate) fn with_prepaid_work<T, E>(
         &mut self,
         amount: u64,
+        at: Location,
+        operation: impl FnOnce(&mut Self) -> Result<T, E>,
+    ) -> Result<T, E>
+    where
+        E: From<Fault>,
+    {
+        let full_limit = self.configured_work_limit;
+        self.with_prepaid_work_at_limit(amount, full_limit, at, operation)
+    }
+
+    /// Own a phase under the full request/store ceiling, without temporary reservations.
+    pub(crate) fn with_prepaid_work_at_limit<T, E>(
+        &mut self,
+        amount: u64,
+        full_limit: u64,
         at: Location,
         operation: impl FnOnce(&mut Self) -> Result<T, E>,
     ) -> Result<T, E>
@@ -1402,12 +1451,51 @@ impl Budget {
             self.pay_work(amount, at)?;
         }
         let previous = self.work_phase;
+        let previous_occurrences = self.work_occurrences;
+        let previous_limit = self.work_occurrence_limit;
         let guard = WorkPhaseGuard {
             budget: self,
             previous,
+            previous_occurrences,
+            previous_limit,
         };
+        let effective = guard.budget.configured_work_limit.min(full_limit);
+        if previous {
+            guard.budget.work_occurrence_limit = previous_limit.min(effective);
+        } else {
+            guard.budget.work_occurrences = 0;
+            guard.budget.work_occurrence_limit = effective;
+        }
         guard.budget.work_phase = true;
         operation(&mut *guard.budget)
+    }
+
+    /// Fund a supplied-byte replay before inspecting any bytes or graph state.
+    pub(crate) fn with_prepaid_replay<T, E>(
+        &mut self,
+        amount: u64,
+        full_limit: u64,
+        at: Location,
+        operation: impl FnOnce(&mut Self) -> Result<T, E>,
+    ) -> Result<T, E>
+    where
+        E: From<Fault>,
+    {
+        if !self.work_phase {
+            let remaining_work = self.limits.work.saturating_sub(self.usage.work);
+            let replay_first = self.limits.replay_work < remaining_work;
+            if replay_first {
+                self.check(BudgetKind::ReplayWork, amount, at)?;
+            }
+            let next = self.usage.work.checked_add(amount).ok_or_else(|| {
+                Fault::exhausted(BudgetKind::Work, self.limits.work, u64::MAX, at)
+            })?;
+            self.check(BudgetKind::Work, next, at)?;
+            if !replay_first {
+                self.check(BudgetKind::ReplayWork, amount, at)?;
+            }
+        }
+        self.with_prepaid_work_at_limit(amount, full_limit, at, operation)
     }
 
     /// Charge a solving operation or observe an attempted peak using its fixed counting rule.
@@ -1782,6 +1870,131 @@ mod phase_tests {
         assert_eq!(budget.usage().arithmetic_steps, 1);
         assert_eq!(budget.usage().condition_steps, 1);
         assert_eq!(budget.usage().work, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn ordered_occurrences_share_the_outer_ceiling_without_an_internal_debit() -> Result<(), Fault>
+    {
+        let mut budget = Budget::new(Limits {
+            work: 3,
+            ..Limits::default()
+        })?;
+        budget.with_prepaid_work(1, AT, |budget| {
+            budget.ordered_occurrence(AT)?;
+            budget.with_prepaid_work(1, AT, |budget| budget.ordered_occurrence(AT))?;
+            budget.ordered_occurrence(AT)?;
+            let fault = budget
+                .ordered_occurrence(AT)
+                .expect_err("fourth occurrence");
+            assert_eq!(
+                fault.kind,
+                FaultKind::Exhausted {
+                    reason: Exhaustion::Limit,
+                    budget: BudgetKind::Work,
+                    limit: 3,
+                    needed: 4,
+                }
+            );
+            assert_eq!(budget.usage().work, 1);
+            Ok::<_, Fault>(())
+        })?;
+        budget.ordered_occurrence(AT)?;
+        assert_eq!(budget.usage().work, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn replay_entry_checks_aggregate_work_before_replay_work() -> Result<(), Fault> {
+        let mut budget = Budget::new(Limits {
+            work: 1,
+            replay_work: 0,
+            ..Limits::default()
+        })?;
+        budget.work(1, AT)?;
+        let fault = budget
+            .with_prepaid_replay(1, 1, AT, |_budget| Ok::<_, Fault>(()))
+            .expect_err("both limits refuse");
+        assert!(matches!(
+            fault.kind,
+            FaultKind::Exhausted {
+                budget: BudgetKind::Work,
+                ..
+            }
+        ));
+        assert_eq!(budget.usage().work, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn replay_entry_reports_a_strictly_tighter_replay_ceiling() -> Result<(), Fault> {
+        let mut budget = Budget::new(Limits {
+            work: 10,
+            replay_work: 2,
+            ..Limits::default()
+        })?;
+        budget.work(5, AT)?;
+        let fault = budget
+            .with_prepaid_replay(6, 10, AT, |_budget| Ok::<_, Fault>(()))
+            .expect_err("both ceilings refuse");
+        assert_eq!(
+            fault.kind,
+            FaultKind::Exhausted {
+                reason: Exhaustion::Limit,
+                budget: BudgetKind::ReplayWork,
+                limit: 2,
+                needed: 6,
+            }
+        );
+        assert_eq!(budget.usage().work, 5);
+        Ok(())
+    }
+
+    #[test]
+    fn ordered_occurrence_uses_a_tighter_child_ceiling_without_resetting_count() -> Result<(), Fault>
+    {
+        let mut budget = Budget::new(Limits {
+            work: 3,
+            ..Limits::default()
+        })?;
+        budget.with_prepaid_work(1, AT, |budget| {
+            budget.ordered_occurrence(AT)?;
+            let fault = budget
+                .with_prepaid_work_at_limit(1, 1, AT, |budget| budget.ordered_occurrence(AT))
+                .expect_err("child ceiling");
+            assert!(matches!(
+                fault.kind,
+                FaultKind::Exhausted {
+                    budget: BudgetKind::Work,
+                    limit: 1,
+                    needed: 2,
+                    ..
+                }
+            ));
+            budget.ordered_occurrence(AT)?;
+            assert_eq!(budget.usage().work, 1);
+            Ok::<_, Fault>(())
+        })?;
+        Ok(())
+    }
+
+    #[test]
+    fn usage_derived_restrictions_do_not_shrink_ordered_ceiling() -> Result<(), Fault> {
+        let mut budget = Budget::new(Limits {
+            work: 10,
+            replay_work: 2,
+            ..Limits::default()
+        })?;
+        budget.work(5, AT)?;
+        let previous = budget.restrict_replay()?;
+        budget.with_prepaid_replay(1, 10, AT, |budget| {
+            for _ in 0..8 {
+                budget.ordered_occurrence(AT)?;
+            }
+            assert_eq!(budget.usage().work, 6);
+            Ok::<_, Fault>(())
+        })?;
+        budget.restore_limits(previous);
         Ok(())
     }
 }

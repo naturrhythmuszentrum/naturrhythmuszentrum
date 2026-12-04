@@ -388,6 +388,9 @@ pub(crate) fn replay_budget<T>(
     budget: &mut Budget,
     operation: impl FnOnce(&mut Budget) -> Result<T, Fault>,
 ) -> Result<T, Fault> {
+    if budget.work_prepaid() {
+        return operation(budget);
+    }
     let initial = budget.usage().work;
     let previous = budget.restrict_replay()?;
     let limited_by_replay = budget.limits().work < previous.work;

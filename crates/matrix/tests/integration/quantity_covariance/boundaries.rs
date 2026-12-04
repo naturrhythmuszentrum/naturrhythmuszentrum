@@ -9,12 +9,11 @@ use nrz_bindings::{Budget, Descriptor, Limits};
 /// ´claim:matrix:quantity-product-covariance-work-boundaries´ Cold and warm quantity products accept their literal Work allowances, retain exact consumed charges and refuse one unit below with named exhaustion and no publication prefix.
 #[test]
 fn quantity_product_covariance_work_boundaries() -> TestResult {
-    // Cold exact/one-below allowances are 857,152/857,151.
-    // Success spends 801,783; the partial-service refusal spends 702,852. The proof's final
-    // half-split reservation exceeds spent Work. Warm reuse exercises
+    // Cold exact/one-below allowances are 496,599/496,598.
+    // Success spends 496,599; the caller refusal spends 494,918. Warm reuse exercises
     // 8,255/8,254, spending 8,255 on success and 6,574 on refusal.
     for (warm, required, charged, refused) in [
-        (false, 857_152, 801_783, 702_852),
+        (false, 496_599, 496_599, 494_918),
         (true, 8_255, 8_255, 6_574),
     ] {
         for accepted in [true, false] {
@@ -50,7 +49,7 @@ fn quantity_product_covariance_work_boundaries() -> TestResult {
                 let Err(fault) = result else {
                     panic!("one-below product covariance Work must refuse");
                 };
-                exhaustion(fault, warm);
+                exhaustion(fault, warm, required);
                 assert_eq!(budget.usage().work, refused);
                 assert_eq!(case.heap.provenance_usage(), before);
             }
@@ -107,7 +106,7 @@ fn quantity_sensitivity_newest_compatible_work() -> TestResult {
 }
 
 /// Cold symbolic and warm numerical admission retain different owners of the same named resource.
-fn exhaustion(fault: nrz_matrix::QuantityError<f64>, warm: bool) {
+fn exhaustion(fault: nrz_matrix::QuantityError<f64>, warm: bool, required: u64) {
     use nrz_bindings::readings::algebra::{FaultKind, limits::BudgetKind};
     if warm {
         let nrz_matrix::QuantityError::Resources(fault) = fault else {
@@ -123,27 +122,17 @@ fn exhaustion(fault: nrz_matrix::QuantityError<f64>, warm: bool) {
             }
         ));
     } else {
-        let nrz_matrix::QuantityError::Operation(fault) = fault else {
-            panic!("cold derivative preparation must retain its operation cause");
-        };
-        let nrz_matrix::OperationError::Statistics(nrz_matrix::StatisticsError::Sensitivity(cause)) =
-            *fault
-        else {
-            panic!("cold statistical sensitivity cause required");
-        };
-        let nrz_bindings::SensitivityError::Exhausted { fault, outcome } = cause.as_ref() else {
-            panic!("cold allowance shortfall must be named exhaustion");
+        let nrz_matrix::QuantityError::Resources(fault) = fault else {
+            panic!("cold caller Work shortfall must remain a resource refusal");
         };
         assert!(matches!(
             fault.kind,
             FaultKind::Exhausted {
-                budget: BudgetKind::Work | BudgetKind::ReplayWork,
+                budget: BudgetKind::Work,
+                limit,
+                needed,
                 ..
-            }
-        ));
-        assert!(matches!(
-            outcome.as_ref(),
-            nrz_bindings::readings::algebra::request::Outcome::Exhausted { .. }
+            } if limit == required - 1 && needed == required
         ));
     }
 }

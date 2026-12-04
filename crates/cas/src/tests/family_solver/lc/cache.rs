@@ -32,7 +32,7 @@ fn lc_anonymous_lemma_cache_retains_coverage() -> TestResult {
     }
     assert_eq!(cache.len(), 1);
     costs.push(cache.retained_bytes());
-    assert_eq!(costs, [1_607_394, 116_711, 74_056]);
+    assert_eq!(costs, [197_163, 116_711, 74_056]);
     Ok(())
 }
 
@@ -68,7 +68,7 @@ fn lc_anonymous_lemma_foreign_population_work() -> TestResult {
         assert_eq!(cache.len(), before + 1);
         costs.push(ledger.usage().work);
     }
-    assert_eq!(costs, [1_607_394, 1_607_394]);
+    assert_eq!(costs, [197_163, 197_163]);
     Ok(())
 }
 

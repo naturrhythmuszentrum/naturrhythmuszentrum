@@ -556,7 +556,7 @@ fn derived_shortcut_discovery_work() -> TestResult {
     let large = derived_discovery_attempt(true, sufficient, u64::MAX / 2)?;
     assert!(small.admitted && large.admitted);
     assert_eq!(small.work, large.work);
-    assert_eq!(small.work, 102_583);
+    assert_eq!(small.work, 51_160);
     assert_eq!(small.candidate_increment, large.candidate_increment);
     for extra in [false, true] {
         let exact = derived_discovery_attempt(extra, sufficient, small.work)?;
@@ -656,7 +656,7 @@ fn derived_shortcut_staged_increment() -> TestResult {
     }
     assert_eq!(increments[0], increments[1]);
     assert_eq!(exact_work[0], exact_work[1]);
-    assert_eq!(exact_work[0], 102_583);
+    assert_eq!(exact_work[0], 51_160);
     Ok(())
 }
 

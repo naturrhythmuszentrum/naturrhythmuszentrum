@@ -220,13 +220,13 @@ fn kernel_mapped_family_wire_work_boundaries() -> TestResult {
         assert_eq!(graph.counts(), before);
         assert_eq!(budget.limits(), &limits);
     }
-    for work in [547_383, 547_382] {
+    for work in [2_894, 2_893] {
         let mut receiver = Cas::new(Limits::default())?;
         let before = receiver.counts();
         let mut budget = allowance(work)?;
         let limits = budget.limits().clone();
         let result = receiver.inspect(&bytes, &mut budget);
-        if work == 547_383 {
+        if work == 2_894 {
             let witness = result?;
             assert_eq!(witness.hypotheses().len(), 3);
             assert_eq!(budget.usage().work, work);
@@ -235,7 +235,7 @@ fn kernel_mapped_family_wire_work_boundaries() -> TestResult {
             let Err(fault) = result else {
                 panic!("fresh scalar replay must exhaust below its full Work boundary");
             };
-            exhausted(&fault, work, 547_383);
+            exhausted(&fault, work, 2_894);
             assert_eq!(receiver.counts(), before);
         }
         assert_eq!(budget.limits(), &limits);

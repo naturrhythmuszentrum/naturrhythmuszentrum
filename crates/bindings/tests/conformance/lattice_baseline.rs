@@ -85,7 +85,7 @@ fn bindings_lattice_scalar_baseline() -> TestResult {
     let mut replay = ledger()?;
     let mut receiver = Cas::new(Limits::default())?;
     let witness = receiver.inspect(&bytes, &mut replay)?;
-    assert_eq!(replay.usage().work, 248_286);
+    assert_eq!(replay.usage().work, 1_562);
     assert_eq!(receiver.counts().vertices, 36);
     assert_eq!(witness.hypotheses().len(), 1);
     let error = selected
@@ -190,7 +190,7 @@ fn bindings_lattice_scalar_cumulative_work() -> TestResult {
     let bytes = selected
         .cas()?
         .export_witness(selected.witness(), &mut ledger()?)?;
-    for (work, accepted) in [(248_303, true), (248_302, false)] {
+    for (work, accepted) in [(1_579, true), (1_578, false)] {
         let mut receiver = Cas::new(Limits::default())?;
         let before = receiver.counts();
         let snapshot = receiver.canonical_snapshot(&mut ledger()?)?;

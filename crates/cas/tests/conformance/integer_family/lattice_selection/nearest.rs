@@ -142,8 +142,8 @@ fn skew_enclosure(source: &mut Selection, targets: &[Handle]) -> TestResult {
 #[test]
 fn lattice_nearest_floor_work() -> TestResult {
     for (mut source, proof, replay, bytes, records) in [
-        (prepared(5)?, 335_761, 881_124, 3_745, 71),
-        (skew()?, 502_624, 1_431_380, 4_638, 82),
+        (prepared(5)?, 335_761, 3_745, 3_745, 71),
+        (skew()?, 502_624, 4_638, 4_638, 82),
     ] {
         baseline_proof(&mut source, proof + 36, false)?;
         let witness =

@@ -16,7 +16,7 @@ const CALLER: u64 = 31;
 /// ´test:unit:lemma-cache-literal-work´
 #[test]
 fn lemma_cache_literal_work() -> TestResult {
-    for (warm, required) in [(false, 39_579), (true, 7_784)] {
+    for (warm, required) in [(false, 14_230), (true, 7_784)] {
         for short in [0, 1] {
             work_case(warm, required, short)?;
         }

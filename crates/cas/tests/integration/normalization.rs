@@ -239,11 +239,10 @@ fn normalization_resource_measurements() -> TestResult {
         keys.usage().work,
         u64::try_from(key.as_bytes().len())?,
     ];
-    // Proof Work is 573,032 + 24 = 573,056; replay is 682,913 + 24
-    // + 33 for the condition union = 682,970. Retained-kind and proof-admission events are unchanged.
+    // Proof Work is 573,032 + 24 = 573,056; replay pays the 1,882 supplied bytes.
     // The reading key loses 2,522 revision-envelope bytes and their encoding
     // Work, plus the 64*113 = 7,232 inventory debit; the union adds 33:
     // 159,516 - 9,754 + 33 = 149,795.
-    assert_eq!(row, [573_056, 682_970, 1_882, 149_795, 1_965]);
+    assert_eq!(row, [573_056, 1_882, 1_882, 149_795, 1_965]);
     Ok(())
 }

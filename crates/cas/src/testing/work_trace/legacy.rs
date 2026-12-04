@@ -79,26 +79,8 @@ static COUNTERS: [AtomicUsize; NAMES.len()] = [const { AtomicUsize::new(0) }; NA
 
 /// The finite captured test vocabulary bounds comparison state independently of run duration.
 const NAMES: &[&str] = &[
-    "tests::family_solver::lc::costs::lc_replay_work_attribution",
     "tests::work_trace::work_attribution_preserves_refusal_boundary",
     "tests::work_trace::work_attribution_restores_observation",
-    "lemma_cache::tests::lemma_cache_checks_once_across_retries",
-    "lemma_cache::tests::lemma_cache_context_is_stale",
-    "lemma_cache::tests::lemma_cache_declarations_are_stale",
-    "lemma_cache::tests::lemma_cache_premises_are_stale",
-    "lemma_cache::tests::lemma_cache_recycled_proof_refusal",
-    "lemma_cache::tests::lemma_cache_relation_is_stale",
-    "lemma_cache::tests::lemma_cache_representation_is_stale",
-    "lemma_cache::tests::lemma_cache_stratum_is_stale",
-    "lemma_cache::tests::lifecycle::lemma_cache_committed_generation_lifetime",
-    "lemma_cache::tests::lifecycle::lemma_cache_copied_owner_refusal",
-    "lemma_cache::tests::lifecycle::lemma_cache_late_refusal",
-    "lemma_cache::tests::lifecycle::lemma_cache_owner_refusal",
-    "lemma_cache::tests::lifecycle::lemma_cache_scope_refusal",
-    "lemma_cache::tests::literals::lemma_cache_literal_scan_growth",
-    "tests::family_solver::empty::family_emptiness_resource_measurements",
-    "tests::family_solver::lc::refusals::lc_root_factor_coverage_rejects_omissions",
-    "tests::family_solver::lc::refusals::lc_root_replay_retains_original_premises",
 ];
 
 /// The old observer emitted zero buckets only after a successful zero-sized charge.

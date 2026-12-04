@@ -166,7 +166,11 @@ fn distinct(change: Change) -> TestResult {
         cache.replay(&mut cas, &changed.bytes, changed.judgment(), &mut ledger)
     })?;
     assert_eq!(result?.judgment(), changed.judgment());
-    assert!(rows.iter().any(|row| row.rule != "replay"));
+    assert!(rows.iter().all(|row| row.rule == "replay"));
+    assert_eq!(
+        rows.iter().map(|row| row.work).sum::<u64>(),
+        ledger.usage().work
+    );
     assert_eq!(cache.len(), 2);
     Ok(())
 }
@@ -322,7 +326,12 @@ fn lemma_cache_checks_once_across_retries() -> TestResult {
             cache.replay(&mut cas, &witness.bytes, witness.judgment(), &mut ledger)
         })?;
         assert_eq!(result?.judgment(), witness.judgment());
-        assert_eq!(rows.iter().all(|row| row.rule == "replay"), warm);
+        assert!(rows.iter().all(|row| row.rule == "replay"));
+        assert_eq!(
+            rows.iter().map(|row| row.work).sum::<u64>(),
+            ledger.usage().work
+        );
+        assert_eq!(ledger.usage().work, if warm { 7_784 } else { 14_230 });
         assert_eq!(cache.len(), 1);
         if warm {
             assert_eq!(cas.counts(), before);
@@ -445,19 +454,21 @@ fn lemma_cache_recycled_proof_refusal() -> TestResult {
             .kind,
         crate::FaultKind::Invalid(crate::InvalidCode::Reference)
     );
+    let mut ledger = fresh_budget()?;
     let (result, rows) = crate::testing::work_trace::measured(|| {
         cache
-            .replay(
-                &mut cas,
-                &original.bytes,
-                original.judgment(),
-                &mut fresh_budget().expect("ledger"),
-            )
+            .replay(&mut cas, &original.bytes, original.judgment(), &mut ledger)
             .map(|witness| witness.proof().clone())
     })?;
     let proof = result?;
-    assert!(
-        rows.iter().any(|row| row.rule != "replay"),
+    assert!(rows.iter().all(|row| row.rule == "replay"));
+    assert_eq!(
+        rows.iter().map(|row| row.work).sum::<u64>(),
+        ledger.usage().work
+    );
+    assert_eq!(
+        ledger.usage().work,
+        14_230,
         "rolled-back entry returned a warm cache hit"
     );
     assert_ne!(&proof, changed.proof());

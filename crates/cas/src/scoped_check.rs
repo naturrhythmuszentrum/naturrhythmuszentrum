@@ -310,53 +310,65 @@ pub(crate) fn check_application(
     budget: &mut Budget,
 ) -> Result<CheckedApplication, Fault> {
     let _attribution = crate::work_observation::Scope::rule(|| draft.rule.specification().key);
-    crate::work_observation::observe!(budget, crate::error::Location::new(""), {
-        crate::proof_view::measure(cas, draft, budget)?;
-        crate::solving::coefficients::scope::check(cas, draft, premises, budget)?;
-        let (mut conditions, scalar_view) = rule_conditions(cas, draft, premises, budget)?;
-        conditions.requirements = crate::statement::union(cas, &conditions.requirements, budget)?;
-        conditions.residuals = crate::statement::union(cas, &conditions.residuals, budget)?;
-        crate::statement::canonical_hypotheses(cas, &mut conditions.hypotheses, budget)?;
-        for hypothesis in &conditions.hypotheses {
-            if !crate::context_check::ancestor(
-                cas,
-                cas.checked(&hypothesis.context, budget)?,
-                cas.checked(&draft.context, budget)?,
-                budget,
-            )? {
-                return Err(invalid());
+    let owns_phase = matches!(draft.rule, Primitive::Solve(_))
+        || matches!(draft.rule, Primitive::RegionDecide)
+            && matches!(draft.certificate, Certificate::Emptiness(_));
+    let full_work_limit = cas.limits.work;
+    let mut check = |budget: &mut Budget| {
+        crate::work_observation::observe!(budget, crate::error::Location::new(""), {
+            crate::proof_view::measure(cas, draft, budget)?;
+            crate::solving::coefficients::scope::check(cas, draft, premises, budget)?;
+            let (mut conditions, scalar_view) = rule_conditions(cas, draft, premises, budget)?;
+            conditions.requirements =
+                crate::statement::union(cas, &conditions.requirements, budget)?;
+            conditions.residuals = crate::statement::union(cas, &conditions.residuals, budget)?;
+            crate::statement::canonical_hypotheses(cas, &mut conditions.hypotheses, budget)?;
+            for hypothesis in &conditions.hypotheses {
+                if !crate::context_check::ancestor(
+                    cas,
+                    cas.checked(&hypothesis.context, budget)?,
+                    cas.checked(&draft.context, budget)?,
+                    budget,
+                )? {
+                    return Err(invalid());
+                }
             }
-        }
-        let mut depth = 1_u64;
-        for premise in premises {
-            depth = depth.max(
-                premise
-                    .depth
-                    .checked_add(1)
-                    .ok_or_else(|| Fault::capacity(BudgetKind::Depth, AT))?,
-            );
-        }
-        budget.check(BudgetKind::Depth, depth, AT)?;
-        let layer = crate::statement::layer(&draft.conclusion);
-        let judgment = Judgment {
-            context: draft.context.clone(),
-            layer,
-            space: crate::statement::space(&draft.conclusion),
-            statement: draft.conclusion.clone(),
-            residuals: conditions.residuals.clone(),
-        };
-        crate::proof_view::validate_judgment(cas, &judgment, budget)?;
-        Ok(CheckedApplication {
-            scalar: scalar_view,
-            rule: draft.rule,
-            judgment,
-            premises: Vec::new(),
-            substitutions: draft.substitutions.clone(),
-            certificate: draft.certificate.clone(),
-            conditions,
-            depth,
+            let mut depth = 1_u64;
+            for premise in premises {
+                depth = depth.max(
+                    premise
+                        .depth
+                        .checked_add(1)
+                        .ok_or_else(|| Fault::capacity(BudgetKind::Depth, AT))?,
+                );
+            }
+            budget.check(BudgetKind::Depth, depth, AT)?;
+            let layer = crate::statement::layer(&draft.conclusion);
+            let judgment = Judgment {
+                context: draft.context.clone(),
+                layer,
+                space: crate::statement::space(&draft.conclusion),
+                statement: draft.conclusion.clone(),
+                residuals: conditions.residuals.clone(),
+            };
+            crate::proof_view::validate_judgment(cas, &judgment, budget)?;
+            Ok(CheckedApplication {
+                scalar: scalar_view,
+                rule: draft.rule,
+                judgment,
+                premises: Vec::new(),
+                substitutions: draft.substitutions.clone(),
+                certificate: draft.certificate.clone(),
+                conditions,
+                depth,
+            })
         })
-    })
+    };
+    if owns_phase {
+        budget.with_prepaid_work_at_limit(1, full_work_limit, AT, check)
+    } else {
+        check(budget)
+    }
 }
 
 /// Bound the caller's complete borrowed judgment before any validation walk.
@@ -557,9 +569,10 @@ impl Cas {
     /// # Errors
     /// Refuses malformed or noncanonical records, false rules and exhausted resources.
     pub fn inspect(&mut self, bytes: &[u8], budget: &mut Budget) -> Result<VerifiedWitness, Fault> {
-        crate::wire_decode::magic(bytes)?;
         self.proof_limits(budget, |cas, budget| {
-            crate::proof_check::replay_budget(budget, |budget| {
+            let work = size(bytes.len(), AT)?.max(1);
+            budget.with_prepaid_replay(work, cas.limits.work, AT, |budget| {
+                crate::wire_decode::magic(bytes)?;
                 cas.transaction(budget, |candidate, budget| {
                     let witness = crate::wire_decode::inspect(candidate, bytes, budget)?;
                     Ok(witness)
@@ -578,9 +591,10 @@ impl Cas {
         expected: &Judgment,
         budget: &mut Budget,
     ) -> Result<VerifiedWitness, Fault> {
-        crate::wire_decode::magic(bytes)?;
         self.proof_limits(budget, |cas, budget| {
-            crate::proof_check::replay_budget(budget, |budget| {
+            let work = size(bytes.len(), AT)?.max(1);
+            budget.with_prepaid_replay(work, cas.limits.work, AT, |budget| {
+                crate::wire_decode::magic(bytes)?;
                 let expected_length = expected_judgment_length(expected, budget)?;
                 crate::proof_view::validate_judgment(cas, expected, budget)?;
                 cas.transaction(budget, |candidate, budget| {
@@ -715,6 +729,112 @@ mod expected_preflight_tests {
     use crate::proof_model::{GuardedObligation, Judgment, Statement};
     use crate::syntax::Draft;
     use crate::testing::common::TestResult;
+
+    #[test]
+    fn replay_entry_pays_for_empty_and_malformed_bytes_before_decoding() -> TestResult {
+        let mut cas = Cas::new(Limits::default())?;
+        for bytes in [&[][..], &[0_u8, 1, 2][..]] {
+            let tariff = (bytes.len() as u64).max(1);
+            let before = cas.counts();
+            let mut exact = Budget::new(Limits {
+                work: tariff,
+                replay_work: tariff,
+                ..Limits::default()
+            })?;
+            assert!(cas.inspect(bytes, &mut exact).is_err());
+            assert_eq!(exact.usage().work, tariff);
+            assert_eq!(cas.counts(), before);
+
+            for kind in [BudgetKind::Work, BudgetKind::ReplayWork] {
+                let mut limits = Limits {
+                    work: tariff,
+                    replay_work: tariff,
+                    ..Limits::default()
+                };
+                if kind == BudgetKind::Work {
+                    limits.work -= 1;
+                } else {
+                    limits.replay_work -= 1;
+                }
+                let mut below = Budget::new(limits)?;
+                let fault = cas
+                    .inspect(bytes, &mut below)
+                    .expect_err("entry must refuse");
+                assert!(
+                    matches!(fault.kind, FaultKind::Exhausted { budget, .. } if budget == kind)
+                );
+                assert_eq!(below.usage().work, 0);
+                assert_eq!(cas.counts(), before);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn selected_application_entries_precede_rule_validation() -> TestResult {
+        use crate::proof_model::{ApplicationDraft, Certificate, DomainContract};
+        use crate::rule::Primitive;
+
+        let mut fixture = crate::testing::native::Fixture::new()?;
+        let conclusion = Statement::Equality {
+            left: fixture.x.clone(),
+            right: fixture.x.clone(),
+            domain: fixture.domain.clone(),
+            domain_contract: DomainContract::DefinedAndEqual,
+        };
+        for (rule, certificate) in [
+            (
+                Primitive::Solve(crate::solving::SolveSchema::CoefficientIdentity),
+                Certificate::None,
+            ),
+            (
+                Primitive::RegionDecide,
+                Certificate::Emptiness(Box::new(crate::emptiness::EmptinessDag {
+                    nodes: Vec::new(),
+                })),
+            ),
+        ] {
+            let step = ApplicationDraft {
+                rule,
+                context: fixture.context.clone(),
+                conclusion: conclusion.clone(),
+                premises: Vec::new(),
+                substitutions: Vec::new(),
+                certificate,
+            };
+            let mut short = Budget::new(Limits {
+                work: 0,
+                ..Limits::default()
+            })?;
+            let fault = super::check_application(&mut fixture.cas, &step, &[], &mut short)
+                .expect_err("entry must refuse");
+            assert!(matches!(
+                fault.kind,
+                FaultKind::Exhausted {
+                    budget: BudgetKind::Work,
+                    needed: 1,
+                    ..
+                }
+            ));
+            assert_eq!(short.usage().work, 0);
+
+            let mut exact = Budget::new(Limits {
+                work: 1,
+                ..Limits::default()
+            })?;
+            let fault = super::check_application(&mut fixture.cas, &step, &[], &mut exact)
+                .expect_err("invalid rule must refuse");
+            assert!(!matches!(
+                fault.kind,
+                FaultKind::Exhausted {
+                    budget: BudgetKind::Work,
+                    ..
+                }
+            ));
+            assert_eq!(exact.usage().work, 1);
+        }
+        Ok(())
+    }
 
     #[test]
     fn repeated_expected_members_and_guards_are_bounded_before_validation() -> Result<(), Fault> {

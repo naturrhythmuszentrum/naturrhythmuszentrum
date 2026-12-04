@@ -235,10 +235,10 @@ struct Costs {
 const COSTS: [Costs; 2] = [
     Costs {
         proof: 695_924,
-        replay: 1_646_846,
+        replay: 4_905,
         preparation: 311_558,
         outputs: 132_231,
-        identity_replay: 205_521,
+        identity_replay: 1_604,
         selection_bytes: 4_905,
         selection_records: 83,
         identity_bytes: 1_604,
@@ -246,10 +246,10 @@ const COSTS: [Costs; 2] = [
     },
     Costs {
         proof: 684_880,
-        replay: 1_628_693,
+        replay: 4_853,
         preparation: 303_908,
         outputs: 130_353,
-        identity_replay: 200_170,
+        identity_replay: 1_554,
         selection_bytes: 4_853,
         selection_records: 82,
         identity_bytes: 1_554,

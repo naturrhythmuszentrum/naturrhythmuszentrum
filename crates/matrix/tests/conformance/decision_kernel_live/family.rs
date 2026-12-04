@@ -212,6 +212,6 @@ fn kernel_physical_family_lifecycle() -> TestResult {
     assert_eq!(retained, 8672);
     assert_eq!(exported, 2487);
     assert_eq!(bytes.len(), 2487);
-    assert_eq!(replayed, 484_519);
+    assert_eq!(replayed, 2_487);
     Ok(())
 }

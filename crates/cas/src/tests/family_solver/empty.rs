@@ -222,7 +222,7 @@ fn family_emptiness_resource_measurements() -> TestResult {
             replay.usage().work,
             u64::try_from(bytes.len())?
         ],
-        [4_173, 63_869, 184_130, 1_775]
+        [4_173, 63_164, 1_775, 1_775]
     );
     let production_remainder: u64 = production_report
         .ledgers
@@ -230,14 +230,14 @@ fn family_emptiness_resource_measurements() -> TestResult {
         .map(|ledger| ledger.remainder)
         .sum();
     assert_eq!(production_remainder, 12);
+    // The selected application owner pays one entry outside its rule observation.
     assert_eq!(
-        production_rows.iter().map(|row| row.work).sum::<u64>() + production_remainder,
+        production_rows.iter().map(|row| row.work).sum::<u64>() + production_remainder + 1,
         generation.usage().work + checking.usage().work
     );
-    assert_eq!(
-        replay_rows.iter().map(|row| row.work).sum::<u64>(),
-        replay.usage().work
-    );
+    // The byte tariff is paid before any rule observation begins.
+    assert_eq!(replay_rows.iter().map(|row| row.work).sum::<u64>(), 0);
+    assert_eq!(replay.usage().work, u64::try_from(bytes.len())?);
     let production_rules: u64 = production_rows
         .iter()
         .filter(|row| row.rule != "replay")
@@ -250,7 +250,7 @@ fn family_emptiness_resource_measurements() -> TestResult {
         .sum();
     assert_eq!(
         (production_rules, replay_rules),
-        (706, 2_553),
+        (0, 0),
         "production={production_rows:?}; replay={replay_rows:?}"
     );
     Ok(())

@@ -57,36 +57,15 @@ fn lc_replay_work_attribution() -> TestResult {
             sum.checked_add(receipt.exclusive)
         })
         .ok_or("unnamed child Work overflow")?;
-    assert_eq!(unnamed_children, 194);
-    assert_eq!(unclassified, 0);
-    assert_eq!(
-        rows.iter()
-            .filter(|row| row.location == "phase boundary")
-            .map(|row| row.work)
-            .sum::<u64>(),
-        unnamed_children
-    );
+    assert_eq!(budget.usage().work, bytes.len() as u64);
+    assert_eq!(unnamed_children, 0);
     let classified = rows
         .iter()
         .try_fold(0_u64, |sum, row| sum.checked_add(row.work))
         .ok_or("classified Work overflow")?;
-    assert_eq!(
-        classified
-            .checked_add(unclassified)
-            .ok_or("reconciled Work overflow")?,
-        budget.usage().work
-    );
-    assert_eq!(
-        [
-            totals(rows.iter())?,
-            totals(rows.iter().filter(|row| row.rule == "root.select"))?,
-            totals(rows.iter().filter(|row| row.rule == "solve.product"))?
-        ],
-        [
-            [222_688, 75_711, 75_521, 1_042_451],
-            [191_016, 129, 672, 0],
-            [31_672, 63_596, 803, 0]
-        ]
-    );
+    assert_eq!(classified, 0);
+    assert_eq!(unclassified, 0);
+    assert!(rows.iter().all(|row| row.work == 0));
+    assert_eq!(totals(rows.iter())?, [0; 4]);
     Ok(())
 }

@@ -3,7 +3,7 @@
 
 use crate::testing::common::TestResult;
 use crate::testing::solve_graph::{Fixture, admit};
-use nrz_cas::limits::{Budget, Limits, LimitsOverride};
+use nrz_cas::limits::{Budget, BudgetKind, Limits, LimitsOverride};
 use nrz_cas::solving::{
     CoefficientDomainData, Coordinate, CoordinateRole, CoordinateSpaceData, SolutionSetData,
     SolveDraft, SolveView, TupleData,
@@ -141,8 +141,26 @@ fn solve_wire_old_magic_before_allocation() -> TestResult {
         b"NRZCAS03",
         b"XXXXXXXX",
     ] {
-        let mut ledger = Budget::new(Limits {
+        let mut below = Budget::new(Limits {
             work: 0,
+            ..Limits::default()
+        })?;
+        let fault = fixture
+            .cas
+            .inspect(magic, &mut below)
+            .err()
+            .ok_or("unfunded old magic accepted")?;
+        assert!(matches!(
+            fault.kind,
+            FaultKind::Exhausted {
+                budget: BudgetKind::Work,
+                needed: 8,
+                ..
+            }
+        ));
+        assert_eq!(below.usage().work, 0);
+        let mut ledger = Budget::new(Limits {
+            work: 8,
             ..Limits::default()
         })?;
         let fault = fixture
@@ -154,7 +172,7 @@ fn solve_wire_old_magic_before_allocation() -> TestResult {
             fault.kind,
             FaultKind::Invalid(InvalidCode::UnsupportedVersion)
         );
-        assert_eq!(ledger.usage().work, 0);
+        assert_eq!(ledger.usage().work, 8);
         assert_eq!(fixture.cas.counts(), before);
     }
     Ok(())

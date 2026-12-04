@@ -14,8 +14,8 @@ use nrz_cas::{
 #[test]
 fn bindings_lc_selection_baseline() -> TestResult {
     for (bounded, selection, replay, length) in [
-        (false, 168_719, 248_286, 1_562),
-        (true, 201_592, 300_790, 1_812),
+        (false, 168_719, 1_562, 1_562),
+        (true, 201_592, 1_812, 1_812),
     ] {
         let mut source = fixture(bounded, "3", "10/Pi")?;
         let mut budget = ledger()?;

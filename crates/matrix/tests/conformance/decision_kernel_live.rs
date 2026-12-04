@@ -184,7 +184,7 @@ fn kernel_live_trace_lifecycle() -> TestResult {
     assert_eq!(current - counted, 66);
     assert_eq!(current, 657_838);
     assert_eq!(exported, 1900);
-    assert_eq!(inspected - exported, 478_931);
+    assert_eq!(inspected - exported, 1900);
     assert_eq!(trace_bytes, 8320);
     assert_eq!(bytes.len(), 1900);
     assert_eq!(physical.usage().work, 102_888);

@@ -8,10 +8,10 @@ use nrz_cas::{Cas, Fault, FaultKind, Location};
 
 /// Kind, proof Work, fresh inspection Work and portable witness bytes.
 const COSTS: [(u32, u64, u64, usize); 4] = [
-    (1, 404_494, 1_076_709, 4_004),
-    (2, 381_534, 968_287, 4_120),
-    (4, 313_394, 764_894, 3_575),
-    (5, 335_761, 881_124, 3_745),
+    (1, 404_494, 4_004, 4_004),
+    (2, 381_534, 4_120, 4_120),
+    (4, 313_394, 3_575, 3_575),
+    (5, 335_761, 3_745, 3_745),
 ];
 
 fn fresh_budget(amount: u64) -> TestResult<Budget> {
@@ -31,12 +31,13 @@ fn outcome(
     succeeds: bool,
     snapshot: &[u8],
 ) -> TestResult<Option<VerifiedWitness>> {
-    assert!(budget.usage().work > 37);
     if succeeds {
+        assert!(budget.usage().work > 37);
         let witness = result?;
         assert_eq!(budget.usage().work, budget.limits().work);
         Ok(Some(witness))
     } else {
+        assert!(budget.usage().work >= 37);
         let fault = result.err().ok_or_else(|| {
             format!(
                 "tuple operation exceeded its Work boundary: spent {}",
@@ -120,11 +121,11 @@ fn lattice_tuple_work() -> TestResult {
 #[test]
 fn lattice_tuple_direct_work() -> TestResult {
     for (kind, proof, replay, length) in [
-        (1, 456_771, 1_161_507, 4_113),
-        (2, 303_859, 891_163, 4_042),
-        (3, 295_332, 864_804, 3_872),
-        (4, 305_303, 766_065, 3_619),
-        (5, 334_650, 912_065, 3_862),
+        (1, 456_771, 4_113, 4_113),
+        (2, 303_859, 4_042, 4_042),
+        (3, 295_332, 3_872, 3_872),
+        (4, 305_303, 3_619, 3_619),
+        (5, 334_650, 3_862, 3_862),
     ] {
         proof_boundary(&mut super::direct::direct(kind)?, proof + 36, false)?;
         let bytes = proof_boundary(&mut super::direct::direct(kind)?, proof + 37, true)?

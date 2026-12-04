@@ -185,9 +185,9 @@ fn source_jacobian_empty_matrix_axis_is_bounded() -> TestResult {
         }
     }
     // Definedness, empty expansion, representation checking/replay and empty
-    // Jacobian checking/replay dominate these fixed costs. Coincident zero
-    // rectangles skip 133 Work through canonical sharing; unused extent does not.
-    assert_eq!(costs, [131_365, 131_504, 131_504]);
+    // Jacobian checking and byte-prepaid replay dominate these fixed costs. Coincident zero
+    // rectangles skip 139 Work through canonical sharing; unused extent does not.
+    assert_eq!(costs, [67_506, 67_645, 67_645]);
     Ok(())
 }
 

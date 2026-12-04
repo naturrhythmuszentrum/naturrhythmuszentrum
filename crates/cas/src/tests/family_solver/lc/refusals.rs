@@ -79,7 +79,6 @@ fn lc_root_replay_retains_original_premises() -> TestResult {
     let (source, _, answer) = solved()?;
     let proof = answer.coverage.as_ref().ok_or("LC coverage")?;
     let bytes = source.cas.export_witness(proof, &mut super::ledger()?)?;
-    let mut traces = Vec::new();
     for (signs, retain) in [
         ([0, 1], true),
         ([1, 0], true),
@@ -94,15 +93,12 @@ fn lc_root_replay_retains_original_premises() -> TestResult {
         let expected = super::replay::expected(&receiver, &request, &set)?;
         let before = receiver.cas.counts();
         let mut budget = super::ledger()?;
-        let (result, rows) = crate::testing::work_trace::measured(|| {
-            receiver.cas.replay(&bytes, &expected, &mut budget)
-        })?;
-        traces.push((
-            signs,
-            retain,
+        let result = receiver.cas.replay(&bytes, &expected, &mut budget);
+        assert_eq!(
             budget.usage().work,
-            super::costs::totals(rows.iter())?,
-        ));
+            bytes.len() as u64,
+            "{signs:?} {retain}"
+        );
         let fault = result.err().ok_or("changed LC premises accepted")?;
         assert_eq!(
             fault,
@@ -131,41 +127,6 @@ fn lc_root_replay_retains_original_premises() -> TestResult {
         })?;
         assert_eq!(receiver.cas.counts(), before);
     }
-    assert_eq!(
-        traces,
-        [
-            (
-                [0, 1],
-                true,
-                1_635_340,
-                [222_688, 75_711, 75_521, 1_261_420]
-            ),
-            (
-                [1, 0],
-                true,
-                1_633_715,
-                [222_688, 75_711, 75_521, 1_259_795]
-            ),
-            (
-                [-1, 1],
-                true,
-                1_639_513,
-                [222_688, 75_711, 75_521, 1_265_593]
-            ),
-            (
-                [1, -1],
-                true,
-                1_637_885,
-                [222_688, 75_711, 75_521, 1_263_965]
-            ),
-            (
-                [1, 1],
-                false,
-                1_630_069,
-                [222_688, 75_711, 75_521, 1_256_149]
-            ),
-        ]
-    );
     Ok(())
 }
 
@@ -275,8 +236,8 @@ fn lc_root_factor_coverage_rejects_omissions() -> TestResult {
     assert_eq!(
         traces,
         [
-            (false, 399_693, [206_361, 35_578, 75_460, 82_294]),
-            (true, 459_194, [222_688, 78_803, 75_435, 82_268]),
+            (false, 90_317, [0, 0, 8_014, 82_303]),
+            (true, 90_291, [0, 0, 8_014, 82_277]),
         ]
     );
     Ok(())

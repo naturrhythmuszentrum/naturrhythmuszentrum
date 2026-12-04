@@ -401,12 +401,12 @@ fn aggregate_boundary(reversed: bool) -> TestResult {
     assert_eq!(payload, [1120, 700]);
     let low = 625;
     assert!(attempt(low, 0)?.0);
-    assert_eq!(attempt(low - 1, 0)?, (false, 37));
+    assert_eq!(attempt(low - 1, 0)?, (false, 38));
     let allowance = 2444;
     assert!(attempt(allowance, payload[0])?.0);
     assert!(attempt(allowance, payload[1])?.0);
     let failure = attempt(allowance, payload.iter().sum())?;
-    assert_eq!(failure, (false, 37));
+    assert_eq!(failure, (false, 38));
     assert!(attempt(low + payload.iter().sum::<u64>(), payload.iter().sum())?.0);
     Ok(())
 }
@@ -883,9 +883,9 @@ fn residual_complete_owned_payload() -> TestResult {
             // Mode zero reaches 15 first keys, mode one 18 and mode two 24;
             // each adds four Work for lookup and four for insertion.
             let (ceiling, needed, success_work, failure_work) = [
-                (122_578, 24_731, 459_782, 320_135),
-                (109_048, 23_015, 647_784, 506_527),
-                (110_434, 23_569, 847_803, 505_755),
+                (122_578, 24_731, 450_241, 310_594),
+                (109_048, 23_015, 3_174, 3_174),
+                (110_434, 23_569, 835_470, 493_422),
             ][mode];
             let (failure, work) = attempt(ceiling - 1)?;
             let fault = failure.expect_err("production owns every premise through publication");
@@ -1104,7 +1104,7 @@ fn supplied_inventory_replay(
                 reason: crate::error::Exhaustion::Limit,
                 budget: BudgetKind::Work,
                 limit: 100_000,
-                needed: if paired { 16_871_052 } else { 16_870_726 },
+                needed: if paired { 16_871_052 } else { 8_389_885 },
             }
         );
         assert_eq!(

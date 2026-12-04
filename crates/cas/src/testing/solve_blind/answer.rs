@@ -71,7 +71,7 @@ fn standalone(
 }
 
 /// The shared closure has exactly the same per-rule arithmetic as standalone presentation.
-fn same_obligations(actual: &[Obligation], baseline: &[Obligation]) {
+fn same_arithmetic_obligations(actual: &[Obligation], baseline: &[Obligation]) {
     assert_eq!(actual.len(), baseline.len());
     for (left, right) in actual.iter().zip(baseline) {
         assert_eq!(left.rule, right.rule);
@@ -79,6 +79,14 @@ fn same_obligations(actual: &[Obligation], baseline: &[Obligation]) {
             left.after.coefficient_ops - left.before.coefficient_ops,
             right.after.coefficient_ops - right.before.coefficient_ops
         );
+    }
+}
+
+/// Two identical shared closures have the same per-rule Work receipts.
+fn same_work_obligations(actual: &[Obligation], twin: &[Obligation]) {
+    assert_eq!(actual.len(), twin.len());
+    for (left, right) in actual.iter().zip(twin) {
+        assert_eq!(left.rule, right.rule);
         assert_eq!(
             left.after.work - left.before.work,
             right.after.work - right.before.work
@@ -138,7 +146,24 @@ fn replay(
         exported(&fixture.cas, &checked_presentation)?,
         presentation_bytes
     );
-    same_obligations(&obligations, &original);
+    same_arithmetic_obligations(&obligations, &original);
+    let (mut twin, twin_coverage, twin_presentation) = receiver(cas, answer, keys, field)?;
+    let mut twin_budget = Budget::new(Limits::blind_cubic())?;
+    let ((twin_checked_coverage, twin_checked_presentation), twin_obligations) = measured(|| {
+        Ok(twin.cas.replay_answer(
+            &presentation_bytes,
+            &twin_coverage,
+            &twin_presentation,
+            &mut twin_budget,
+        )?)
+    })?;
+    assert_eq!(exported(&twin.cas, &twin_checked_coverage)?, coverage_bytes);
+    assert_eq!(
+        exported(&twin.cas, &twin_checked_presentation)?,
+        presentation_bytes
+    );
+    same_work_obligations(&obligations, &twin_obligations);
+    assert_eq!(budget.usage().work, twin_budget.usage().work);
     assert_eq!(budget.usage().coefficient_ops, presentation.coefficient_ops);
     assert!(budget.usage().coefficient_ops <= Limits::blind_cubic().coefficient_ops * 9 / 10);
     Ok(Measurement {

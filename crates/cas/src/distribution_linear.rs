@@ -85,7 +85,7 @@ pub(crate) fn terms(
     let mut pending = vec![(root, Rational::one(), 0_u64)];
     while let Some((id, coefficient, depth)) = pending.pop() {
         budget.check(BudgetKind::Depth, depth, AT)?;
-        budget.work(1, AT)?;
+        budget.ordered_occurrence(AT)?;
         if let Some(replacement) = replacement(id, premises) {
             pending.push((replacement, coefficient, depth.saturating_add(1)));
             continue;

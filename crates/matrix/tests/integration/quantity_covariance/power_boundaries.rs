@@ -7,12 +7,12 @@ use nrz_matrix::{Quantity, QuantityError};
 
 /// Minimum cold allowance, actual cold charge and warm caller charge by exponent.
 const COSTS: [(i64, u64, u64, u64); 6] = [
-    (-2, 1_131_061, 920_830, 8_999),
-    (-1, 1_091_711, 883_841, 7_954),
-    (0, 340_809, 311_021, 7_471),
-    (1, 272_951, 256_190, 7_435),
-    (2, 753_027, 641_166, 8_480),
-    (3, 491_311, 460_805, 9_493),
+    (-2, 607_601, 575_026, 8_999),
+    (-1, 585_999, 549_869, 7_954),
+    (0, 210_169, 210_169, 7_471),
+    (1, 180_714, 180_714, 7_435),
+    (2, 422_827, 418_459, 8_480),
+    (3, 304_494, 304_494, 9_493),
 ];
 
 /// Literal cold and warm retained provenance byte totals by exponent.
@@ -69,7 +69,7 @@ fn quantity_power_covariance_work_boundaries() -> TestResult {
                     let Err(fault) = result else {
                         panic!("one-below quantity power Work must refuse");
                     };
-                    exhaustion(fault, warm, required);
+                    exhaustion(fault, exponent, warm, required);
                     assert!(budget.usage().work > 0);
                     assert!(budget.usage().work < required);
                     assert_eq!(case.heap.provenance_usage(), before);
@@ -82,11 +82,11 @@ fn quantity_power_covariance_work_boundaries() -> TestResult {
 }
 
 /// Preserve the named owner of a disjoint symbolic reservation or final caller charge.
-fn exhaustion(fault: QuantityError<f64>, warm: bool, required: u64) {
+fn exhaustion(fault: QuantityError<f64>, exponent: i64, warm: bool, required: u64) {
     use nrz_bindings::readings::algebra::{FaultKind, limits::BudgetKind};
-    if warm {
+    if warm || matches!(exponent, 0 | 1 | 3) {
         let QuantityError::Resources(fault) = fault else {
-            panic!("warm power must retain caller exhaustion");
+            panic!("caller power Work shortfall must remain a resource refusal");
         };
         let FaultKind::Exhausted {
             budget: BudgetKind::Work,
@@ -95,7 +95,7 @@ fn exhaustion(fault: QuantityError<f64>, warm: bool, required: u64) {
             ..
         } = fault.kind
         else {
-            panic!("warm power must exhaust Work");
+            panic!("caller power must exhaust Work");
         };
         assert_eq!(limit, required - 1);
         assert_eq!(needed, required);

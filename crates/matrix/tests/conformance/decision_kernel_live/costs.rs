@@ -228,13 +228,13 @@ fn kernel_live_wire_work_boundaries() -> TestResult {
     };
     exhausted(&fault, 1916, 1917);
     assert_eq!(graph.counts(), before);
-    for work in [478_948, 478_947] {
+    for work in [1917, 1916] {
         let mut receiver = Cas::new(Limits::default())?;
         let before = receiver.counts();
         let mut budget = allowance(work)?;
         let limits = budget.limits().clone();
         let result = receiver.inspect(&bytes, &mut budget);
-        if work == 478_948 {
+        if work == 1917 {
             let witness = result?;
             citations(&receiver, &witness)?;
             assert_eq!(budget.usage().work, work);
@@ -243,7 +243,7 @@ fn kernel_live_wire_work_boundaries() -> TestResult {
             let Err(fault) = result else {
                 panic!("fresh scalar replay must exhaust below its full Work boundary");
             };
-            exhausted(&fault, work, 478_948);
+            exhausted(&fault, work, 1917);
             assert_eq!(receiver.counts(), before);
         }
         assert_eq!(budget.limits(), &limits);

@@ -53,16 +53,16 @@ fn full_ladder_symbolic_work_has_explicit_boundary() -> ResultOf {
     let Outcome::Exhausted { replay_usage, .. } = outcome.as_ref() else {
         return Err("expected replay exhaustion".into());
     };
-    // The final proof-admission charge is eight Work after 1,909,472 consumed.
-    assert_eq!(replay_usage.work, 1_909_472);
+    // The final proof-admission charge is eight Work after 679,639 consumed.
+    assert_eq!(replay_usage.work, 679_639);
     let replay_fault = refusal(replay_error, baseline.replay - 1)?;
     assert_eq!(replay_fault.location.operation, "proof admission");
     assert!(matches!(
         replay_fault.kind,
         FaultKind::Exhausted {
             budget: BudgetKind::Work,
-            limit: 1_909_479,
-            needed: 1_909_480,
+            limit: 679_646,
+            needed: 679_647,
             ..
         }
     ));
@@ -76,10 +76,9 @@ fn full_ladder_symbolic_work_has_explicit_boundary() -> ResultOf {
         // Construction receipt: 1,703,795 + 524 retained-kind counts + 524 identity
         // insertions + 322 occurrence admissions + 66 vertex admissions - 0 displaced
         // graph charges = 1,705,231. The interning-lookup floor is 20,726 on both sides.
-        // Replay maximum: 1,908,298 remaining operation Work + 380 retained-kind
-        // counts + 14 local counter Work + 394 identity insertions + 394 vertex
-        // admissions = 1,909,480.
-        (1_930_137, 1_705_231, 1_937_126, 1_909_480)
+        // Supplied replay prepays 679,647 witness bytes; a one-below allowance
+        // leaves 679,639 Work before the final proof admission.
+        (1_930_137, 1_705_231, 1_937_126, 679_647)
     );
     Ok(())
 }

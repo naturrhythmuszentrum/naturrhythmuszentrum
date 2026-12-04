@@ -51,7 +51,7 @@ fn lc_original_root_coverage_replays() -> TestResult {
             admission.usage().work,
             coverage.retained_payload_bytes()
         ),
-        (1_416_371, 1_422_512, 1_413_950, 824_775, 4_474, 52_448)
+        (6_140, 12_281, 6_140, 824_775, 4_474, 52_448)
     );
     Ok(())
 }
@@ -66,7 +66,7 @@ fn lc_root_replay_explicit_cumulative_budget() -> TestResult {
     let set = proposal(&mut fixture, &theorem)?;
     let problem = RootProblem::check(&mut fixture.cas, request, &mut ledger()?)?;
     let mut budget = Budget::new(Limits {
-        work: 2_000_000,
+        work: 12_281,
         ..Limits::default()
     })?;
     let first = RootCoverage::replay(&mut fixture.cas, &problem, set.clone(), bytes, &mut budget)?;
@@ -93,6 +93,6 @@ fn lc_root_replay_explicit_cumulative_budget() -> TestResult {
         assert_eq!(fixture.cas.counts(), before);
         assert!(budget.usage().work >= spent.work);
     }
-    assert_eq!(budget.limits().work, 2_000_000);
+    assert_eq!(budget.limits().work, 12_281);
     Ok(())
 }

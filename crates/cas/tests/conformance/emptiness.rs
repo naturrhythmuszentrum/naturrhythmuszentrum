@@ -599,10 +599,9 @@ fn emptiness_resource_measurements() -> TestResult {
             u64::try_from(bytes.len())?,
             fixture.cas.counts().payload_bytes - before
         ],
-        // Four reached-region gets and three distinct inserts cost 14 instead of 8 Work, adding 6 to the first operation; the others are unchanged.
-        // Check and replay each add nine first expansions in the ordered
-        // regional-zero walk. Generation, export, bytes and payload stay fixed.
-        [5_016, 43_245, 72_217, 789, 789, 3_178]
+        // One Emptiness application prepays its complete check, and one
+        // supplied 789-byte witness prepays the complete fresh replay.
+        [5_016, 39_093, 789, 789, 789, 3_178]
     );
     Ok(())
 }

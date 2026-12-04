@@ -105,11 +105,8 @@ fn decision_certified_selection_costs() -> TestResult {
     assert_eq!(
         rows,
         [
-            (
-                "Integer".into(),
-                ("proved".into(), 370_442, 1_427_668, 3_186)
-            ),
-            ("Sign".into(), ("proved".into(), 112_596, 605_968, 1_844)),
+            ("Integer".into(), ("proved".into(), 370_442, 599_405, 3_186)),
+            ("Sign".into(), ("proved".into(), 112_596, 268_573, 1_844)),
             ("Phase".into(), ("pending".into(), 127_177, 0, 0)),
         ]
     );
@@ -311,11 +308,8 @@ fn bounded_attempt(
 fn decision_certified_selection_boundaries() -> TestResult {
     use nrz_cas::limits::BudgetKind;
     for (example, amounts) in [
-        (
-            Example::Integer,
-            [365_978, 1_427_668, 166_333, 85_270, 3_186],
-        ),
-        (Example::Sign, [109_474, 605_968, 161_277, 38_184, 1_844]),
+        (Example::Integer, [365_978, 599_405, 166_333, 85_270, 3_186]),
+        (Example::Sign, [109_474, 268_573, 161_277, 38_184, 1_844]),
         (Example::Phase, [127_177, 0, 83_275, 80_694, 0]),
     ] {
         for (kind, amount) in [

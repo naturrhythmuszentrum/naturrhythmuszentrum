@@ -262,12 +262,12 @@ fn lattice_cover_missing_premises() -> TestResult {
 
 /// Kind, composition Work, witness bytes, added graph bytes and fresh inspection Work.
 const COSTS: [(u32, u64, usize, u64, u64); 6] = [
-    (0, 123_740, 2_332, 2_251, 456_423), // Identity basis, unrestricted Z².
-    (1, 195_240, 3_664, 2_487, 750_186), // Identity basis, signed Integer box.
-    (2, 154_306, 3_005, 2_135, 557_666), // Identity basis, parameter/count intersection.
-    (3, 150_191, 2_910, 2_251, 694_639), // Translated determinant-one basis.
-    (4, 157_515, 3_110, 2_251, 720_777), // Translated negative-determinant skew basis.
-    (5, 183_140, 3_577, 2_266, 739_113), // Exact 2Pi phase, Pi offset, parameter range.
+    (0, 123_740, 2_332, 2_251, 2_332), // Identity basis, unrestricted Z².
+    (1, 195_240, 3_664, 2_487, 3_664), // Identity basis, signed Integer box.
+    (2, 154_306, 3_005, 2_135, 3_005), // Identity basis, parameter/count intersection.
+    (3, 150_191, 2_910, 2_251, 2_910), // Translated determinant-one basis.
+    (4, 157_515, 3_110, 2_251, 3_110), // Translated negative-determinant skew basis.
+    (5, 183_140, 3_577, 2_266, 3_577), // Exact 2Pi phase, Pi offset, parameter range.
 ];
 
 /// Measured finite composition and fresh replay costs name every fixture and preserve all old pins.
@@ -285,6 +285,23 @@ fn lattice_cover_costs() -> TestResult {
         let mut receiver = Cas::new(Limits::default())?;
         let mut replay = ledger()?;
         receiver.inspect(&bytes, &mut replay)?;
+        for owner in [BudgetKind::Work, BudgetKind::ReplayWork] {
+            let mut limits = Limits::default();
+            if owner == BudgetKind::Work {
+                limits.work = u64::try_from(bytes.len())? - 1;
+            } else {
+                limits.replay_work = u64::try_from(bytes.len())? - 1;
+            }
+            let mut below = Budget::new(limits)?;
+            let mut fresh = Cas::new(Limits::default())?;
+            let before = fresh.counts();
+            let fault = fresh
+                .inspect(&bytes, &mut below)
+                .expect_err("one below byte tariff");
+            assert!(matches!(fault.kind, FaultKind::Exhausted { budget, .. } if budget == owner));
+            assert_eq!(below.usage().work, 0);
+            assert_eq!(fresh.counts(), before);
+        }
         costs.push((
             kind,
             budget.usage().work,

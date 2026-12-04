@@ -8,9 +8,9 @@ use nrz_cas::{Cas, Fault, FaultKind, Location};
 
 /// Selection, fresh selection replay, full preparation, outputs, fresh identity replay, bytes, records.
 const COSTS: [(u64, u64, u64, u64, u64, usize, usize); 3] = [
-    (364_997, 910_360, 122_597, 99_485, 161_269, 3_745, 71),
-    (361_453, 901_572, 120_933, 96_153, 151_802, 3_700, 70),
-    (365_101, 910_784, 123_149, 100_211, 161_972, 3_745, 71),
+    (364_997, 3_745, 122_597, 99_485, 1_389, 3_745, 71),
+    (361_453, 3_700, 120_933, 96_153, 1_292, 3_700, 70),
+    (365_101, 3_745, 123_149, 100_211, 1_389, 3_745, 71),
 ];
 
 fn fixture(kind: usize) -> TestResult<Selection> {

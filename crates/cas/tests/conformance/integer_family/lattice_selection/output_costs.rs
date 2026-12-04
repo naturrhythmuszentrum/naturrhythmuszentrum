@@ -7,10 +7,10 @@ use nrz_cas::{Cas, FaultKind, Location};
 
 /// Kind, output construction Work, fresh identity inspection Work and identity witness bytes.
 const COSTS: [(u32, u64, u64, usize); 4] = [
-    (1, 117_712, 182_131, 1_426),
-    (2, 78_783, 138_547, 1_255),
-    (4, 76_095, 133_756, 1_208),
-    (5, 99_485, 161_269, 1_389),
+    (1, 117_712, 1_426, 1_426),
+    (2, 78_783, 1_255, 1_255),
+    (4, 76_095, 1_208, 1_208),
+    (5, 99_485, 1_389, 1_389),
 ];
 
 fn fresh_budget(owner: BudgetKind, amount: u64) -> TestResult<Budget> {
@@ -71,11 +71,12 @@ fn replay(bytes: &[u8], amount: u64, succeeds: bool) -> TestResult {
     let limits = budget.limits().clone();
     let result = receiver.inspect(bytes, &mut budget);
     assert_eq!(budget.limits(), &limits);
-    assert!(budget.usage().work > 37);
     if succeeds {
+        assert!(budget.usage().work > 37);
         assert_eq!(budget.usage().work, amount);
         assert_eq!(receiver.export_witness(&result?, &mut ledger()?)?, bytes);
     } else {
+        assert!(budget.usage().work >= 37);
         let fault = result.err().ok_or_else(|| {
             format!(
                 "identity replay exceeded Work: spent {}",
