@@ -170,10 +170,7 @@ pub(crate) fn snapshot(
             }
             _ => continue,
         };
-        if application.context != context
-            || application.relation != claim.relation
-            || policy.eligible_weight(application.primitive).is_none()
-        {
+        if !scalar_candidate_matches(application, claim, context, policy) {
             continue;
         }
         let cost = shortcut_cost.unwrap_or(policy.weight(application.primitive)?);
@@ -214,6 +211,41 @@ pub(crate) fn snapshot(
         out.raw(&key)?;
     }
     Ok((arcs, out.finish()))
+}
+
+/// Apply the existing cheap fields and complete residual class before candidate key scratch.
+fn scalar_candidate_matches(
+    application: &crate::scalar_model::CheckedStep,
+    claim: &Claim,
+    context: LogicalId,
+    policy: &CostPolicy,
+) -> bool {
+    application.context == context
+        && application.relation == claim.relation
+        && policy.eligible_weight(application.primitive).is_some()
+        && same_residual_class(application, claim)
+}
+
+/// Compare the complete scalar residual set before candidate-sized key construction.
+pub(crate) fn same_residual_class(
+    application: &crate::scalar_model::CheckedStep,
+    requested: &Claim,
+) -> bool {
+    let candidate = &application.conditions.residuals;
+    let expected = &requested.residuals;
+    if candidate.len() > expected.len() {
+        return false;
+    }
+    let matches = |condition: &crate::conditions::Obligation,
+                   guard: &crate::scalar_model::Guard| {
+        condition.kind == guard.kind && condition.term == guard.term.logical_id()
+    };
+    candidate
+        .iter()
+        .all(|condition| expected.iter().any(|guard| matches(condition, guard)))
+        && expected
+            .iter()
+            .all(|guard| candidate.iter().any(|condition| matches(condition, guard)))
 }
 
 /// Even an empty path must preserve the source's complete defined domain.

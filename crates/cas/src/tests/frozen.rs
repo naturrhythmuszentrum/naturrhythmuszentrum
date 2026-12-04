@@ -272,6 +272,19 @@ mod discovery_tests {
             }
         }
         let staged_exact = upper;
+        let mut payload_lower = 0;
+        let mut payload_upper = fresh_budget()?.limits().payload_bytes;
+        while payload_lower < payload_upper {
+            let middle = payload_lower + (payload_upper - payload_lower) / 2;
+            let mut limits = fresh_budget()?.limits().clone();
+            limits.payload_bytes = middle;
+            if snapshot(&fixture.cas, &claim, &policy, &mut Budget::new(limits)?).is_ok() {
+                payload_upper = middle;
+            } else {
+                payload_lower = middle + 1;
+            }
+        }
+        let payload_exact = payload_upper;
         let mut exact_limits = fresh_budget()?.limits().clone();
         exact_limits.staged_payload_bytes = staged_exact;
         assert!(
@@ -310,13 +323,23 @@ mod discovery_tests {
                 &[numerator, fixture.one.clone()],
             )?;
         }
-        let quotient = term(
-            &mut fixture.cas,
-            &fixture.header,
-            Operator::Div,
-            &[numerator, fixture.x.clone()],
-        )?;
-        fixture.cas.check_proof(
+        let mut quotient = numerator;
+        let mut denominator = fixture.x.clone();
+        for _ in 0..80 {
+            denominator = term(
+                &mut fixture.cas,
+                &fixture.header,
+                Operator::Add,
+                &[denominator, fixture.one.clone()],
+            )?;
+            quotient = term(
+                &mut fixture.cas,
+                &fixture.header,
+                Operator::Div,
+                &[quotient, denominator.clone()],
+            )?;
+        }
+        let unrelated = fixture.cas.check_proof(
             &fixture.context,
             &[ApplicationDraft {
                 rule: Primitive::Reflexivity,
@@ -333,6 +356,17 @@ mod discovery_tests {
             }],
             &mut fresh_budget()?,
         )?;
+        let mut unrelated_claim = crate::proof_view::scalar_claim(
+            &fixture.cas,
+            unrelated.judgment(),
+            &mut fresh_budget()?,
+        )?;
+        unrelated_claim.left = claim.left.clone();
+        unrelated_claim.right = claim.right.clone();
+        let unrelated_key =
+            crate::wire::claim_key(&fixture.cas, &unrelated_claim, &mut fresh_budget()?)?;
+        assert!(unrelated_key.len() > usize::try_from(staged_exact)?);
+        assert!(unrelated_key.len() > usize::try_from(payload_exact)?);
         for index in 0..32 {
             admit(
                 &mut fixture.cas,
@@ -358,25 +392,28 @@ mod discovery_tests {
                 .map(|arc| (arc.left, arc.right, arc.cost))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(fields(before_arcs), fields(after_arcs));
+        assert_eq!(fields(before_arcs), fields(after_arcs.clone()));
 
         let mut tight_limits = fresh_budget()?.limits().clone();
         tight_limits.staged_payload_bytes = staged_exact;
-        let open_fault = snapshot(
+        let (tight_arcs, tight_manifest) = snapshot(
             &fixture.cas,
             &claim,
             &policy,
             &mut Budget::new(tight_limits)?,
-        )
-        .err()
-        .ok_or("comparison scratch unexpectedly fit")?;
-        assert!(matches!(
-            open_fault.kind,
-            crate::FaultKind::Exhausted {
-                budget: BudgetKind::StagedPayloadBytes,
-                ..
-            }
-        ));
+        )?;
+        assert_eq!(tight_manifest, before_manifest);
+        assert_eq!(fields(tight_arcs), fields(after_arcs.clone()));
+        let mut payload_limits = fresh_budget()?.limits().clone();
+        payload_limits.payload_bytes = payload_exact;
+        let (payload_arcs, payload_manifest) = snapshot(
+            &fixture.cas,
+            &claim,
+            &policy,
+            &mut Budget::new(payload_limits)?,
+        )?;
+        assert_eq!(payload_manifest, before_manifest);
+        assert_eq!(fields(payload_arcs), fields(after_arcs));
 
         let need = large.usage().work;
         for short in [0, 1] {
@@ -440,6 +477,123 @@ mod discovery_tests {
             fault.kind,
             crate::FaultKind::Invalid(crate::InvalidCode::UnsupportedFragment)
         ));
+        Ok(())
+    }
+
+    /// Equal residual sets survive ordering; a changed final guard is rejected.
+    /// ´test:crate:frozen-residual-neighbours´
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "checked equal and unequal residual neighbours share one fixture"
+    )]
+    fn frozen_residual_neighbours() -> TestResult {
+        let mut fixture = Fixture::new()?;
+        let plus_one = term(
+            &mut fixture.cas,
+            &fixture.header,
+            Operator::Add,
+            &[fixture.x.clone(), fixture.one.clone()],
+        )?;
+        let plus_two = term(
+            &mut fixture.cas,
+            &fixture.header,
+            Operator::Add,
+            &[plus_one.clone(), fixture.one.clone()],
+        )?;
+        let first = term(
+            &mut fixture.cas,
+            &fixture.header,
+            Operator::Div,
+            &[fixture.one.clone(), fixture.x.clone()],
+        )?;
+        let selected = term(
+            &mut fixture.cas,
+            &fixture.header,
+            Operator::Div,
+            &[first.clone(), plus_one],
+        )?;
+        let changed = term(
+            &mut fixture.cas,
+            &fixture.header,
+            Operator::Div,
+            &[first, plus_two],
+        )?;
+        let context = fixture.context.clone();
+        let domain = fixture.domain.clone();
+        let step = |value: &crate::graph::Handle| ApplicationDraft {
+            rule: Primitive::Reflexivity,
+            context: context.clone(),
+            conclusion: Statement::Equality {
+                left: value.clone(),
+                right: value.clone(),
+                domain: domain.clone(),
+                domain_contract: DomainContract::DefinedAndEqual,
+            },
+            premises: Vec::new(),
+            substitutions: Vec::new(),
+            certificate: Certificate::None,
+        };
+        let original =
+            fixture
+                .cas
+                .check_proof(&fixture.context, &[step(&selected)], &mut fresh_budget()?)?;
+        let neighbour =
+            fixture
+                .cas
+                .check_proof(&fixture.context, &[step(&changed)], &mut fresh_budget()?)?;
+        let requested = crate::proof_view::scalar_claim(
+            &fixture.cas,
+            original.judgment(),
+            &mut fresh_budget()?,
+        )?;
+        let original_step = crate::proof_storage::application(
+            &fixture.cas,
+            original.proof().logical_id(),
+            &mut fresh_budget()?,
+        )?;
+        let changed_step = crate::proof_storage::application(
+            &fixture.cas,
+            neighbour.proof().logical_id(),
+            &mut fresh_budget()?,
+        )?;
+        assert_eq!(original_step.conditions.residuals.len(), 2);
+        assert_eq!(changed_step.conditions.residuals.len(), 2);
+        assert_eq!(
+            original_step
+                .conditions
+                .residuals
+                .intersection(&changed_step.conditions.residuals)
+                .count(),
+            1
+        );
+        assert!(crate::frozen::same_residual_class(
+            original_step,
+            &requested
+        ));
+        assert!(!crate::frozen::same_residual_class(
+            changed_step,
+            &requested
+        ));
+        let mut reversed = requested.clone();
+        reversed.residuals.reverse();
+        assert!(crate::frozen::same_residual_class(original_step, &reversed));
+        assert_eq!(
+            crate::wire::claim_key(&fixture.cas, &requested, &mut fresh_budget()?)?,
+            crate::wire::claim_key(&fixture.cas, &reversed, &mut fresh_budget()?)?
+        );
+        let mut changed_claim = crate::proof_check::claim_with_charge(
+            &fixture.cas,
+            changed_step,
+            &mut fresh_budget()?,
+            false,
+        )?;
+        changed_claim.left = requested.left.clone();
+        changed_claim.right = requested.right.clone();
+        assert_ne!(
+            crate::wire::claim_key(&fixture.cas, &requested, &mut fresh_budget()?)?,
+            crate::wire::claim_key(&fixture.cas, &changed_claim, &mut fresh_budget()?)?
+        );
         Ok(())
     }
 }
