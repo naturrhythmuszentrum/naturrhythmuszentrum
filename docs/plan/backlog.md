@@ -272,6 +272,12 @@ After (`spec:nrz:number-concept`), specify the number design and its acceptance 
 
 After (`spec:nrz:placement-concept`), specify the placement model and acceptance evidence for logical/physical maps, padding ownership, original identities, companion coverage, version authentication and collection at decision nodes. Resolve the labelled questions in (`sec:nrz:placement-open`), especially ordinary publication, internal reductions and error/Work accumulation that currently lack a decision-node owner. Preserve existing contracts until their replacements are explicitly decided; no backward-compatibility requirement constrains the later design. This work is outside (`rule:nrz:backlog-lc-order`), neither closes nor adds a prerequisite to an LC claim, and changes no limits, defaults or pins.
 
+## Scalar derivative design outside LC closing · `sec:nrz:backlog-scalar-derivative-design`
+
+**Step (Design whole-box scalar derivative members)** · `step:nrz:backlog-scalar-derivative-design`
+
+After review of (`spec:nrz:scalar-derivative-concept`), propose the first-member design under (`proposal:nrz:scalar-derivative-design`), resolving (`open:nrz:scalar-derivative-design-choices`). Cover Square, Reciprocal, strictly positive SquareRoot, Product and Quotient, with constant and affine transport where needed; Square is the first separately examinable contribution. Preserve original-coordinate composition, whole-box evidence and distinct nominal/endpoint error readings. Generalized clamp requires its own set-valued profile. The concept and design are outside (`rule:nrz:backlog-lc-order`), add no LC prerequisite and close no LC claim. Advanced matrix work stops at (`cav:nrz:scalar-derivative-matrix-boundary`); no invocation allowance, byte figure or consumer speedup is inherited.
+
 ## Dyadic power outside LC closing · `sec:nrz:backlog-dyadic-power`
 
 **Step (Deliver the retained dyadic-power member)** · `step:nrz:backlog-dyadic-power`
