@@ -202,6 +202,32 @@ impl Descriptor {
         self.measure.conversion_to(&other.measure, self.role)
     }
 
+    /// Check a proposed map from normalized charge or flux-linkage coordinates back to this descriptor.
+    ///
+    /// The two exact positive measure scales determine the map's orientation and factor.
+    /// No capacitor, inductor or derivative equation is inferred here.
+    /// # Errors
+    /// Refuses a noncatalog kind, a wrong kind or role, or a map with a different scale or sign.
+    pub fn check_waveform_restoration(
+        &self,
+        normalized: &Self,
+        restoration: &Conversion,
+    ) -> Result<(), UnitError> {
+        let charge = Kind::electric_charge()?;
+        let linkage = Kind::magnetic_flux_linkage()?;
+        if self.kind != charge && self.kind != linkage {
+            return Err(UnitError::KindMismatch);
+        }
+        if self.role != Role::Difference || normalized.role != Role::Difference {
+            return Err(UnitError::AffineRole);
+        }
+        let expected = normalized.conversion_to(self)?;
+        if *restoration != expected {
+            return Err(UnitError::RestorationMap);
+        }
+        Ok(())
+    }
+
     /// Check an exact count import without reinterpreting any bare integer coefficient.
     ///
     /// # Errors

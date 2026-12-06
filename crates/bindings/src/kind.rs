@@ -179,6 +179,34 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// Electric charge, a signed continuous difference with SI dimension A*s.
+    /// # Errors
+    /// Refuses exhausted exact dimension arithmetic.
+    pub fn electric_charge() -> Result<Self, UnitError> {
+        Ok(Self::Named(
+            "electric_charge".into(),
+            Box::new(Dimension::integers([0, 0, 1, 1, 0, 0, 0])?),
+        ))
+    }
+
+    /// Magnetic flux linkage, a signed continuous difference with SI dimension V*s.
+    /// # Errors
+    /// Refuses exhausted exact dimension arithmetic.
+    pub fn magnetic_flux_linkage() -> Result<Self, UnitError> {
+        Ok(Self::Named(
+            "magnetic_flux_linkage".into(),
+            Box::new(Dimension::integers([2, 1, -2, -1, 0, 0, 0])?),
+        ))
+    }
+
+    /// Whether this name is reserved for a model-independent waveform difference kind.
+    ///
+    /// Once bound in a registry, a conflicting dimension declaration returns `ConflictingKind`.
+    #[must_use]
+    pub fn is_waveform_kind(&self) -> bool {
+        matches!(self, Self::Named(name, _) if name == "electric_charge" || name == "magnetic_flux_linkage")
+    }
+
     /// Angular frequency, distinct from cyclic frequency and derivative rate at equal dimension.
     /// # Errors
     /// Refuses exhausted exact dimension arithmetic.
@@ -276,7 +304,7 @@ impl Kind {
 
     /// Whether this kind permits an affine point interpretation.
     #[must_use]
-    pub const fn admits_points(&self) -> bool {
-        matches!(self, Self::Named(_, _) | Self::Angle)
+    pub fn admits_points(&self) -> bool {
+        !self.is_waveform_kind() && matches!(self, Self::Named(_, _) | Self::Angle)
     }
 }

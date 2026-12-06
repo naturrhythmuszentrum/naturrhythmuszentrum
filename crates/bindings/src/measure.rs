@@ -64,6 +64,26 @@ impl Measure {
         }
     }
 
+    /// Coulomb (C), the coherent electric-charge measure.
+    #[must_use]
+    pub fn coulomb() -> Self {
+        Self {
+            name: "C".to_owned(),
+            scale: PositiveConstant::one(),
+            offset: Rational::zero(),
+        }
+    }
+
+    /// Weber (Wb), the coherent magnetic-flux-linkage measure.
+    #[must_use]
+    pub fn weber() -> Self {
+        Self {
+            name: "Wb".to_owned(),
+            scale: PositiveConstant::one(),
+            offset: Rational::zero(),
+        }
+    }
+
     /// Reporting name, which carries no inferred semantics.
     #[must_use]
     pub fn name(&self) -> &str {

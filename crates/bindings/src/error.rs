@@ -52,6 +52,9 @@ pub enum UnitError {
     /// An exact descriptor relation is being applied to a different captured source schema.
     #[error("descriptor relation source differs from its checked schema")]
     RelationSource,
+    /// A proposed restoration map differs from the exact measure conversion.
+    #[error("restoration map differs from the exact measure conversion")]
+    RestorationMap,
     /// The affine roles do not admit this operation.
     #[error("invalid affine-role operation")]
     AffineRole,

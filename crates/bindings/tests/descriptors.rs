@@ -12,9 +12,141 @@ mod support;
 use support::rational;
 
 use nrz_bindings::{
-    BaseDimension, BinaryOp, CountDomain, Descriptor, Dimension, ExponentPolicy, Kind, Measure,
-    Registry, Role, Scale, UncertaintyMode, UnitError, uncertainty,
+    BaseDimension, BinaryOp, Conversion, CountDomain, Descriptor, Dimension, ExponentPolicy, Kind,
+    Measure, Registry, Role, Scale, UncertaintyMode, UnitError, uncertainty,
 };
+
+/// General waveform catalog entries retain their dimensions, measures and difference roles.
+/// ´test:integration:waveform-catalog-descriptors´
+#[test]
+fn waveform_catalog_descriptors() -> TestResult {
+    let registry = Registry::with_waveform(ExponentPolicy::Rational)?;
+    let time = Dimension::base(BaseDimension::Time);
+    let current = Dimension::base(BaseDimension::Current);
+    let mass = Dimension::base(BaseDimension::Mass);
+    let length = Dimension::base(BaseDimension::Length);
+    let volt = mass
+        .product(&length)?
+        .product(&length)?
+        .quotient(&time)?
+        .quotient(&time)?
+        .quotient(&time)?
+        .quotient(&current)?;
+    for (key, kind, measure, dimension) in [
+        (
+            "C",
+            Kind::electric_charge()?,
+            Measure::coulomb(),
+            time.product(&current)?,
+        ),
+        (
+            "Wb",
+            Kind::magnetic_flux_linkage()?,
+            Measure::weber(),
+            volt.product(&time)?,
+        ),
+    ] {
+        let descriptor = registry.measure(key).ok_or("missing waveform measure")?;
+        assert_eq!(descriptor.kind(), &kind);
+        assert_eq!(descriptor.dimension(), &dimension);
+        assert_eq!(descriptor.measure(), &measure);
+        assert_eq!(descriptor.measure().scale(), &Rational::one());
+        assert_eq!(descriptor.measure().offset(), &Rational::zero());
+        assert_eq!(descriptor.role(), Role::Difference);
+        assert_eq!(
+            descriptor
+                .conversion_to(&descriptor.coherent())?
+                .apply(&rational(-2, 1)?)?,
+            rational(-2, 1)?
+        );
+        assert_eq!(
+            Descriptor::new(kind, measure, Role::Point),
+            Err(UnitError::AffineRole)
+        );
+    }
+    let mut combined = Registry::with_angle_frequency(ExponentPolicy::Rational)?;
+    combined.register_waveform_measures()?;
+    assert_eq!(combined.measure("C"), registry.measure("C"));
+    assert_eq!(combined.measure("Wb"), registry.measure("Wb"));
+    assert!(combined.measure("rad").is_some());
+    Ok(())
+}
+
+/// A pre-existing Wb key cannot leave a newly installed C after refusal.
+/// ´test:integration:waveform-registration-atomic´
+#[test]
+fn waveform_registration_refusal_is_atomic() -> TestResult {
+    let mut registry = Registry::new(ExponentPolicy::Rational);
+    let linkage = Descriptor::new(
+        Kind::magnetic_flux_linkage()?,
+        Measure::weber(),
+        Role::Difference,
+    )?;
+    registry.register_measure("Wb", &linkage)?;
+    assert_eq!(
+        registry.register_waveform_measures(),
+        Err(UnitError::DuplicateRule)
+    );
+    assert!(registry.measure("C").is_none());
+    assert_eq!(registry.measure("Wb"), Some(&linkage));
+    Ok(())
+}
+
+/// Restoration checks the exact coordinate map, including its sign, without an LC law.
+/// ´test:integration:waveform-restoration-maps´
+#[test]
+fn waveform_restoration_checks_scale_sign_and_kind() -> TestResult {
+    let registry = Registry::with_waveform(ExponentPolicy::Rational)?;
+    for (key, scaled_name) in [("C", "mC"), ("Wb", "mWb")] {
+        let coherent = registry.measure(key).ok_or("missing waveform measure")?;
+        let scaled = Descriptor::new(
+            coherent.kind().clone(),
+            Measure::new(
+                scaled_name,
+                Scale::Exact(rational(1, 1_000)?),
+                Rational::zero(),
+            )?,
+            Role::Difference,
+        )?;
+        let restoration = coherent.conversion_to(&scaled)?;
+        assert_eq!(restoration.scale, rational(1_000, 1)?);
+        assert_eq!(restoration.apply(&rational(-2, 1)?)?, rational(-2_000, 1)?);
+        scaled.check_waveform_restoration(coherent, &restoration)?;
+        let wrong_scale = Conversion {
+            scale: rational(999, 1)?.into(),
+            shift: Rational::zero().into(),
+        };
+        assert_eq!(
+            scaled.check_waveform_restoration(coherent, &wrong_scale),
+            Err(UnitError::RestorationMap)
+        );
+        let wrong_sign = Conversion {
+            scale: rational(-1_000, 1)?.into(),
+            shift: Rational::zero().into(),
+        };
+        assert_eq!(
+            scaled.check_waveform_restoration(coherent, &wrong_sign),
+            Err(UnitError::RestorationMap)
+        );
+    }
+    let linkage = registry.measure("Wb").ok_or("missing linkage")?;
+    let per_turn_flux = Descriptor::new(
+        Kind::Named(
+            "magnetic_flux".into(),
+            Box::new(linkage.dimension().clone()),
+        ),
+        Measure::weber(),
+        Role::Difference,
+    )?;
+    assert_eq!(
+        linkage.check_waveform_restoration(
+            &per_turn_flux,
+            &per_turn_flux.conversion_to(&per_turn_flux)?
+        ),
+        Err(UnitError::KindMismatch)
+    );
+    Ok(())
+}
 
 /// Fallible setup keeps tests free of unchecked fixture assumptions.
 type TestResult = Result<(), Box<dyn std::error::Error>>;
