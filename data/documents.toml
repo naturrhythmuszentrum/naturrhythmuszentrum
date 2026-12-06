@@ -331,6 +331,10 @@ output = "docs/design/number-concept.md"
 requires = []
 
 [[document]]
+output = "docs/design/scalar-derivative-enclosures-concept.md"
+requires = []
+
+[[document]]
 output = "docs/design/placement-concept.md"
 requires = []
 
