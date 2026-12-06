@@ -61,3 +61,4 @@ mod lattice_selection;
 mod lattice_work;
 
 mod lattice_attempt;
+mod trig_lowering;

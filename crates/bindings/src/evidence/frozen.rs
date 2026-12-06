@@ -121,4 +121,9 @@ impl CheckedDeclarations {
     pub fn cas(&self) -> Result<Ref<'_, Cas>, Fault> {
         self.context.cas()
     }
+
+    /// The privately owned context admits a closed application against this frozen snapshot.
+    pub(crate) const fn context(&self) -> &Context {
+        &self.context
+    }
 }

@@ -37,3 +37,4 @@ mod count_sign;
 mod axis_phase;
 
 mod source_maps;
+mod trig_lowering;

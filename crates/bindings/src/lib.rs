@@ -79,6 +79,7 @@ mod registry;
         unreachable_pub"
 )]
 mod sensitivity;
+mod trig_lowering;
 
 pub use constants::{ExpressionEnclosure, ExpressionEnclosureError};
 pub use dyadic_power::{DyadicPowerPreparation, DyadicPowerPreparationError};
@@ -148,6 +149,7 @@ pub use sensitivity::{
     CheckedSensitivity, JacobianEntry, JacobianEvidence, SensitivityEntry, SensitivityError,
     SensitivityKernel, SensitivityObligation, SensitivityRecipe, SensitivityWork, SolveSymbols,
 };
+pub use trig_lowering::{CheckedTrigLowering, TrigApplication, TrigBuiltin, TrigLoweringError};
 
 #[cfg(test)]
 mod tests;

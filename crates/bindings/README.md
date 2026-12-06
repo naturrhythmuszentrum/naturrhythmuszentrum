@@ -26,6 +26,10 @@ Several symbols can have checked physical readings over one exact coordinate fam
 
 A retained earlier bound cannot turn incomplete width, interruption or exhaustion into a successful export (`test:unit:expression-enclosure-completion`). Each classifier control changes one discriminator beside genuine checked evidence. Invalid refinement revisions retain `InvalidCode::Policy`; an admitted original with an insufficient finite schedule retains target-not-certifiable, including a schedule CAS cannot start. Neither condition becomes unsupported original identity. Evidence traversal has exact and one-below Work controls including logarithm records (`test:unit:expression-enclosure-inventory`).
 
+## Checked trigonometric lowering · `sec:bindings:trig-lowering`
+
+`TrigApplication::builtin` selects Sine, Cosine or Arctangent for one checked physical operand. Its closed typed selector cannot produce `UnsupportedSelector`; that refusal is reserved for a future resolved-identity route. `CheckedTrigLowering` retains its frozen declaration owner, original occurrence, source-to-coherent map, Real radian-coordinate operand, closed CAS node and generic result descriptor. Sine and cosine require an angle difference and return a coherent ratio; arctangent requires a ratio difference and returns a coherent radian angle. A checked input's exact measure conversion is already present in its coherent coordinate and is applied once. `from_opaque_call` returns `UntrustedCall` for an existing CAS Call, including the textually recognized trigonometric names. Every admission and reauthentication uses the caller's cumulative Work ledger. This correspondence grants no numerical enclosure or consumer-specific phase meaning.
+
 ## In the LC target · `sec:bindings:lc-target`
 
 **Observation (LC closing scope)** · `obs:bindings:lc-closing-scope`
