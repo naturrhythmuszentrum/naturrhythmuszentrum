@@ -4,3 +4,4 @@
 mod import_conversion;
 mod norm_dot;
 mod rump;
+mod sincos;

@@ -27,6 +27,8 @@ The scalar and finite wrappers preserve canonical positive zero as the additive 
 |(`test:unit:prepared-sigmoid-admission`)|scalar|Original admission precedes transformation and exact zero; correspondence binds the domain and policy.|
 |(`test:unit:prepared-sigmoid-basis-failure`)|scalar|Basis validation preserves its cause and actual transformed numerical request.|
 |(`test:unit:prepared-sigmoid-positive-denominator`)|scalar|Conditional malformed images require a nonnegative exponential and a strictly positive denominator.|
+|(`test:unit:sincos-guarded-both-formats`)|scalar|Both formats enclose their ordinary finite point references on the guarded stratum.|
+|(`test:unit:sincos-refusal-boundaries`)|scalar|Structural, range and target failures remain distinct from zero's exact result.|
 |(`test:unit:prepared-tanh-admission`)|scalar|Original magnitude and nominal inclusion precede scaling and zero; the transformed request is bound exactly.|
 |(`test:unit:prepared-tanh-basis-failure`)|scalar|Conditional basis reading failures preserve their actual request and cause.|
 |(`test:unit:prepared-tanh-range-denominator`)|scalar|A conditional range crossing zero keeps its negative part; rounded denominator admission precedes division.|
