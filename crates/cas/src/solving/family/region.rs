@@ -16,8 +16,11 @@ pub(crate) fn subset(
     right: LogicalId,
     budget: &mut Budget,
 ) -> Result<bool, Fault> {
-    let mut completed = Map::<(LogicalId, LogicalId), bool>::new();
-    subset_with_memo(cas, left, right, &mut completed, budget)
+    let full_work_limit = cas.limits.work;
+    budget.with_prepaid_work_at_limit(1, full_work_limit, AT, |budget| {
+        let mut completed = Map::<(LogicalId, LogicalId), bool>::new();
+        subset_with_memo(cas, left, right, &mut completed, budget)
+    })
 }
 
 /// Share completed pair judgments across right-hand intersection continuations.

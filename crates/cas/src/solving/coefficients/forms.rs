@@ -639,6 +639,7 @@ mod tests {
     /// Three colliding pairs cancel in different rank orders, but a complete owner pays once.
     /// ´test:unit:phase-collision-rank-work´
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn phase_collision_rank_work() -> Result<(), Box<dyn std::error::Error>> {
         use num_bigint::BigUint;
 
@@ -646,7 +647,7 @@ mod tests {
             cas: &crate::Cas,
             domain: &crate::Handle,
             ranks: [u64; 2],
-        ) -> Result<(u64, u64), Box<dyn std::error::Error>> {
+        ) -> Result<(u64, u64, Form), Box<dyn std::error::Error>> {
             let engine = Engine {
                 state: &cas.state,
                 domain,
@@ -722,7 +723,7 @@ mod tests {
                 left.mul(&right, &engine, phase)
             })?;
             same_form(&owned, &reference, &engine, &mut setup)?;
-            Ok((ordinary.usage().work, phase.usage().work))
+            Ok((ordinary.usage().work, phase.usage().work, owned))
         }
 
         let (ground, [rational, _]) = unit_fixture()?;
@@ -736,6 +737,51 @@ mod tests {
             );
             assert_eq!(first.1, 1);
             assert_eq!(second.1, 1);
+            let normalized = |form: &Form, ranks: [u64; 2]| {
+                let mut terms = form
+                    .terms
+                    .iter()
+                    .enumerate()
+                    .map(|(index, term)| {
+                        let mut exponents = [0; 2];
+                        for (variable, power) in &term.powers {
+                            let Variable::Atom(id) = variable else {
+                                panic!("collision contains a non-atom variable");
+                            };
+                            let slot = ranks
+                                .iter()
+                                .position(|rank| *rank == id.serial)
+                                .expect("one of the two supplied atoms");
+                            exponents[slot] = *power;
+                        }
+                        (exponents, index)
+                    })
+                    .collect::<Vec<_>>();
+                terms.sort_by_key(|(exponents, _)| *exponents);
+                terms
+            };
+            let first_terms = normalized(&first.2, [10, 20]);
+            let second_terms = normalized(&second.2, [20, 10]);
+            assert_eq!(first_terms.len(), second_terms.len());
+            let mut comparison = Budget::new(Limits {
+                component_bits: 1_024,
+                intermediate_bits: 2_048,
+                ..Limits::blind_cubic()
+            })?;
+            let engine = Engine {
+                state: &cas.state,
+                domain,
+            };
+            for ((first_powers, first_index), (second_powers, second_index)) in
+                first_terms.iter().zip(second_terms.iter())
+            {
+                assert_eq!(first_powers, second_powers);
+                assert!(engine.formal_equal(
+                    &first.2.terms[*first_index].coefficient,
+                    &second.2.terms[*second_index].coefficient,
+                    &mut comparison,
+                )?);
+            }
         }
         Ok(())
     }

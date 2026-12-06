@@ -59,10 +59,10 @@ fn identity_work_boundaries() -> TestResult {
     for short in [0, 1] {
         let (mut source, request) = super::fixture::request([1, 1], true)?;
         let claim = super::expected::identity(&mut source, &request)?;
-        let mut checking = capped(341_145 - short)?;
+        let mut checking = capped(245_466 - short)?;
         let result =
             super::identity::prove(&mut source, &claim, &mut super::ledger()?, &mut checking);
-        checked(result.map(|_| ()), checking.usage().work, 341_145, short)?;
+        checked(result.map(|_| ()), checking.usage().work, 245_466, short)?;
     }
     let (mut source, request) = super::fixture::request([1, 1], true)?;
     let claim = super::expected::identity(&mut source, &request)?;
@@ -94,10 +94,10 @@ fn identity_generation_work_boundary() -> TestResult {
     for short in [0, 1] {
         let (mut source, request) = super::fixture::request([1, 1], true)?;
         let claim = super::expected::identity(&mut source, &request)?;
-        let mut generation = capped(102_107 - short)?;
+        let mut generation = capped(6_428 - short)?;
         let result =
             super::identity::prove(&mut source, &claim, &mut generation, &mut super::ledger()?);
-        checked(result.map(|_| ()), generation.usage().work, 102_107, short)?;
+        checked(result.map(|_| ()), generation.usage().work, 6_428, short)?;
     }
     Ok(())
 }

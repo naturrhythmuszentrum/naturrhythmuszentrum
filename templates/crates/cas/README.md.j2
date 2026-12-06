@@ -1311,7 +1311,7 @@ The product fixture pins cache-miss Work at 353,317 and a one-entry hit at 2,581
 
 The negative reciprocal sign fixture requires exactly 32,877 Work, 24,032 staged bytes, 9,777 graph-payload bytes and 825 output bytes. Each ceiling is exercised at `N` and `N−1`, including prior Work and atomic rollback. Sixteen independent integer-sign cases cover positive, negative and mixed factors with fresh expected-judgment replay; their producer/replay Work and canonical lengths are pinned in `tests/integration/strict_sign.rs`.
 
-The coefficient transport fixtures pin strict quotient reading at 5,035 Work and 3,720 staged bytes, derived root-guard construction at 12,369 Work and 10,510 staged bytes, and reciprocal-square construction at 9,531 Work and 9,562 staged bytes, each at `N` and `N−1`. A checked `Positive(L*C)` premise feeds the existing native case recipe for the original determinant equality; the 2,479-byte witness uses 102,107 generation Work, 341,145 checking Work and 2,479 fresh-replay Work. The expected coefficient expression is built independently of the reader.
+The coefficient transport fixtures pin strict quotient reading at 5,035 Work and 3,720 staged bytes, derived root-guard construction at 12,369 Work and 10,510 staged bytes, and reciprocal-square construction at 9,531 Work and 9,562 staged bytes, each at `N` and `N−1`. A checked `Positive(L*C)` premise feeds the existing native case recipe for the original determinant equality; the 2,479-byte witness uses 6,428 generation Work, 245,466 checking Work and 2,479 fresh-replay Work. The expected coefficient expression is built independently of the reader.
 
 ## Guarantees and refusals · `sec:cas:guarantees`
 

@@ -116,6 +116,108 @@ fn family_addition_component_identities() -> TestResult {
     Ok(())
 }
 
+/// Direct native Case reconstruction has one entry independent of prior admission order.
+#[test]
+fn family_native_case_entry_and_history() -> TestResult {
+    use crate::budget::BudgetKind;
+    use crate::error::FaultKind;
+    use crate::proof_model::{ApplicationDraft, Certificate};
+
+    let mut outcomes = Vec::new();
+    for reversed in [false, true] {
+        let mut fixture = Fixture::new()?;
+        for operation in if reversed {
+            [Operator::Neg, Operator::Add]
+        } else {
+            [Operator::Add, Operator::Neg]
+        } {
+            let arguments = if operation == Operator::Neg {
+                vec![reference(&fixture.real)]
+            } else {
+                vec![reference(&fixture.real), reference(&fixture.real)]
+            };
+            drop(expression(
+                &mut fixture.cas,
+                &fixture.header,
+                Field::Real,
+                operation,
+                Vec::new(),
+                arguments,
+            )?);
+        }
+        let family = fixture.family()?;
+        let context = context(&mut fixture, &family)?;
+        let left = component(&mut fixture, &family, &Operator::Add, &Operator::RealPart)?;
+        let right = expected(&mut fixture, &Operator::Add, &Operator::RealPart)?;
+        let witness = fixture.cas.family_identity(
+            &context,
+            &left,
+            &right,
+            &mut Budget::new(Limits::default())?,
+            &mut Budget::new(Limits::default())?,
+        )?;
+        let mut read = Budget::new(Limits::default())?;
+        let checked =
+            crate::proof_view::application(&fixture.cas, witness.proof().logical_id(), &mut read)?;
+        let premises = checked
+            .premises
+            .iter()
+            .map(|id| crate::proof_view::application(&fixture.cas, *id, &mut read))
+            .collect::<Result<Vec<_>, _>>()?;
+        let draft = ApplicationDraft {
+            context,
+            rule: checked.rule,
+            conclusion: checked.judgment.statement,
+            premises: (0..premises.len())
+                .map(u32::try_from)
+                .collect::<Result<Vec<_>, _>>()?,
+            substitutions: Vec::new(),
+            certificate: Certificate::Cases(Box::default()),
+        };
+        let mut exact = Budget::new(Limits {
+            work: 1,
+            ..Limits::default()
+        })?;
+        let result = crate::solving::family::native::reconstruct(
+            &mut fixture.cas,
+            &draft,
+            &premises,
+            &mut exact,
+        )?;
+        assert_eq!(exact.usage().work, 1);
+        let bytes = fixture
+            .cas
+            .export_witness(&witness, &mut Budget::new(Limits::default())?)?;
+        outcomes.push((
+            result.0.regions.len(),
+            result.0.arms.len(),
+            exact.usage().work,
+            bytes,
+        ));
+        let mut below = Budget::new(Limits {
+            work: 0,
+            ..Limits::default()
+        })?;
+        let fault = crate::solving::family::native::reconstruct(
+            &mut fixture.cas,
+            &draft,
+            &premises,
+            &mut below,
+        )
+        .expect_err("one below native Case entry");
+        assert!(matches!(
+            fault.kind,
+            FaultKind::Exhausted {
+                budget: BudgetKind::Work,
+                ..
+            }
+        ));
+        assert_eq!(below.usage().work, 0);
+    }
+    assert_eq!(outcomes[0], outcomes[1]);
+    Ok(())
+}
+
 /// Multiplication is checked independently in each component, with no real-axis condition on c.
 /// ´test:crate:family-multiplication-component-identities´
 #[test]
@@ -469,6 +571,36 @@ fn family_region_paired_shared_refusals() -> TestResult {
             }),
         )?;
     }
+    let mut entry = Budget::new(Limits {
+        work: 1,
+        ..Limits::default()
+    })?;
+    assert!(crate::solving::family::region::subset(
+        &fixture.cas,
+        ambient.logical_id(),
+        shared.logical_id(),
+        &mut entry,
+    )?);
+    assert_eq!(entry.usage().work, 1);
+    let mut below_entry = Budget::new(Limits {
+        work: 0,
+        ..Limits::default()
+    })?;
+    let fault = crate::solving::family::region::subset(
+        &fixture.cas,
+        ambient.logical_id(),
+        shared.logical_id(),
+        &mut below_entry,
+    )
+    .expect_err("one below subset entry");
+    assert!(matches!(
+        fault.kind,
+        FaultKind::Exhausted {
+            budget: BudgetKind::Work,
+            ..
+        }
+    ));
+    assert_eq!(below_entry.usage().work, 0);
     let mut budget = Budget::new(Limits {
         work: 10_000,
         ..Limits::default()

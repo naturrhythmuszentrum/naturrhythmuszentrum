@@ -59,44 +59,47 @@ pub(crate) fn reconstruct(
     premises: &[CheckedApplication],
     budget: &mut Budget,
 ) -> Result<(CaseCertificate, ScopedConditions), Fault> {
-    let (left, right, domain) = endpoints(cas, draft, budget)?;
-    let within = cas
-        .state
-        .context(cas.checked(&draft.context, budget)?, budget)?
-        .admissible;
-    if !region::subset(cas, domain.logical_id(), within, budget)? {
-        return Err(invalid());
-    }
-    let ground = crate::solving::radicals::construction::admit(
-        cas,
-        &Draft::Solve(SolveDraft::CoefficientDomain(
-            CoefficientDomainData::Rational,
-        )),
-        budget,
-    )?;
-    let evaluation = Evaluation {
-        exclusions: &[],
-        cas,
-        engine: Engine {
-            state: &cas.state,
-            domain: &ground,
-        },
-        region: &domain,
-        premises,
-        free: &[],
-        bound: &[],
-    };
-    let mut components = Components::new(&evaluation, budget)?;
-    let slots = (0..premises.len())
-        .map(|index| u32::try_from(index).map_err(|_| invalid()))
-        .collect::<Result<Vec<_>, _>>()?;
-    components.premises(&slots, budget)?;
-    components.equal(left, right, false, budget)?;
-    let mut certificate = CaseCertificate::default();
-    inventory(cas, left, &mut certificate, budget)?;
-    inventory(cas, right, &mut certificate, budget)?;
-    certificate.regions.push(domain);
-    Ok((certificate, ScopedConditions::default()))
+    let full_work_limit = cas.limits.work;
+    budget.with_prepaid_work_at_limit(1, full_work_limit, AT, |budget| {
+        let (left, right, domain) = endpoints(cas, draft, budget)?;
+        let within = cas
+            .state
+            .context(cas.checked(&draft.context, budget)?, budget)?
+            .admissible;
+        if !region::subset(cas, domain.logical_id(), within, budget)? {
+            return Err(invalid());
+        }
+        let ground = crate::solving::radicals::construction::admit(
+            cas,
+            &Draft::Solve(SolveDraft::CoefficientDomain(
+                CoefficientDomainData::Rational,
+            )),
+            budget,
+        )?;
+        let evaluation = Evaluation {
+            exclusions: &[],
+            cas,
+            engine: Engine {
+                state: &cas.state,
+                domain: &ground,
+            },
+            region: &domain,
+            premises,
+            free: &[],
+            bound: &[],
+        };
+        let mut components = Components::new(&evaluation, budget)?;
+        let slots = (0..premises.len())
+            .map(|index| u32::try_from(index).map_err(|_| invalid()))
+            .collect::<Result<Vec<_>, _>>()?;
+        components.premises(&slots, budget)?;
+        components.equal(left, right, false, budget)?;
+        let mut certificate = CaseCertificate::default();
+        inventory(cas, left, &mut certificate, budget)?;
+        inventory(cas, right, &mut certificate, budget)?;
+        certificate.regions.push(domain);
+        Ok((certificate, ScopedConditions::default()))
+    })
 }
 
 /// Selection identifies the actual local body; domain claims name the entire represented support.
