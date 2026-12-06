@@ -74,7 +74,6 @@ Repository Markdown is committed output from minijinja templates. Edit `template
 |`docs/design/lc-resonance.md`|LC model, independent answers, ownership and named implementation dependencies (`sec:nrz:lc-resonance-increments`).|
 |`docs/design/architecture.md`|Project purpose, guarantees and package structure.|
 |`docs/design/matrix-core-design.md`, `docs/design/shapes.md`|Numerical enclosure, shape, companion and operation contracts.|
-|`docs/design/scalar-derivative-enclosures-concept.md`|Proposed whole-box scalar derivative readings, member/companion relationship and one-coordinate composition (`spec:nrz:scalar-derivative-concept`).|
 |`docs/design/cas-design.md`, `docs/design/cas-solving-design.md`|Exact graph, proof, replay and solving contracts.|
 |`docs/design/units-design.md`, `docs/design/problem-data-schema.md`|Physical checking and the versioned data boundary.|
 |`docs/reference/`, `data/problems/`|Reference systems, fixtures and their generated problem documentation.|
