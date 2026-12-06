@@ -117,7 +117,10 @@ fn blind_generation_work_boundary() -> TestResult {
                 matches!(fault.kind, nrz_cas::FaultKind::Exhausted { budget: BudgetKind::Work, limit, needed, .. } if limit == cap && needed > limit)
             );
             assert!(usage.work <= cap);
-            assert_eq!(fault.location, nrz_cas::Location::new("exact coefficients"));
+            assert_eq!(
+                fault.location,
+                nrz_cas::Location::new("radical solve search")
+            );
         }
     }
     Ok(())

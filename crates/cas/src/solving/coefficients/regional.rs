@@ -979,6 +979,26 @@ mod tests {
             &mut budget,
         )?;
         assert_eq!(ordered.len(), 2);
+        let mut member_orders = Vec::new();
+        for region in [&difference_guard, &y_over_difference] {
+            let mut phase = Budget::new(Limits {
+                work: 1,
+                ..Limits::blind_cubic()
+            })?;
+            let rows = phase.with_prepaid_work_at_limit(1, 1, super::AT, |phase| {
+                zeros(
+                    &fixture.cas.state,
+                    &fixture.fractions,
+                    &query,
+                    region,
+                    phase,
+                )
+            })?;
+            let mut ordinary = Budget::new(Limits::blind_cubic())?;
+            let closes = reduces_to_zero(query.copy(&mut ordinary)?, &rows, &mut ordinary)?;
+            member_orders.push((rows.len(), phase.usage().work, closes));
+        }
+        assert_eq!(member_orders, [(2, 1, true), (2, 1, false)]);
         assert!(!reduces_to_zero(
             query.copy(&mut budget)?,
             &ordered,
@@ -989,6 +1009,86 @@ mod tests {
             &[ordered[1].copy(&mut budget)?, ordered[0].copy(&mut budget)?],
             &mut budget
         )?);
+        Ok(())
+    }
+
+    /// Reversing prior condition admission preserves the supplied guard chain and its phase Work.
+    #[test]
+    fn regional_prior_condition_admission_phase_twin() -> TestResult {
+        use crate::test_api::syntax::Operator;
+        use crate::testing::solve_coefficients::Fixture as CoefficientFixture;
+        let mut outcomes = Vec::new();
+        for reverse in [false, true] {
+            let mut fixture = CoefficientFixture::new()?;
+            let x = fixture.guard_expression(Operator::Free("x".into()), &[])?;
+            let y = fixture.guard_expression(Operator::Free("y".into()), &[])?;
+            let difference = fixture.guard_expression(Operator::Sub, &[x, y.clone()])?;
+            let zero = fixture.guard_expression(Operator::Rational(Rational::zero()), &[])?;
+            let x_draft = Draft::Condition {
+                header: reference(&fixture.header),
+                scope: Vec::new(),
+                kind: PredicateKind::Equal,
+                arguments: vec![reference(&difference), reference(&zero)],
+            };
+            let y_draft = Draft::Condition {
+                header: reference(&fixture.header),
+                scope: Vec::new(),
+                kind: PredicateKind::Equal,
+                arguments: vec![reference(&y), reference(&zero)],
+            };
+            let (x_condition, y_condition) = if reverse {
+                let y = admit(&mut fixture.cas, y_draft)?;
+                let x = admit(&mut fixture.cas, x_draft)?;
+                (x, y)
+            } else {
+                let x = admit(&mut fixture.cas, x_draft)?;
+                let y = admit(&mut fixture.cas, y_draft)?;
+                (x, y)
+            };
+            let difference_guard = fixture.region_expression(RegionExpr::GuardTrue {
+                base: reference(&fixture.region),
+                predicate: reference(&x_condition),
+            })?;
+            let top = fixture.region_expression(RegionExpr::GuardTrue {
+                base: reference(&difference_guard),
+                predicate: reference(&y_condition),
+            })?;
+            let mut setup = Budget::new(Limits::blind_cubic())?;
+            let query = Polynomial::new(
+                2,
+                Ground::Rational,
+                vec![Term {
+                    powers: vec![1, 0],
+                    coefficient: Scalar::Rational(Rational::parse("1", &mut setup)?),
+                }],
+                &mut setup,
+            )?;
+            let mut budget = Budget::new(Limits {
+                work: 1,
+                ..Limits::blind_cubic()
+            })?;
+            let result = budget.with_prepaid_work_at_limit(1, 1, super::AT, |budget| {
+                let rows = zeros(&fixture.cas.state, &fixture.fractions, &query, &top, budget)?;
+                let closes = reduces_to_zero(query.copy(budget)?, &rows, budget)?;
+                let consequence = super::super::consequence::search(
+                    &fixture.cas.state,
+                    &fixture.fractions,
+                    &query,
+                    &top,
+                    budget,
+                )?;
+                Ok::<_, crate::Fault>((rows.len(), closes, consequence.is_some()))
+            })?;
+            assert_eq!(budget.usage().work, 1);
+            outcomes.push((result, budget.usage().work));
+        }
+        assert_eq!(outcomes[0], outcomes[1]);
+        let ((count, closes, consequence), _) = outcomes[0];
+        assert_eq!(count, 2);
+        assert!(!closes);
+        // The one-pass remainder is nonzero, so search reaches its pivot retry;
+        // without an independent nonzero inventory neither order may claim a consequence.
+        assert!(!consequence);
         Ok(())
     }
 

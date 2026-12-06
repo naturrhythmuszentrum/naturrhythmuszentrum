@@ -16,12 +16,12 @@ use crate::testing::common::TestResult;
 use crate::testing::sorts::{Family, Fixture, admit, expression, reference};
 use crate::{Cas, Handle, Rational};
 
-fn store() -> TestResult<Fixture> {
+fn store(history: Option<bool>, capacitor_key: &str) -> TestResult<Fixture> {
     let mut budget = crate::testing::common::default_budget()?;
     let mut cas = Cas::new(Limits::blind_cubic())?;
     let declarations = [
         ("L", Field::Real),
-        ("C", Field::Real),
+        (capacitor_key, Field::Real),
         ("z", Field::Complex),
     ]
     .into_iter()
@@ -39,6 +39,23 @@ fn store() -> TestResult<Fixture> {
             declarations,
         })),
     )?;
+    if let Some(reversed) = history {
+        let keys = if reversed {
+            [capacitor_key, "L"]
+        } else {
+            ["L", capacitor_key]
+        };
+        for key in keys {
+            expression(
+                &mut cas,
+                &header,
+                Field::Real,
+                Operator::Free(key.into()),
+                Vec::new(),
+                Vec::new(),
+            )?;
+        }
+    }
     let real = expression(
         &mut cas,
         &header,
@@ -137,11 +154,11 @@ fn guard(fixture: &mut Fixture, base: &Handle, key: &str, sign: i8) -> TestResul
     )
 }
 
-fn family(fixture: &mut Fixture, signs: [i8; 2]) -> TestResult<Family> {
+fn family(fixture: &mut Fixture, signs: [i8; 2], capacitor_key: &str) -> TestResult<Family> {
     let mut budget = crate::testing::common::default_budget()?;
     let parameters = fixture.coordinates(&[
         ("L", Field::Real, CoordinateRole::Coefficient),
-        ("C", Field::Real, CoordinateRole::Coefficient),
+        (capacitor_key, Field::Real, CoordinateRole::Coefficient),
     ])?;
     let coefficients = fixture.coordinates(&[])?;
     let unknowns = fixture.coordinates(&[("z", Field::Complex, CoordinateRole::Unknown)])?;
@@ -165,7 +182,7 @@ fn family(fixture: &mut Fixture, signs: [i8; 2]) -> TestResult<Family> {
         })),
     )?;
     let base_region = guard(fixture, &base_region, "L", signs[0])?;
-    let base_region = guard(fixture, &base_region, "C", signs[1])?;
+    let base_region = guard(fixture, &base_region, capacitor_key, signs[1])?;
     let descriptor = fixture
         .cas
         .state
@@ -258,10 +275,14 @@ fn real(fixture: &mut Fixture, operator: Operator, operands: &[Handle]) -> TestR
     )
 }
 
-fn determinant(fixture: &mut Fixture, family: &Family) -> TestResult<(Handle, Handle)> {
+fn determinant(
+    fixture: &mut Fixture,
+    family: &Family,
+    capacitor_key: &str,
+) -> TestResult<(Handle, Handle)> {
     let zero = real(fixture, Operator::Rational(Rational::zero()), &[])?;
     let one = real(fixture, Operator::Rational(Rational::one()), &[])?;
-    let capacitance = real(fixture, Operator::Free("C".into()), &[])?;
+    let capacitance = real(fixture, Operator::Free(capacitor_key.into()), &[])?;
     let upper = real(fixture, Operator::Div, &[one.clone(), capacitance])?;
     let inductance = fixture.real.clone();
     let reciprocal = real(fixture, Operator::Div, &[one, inductance])?;
@@ -306,7 +327,12 @@ fn determinant(fixture: &mut Fixture, family: &Family) -> TestResult<(Handle, Ha
     Ok((left, zero))
 }
 
-fn source(fixture: &mut Fixture, left: &Handle, zero: &Handle) -> TestResult<CoveredInput> {
+fn source(
+    fixture: &mut Fixture,
+    left: &Handle,
+    zero: &Handle,
+    capacitor_key: &str,
+) -> TestResult<CoveredInput> {
     let boolean = admit(
         &mut fixture.cas,
         Draft::Expression(ExpressionDraft {
@@ -323,7 +349,7 @@ fn source(fixture: &mut Fixture, left: &Handle, zero: &Handle) -> TestResult<Cov
         &mut fixture.cas,
         Draft::Source {
             key: "original-LC-determinant".into(),
-            text: "det(sI-[[0,1/C],[-1/L,0]])=0".into(),
+            text: format!("det(sI-[[0,1/{capacitor_key}],[-1/L,0]])=0"),
         },
     )?;
     let root = fixture
@@ -381,12 +407,38 @@ fn denominators(
 }
 
 pub(super) fn request(signs: [i8; 2], retain: bool) -> TestResult<(Fixture, Request)> {
-    let mut fixture = store()?;
-    let family = family(&mut fixture, signs).map_err(|error| format!("LC family: {error}"))?;
-    let (left, zero) =
-        determinant(&mut fixture, &family).map_err(|error| format!("LC determinant: {error}"))?;
+    build_request(signs, retain, None, "C")
+}
+
+pub(super) fn request_with_history(
+    signs: [i8; 2],
+    retain: bool,
+    reversed: bool,
+) -> TestResult<(Fixture, Request)> {
+    build_request(signs, retain, Some(reversed), "C")
+}
+
+pub(super) fn request_with_unequal_keys(
+    signs: [i8; 2],
+    retain: bool,
+    reversed: bool,
+) -> TestResult<(Fixture, Request)> {
+    build_request(signs, retain, Some(reversed), "Capacitance")
+}
+
+fn build_request(
+    signs: [i8; 2],
+    retain: bool,
+    history: Option<bool>,
+    capacitor_key: &str,
+) -> TestResult<(Fixture, Request)> {
+    let mut fixture = store(history, capacitor_key)?;
+    let family = family(&mut fixture, signs, capacitor_key)
+        .map_err(|error| format!("LC family: {error}"))?;
+    let (left, zero) = determinant(&mut fixture, &family, capacitor_key)
+        .map_err(|error| format!("LC determinant: {error}"))?;
     let (problem, context) = super::super::problem(&mut fixture, &family, &left, &zero)?;
-    let input = source(&mut fixture, &left, &zero)?;
+    let input = source(&mut fixture, &left, &zero, capacitor_key)?;
     let problem = denominators(&mut fixture, &problem, &input, retain)?;
     Ok((
         fixture,

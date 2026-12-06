@@ -597,6 +597,7 @@ mod tests {
             domain: &fixture.algebra,
         };
         let mut costs = Vec::new();
+        let mut prepaid = Vec::new();
         for ranks in [[10, 20], [20, 10]] {
             let mut budget = Budget::new(Limits::blind_cubic())?;
             let atoms = ranks.map(|serial| {
@@ -620,8 +621,122 @@ mod tests {
             let result = left.mul(&right, &engine, &mut budget)?;
             assert_eq!(result.terms.len(), 4);
             costs.push((merged, budget.usage().work - before));
+            let mut phase = Budget::new(Limits {
+                work: 1,
+                ..Limits::blind_cubic()
+            })?;
+            let owned = phase.with_prepaid_work_at_limit(1, 1, super::AT, |phase| {
+                left.mul(&right, &engine, phase)
+            })?;
+            same_form(&owned, &result, &engine, &mut budget)?;
+            prepaid.push(phase.usage().work);
         }
         assert_eq!(costs, [(36, 4_850); 2]);
+        assert_eq!(prepaid, [1, 1]);
+        Ok(())
+    }
+
+    /// Three colliding pairs cancel in different rank orders, but a complete owner pays once.
+    /// ´test:unit:phase-collision-rank-work´
+    #[test]
+    fn phase_collision_rank_work() -> Result<(), Box<dyn std::error::Error>> {
+        use num_bigint::BigUint;
+
+        fn measure(
+            cas: &crate::Cas,
+            domain: &crate::Handle,
+            ranks: [u64; 2],
+        ) -> Result<(u64, u64), Box<dyn std::error::Error>> {
+            let engine = Engine {
+                state: &cas.state,
+                domain,
+            };
+            let limits = Limits {
+                component_bits: 1_024,
+                intermediate_bits: 2_048,
+                ..Limits::blind_cubic()
+            };
+            let mut setup = Budget::new(limits.clone())?;
+            let magnitude = BigUint::from(1_u8) << 100;
+            let denominator = BigUint::from(1_u8);
+            let positive = crate::Rational::new(false, &magnitude, &denominator, &mut setup)?;
+            let negative = crate::Rational::new(true, &magnitude, &denominator, &mut setup)?;
+            let atoms = ranks.map(|serial| {
+                Variable::Atom(LogicalId {
+                    kind: VertexKind::Expression,
+                    serial,
+                })
+            });
+            let powers = |first: u32, second: u32| {
+                let mut result = Vec::new();
+                if first > 0 {
+                    result.push((atoms[0], first));
+                }
+                if second > 0 {
+                    result.push((atoms[1], second));
+                }
+                result.sort_by_key(|entry| entry.0);
+                result
+            };
+            let mut left = Form {
+                terms: vec![
+                    Term {
+                        powers: powers(2, 0),
+                        coefficient: engine.rational(&positive, &mut setup)?,
+                    },
+                    Term {
+                        powers: powers(1, 1),
+                        coefficient: engine.rational(&negative, &mut setup)?,
+                    },
+                    Term {
+                        powers: powers(0, 2),
+                        coefficient: engine.constant(true, &mut setup)?,
+                    },
+                ],
+            };
+            let mut right = Form {
+                terms: vec![
+                    Term {
+                        powers: powers(2, 0),
+                        coefficient: engine.constant(true, &mut setup)?,
+                    },
+                    Term {
+                        powers: powers(1, 1),
+                        coefficient: engine.constant(true, &mut setup)?,
+                    },
+                    Term {
+                        powers: powers(0, 2),
+                        coefficient: engine.constant(true, &mut setup)?,
+                    },
+                ],
+            };
+            left.terms
+                .sort_by(|a, b| super::compare(b, a).expect("bounded powers"));
+            right
+                .terms
+                .sort_by(|a, b| super::compare(b, a).expect("bounded powers"));
+            let mut ordinary = Budget::new(limits.clone())?;
+            let reference = left.mul(&right, &engine, &mut ordinary)?;
+            let mut phase = Budget::new(Limits { work: 1, ..limits })?;
+            let owned = phase.with_prepaid_work_at_limit(1, 1, super::AT, |phase| {
+                left.mul(&right, &engine, phase)
+            })?;
+            same_form(&owned, &reference, &engine, &mut setup)?;
+            Ok((ordinary.usage().work, phase.usage().work))
+        }
+
+        let (ground, [rational, _]) = unit_fixture()?;
+        let (fraction, _) = crate::testing::solve_blind::symbolic(&["p"])?;
+        for (cas, domain) in [(&ground, &rational), (&fraction.cas, &fraction.algebra)] {
+            let first = measure(cas, domain, [10, 20])?;
+            let second = measure(cas, domain, [20, 10])?;
+            assert_ne!(
+                first.0, second.0,
+                "ordinary collision order was not exercised"
+            );
+            assert_eq!(first.1, 1);
+            assert_eq!(second.1, 1);
+        }
         Ok(())
     }
 

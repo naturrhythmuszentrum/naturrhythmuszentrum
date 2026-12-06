@@ -43,6 +43,10 @@ fn existences(cas: &Cas, witness: &VerifiedWitness) -> TestResult<Vec<CheckedApp
 
 /// Use the original Real cubic, then discard every nonexistence fact, including the s²=D lemma.
 fn fixture() -> TestResult<Fixture> {
+    fixture_with_root_admission(false)
+}
+
+fn fixture_with_root_admission(reverse: bool) -> TestResult<Fixture> {
     let mut budget = crate::testing::common::default_budget()?;
     let (mut source, request) =
         crate::testing::solve_blind::real_polynomial(&[1, 1, 0, 1], SolveForm::AnyExact)?;
@@ -51,7 +55,12 @@ fn fixture() -> TestResult<Fixture> {
     };
     let premises = existences(&source.cas, answer.coverage.as_ref().ok_or("coverage")?)?;
     let mut ordered = Vec::new();
-    for premise in &premises {
+    let admission: Vec<_> = if reverse {
+        premises.iter().enumerate().rev().collect()
+    } else {
+        premises.iter().enumerate().collect()
+    };
+    for (index, premise) in admission {
         let Statement::Solve(statement) = &premise.judgment.statement else {
             return Err("existence statement".into());
         };
@@ -76,13 +85,13 @@ fn fixture() -> TestResult<Fixture> {
                 slot: 0,
             },
         )?;
-        ordered.push((degree, root));
+        ordered.push((degree, index, root));
     }
-    ordered.sort_by_key(|(degree, _)| *degree);
+    ordered.sort_by_key(|(degree, index, _)| (*degree, *index));
     assert_eq!(
         ordered
             .iter()
-            .map(|(degree, _)| *degree)
+            .map(|(degree, _, _)| *degree)
             .collect::<Vec<_>>(),
         [Some(2), Some(3), Some(3)]
     );
@@ -90,9 +99,38 @@ fn fixture() -> TestResult<Fixture> {
         cas: source.cas,
         region: source.region,
         domain: source.algebra,
-        roots: ordered.into_iter().map(|(_, root)| root).collect(),
+        roots: ordered.into_iter().map(|(_, _, root)| root).collect(),
         premises,
     })
+}
+
+/// Prior root admission changes serial order while relation closure and consequence stay in one entry.
+#[test]
+fn selected_relation_prior_admission_phase_twin() -> TestResult {
+    let mut observations = Vec::new();
+    for reverse in [false, true] {
+        let fixture = fixture_with_root_admission(reverse)?;
+        let evaluation = fixture.evaluation();
+        let target = fixture.target(&mut Budget::new(Limits::blind_cubic())?)?;
+        let mut budget = Budget::new(Limits {
+            work: 1,
+            ..Limits::blind_cubic()
+        })?;
+        let count = budget.with_prepaid_work_at_limit(
+            1,
+            1,
+            crate::Location::new("selected relation phase twin"),
+            |budget| {
+                let relations = evaluation.root_relations(&target.numerator, budget)?;
+                evaluation.zero(&target, budget)?;
+                Ok::<_, crate::Fault>(relations.len())
+            },
+        )?;
+        assert_eq!(budget.usage().work, 1);
+        observations.push((count, budget.usage().work));
+    }
+    assert_eq!(observations, [(3, 1), (3, 1)]);
+    Ok(())
 }
 
 impl Fixture {

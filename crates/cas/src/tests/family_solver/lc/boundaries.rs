@@ -32,7 +32,7 @@ fn checked(result: TestResult, used: u64, required: u64, short: u64) -> TestResu
 /// ´test:crate:stable-collection-lc-request-work-boundaries´
 #[test]
 fn request_work_boundaries() -> TestResult {
-    for (signs, required) in [([1, 1], 800_628), ([0, 1], 444_184), ([1, 0], 441_770)] {
+    for (signs, required) in [([1, 1], 533_865), ([0, 1], 439_929), ([1, 0], 439_929)] {
         for short in [0, 1] {
             let (mut source, mut request) = super::fixture::request(signs, true)?;
             request.limits.work = Some(required - short);
@@ -107,7 +107,7 @@ fn identity_generation_work_boundary() -> TestResult {
 fn producer_generation_work_boundary() -> TestResult {
     for short in [0, 1] {
         let (mut source, request) = super::fixture::request([1, 1], true)?;
-        let mut generation = capped(266_508 - short)?;
+        let mut generation = capped(1 - short)?;
         let result = crate::solving::solve_search::produce(
             &mut source.cas,
             &request,
@@ -122,8 +122,36 @@ fn producer_generation_work_boundary() -> TestResult {
             }
             Err(other) => Err(other.into()),
         };
-        checked(result, generation.usage().work, 266_508, short)?;
+        checked(result, generation.usage().work, 1, short)?;
     }
+    Ok(())
+}
+
+/// Reversing prior L/C atom admission leaves the complete symbolic producer's entry Work fixed.
+#[test]
+fn original_producer_prior_atom_order_twin() -> TestResult {
+    let mut observations = Vec::new();
+    for reversed in [false, true] {
+        let (mut source, request) = super::fixture::request_with_history([1, 1], true, reversed)?;
+        let outcome = source.cas.run(&request);
+        let Outcome::Solved { answer, usage, .. } = outcome else {
+            return Err(format!("reordered LC producer changed outcome: {outcome:?}").into());
+        };
+        assert_eq!(usage.work, 533_865);
+        assert!(
+            answer
+                .coverage
+                .as_ref()
+                .is_some_and(crate::proof_model::VerifiedWitness::is_discharged)
+        );
+        observations.push((
+            usage.work,
+            answer.form,
+            answer.facts.len(),
+            answer.unresolved_regions.len(),
+        ));
+    }
+    assert_eq!(observations[0], observations[1]);
     Ok(())
 }
 
@@ -178,7 +206,7 @@ fn cold_cache_work_boundary() -> TestResult {
 fn checker_work_boundary() -> TestResult {
     for short in [0, 1] {
         let (mut source, request) = super::fixture::request([1, 1], true)?;
-        let mut checking = capped(325_716 - short)?;
+        let mut checking = capped(1 - short)?;
         let result = crate::solving::solve_search::produce(
             &mut source.cas,
             &request,
@@ -193,7 +221,7 @@ fn checker_work_boundary() -> TestResult {
             }
             Err(other) => Err(other.into()),
         };
-        checked(result, checking.usage().work, 325_716, short)?;
+        checked(result, checking.usage().work, 1, short)?;
     }
     Ok(())
 }

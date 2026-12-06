@@ -184,31 +184,36 @@ pub(crate) fn produce(
     budget: &mut Budget,
     checker: &mut Budget,
 ) -> Result<crate::solving::radicals::proof::Produced, CoefficientFailure> {
-    let Proposed {
-        mut construction,
-        set,
-        form,
-        presentations,
-        reuse_coverage,
-    } = propose(cas, request, audit, budget)?;
-    audit.mark("coverage-replay", &construction.region, 0, budget)?;
-    let coverage = cas.check_proof(&construction.context, &construction.steps, checker)?;
-    let (context, region) = (construction.context.clone(), construction.region.clone());
-    let prefix = reuse_coverage.then_some(construction.steps.len());
-    let prepared = presentations
-        .emit(&mut construction, form, budget)
-        .map(|()| prefix);
-    construction.context = context;
-    construction.region = region;
-    Ok(crate::solving::radicals::proof::finish(
-        cas,
-        &construction,
-        set,
-        form,
-        coverage,
-        prepared,
-        checker,
-    ))
+    let full_work_limit = cas.limits.work;
+    budget.with_prepaid_work_at_limit(1, full_work_limit, AT, |budget| {
+        checker.with_prepaid_work_at_limit(1, full_work_limit, AT, |checker| {
+            let Proposed {
+                mut construction,
+                set,
+                form,
+                presentations,
+                reuse_coverage,
+            } = propose(cas, request, audit, budget)?;
+            audit.mark("coverage-replay", &construction.region, 0, budget)?;
+            let coverage = cas.check_proof(&construction.context, &construction.steps, checker)?;
+            let (context, region) = (construction.context.clone(), construction.region.clone());
+            let prefix = reuse_coverage.then_some(construction.steps.len());
+            let prepared = presentations
+                .emit(&mut construction, form, budget)
+                .map(|()| prefix);
+            construction.context = context;
+            construction.region = region;
+            Ok(crate::solving::radicals::proof::finish(
+                cas,
+                &construction,
+                set,
+                form,
+                coverage,
+                prepared,
+                checker,
+            ))
+        })
+    })
 }
 
 /// Independent checking is the only route to a solved answer; unsupported work rolls back its syntax.
@@ -223,61 +228,71 @@ fn execute(
     if !matches!(request.task, crate::task::Task::Solve(_)) {
         return None;
     }
-    let mut reason = None;
-    let mut audit = Audit::default();
-    let result = crate::solving::radicals::staged(cas, generation, |candidate, generation| {
-        produce(candidate, request, &mut audit, generation, checker).map_err(
-            |failure| match failure {
-                CoefficientFailure::Fault(error) => error,
-                CoefficientFailure::Unsupported(missing) => {
-                    reason = Some(missing);
-                    crate::solving::coefficients::storage::invalid()
+    let full_work_limit = cas.limits.work;
+    let entered = generation.with_prepaid_work_at_limit(1, full_work_limit, AT, |generation| {
+        checker.with_prepaid_work_at_limit(1, full_work_limit, AT, |checker| {
+            let mut reason = None;
+            let mut audit = Audit::default();
+            let result =
+                crate::solving::radicals::staged(cas, generation, |candidate, generation| {
+                    produce(candidate, request, &mut audit, generation, checker).map_err(
+                        |failure| match failure {
+                            CoefficientFailure::Fault(error) => error,
+                            CoefficientFailure::Unsupported(missing) => {
+                                reason = Some(missing);
+                                crate::solving::coefficients::storage::invalid()
+                            }
+                        },
+                    )
+                });
+            Ok::<Outcome, Fault>(match result {
+                Ok(crate::solving::radicals::proof::Produced {
+                    answer,
+                    fault: Some(error),
+                }) => failure(error, Some(answer), generation, checker),
+                Ok(crate::solving::radicals::proof::Produced {
+                    answer,
+                    fault: None,
+                }) if answer.unresolved_regions.is_empty() => Outcome::Solved {
+                    request: record.clone(),
+                    answer,
+                    usage: generation.usage(),
+                },
+                Ok(crate::solving::radicals::proof::Produced {
+                    answer,
+                    fault: None,
+                }) => {
+                    let reason = if answer.facts.is_empty() {
+                        if let crate::task::Task::Solve(specification) = &request.task
+                            && specification.form == SolveForm::Radicals
+                            && problem(cas, &specification.problem, generation)
+                                .is_ok_and(|problem| problem.ambient == crate::model::Field::Real)
+                        {
+                            SolveReason::RequestedRealRadicalsUnavailable
+                        } else {
+                            SolveReason::RadicalFormUnavailable
+                        }
+                    } else {
+                        SolveReason::ConditionalCoverage
+                    };
+                    Outcome::SolvePartial {
+                        request: record.clone(),
+                        answer,
+                        reason,
+                        usage: generation.usage(),
+                    }
                 }
-            },
-        )
+                Err(_) if reason.is_some() => pending(
+                    record,
+                    reason.unwrap_or(SolveReason::CoveragePending),
+                    generation,
+                ),
+                Err(error) => failure(error, None, generation, checker),
+            })
+        })
     });
-    Some(match result {
-        Ok(crate::solving::radicals::proof::Produced {
-            answer,
-            fault: Some(error),
-        }) => failure(error, Some(answer), generation, checker),
-        Ok(crate::solving::radicals::proof::Produced {
-            answer,
-            fault: None,
-        }) if answer.unresolved_regions.is_empty() => Outcome::Solved {
-            request: record.clone(),
-            answer,
-            usage: generation.usage(),
-        },
-        Ok(crate::solving::radicals::proof::Produced {
-            answer,
-            fault: None,
-        }) => {
-            let reason = if answer.facts.is_empty() {
-                if let crate::task::Task::Solve(specification) = &request.task
-                    && specification.form == SolveForm::Radicals
-                    && problem(cas, &specification.problem, generation)
-                        .is_ok_and(|problem| problem.ambient == crate::model::Field::Real)
-                {
-                    SolveReason::RequestedRealRadicalsUnavailable
-                } else {
-                    SolveReason::RadicalFormUnavailable
-                }
-            } else {
-                SolveReason::ConditionalCoverage
-            };
-            Outcome::SolvePartial {
-                request: record.clone(),
-                answer,
-                reason,
-                usage: generation.usage(),
-            }
-        }
-        Err(_) if reason.is_some() => pending(
-            record,
-            reason.unwrap_or(SolveReason::CoveragePending),
-            generation,
-        ),
+    Some(match entered {
+        Ok(outcome) => outcome,
         Err(error) => failure(error, None, generation, checker),
     })
 }
@@ -333,4 +348,153 @@ pub(crate) fn coefficient_images(
         )?);
     }
     Ok(images)
+}
+
+#[cfg(test)]
+mod phase_tests {
+    use super::*;
+    use crate::budget::{BudgetKind, Limits};
+    use crate::solving::coefficients::model::CoefficientFailure;
+    use crate::testing::common::TestResult;
+
+    fn ledgers(generation_limit: u64, checker_limit: u64) -> TestResult<(Budget, Budget)> {
+        let mut generation = Limits::blind_cubic();
+        generation.work = generation_limit;
+        let mut checker = Limits::blind_cubic();
+        checker.work = checker_limit;
+        Ok((Budget::new(generation)?, Budget::new(checker)?))
+    }
+
+    fn execute_at(
+        generation_limit: u64,
+        checker_limit: u64,
+        generation_prior: u64,
+        checker_prior: u64,
+        unrelated: bool,
+    ) -> TestResult<(Outcome, u64, u64)> {
+        let (mut fixture, request) = crate::testing::solve_blind::polynomial(&[-4, -15, 0, 1])?;
+        if unrelated {
+            fixture.integer(77, false)?;
+        }
+        let (mut generation, mut checker) = ledgers(generation_limit, checker_limit)?;
+        generation.work(generation_prior, AT)?;
+        checker.work(checker_prior, AT)?;
+        let outcome = execute(
+            &mut fixture.cas,
+            &request,
+            &request.context,
+            &crate::search::SearchPolicy::default(),
+            &mut generation,
+            &mut checker,
+        )
+        .ok_or("Solve executor did not select request")?;
+        Ok((outcome, generation.usage().work, checker.usage().work))
+    }
+
+    #[test]
+    fn production_entry_pays_each_ledger_once_and_retains_first_on_second_refusal() -> TestResult {
+        for (generation_limit, checker_limit, generation_prior, checker_prior, expected) in [
+            (0, 1, 0, 0, (0, 0)),
+            (1, 0, 0, 0, (1, 0)),
+            (1, 1, 0, 0, (1, 1)),
+            (6, 4, 5, 3, (6, 4)),
+        ] {
+            let (outcome, generation, checker) = execute_at(
+                generation_limit,
+                checker_limit,
+                generation_prior,
+                checker_prior,
+                false,
+            )?;
+            assert_eq!((generation, checker), expected);
+            if checker_limit == checker_prior || generation_limit == generation_prior {
+                let Outcome::Exhausted { fault, .. } = outcome else {
+                    return Err("one-below producer entry did not exhaust".into());
+                };
+                assert!(matches!(
+                    fault.kind,
+                    FaultKind::Exhausted {
+                        budget: BudgetKind::Work,
+                        ..
+                    }
+                ));
+            } else {
+                assert!(matches!(outcome, Outcome::Solved { .. }), "{outcome:?}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn production_result_and_work_ignore_unrelated_store_population() -> TestResult {
+        let (plain, plain_generation, plain_checker) = execute_at(1, 1, 0, 0, false)?;
+        let (populated, populated_generation, populated_checker) = execute_at(1, 1, 0, 0, true)?;
+        assert_eq!((plain_generation, plain_checker), (1, 1));
+        assert_eq!((populated_generation, populated_checker), (1, 1));
+        let (
+            Outcome::Solved { answer: plain, .. },
+            Outcome::Solved {
+                answer: populated, ..
+            },
+        ) = (plain, populated)
+        else {
+            return Err("producer result changed with unrelated population".into());
+        };
+        assert_eq!(plain.form, populated.form);
+        assert_eq!(
+            plain.unresolved_regions.len(),
+            populated.unresolved_regions.len()
+        );
+        assert_eq!(
+            plain.coverage.as_ref().map(|proof| &proof.bytes),
+            populated.coverage.as_ref().map(|proof| &proof.bytes)
+        );
+        assert_eq!(
+            plain
+                .facts
+                .iter()
+                .map(|proof| &proof.bytes)
+                .collect::<Vec<_>>(),
+            populated
+                .facts
+                .iter()
+                .map(|proof| &proof.bytes)
+                .collect::<Vec<_>>()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn direct_produce_borrows_a_complete_one_unit_phase() -> TestResult {
+        for (generation_limit, checker_limit, expected) in
+            [(0, 1, (0, 0)), (1, 0, (1, 0)), (1, 1, (1, 1))]
+        {
+            let (mut fixture, request) = crate::testing::solve_blind::polynomial(&[-4, -15, 0, 1])?;
+            let (mut generation, mut checker) = ledgers(generation_limit, checker_limit)?;
+            let result = produce(
+                &mut fixture.cas,
+                &request,
+                &mut Audit::default(),
+                &mut generation,
+                &mut checker,
+            );
+            assert_eq!((generation.usage().work, checker.usage().work), expected);
+            if generation_limit == 0 || checker_limit == 0 {
+                let Err(CoefficientFailure::Fault(fault)) = result else {
+                    return Err("one-below direct produce entry did not exhaust".into());
+                };
+                assert!(matches!(
+                    fault.kind,
+                    FaultKind::Exhausted {
+                        budget: BudgetKind::Work,
+                        ..
+                    }
+                ));
+            } else {
+                let produced = result?;
+                assert!(produced.fault.is_none());
+            }
+        }
+        Ok(())
+    }
 }

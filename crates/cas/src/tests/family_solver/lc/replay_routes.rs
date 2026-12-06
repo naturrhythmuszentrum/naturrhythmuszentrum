@@ -118,6 +118,58 @@ fn lc_replay_exact_work_boundaries() -> TestResult {
     Ok(())
 }
 
+/// Equal supplied bytes prepay the same Work despite reversed prior L/C atom admission.
+#[test]
+fn lc_root_coverage_prior_atom_order_twin() -> TestResult {
+    let (original, set, bytes) = source()?;
+    let mut outcomes = Vec::new();
+    for reversed in [false, true] {
+        let (mut target, request) = super::fixture::request_with_history([1, 1], true, reversed)?;
+        let proposed =
+            crate::testing::replay_answer::proposal(&original.cas, &set, &mut target.cas)?;
+        let expected = super::replay::expected(&target, &request, &proposed)?;
+        let mut budget = super::ledger()?;
+        let witness = target.cas.replay(&bytes, &expected, &mut budget)?;
+        assert!(witness.is_discharged());
+        assert_eq!(witness.judgment(), &expected);
+        assert_eq!(witness.bytes, bytes);
+        assert_eq!(budget.usage().work, u64::try_from(bytes.len())?);
+        outcomes.push((witness.is_discharged(), budget.usage().work));
+    }
+    assert_eq!(outcomes[0], outcomes[1]);
+    Ok(())
+}
+
+/// Distinct guard-key lengths retain the same supplied byte entry across prior atom orders.
+#[test]
+fn lc_root_coverage_unequal_key_order_twin() -> TestResult {
+    let (mut original, request) = super::fixture::request_with_unequal_keys([1, 1], true, false)?;
+    let Outcome::Solved { answer, .. } = original.cas.run(&request) else {
+        return Err("unequal-key LC source coverage".into());
+    };
+    let bytes = original.cas.export_witness(
+        answer.coverage.as_ref().ok_or("unequal-key LC coverage")?,
+        &mut super::ledger()?,
+    )?;
+    let mut outcomes = Vec::new();
+    for reversed in [false, true] {
+        let (mut target, request) =
+            super::fixture::request_with_unequal_keys([1, 1], true, reversed)?;
+        let proposed =
+            crate::testing::replay_answer::proposal(&original.cas, &answer.set, &mut target.cas)?;
+        let expected = super::replay::expected(&target, &request, &proposed)?;
+        let mut budget = super::ledger()?;
+        let witness = target.cas.replay(&bytes, &expected, &mut budget)?;
+        assert!(witness.is_discharged());
+        assert_eq!(witness.judgment(), &expected);
+        assert_eq!(witness.bytes, bytes);
+        assert_eq!(budget.usage().work, u64::try_from(bytes.len())?);
+        outcomes.push((witness.is_discharged(), budget.usage().work));
+    }
+    assert_eq!(outcomes[0], outcomes[1]);
+    Ok(())
+}
+
 /// Empty zero-set lemmas and the retained complete search agree on the original LC judgment.
 /// ´test:crate:lc-empty-exclusion-agrees-with-search´
 #[test]

@@ -362,20 +362,37 @@ fn reached(steps: &[ApplicationDraft]) -> TestResult {
     formal_steps(steps)
 }
 
-/// Measure the actual checker path, then exercise the public service at that exact replay cap.
+/// The public checker entry pays once before constructing retained coverage.
 pub(crate) fn retained_replay_boundary() -> TestResult {
     let (mut fixture, request) = super::source::polynomial(&[8, 0, 0, 1])?;
     let limits = Limits::blind_cubic();
-    let mut checker = Budget::new(limits.clone())?;
+    let mut generation = Budget::new(limits.clone())?;
+    let mut checker = Budget::new(limits)?;
     let baseline = crate::solving::solve_search::produce(
         &mut fixture.cas,
         &request,
         &mut Audit::default(),
-        &mut Budget::new(limits.clone())?,
+        &mut generation,
         &mut checker,
     )?;
     assert!(baseline.fault.is_none());
+    assert_eq!(generation.usage().work, 1);
     assert_eq!(baseline.answer.unresolved_regions, []);
+    let coverage_bytes = baseline
+        .answer
+        .coverage
+        .as_ref()
+        .ok_or("missing baseline coverage")?
+        .bytes
+        .len();
+    let presentation_bytes = baseline
+        .answer
+        .facts
+        .first()
+        .ok_or("missing baseline presentation")?
+        .bytes
+        .len();
+    assert!(presentation_bytes > coverage_bytes);
     let required = checker.usage().work;
     for cap in [
         required,
@@ -391,34 +408,58 @@ pub(crate) fn retained_replay_boundary() -> TestResult {
             );
         } else {
             let crate::request::Outcome::Exhausted {
-                solve_best: Some(best),
+                solve_best: None,
                 fault,
                 replay_usage,
                 ..
             } = outcome
             else {
-                return Err(format!("missing retained coverage: {outcome:?}").into());
+                return Err(format!("checker entry did not refuse: {outcome:?}").into());
             };
             assert!(
                 matches!(fault.kind, crate::error::FaultKind::Exhausted { budget: crate::limits::BudgetKind::Work, limit, needed, .. } if limit == cap && needed > cap)
             );
-            assert!(replay_usage.work <= cap);
-            assert_eq!(best.form, crate::solving::SolveForm::AnyExact);
-            assert!(best.facts.is_empty());
-            let coverage = best.coverage.ok_or("lost checked coverage")?;
-            assert!(coverage.is_discharged());
-            let bytes = fixture
-                .cas
-                .export_witness(&coverage, &mut Budget::new(limits.clone())?)?;
-            let mut fresh = Cas::new(limits.clone())?;
-            let witness = fresh.inspect(&bytes, &mut Budget::new(limits.clone())?)?;
-            assert!(witness.is_discharged());
-            assert_eq!(
-                fresh.export_witness(&witness, &mut Budget::new(limits.clone())?)?,
-                bytes
-            );
+            assert_eq!(replay_usage.work, 0);
         }
     }
+    let (mut fixture, mut request) = super::source::polynomial(&[8, 0, 0, 1])?;
+    request.limits.witness_bytes = Some(u64::try_from(coverage_bytes)?);
+    let outcome = fixture.cas.run(&request);
+    let crate::request::Outcome::Exhausted {
+        solve_best: Some(best),
+        fault,
+        replay_usage,
+        usage,
+        ..
+    } = outcome
+    else {
+        return Err(format!("late checker refusal lost coverage: {outcome:?}").into());
+    };
+    assert!(matches!(
+        fault.kind,
+        crate::error::FaultKind::Exhausted {
+            budget: crate::limits::BudgetKind::WitnessBytes,
+            ..
+        }
+    ));
+    assert_eq!(replay_usage.work, 1);
+    assert!(usage.work >= 1);
+    assert!(usage.arithmetic_steps > 0);
+    assert!(replay_usage.arithmetic_steps > 0);
+    assert_eq!(best.form, crate::solving::SolveForm::AnyExact);
+    assert!(best.facts.is_empty());
+    let coverage = best.coverage.ok_or("lost checked coverage")?;
+    assert!(coverage.is_discharged());
+    let bytes = fixture
+        .cas
+        .export_witness(&coverage, &mut Budget::new(Limits::blind_cubic())?)?;
+    let mut fresh = Cas::new(Limits::blind_cubic())?;
+    let witness = fresh.inspect(&bytes, &mut Budget::new(Limits::blind_cubic())?)?;
+    assert!(witness.is_discharged());
+    assert_eq!(
+        fresh.export_witness(&witness, &mut Budget::new(Limits::blind_cubic())?)?,
+        bytes
+    );
     Ok(())
 }
 
