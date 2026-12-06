@@ -38,7 +38,7 @@ Closes (`claim:nrz:lc-closing-waveform-one-term`) only with complete level/cross
 
 **Step (Measured waveform inference)** · `step:nrz:backlog-lc-waveform-inference`
 
-Closes (`claim:nrz:lc-closing-waveform-inference`) only with original oscillator/calibration/clock fibres, complete candidate and alias coverage and checked feasibility, emptiness and determinacy (`req:nrz:lc-evaluation-waveform-fibres`). Settle supported recipes under (`open:nrz:lc-evaluation-waveform-inverse-grammar`); each question uses only its selected forward or event prerequisites (`tab:nrz:lc-evaluation-waveform-implementation-next`).
+Closes (`claim:nrz:lc-closing-waveform-inference`) only with original oscillator/calibration/clock fibres, complete candidate and alias coverage and checked feasibility, emptiness and determinacy (`req:nrz:lc-evaluation-waveform-fibres`). Implement the checked alias-family, bounded arrangement and conditional linear mechanisms of (`dec:nrz:lc-evaluation-waveform-inverse-grammar`), with hypothesis/reconstruction checks, request-derived Work and finite effort, independent coverage/refusal controls and retained unresolved complements (`arg:nrz:lc-evaluation-waveform-inverse-checks`), (`arg:nrz:lc-evaluation-waveform-inverse-work`), (`arg:nrz:lc-evaluation-waveform-inverse-evidence`). Initial recipe delivery alone does not close the claim; each question uses only its selected forward or event prerequisites (`tab:nrz:lc-evaluation-waveform-implementation-next`).
 
 **Step (Waveform horizons and source lifetimes)** · `step:nrz:backlog-lc-waveform-horizons`
 
