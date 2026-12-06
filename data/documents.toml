@@ -279,6 +279,10 @@ output = "docs/design/lc-compute-concept.md"
 requires = []
 
 [[document]]
+output = "docs/design/lc-waveform-inverse-concept.md"
+requires = []
+
+[[document]]
 output = "docs/design/lc-grid-tiles.md"
 requires = []
 
