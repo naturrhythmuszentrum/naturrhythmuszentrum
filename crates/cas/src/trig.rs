@@ -24,6 +24,7 @@ pub(crate) mod parity;
 pub(crate) mod reduction;
 pub(crate) mod support;
 pub(crate) mod symbolic;
+pub(crate) mod taylor;
 
 /// Recompute the nonnegative residue without narrowing the original integer.
 fn residue(k: &Rational, budget: &mut Budget) -> Result<(Rational, Rational), Fault> {

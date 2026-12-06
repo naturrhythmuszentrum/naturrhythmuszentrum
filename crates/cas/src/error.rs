@@ -46,6 +46,8 @@ pub enum InvalidCode {
     Expm1BelowNormal,
     /// The proposed native arithmetic environment or schedule is unsupported.
     Expm1Environment,
+    /// A sine/cosine Taylor radius is negative or at least one.
+    SincosTaylorRadius,
     /// The proposed prepared theorem differs from the complete original claim.
     Expm1Claim,
     /// A well-formed formal-series request exceeds the admitted finite object fragment.
