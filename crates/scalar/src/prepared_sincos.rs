@@ -433,9 +433,24 @@ mod tests {
                 SincosFailure::OutsideReductionRange
             );
         }
-        let weak = SincosProgram::new(pi(10.0_f64, &context), 8, 0, &context)?;
+        let weak_pi = pi(10.0_f64, &context);
+        assert_eq!(weak_pi.steps_used(), 0);
+        assert_eq!(weak_pi.enclosure().lower().get(), 3.0);
+        assert_eq!(weak_pi.enclosure().upper().get(), 4.0);
+        let half_lower = weak_pi.enclosure().lower().get() / 2.0;
+        let half_upper = weak_pi.enclosure().upper().get() / 2.0;
+        let quarter_upper = half_upper / 2.0;
+        // At x=1, k=0 has rho=1. Only k=0 and k=1 meet the guard:
+        // negative k start above +pi/4, while k>=2 end below -pi/4.
+        // Thus a refusal here cannot come from a third retained candidate.
+        assert_eq!(quarter_upper, 1.0);
+        assert!(1.0 + half_lower > quarter_upper);
+        assert!(1.0_f64.mul_add(-half_upper, 1.0) <= quarter_upper);
+        assert!(1.0_f64.mul_add(-half_lower, 1.0) >= -quarter_upper);
+        assert!(2.0_f64.mul_add(-half_lower, 1.0) < -quarter_upper);
+        let weak = SincosProgram::new(weak_pi, 8, 0, &context)?;
         assert_eq!(
-            weak.evaluate(16.0, &context).expect_err("weak reduction"),
+            weak.evaluate(1.0, &context).expect_err("weak reduction"),
             SincosFailure::UnresolvedReduction
         );
         let exact = program.evaluate(-0.0, &context)?;
