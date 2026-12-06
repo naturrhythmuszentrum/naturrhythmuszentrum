@@ -711,6 +711,78 @@ fn family_region_paired_shared_refusals() -> TestResult {
     Ok(())
 }
 
+/// A right Meet's member identity order cannot change a subset entry or answer.
+#[test]
+fn family_subset_right_meet_member_history() -> TestResult {
+    use crate::domain_model::{AmbientDomain, RegionDraft, RegionExpr};
+    let mut outcomes = Vec::new();
+    for reversed in [false, true] {
+        let mut fixture = Fixture::new()?;
+        let ambient = admit(
+            &mut fixture.cas,
+            Draft::Region(RegionDraft {
+                header: reference(&fixture.header),
+                scope: Vec::new(),
+                ambient: AmbientDomain::Assignments,
+                expression: RegionExpr::Ambient,
+            }),
+        )?;
+        let expressions = if reversed {
+            [
+                RegionExpr::Empty,
+                RegionExpr::Meet(vec![reference(&ambient)]),
+            ]
+        } else {
+            [
+                RegionExpr::Meet(vec![reference(&ambient)]),
+                RegionExpr::Empty,
+            ]
+        };
+        let mut members = Vec::new();
+        for expression in expressions {
+            members.push(admit(
+                &mut fixture.cas,
+                Draft::Region(RegionDraft {
+                    header: reference(&fixture.header),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression,
+                }),
+            )?);
+        }
+        let right = admit(
+            &mut fixture.cas,
+            Draft::Region(RegionDraft {
+                header: reference(&fixture.header),
+                scope: Vec::new(),
+                ambient: AmbientDomain::Assignments,
+                expression: RegionExpr::Meet(members.iter().rev().map(reference).collect()),
+            }),
+        )?;
+        let stored = fixture
+            .cas
+            .state
+            .region(right.logical_id(), &mut Budget::new(Limits::default())?)?;
+        let RegionExpr::Meet(ordered) = &stored.expression else {
+            return Err("expected right Meet".into());
+        };
+        assert_eq!(ordered.first().copied(), Some(members[0].logical_id()));
+        let mut budget = Budget::new(Limits {
+            work: 1,
+            ..Limits::default()
+        })?;
+        let result = crate::solving::family::region::subset(
+            &fixture.cas,
+            ambient.logical_id(),
+            right.logical_id(),
+            &mut budget,
+        )?;
+        outcomes.push((result, budget.usage().work));
+    }
+    assert_eq!(outcomes, [(false, 1), (false, 1)]);
+    Ok(())
+}
+
 /// Conjugation fixes a placed Real operand locally, with no theorem outside the current stratum.
 /// ´test:crate:family-conjugation-retains-stratum´
 #[test]

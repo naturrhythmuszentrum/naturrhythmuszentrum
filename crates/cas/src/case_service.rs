@@ -446,24 +446,37 @@ impl Runner<'_> {
             return self.trig_coverage(function, region);
         }
         if crate::solving::family::local(self.cas, function.logical_id(), self.generation)? {
-            for id in &self
+            let arms = &self
                 .cas
                 .state
                 .expression(function.logical_id(), self.generation)?
-                .arms
-            {
-                let arm = self.cas.state.arm(*id, self.generation)?;
-                if !crate::solving::family::region::subset(
-                    self.cas,
-                    region.logical_id(),
-                    arm.region,
-                    self.generation,
-                )? {
-                    return Err(Fault::invalid(
-                        InvalidCode::UnknownTotality,
-                        Location::new("family case coverage"),
-                    ));
-                }
+                .arms;
+            let entry = crate::graph::size(arms.len(), Location::new("family case coverage"))?;
+            let covered = self.generation.with_prepaid_work_at_limit(
+                entry,
+                self.cas.limits.work,
+                Location::new("family case coverage"),
+                |generation| {
+                    let mut covered = true;
+                    for id in arms {
+                        let arm = self.cas.state.arm(*id, generation)?;
+                        if !crate::solving::family::region::subset(
+                            self.cas,
+                            region.logical_id(),
+                            arm.region,
+                            generation,
+                        )? {
+                            covered = false;
+                        }
+                    }
+                    Ok::<bool, Fault>(covered)
+                },
+            )?;
+            if !covered {
+                return Err(Fault::invalid(
+                    InvalidCode::UnknownTotality,
+                    Location::new("family case coverage"),
+                ));
             }
             let predicate = case_syntax::predicate(
                 self.cas,
@@ -685,4 +698,271 @@ fn classify_context(
 /// A missing producer or supplied premise never certifies absence.
 const fn pending() -> Fault {
     Fault::invalid(InvalidCode::PendingPremise, Location::new("native request"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Plan, Runner};
+    use crate::budget::{Budget, BudgetKind, Limits};
+    use crate::domain_model::{
+        AmbientDomain, CaseArmDraft, CasesDraft, ContextDraft, RegionDraft, RegionExpr,
+    };
+    use crate::error::{FaultKind, InvalidCode};
+    use crate::graph::Draft;
+    use crate::model::{AtomicSort, Field, PredicateKind, Sort};
+    use crate::request_model::Request;
+    use crate::search::SearchPolicy;
+    use crate::solving::PlacementUse;
+    use crate::task::Task;
+    use crate::testing::common::TestResult;
+    use crate::testing::sorts::{Family, Fixture, admit, reference};
+
+    /// Coverage inspects both stored arms before an unknown-totality refusal.
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn family_coverage_refusal_is_independent_of_arm_admission() -> TestResult {
+        let mut outcomes = Vec::new();
+        let mut depth_outcomes = Vec::new();
+        for reversed in [false, true] {
+            let mut fixture = Fixture::new()?;
+            let family = fixture.family()?;
+            let narrow = guarded_region(&mut fixture, &family, PredicateKind::NonZero)?;
+            let depth_target = guarded_region(&mut fixture, &family, PredicateKind::Positive)?;
+            let order = if reversed {
+                [&family, &narrow]
+            } else {
+                [&narrow, &family]
+            };
+            let mut arms = Vec::new();
+            for shape in order {
+                let body = fixture.body(shape)?;
+                let piece = fixture.piece(&shape.region)?;
+                let arm = admit(
+                    &mut fixture.cas,
+                    Draft::CaseArm(CaseArmDraft {
+                        placements: vec![PlacementUse {
+                            operand: reference(&fixture.real),
+                            piece: reference(&piece),
+                        }],
+                        header: reference(&fixture.header),
+                        scope: Vec::new(),
+                        region: reference(&shape.region),
+                        value: reference(&body),
+                    }),
+                )?;
+                arms.push(reference(&arm));
+            }
+            arms.reverse();
+            let cases = admit(
+                &mut fixture.cas,
+                Draft::Cases(CasesDraft {
+                    sort: Sort::Value(AtomicSort::Scalar(Field::Complex)),
+                    header: reference(&fixture.header),
+                    scope: Vec::new(),
+                    domain: reference(&family.region),
+                    arms,
+                }),
+            )?;
+            let first = fixture
+                .cas
+                .state
+                .expression(cases.logical_id(), &mut Budget::new(Limits::default())?)?
+                .arms
+                .first()
+                .copied()
+                .ok_or("missing case arm")?;
+            let first_region = fixture
+                .cas
+                .state
+                .arm(first, &mut Budget::new(Limits::default())?)?
+                .region;
+            assert_eq!(first_region == narrow.region.logical_id(), !reversed);
+            let context = admit(
+                &mut fixture.cas,
+                Draft::Context(ContextDraft::Root {
+                    header: reference(&fixture.header),
+                    admissible: reference(&family.region),
+                    assumptions: Vec::new(),
+                }),
+            )?;
+            let request = Request {
+                task: Task::Coverage {
+                    domain: family.region.clone(),
+                },
+                context,
+                inputs: Vec::new(),
+                premises: Vec::new(),
+                limits: crate::budget::LimitsOverride::default(),
+            };
+            let policy = SearchPolicy::default();
+            let mut generation = Budget::new(Limits {
+                work: 2,
+                ..Limits::default()
+            })?;
+            let mut checker = Budget::new(Limits::default())?;
+            let mut runner = Runner {
+                cas: &mut fixture.cas,
+                request: &request,
+                plan: Plan::new(&policy),
+                generation: &mut generation,
+                checker: &mut checker,
+            };
+            let fault = runner
+                .coverage(&cases, &family.region)
+                .expect_err("narrow arm does not cover the full family region");
+            assert!(matches!(
+                fault.kind,
+                FaultKind::Invalid(InvalidCode::UnknownTotality)
+            ));
+            outcomes.push((fault.kind, generation.usage().work));
+            let mut depth_limited = Budget::new(Limits {
+                work: 2,
+                depth: 1,
+                ..Limits::default()
+            })?;
+            let depth_request = Request {
+                task: Task::Coverage {
+                    domain: depth_target.region.clone(),
+                },
+                context: request.context.clone(),
+                inputs: Vec::new(),
+                premises: Vec::new(),
+                limits: crate::budget::LimitsOverride::default(),
+            };
+            let mut runner = Runner {
+                cas: &mut fixture.cas,
+                request: &depth_request,
+                plan: Plan::new(&policy),
+                generation: &mut depth_limited,
+                checker: &mut checker,
+            };
+            let fault = runner
+                .coverage(&cases, &depth_target.region)
+                .expect_err("one arm has a deeper left search");
+            assert!(
+                matches!(
+                    fault.kind,
+                    FaultKind::Exhausted {
+                        budget: BudgetKind::Depth,
+                        ..
+                    }
+                ),
+                "unexpected {fault:?}"
+            );
+            depth_outcomes.push((fault.kind, depth_limited.usage().work));
+            assert_eq!(depth_limited.usage().work, 2);
+            let mut one_below = Budget::new(Limits {
+                work: 1,
+                ..Limits::default()
+            })?;
+            let mut runner = Runner {
+                cas: &mut fixture.cas,
+                request: &request,
+                plan: Plan::new(&policy),
+                generation: &mut one_below,
+                checker: &mut checker,
+            };
+            let fault = runner
+                .coverage(&cases, &family.region)
+                .expect_err("one below both subset entries");
+            assert!(matches!(
+                fault.kind,
+                FaultKind::Exhausted {
+                    budget: BudgetKind::Work,
+                    ..
+                }
+            ));
+            assert_eq!(one_below.usage().work, 0);
+            let mut depth_one_below = Budget::new(Limits {
+                work: 1,
+                depth: 1,
+                ..Limits::default()
+            })?;
+            let mut runner = Runner {
+                cas: &mut fixture.cas,
+                request: &depth_request,
+                plan: Plan::new(&policy),
+                generation: &mut depth_one_below,
+                checker: &mut checker,
+            };
+            let fault = runner
+                .coverage(&cases, &depth_target.region)
+                .expect_err("one below depth arm entry");
+            assert!(matches!(
+                fault.kind,
+                FaultKind::Exhausted {
+                    budget: BudgetKind::Work,
+                    ..
+                }
+            ));
+            assert_eq!(depth_one_below.usage().work, 0);
+        }
+        assert_eq!(
+            outcomes,
+            [
+                (FaultKind::Invalid(InvalidCode::UnknownTotality), 2),
+                (FaultKind::Invalid(InvalidCode::UnknownTotality), 2)
+            ]
+        );
+        assert_eq!(depth_outcomes[0], depth_outcomes[1]);
+        assert_eq!(depth_outcomes[0].1, 2);
+        Ok(())
+    }
+
+    fn guarded_region(
+        fixture: &mut Fixture,
+        family: &Family,
+        kind: PredicateKind,
+    ) -> TestResult<Family> {
+        let predicate = admit(
+            &mut fixture.cas,
+            Draft::Condition {
+                header: reference(&fixture.header),
+                scope: Vec::new(),
+                kind,
+                arguments: vec![reference(&fixture.real)],
+            },
+        )?;
+        let base_region = admit(
+            &mut fixture.cas,
+            Draft::Region(RegionDraft {
+                header: reference(&fixture.header),
+                scope: Vec::new(),
+                ambient: AmbientDomain::Product {
+                    coordinates: family.parameters.clone(),
+                },
+                expression: RegionExpr::GuardTrue {
+                    base: reference(&family.base_region),
+                    predicate: reference(&predicate),
+                },
+            }),
+        )?;
+        let region = admit(
+            &mut fixture.cas,
+            Draft::FamilyRegion {
+                region: RegionDraft {
+                    header: reference(&fixture.header),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Product {
+                        coordinates: family.total.clone(),
+                    },
+                    expression: RegionExpr::GuardTrue {
+                        base: reference(&family.region),
+                        predicate: reference(&predicate),
+                    },
+                },
+                lies_over: crate::solving::LiesOver {
+                    family: reference(&family.handle),
+                    stratum: reference(&base_region),
+                },
+            },
+        )?;
+        Ok(Family {
+            parameters: family.parameters.clone(),
+            base_region,
+            handle: family.handle.clone(),
+            region,
+            total: family.total.clone(),
+        })
+    }
 }
