@@ -2,7 +2,7 @@
 //! The sealed independent declaration adapter admits only identity cell incidences.
 
 use super::{ExecutionAccount, LoanError, ManagedMembership, charge};
-use crate::{CellAxis, Coverage, Extent, Heap};
+use crate::{CellAxis, Coverage, Extent, Heap, Layout, storage::Format};
 use nrz_bindings::{BindingSymbols, ManagedInventory, ManagedSymbol};
 use nrz_scalar::Scalar;
 use std::marker::PhantomData;
@@ -143,6 +143,20 @@ pub struct GeneralTileDeclaration {
     /// Ordered original graph owners and checked semantic inventory move together.
     membership: Box<ManagedMembership>,
 }
+/// One requested channel's independently checked native cell and component geometry.
+#[derive(Debug)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "general admission consumes native geometry")
+)]
+pub(crate) struct GeneralChannelGeometry {
+    /// Ordered cell identity belongs to the admitting heap.
+    pub(crate) axis: CellAxis,
+    /// Checked map into this channel's separate numerical slab.
+    pub(crate) layout: Layout,
+    /// This channel's own scalar format, also used by its slab debit.
+    pub(crate) format: Format,
+}
 
 impl GeneralTileDeclaration {
     /// Adopt one sealed preparation by move without reserving numerical storage.
@@ -182,6 +196,50 @@ impl GeneralTileDeclaration {
         self.membership
             .authenticate(heap, account, self.identity, selected)
     }
+
+    /// Authenticate original ordered symbols and independent native geometry before reservation.
+    /// The caller's prepaid H metadata visits cover this positional traversal.
+    /// # Errors
+    /// Refuses foreign membership, shape, axis, noninjective writes or changed channel order.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "general admission calls this check")
+    )]
+    pub(crate) fn authenticate_geometry(
+        &self,
+        heap: &Heap,
+        account: &ExecutionAccount,
+        selected: &[ManagedSymbol],
+        geometry: &[GeneralChannelGeometry],
+    ) -> Result<(), LoanError> {
+        self.authenticate(heap, account, selected)?;
+        if geometry.len() != selected.len() {
+            return Err(LoanError::LayoutMismatch);
+        }
+        let mut elements = [0_usize; 2];
+        for (symbol, native) in selected.iter().zip(geometry) {
+            let [rows, columns] = symbol.shape();
+            let extent = Extent::new(
+                usize::try_from(rows).map_err(|_| LoanError::CountOverflow)?,
+                usize::try_from(columns).map_err(|_| LoanError::CountOverflow)?,
+            )?;
+            let valid = native.axis.scope == heap.scope
+                && native.axis.capacity() == extent.rows()
+                && native.layout.extent() == extent
+                && native.layout.writable_affine()?;
+            if !valid {
+                return Err(LoanError::LayoutMismatch);
+            }
+            let partition = &mut elements[native.format.index()];
+            *partition = partition
+                .checked_add(native.layout.region_entries())
+                .ok_or(LoanError::CountOverflow)?;
+            if *partition > heap.limits.elements {
+                return Err(crate::HeapError::Capacity.into());
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The general declaration adds only one identity beside the witness pointer.
@@ -189,4 +247,62 @@ impl GeneralTileDeclaration {
 #[test]
 fn loan_general_declaration_header_layout() {
     assert_eq!(std::mem::size_of::<GeneralTileDeclaration>(), 16);
+}
+
+/// Fresh membership checks independent native axes and maps before any occupation exists.
+/// ´test:unit:loan-general-native-geometry-preflight´
+#[test]
+fn loan_general_native_geometry_preflight() -> Result<(), Box<dyn std::error::Error>> {
+    use super::{ManagedMembershipOutcome, ManagedMembershipRequest};
+    use nrz_bindings::{Budget, Descriptor, Limits, ManagedChannel, ManagedRole};
+
+    let heap = Heap::new(crate::HeapLimits::default())?;
+    let other = Heap::new(crate::HeapLimits::default())?;
+    let mut budget = Budget::new(Limits::default())?;
+    let symbols =
+        BindingSymbols::declare(&Descriptor::ratio(), [2, 1], [false, false], &mut budget)?;
+    let selected = vec![ManagedSymbol::Quantity(symbols.value().clone())];
+    let inventory = ManagedInventory::check(
+        vec![ManagedChannel::new(
+            selected[0].clone(),
+            ManagedRole::Value,
+            vec![vec![], vec![]],
+        )],
+        &mut budget,
+    )?;
+    let mut account = ExecutionAccount::new(Budget::new(Limits::default())?)?;
+    let membership = match heap.prepare_managed_membership(
+        ManagedMembershipRequest::new(selected.clone(), inventory),
+        &mut account,
+    ) {
+        ManagedMembershipOutcome::Prepared(membership) => membership,
+        ManagedMembershipOutcome::Refused(error, _) => return Err(error.into()),
+    };
+    let declaration = GeneralTileDeclaration::from_membership(membership);
+    let axis = heap.create_cell_axis(2, &mut budget)?;
+    let extent = Extent::new(2, 1)?;
+    let native = [GeneralChannelGeometry {
+        axis,
+        layout: Layout::contiguous(extent)?,
+        format: Format::Binary32,
+    }];
+    declaration.authenticate_geometry(&heap, &account, &selected, &native)?;
+    assert!(matches!(
+        declaration.authenticate_geometry(&other, &account, &selected, &native),
+        Err(LoanError::ForeignOwner)
+    ));
+    assert!(matches!(
+        declaration.authenticate_geometry(&heap, &account, &selected, &[]),
+        Err(LoanError::LayoutMismatch)
+    ));
+    let wrong = [GeneralChannelGeometry {
+        axis,
+        layout: Layout::contiguous(Extent::new(1, 2)?)?,
+        format: Format::Binary64,
+    }];
+    assert!(matches!(
+        declaration.authenticate_geometry(&heap, &account, &selected, &wrong),
+        Err(LoanError::LayoutMismatch)
+    ));
+    Ok(())
 }
