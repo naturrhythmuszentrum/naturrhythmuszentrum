@@ -2,7 +2,9 @@
 //! Fixed producer outcomes and per-occupation debits outlive detached capabilities.
 
 use super::{HostChannel, LoanError, payload::PublishedChannel};
-use crate::{CellLayoutVersion, MaskVersion, heap::identity::Key, storage::Format};
+use crate::{
+    CellAxis, CellLayoutVersion, Extent, MaskVersion, heap::identity::Key, storage::Format,
+};
 use std::rc::{Rc, Weak};
 
 /// Copyable diagnostic locator; it conveys no ownership or numerical retention.
@@ -113,6 +115,25 @@ fn loan_general_descriptor_row_layout() {
     assert_eq!(
         size_of::<(u64, Option<crate::heap::descriptors::DescriptorRecord>)>(),
         256
+    );
+}
+/// Native general owners retain measured independent headers and fixed shared strides.
+/// ´test:unit:loan-general-native-owner-layout´
+#[test]
+fn loan_general_native_owner_layout() {
+    use std::mem::size_of;
+
+    assert_eq!(
+        [
+            size_of::<GeneralBundle>(),
+            size_of::<GeneralBundleOwner>(),
+            size_of::<GeneralPublishedChannel>(),
+            size_of::<GeneralQualifiedMaskVersion>(),
+            size_of::<GeneralUseRecord>(),
+            size_of::<GeneralExternalUse>(),
+            size_of::<Option<Debit>>(),
+        ],
+        [312, 312, 248, 160, 112, 16, 264]
     );
 }
 /// A general root cannot be read as a fixed producer by the shared table accessor.
@@ -414,6 +435,12 @@ pub(super) enum AllocationKind {
     Owner,
     /// Each independently admitted public pin header.
     Pin,
+    /// Independent general use header with a compact weak expiration witness.
+    #[expect(
+        dead_code,
+        reason = "general publication will install initial and later uses"
+    )]
+    GeneralUse(Weak<GeneralUseRecord>),
     /// One shared filled-word owner and its aligned shell.
     Filled,
     /// Unique frozen law allocation and its returned exact-evidence allowance.
@@ -584,13 +611,96 @@ pub(super) struct GeneralBundleOwner {
     /// Immutable payload, absent only in the private preparation shell.
     pub(super) payload: Option<GeneralBundle>,
 }
-/// Minimal immutable root authority; channel arrays are added with native admission.
+/// One original channel's published numerical and qualified native owners.
+#[derive(Debug)]
+#[expect(
+    dead_code,
+    reason = "general publication will move each native channel"
+)]
+pub(super) struct GeneralPublishedChannel {
+    /// Exact separately reserved descriptor and native versions.
+    pub(super) occupation: GeneralChannelOccupation,
+    /// Original ordered cell identity and logical rectangle.
+    pub(super) axis: CellAxis,
+    /// Original logical shape, independent of physical slab stride.
+    pub(super) extent: Extent,
+    /// Exact per-slab scalar partition.
+    pub(super) format: Format,
+    /// Immutable component map retained after heap table movement.
+    pub(super) layout: Rc<crate::mask::storage::LayoutRecord>,
+    /// Immutable filled words retained for historical qualified reads.
+    pub(super) mask: Rc<crate::mask::storage::MaskRecord>,
+    /// Sole moved numerical allocation.
+    pub(super) payload: PublishedChannel,
+}
+/// One general channel's filled version binds its original target correspondence.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct GeneralQualifiedMaskVersion {
+    /// Exact root, ordered channel position and descriptor occupation.
+    pub(super) identity: GeneralChannelIdentity,
+    /// This channel's own immutable layout version.
+    pub(super) layout: CellLayoutVersion,
+    /// This channel's own filled-word version.
+    pub(super) mask: MaskVersion,
+}
+/// Every external use keeps its own published numerical ancestor alive.
+#[derive(Debug)]
+#[expect(
+    dead_code,
+    reason = "general admission will retain external published uses"
+)]
+pub(super) enum GeneralExternalUse {
+    /// Existing fixed published use.
+    Fixed(super::reader::RecordPin),
+    /// General published use with its compact witness.
+    General(Rc<GeneralUseRecord>),
+}
+/// An independent general use has its own debit witness, not a fixed pin-index row.
+#[derive(Debug)]
+#[expect(dead_code, reason = "general publication will create the first use")]
+pub(super) struct GeneralUseRecord {
+    /// Nonreused use-header identity.
+    pub(super) identity: u64,
+    /// Original continuation account.
+    pub(super) account: u64,
+    /// Exact published root authority.
+    pub(super) group: GeneralIdentity,
+    /// One strong edge to the complete immutable bundle.
+    pub(super) bundle: Rc<GeneralBundleOwner>,
+    /// Unique conservative header debit.
+    pub(super) token: Token,
+}
+/// Immutable general bundle retains its declaration, channels and external ancestors.
 #[derive(Debug)]
 pub(super) struct GeneralBundle {
     /// Exact root identity of the published group.
     pub(super) identity: GeneralIdentity,
-    /// Every channel occupation in declaration order.
-    pub(super) channels: Box<[GeneralChannelOccupation]>,
+    /// Original sealed membership and checked semantic target inventory.
+    #[expect(dead_code, reason = "general readers will inspect retained membership")]
+    pub(super) declaration: super::GeneralTileDeclaration,
+    /// Every separately shaped and formatted channel in declaration order.
+    pub(super) channels: Box<[GeneralPublishedChannel]>,
+    /// One contiguous qualified attachment position per declared channel.
+    #[expect(
+        dead_code,
+        reason = "general readers will authenticate qualified attachments"
+    )]
+    pub(super) qualified: Box<[Option<GeneralQualifiedMaskVersion>]>,
+    /// Contiguous local/external incidence and retained closure scratch.
+    #[expect(
+        dead_code,
+        reason = "general publication and readers will inspect incidence"
+    )]
+    pub(super) incidence: super::lifecycle::publication::closure::ForwardIncidence,
+    /// Ordered published uses retain exact historical external versions.
+    #[expect(
+        dead_code,
+        reason = "general readers will inspect retained external uses"
+    )]
+    pub(super) external: Box<[GeneralExternalUse]>,
+    /// Same prepaid destruction identity through core-to-bundle transfer.
+    #[expect(dead_code, reason = "general reclaim will inspect the cleanup receipt")]
+    pub(super) cleanup: CleanupReceipt,
 }
 #[cfg(test)]
 impl Drop for Liveness {

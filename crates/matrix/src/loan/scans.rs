@@ -563,7 +563,37 @@ impl Heap {
         }
         false
     }
+    /// An expired general use releases only its own compact weak debit header.
+    fn reconcile_general_use(
+        &mut self,
+        slot: usize,
+        owner: super::registry::DebitOwner,
+        key: u64,
+        elements: usize,
+        expired: bool,
+    ) -> Result<(), LoanError> {
+        let super::registry::DebitOwner::General {
+            identity,
+            format: None,
+        } = owner
+        else {
+            return Err(LoanError::WrongLoan);
+        };
+        if identity.scope != self.scope || identity.account == 0 || key == 0 || elements != 0 {
+            return Err(LoanError::WrongLoan);
+        }
+        if expired {
+            let revision = self.loans.next_revision()?;
+            self.loans.release(slot, key);
+            self.loans.revision = revision;
+        }
+        Ok(())
+    }
     /// A law owner and each expired use are distinct authenticated removal events.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the closed debit-kind dispatch preserves each specialized owner check"
+    )]
     fn reconcile_prepared(&mut self, slot: usize, changed: &mut bool) -> Result<(), LoanError> {
         use super::registry::{AllocationKind, DebitOwner};
         let Some(debit) = self.loans.debits.get(slot).and_then(Option::as_ref) else {
@@ -573,6 +603,15 @@ impl Heap {
             return super::lc_origin::pending::reclaim::debit(self, slot, changed);
         }
         let expired = match &debit.kind {
+            AllocationKind::GeneralUse(witness) => {
+                return self.reconcile_general_use(
+                    slot,
+                    debit.owner,
+                    debit.key,
+                    debit.elements,
+                    witness.strong_count() == 0,
+                );
+            }
             AllocationKind::LcPending { .. } => return Err(LoanError::WrongLoan),
             AllocationKind::LcBundle(_) | AllocationKind::LcUse { .. } => {
                 return super::lc_origin::pending::publication::reclaim::debit(self, slot, changed);
@@ -735,7 +774,13 @@ impl Heap {
         self.authenticate_general_debits(identity, matches!(group.state, GeneralState::Retiring))?;
         if let GeneralState::Published(owner) = &group.state {
             let bundle = owner.payload.as_ref().ok_or(LoanError::WrongLoan)?;
-            if bundle.identity != identity || bundle.channels.as_ref() != group.channels.as_ref() {
+            let channels_match = bundle.channels.len() == group.channels.len()
+                && bundle
+                    .channels
+                    .iter()
+                    .zip(&group.channels)
+                    .all(|(published, reserved)| published.occupation == *reserved);
+            if bundle.identity != identity || !channels_match {
                 return Err(LoanError::WrongLoan);
             }
         }

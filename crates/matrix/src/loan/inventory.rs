@@ -81,7 +81,8 @@ impl Heap {
                             | AllocationKind::LcUse { .. }
                             | AllocationKind::DyadicOwner { .. }
                             | AllocationKind::DyadicUse(_)
-                            | AllocationKind::Constant(_) => return Err(LoanError::WrongLoan),
+                            | AllocationKind::Constant(_)
+                            | AllocationKind::GeneralUse(_) => return Err(LoanError::WrongLoan),
                         };
                         *total = total
                             .checked_add(debit.bytes)

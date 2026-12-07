@@ -75,6 +75,7 @@ impl Heap {
                             | AllocationKind::LcPending { .. }
                             | AllocationKind::LcBundle(_)
                             | AllocationKind::LcUse { .. }
+                            | AllocationKind::GeneralUse(_)
                             | AllocationKind::DyadicOwner { .. }
                             | AllocationKind::DyadicUse(_)
                             | AllocationKind::Constant(_)

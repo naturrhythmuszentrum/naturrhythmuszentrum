@@ -44,7 +44,8 @@ pub(in crate::loan) fn debit(
         | AllocationKind::Constant(_)
         | AllocationKind::LcPending { .. }
         | AllocationKind::LcClosure(_)
-        | AllocationKind::LcRows(_) => return Err(LoanError::WrongLoan),
+        | AllocationKind::LcRows(_)
+        | AllocationKind::GeneralUse(_) => return Err(LoanError::WrongLoan),
     };
     if expired {
         let key = record.key;

@@ -87,7 +87,8 @@ impl Heap {
                             | AllocationKind::LcClosure(_)
                             | AllocationKind::LcRows(_)
                             | AllocationKind::LcBundle(_)
-                            | AllocationKind::LcUse { .. } => return Err(LoanError::WrongLoan),
+                            | AllocationKind::LcUse { .. }
+                            | AllocationKind::GeneralUse(_) => return Err(LoanError::WrongLoan),
                         }
                     }
                 }
