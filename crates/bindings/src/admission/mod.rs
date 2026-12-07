@@ -15,6 +15,7 @@
 
 mod binding;
 mod graph;
+mod inventory;
 mod parameter_graph;
 mod parameters;
 mod recipe;
@@ -23,6 +24,7 @@ mod selected;
 mod symbols;
 
 pub use binding::SymbolBinding;
+pub use inventory::{ManagedChannel, ManagedInventory, ManagedRole, ManagedSymbol, ManagedTarget};
 pub use parameters::{ParameterEntry, ParameterSymbol, ParameterTarget};
 pub use recipe::{CopyWitness, HomogeneousRecipe};
 pub use schema::SymbolSchema;

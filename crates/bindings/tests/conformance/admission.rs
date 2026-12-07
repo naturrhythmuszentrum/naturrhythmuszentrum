@@ -3,11 +3,12 @@
 
 use crate::testing::declarations::TestResult;
 use nrz_bindings::{
-    AdmissionError, BindingSymbols, CompanionKind, Descriptor, HomogeneousRecipe, Kind, Measure,
-    Role, SymbolKind,
+    AdmissionError, BindingSymbols, CompanionKind, Descriptor, HomogeneousRecipe, Kind,
+    ManagedChannel, ManagedInventory, ManagedRole, ManagedSymbol, ManagedTarget, Measure,
+    ParameterEntry, ParameterSymbol, ParameterTarget, Role, SymbolKind,
 };
 use nrz_cas::{
-    Rational,
+    Location, Rational,
     limits::{Budget, Limits},
     syntax::{AtomicSort, Field, Sort},
 };
@@ -34,6 +35,283 @@ fn binding_symbols_retain_companion_kinds_and_edges() -> TestResult {
         assert_eq!(&relation.dependencies[0].target, symbol.node());
         assert_eq!(&relation.dependencies[1].target, symbols.value().node());
     }
+    Ok(())
+}
+
+/// General channel targets retain their original ordered symbols and entries.
+/// ´test:integration:managed-companion-inventory-targets´
+#[test]
+fn managed_companion_inventory_targets() -> TestResult {
+    let mut budget = Budget::new(Limits::default())?;
+    let symbols = BindingSymbols::declare(&Descriptor::ratio(), [2, 1], [true, true], &mut budget)?;
+    let value = ManagedChannel::new(
+        ManagedSymbol::Quantity(symbols.value().clone()),
+        ManagedRole::Value,
+        vec![vec![], vec![]],
+    );
+    let bound = ManagedChannel::new(
+        ManagedSymbol::Quantity(symbols.bound().ok_or("bound")?.clone()),
+        ManagedRole::DeterministicBound,
+        vec![
+            vec![ManagedTarget::Local {
+                channel: 0,
+                entry: 0,
+            }],
+            vec![ManagedTarget::Local {
+                channel: 0,
+                entry: 1,
+            }],
+        ],
+    );
+    let error = ManagedChannel::new(
+        ManagedSymbol::Quantity(symbols.error().ok_or("error")?.clone()),
+        ManagedRole::NumericalError,
+        vec![
+            vec![ManagedTarget::Local {
+                channel: 0,
+                entry: 0,
+            }],
+            vec![ManagedTarget::Local {
+                channel: 0,
+                entry: 1,
+            }],
+        ],
+    );
+    let inventory =
+        ManagedInventory::check(vec![value.clone(), bound, error.clone()], &mut budget)?;
+    assert_eq!(inventory.channels().len(), 3);
+    let wrong_entry = ManagedChannel::new(
+        ManagedSymbol::Quantity(symbols.bound().ok_or("bound")?.clone()),
+        ManagedRole::DeterministicBound,
+        vec![
+            vec![ManagedTarget::Local {
+                channel: 0,
+                entry: 1,
+            }],
+            vec![ManagedTarget::Local {
+                channel: 0,
+                entry: 1,
+            }],
+        ],
+    );
+    assert!(matches!(
+        ManagedInventory::check(vec![value.clone(), wrong_entry, error.clone()], &mut budget),
+        Err(AdmissionError::CompanionMismatch)
+    ));
+    let foreign =
+        BindingSymbols::declare(&Descriptor::ratio(), [2, 1], [false, false], &mut budget)?;
+    let wrong_symbol = ManagedChannel::new(
+        ManagedSymbol::Quantity(symbols.bound().ok_or("bound")?.clone()),
+        ManagedRole::DeterministicBound,
+        vec![
+            vec![ManagedTarget::External {
+                symbol: ManagedSymbol::Quantity(foreign.value().clone()),
+                entry: 0,
+            }],
+            vec![ManagedTarget::Local {
+                channel: 0,
+                entry: 1,
+            }],
+        ],
+    );
+    assert!(matches!(
+        ManagedInventory::check(vec![value, wrong_symbol, error], &mut budget),
+        Err(AdmissionError::CompanionMismatch)
+    ));
+    Ok(())
+}
+
+/// A numerical parameter error targets the parameter, not its physical operand.
+/// ´test:integration:managed-parameter-error-targets´
+#[test]
+fn managed_parameter_error_targets() -> TestResult {
+    let mut budget = Budget::new(Limits::default())?;
+    let symbols =
+        BindingSymbols::declare(&Descriptor::ratio(), [2, 1], [false, false], &mut budget)?;
+    let value = ManagedChannel::new(
+        ManagedSymbol::Quantity(symbols.value().clone()),
+        ManagedRole::Value,
+        vec![vec![], vec![]],
+    );
+    let targets = (0..2)
+        .map(|entry| ParameterTarget::new(symbols.value().clone(), entry))
+        .collect::<Result<Vec<_>, _>>()?;
+    let parameter = ParameterSymbol::declare(
+        [2, 1],
+        targets.into_iter().map(ParameterEntry::value).collect(),
+        &mut budget,
+    )?;
+    let errors = ParameterSymbol::declare(
+        [2, 1],
+        (0..2)
+            .map(|entry| ParameterEntry::evaluation(parameter.clone(), entry))
+            .collect::<Result<Vec<_>, _>>()?,
+        &mut budget,
+    )?;
+    let parameter_channel = ManagedChannel::new(
+        ManagedSymbol::Parameter(parameter),
+        ManagedRole::Parameter,
+        vec![
+            vec![ManagedTarget::Local {
+                channel: 0,
+                entry: 0,
+            }],
+            vec![ManagedTarget::Local {
+                channel: 0,
+                entry: 1,
+            }],
+        ],
+    );
+    let error_channel = ManagedChannel::new(
+        ManagedSymbol::Parameter(errors.clone()),
+        ManagedRole::ParameterError,
+        vec![
+            vec![ManagedTarget::Local {
+                channel: 1,
+                entry: 0,
+            }],
+            vec![ManagedTarget::Local {
+                channel: 1,
+                entry: 1,
+            }],
+        ],
+    );
+    ManagedInventory::check(
+        vec![value.clone(), parameter_channel.clone(), error_channel],
+        &mut budget,
+    )?;
+    let wrong_entry = ManagedChannel::new(
+        ManagedSymbol::Parameter(errors),
+        ManagedRole::ParameterError,
+        vec![
+            vec![ManagedTarget::Local {
+                channel: 1,
+                entry: 1,
+            }],
+            vec![ManagedTarget::Local {
+                channel: 1,
+                entry: 1,
+            }],
+        ],
+    );
+    assert!(matches!(
+        ManagedInventory::check(vec![value, parameter_channel, wrong_entry], &mut budget),
+        Err(AdmissionError::CompanionMismatch)
+    ));
+    Ok(())
+}
+
+/// A parameter and its error can have distinct extents and nonidentity target entries.
+/// ´test:integration:managed-companion-inventory-unequal-targets´
+#[test]
+fn managed_companion_inventory_unequal_targets() -> TestResult {
+    let mut budget = Budget::new(Limits::default())?;
+    let source =
+        BindingSymbols::declare(&Descriptor::ratio(), [3, 1], [false, false], &mut budget)?;
+    let physical = source.value().clone();
+    let parameter = ParameterSymbol::declare(
+        [2, 1],
+        vec![
+            ParameterEntry::value(ParameterTarget::new(physical.clone(), 2)?),
+            ParameterEntry::value(ParameterTarget::new(physical.clone(), 0)?),
+        ],
+        &mut budget,
+    )?;
+    let error = ParameterSymbol::declare(
+        [1, 1],
+        vec![ParameterEntry::evaluation(parameter.clone(), 1)?],
+        &mut budget,
+    )?;
+    let channels = vec![
+        ManagedChannel::new(
+            ManagedSymbol::Quantity(physical),
+            ManagedRole::Value,
+            vec![vec![], vec![], vec![]],
+        ),
+        ManagedChannel::new(
+            ManagedSymbol::Parameter(parameter),
+            ManagedRole::Parameter,
+            vec![
+                vec![ManagedTarget::Local {
+                    channel: 0,
+                    entry: 2,
+                }],
+                vec![ManagedTarget::Local {
+                    channel: 0,
+                    entry: 0,
+                }],
+            ],
+        ),
+        ManagedChannel::new(
+            ManagedSymbol::Parameter(error),
+            ManagedRole::ParameterError,
+            vec![vec![ManagedTarget::Local {
+                channel: 1,
+                entry: 1,
+            }]],
+        ),
+    ];
+    ManagedInventory::check(channels, &mut budget)?;
+    Ok(())
+}
+
+/// A two-entry channel prepays one header, one channel and two entry visits.
+/// ´test:integration:managed-companion-inventory-literal-work-neighbours´
+#[test]
+fn managed_companion_inventory_literal_work_neighbours() -> TestResult {
+    let mut construction = Budget::new(Limits::default())?;
+    let symbols = BindingSymbols::declare(
+        &Descriptor::ratio(),
+        [2, 1],
+        [false, false],
+        &mut construction,
+    )?;
+    let channels = vec![ManagedChannel::new(
+        ManagedSymbol::Quantity(symbols.value().clone()),
+        ManagedRole::Value,
+        vec![vec![], vec![]],
+    )];
+    let at = Location::new("prior request work");
+    let mut exact = Budget::new(Limits {
+        work: 11,
+        ..Limits::default()
+    })?;
+    exact.work(7, at)?;
+    ManagedInventory::check(channels.clone(), &mut exact)?;
+    assert_eq!(exact.usage().work, 11);
+    let mut short = Budget::new(Limits {
+        work: 10,
+        ..Limits::default()
+    })?;
+    short.work(7, at)?;
+    assert!(matches!(
+        ManagedInventory::check(channels, &mut short),
+        Err(AdmissionError::Algebra(_))
+    ));
+    assert_eq!(short.usage().work, 8);
+    Ok(())
+}
+
+/// A checked inventory retains only its actual nested vector backings.
+/// ´test:integration:managed-companion-inventory-backing-bytes´
+#[test]
+fn managed_companion_inventory_backing_bytes() -> TestResult {
+    let mut budget = Budget::new(Limits::default())?;
+    let symbols =
+        BindingSymbols::declare(&Descriptor::ratio(), [1, 1], [false, false], &mut budget)?;
+    let inventory = ManagedInventory::check(
+        vec![ManagedChannel::new(
+            ManagedSymbol::Quantity(symbols.value().clone()),
+            ManagedRole::Value,
+            vec![vec![]],
+        )],
+        &mut budget,
+    )?;
+    assert_eq!(size_of::<ManagedInventory>(), 32);
+    assert_eq!(
+        inventory.backing_bytes(),
+        size_of::<ManagedChannel>() + size_of::<Vec<ManagedTarget>>()
+    );
     Ok(())
 }
 
