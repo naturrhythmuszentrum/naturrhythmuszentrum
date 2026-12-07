@@ -53,6 +53,16 @@ pub enum LoanError {
         /// Component within that cell.
         component: usize,
     },
+    /// A selected general channel component fails its declared numerical validator.
+    #[error("invalid general payload in channel {ordinal} at cell {cell}, component {component}")]
+    InvalidGeneralPayload {
+        /// Ordered original general channel position.
+        ordinal: usize,
+        /// Logical cell in that channel.
+        cell: usize,
+        /// Component within that cell.
+        component: usize,
+    },
     /// A current dependency no longer has its admitted version.
     #[error("stale dependency")]
     StaleDependency,

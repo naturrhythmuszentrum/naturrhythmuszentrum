@@ -18,6 +18,15 @@ pub(crate) enum Sponsor {
     Parameter(nrz_bindings::ParameterSymbol),
     /// Full checked entry universe with any number of proved overlapping readers.
     Readings(std::rc::Rc<super::live::Group>),
+    /// Exact graph-backed general channel retained with its adopted declaration identity.
+    General {
+        /// Original semantic symbol, never reconstructed from a descriptor.
+        symbol: nrz_bindings::ManagedSymbol,
+        /// One sealed membership/declaration identity.
+        declaration: u64,
+        /// Position in that declaration's ordered channel inventory.
+        ordinal: usize,
+    },
 }
 
 /// One allocation sponsor and the current version of each covered entry.
@@ -55,6 +64,15 @@ struct Selection {
     reading: super::live::selected::SelectedReading,
     /// Selected value and radius identities, prepared before alias publication.
     symbols: BindingSymbols,
+}
+
+/// General cover layout is measured with its existing fixed-route row neighbors.
+/// ´test:unit:general-symbol-cover-layout´
+#[test]
+fn general_symbol_cover_layout() {
+    assert_eq!(std::mem::size_of::<Sponsor>(), 32);
+    assert_eq!(std::mem::size_of::<RegionCover>(), 112);
+    assert_eq!(std::mem::size_of::<Option<RegionCover>>(), 112);
 }
 
 impl Inventory {
@@ -192,6 +210,8 @@ impl Inventory {
         count: usize,
         limit: usize,
     ) -> Result<RegionCover, HeapError> {
+        #[cfg(test)]
+        let general = matches!(&sponsor, Sponsor::General { .. });
         if self.cover(key).is_ok_and(|entry| entry.stamp == stamp) {
             return Err(HeapError::IncompatibleOverlap);
         }
@@ -200,10 +220,18 @@ impl Inventory {
             return Err(HeapError::Capacity);
         }
         if end > self.entries.len() {
+            #[cfg(test)]
+            if general && end > self.entries.capacity() {
+                crate::loan::fault::before().map_err(|_| HeapError::Capacity)?;
+            }
             self.entries
                 .try_reserve(end - self.entries.len())
                 .map_err(|_| HeapError::Capacity)?;
             self.entries.resize_with(end, || None);
+        }
+        #[cfg(test)]
+        if general && count != 0 {
+            crate::loan::fault::before().map_err(|_| HeapError::Capacity)?;
         }
         let mut versions = super::buffer(count)?;
         versions.resize_with(count, || std::cell::Cell::new(1));

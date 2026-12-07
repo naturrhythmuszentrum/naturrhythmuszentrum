@@ -6,8 +6,9 @@ use super::{
     payload::bit,
     rc_bytes,
     registry::{
-        Bundle, Debit, GeneralBundle, GeneralLoanTicket, GeneralState, GeneralUseRecord,
-        LoanTicket, PinIndex, PinPayload, PinRecord, State, Token,
+        AllocationKind, Bundle, Debit, DebitOwner, GeneralBundle, GeneralBundleOwner,
+        GeneralExternalUse, GeneralLoanTicket, GeneralState, GeneralUseRecord, LoanTicket,
+        PinIndex, PinPayload, PinRecord, State, Token,
     },
 };
 use crate::{
@@ -43,6 +44,46 @@ pub struct TileReader<'a, P: Scalar> {
 pub struct GeneralBundlePin {
     /// Only admission and explicit retained-use acquisition construct this edge.
     pub(super) record: Rc<GeneralUseRecord>,
+}
+/// One original published ancestor moved into a general admission request.
+#[derive(Debug)]
+pub enum GeneralInputUse {
+    /// A fixed binary32 published pin.
+    Fixed32(BundlePin<f32>),
+    /// A fixed binary64 published pin.
+    Fixed64(BundlePin<f64>),
+    /// A previously published general use.
+    General(GeneralBundlePin),
+}
+impl GeneralInputUse {
+    /// Authenticate a borrowed original pin without acquiring another use edge.
+    pub(super) fn qualified_external(
+        &self,
+        selected: super::registry::GeneralTargetChannel,
+        symbol: &nrz_bindings::ManagedSymbol,
+        entry: usize,
+    ) -> Result<bool, LoanError> {
+        match (self, selected) {
+            (Self::Fixed32(pin), super::registry::GeneralTargetChannel::Fixed(channel)) => {
+                qualified_record_external(&pin.record, channel, symbol, entry)
+            }
+            (Self::Fixed64(pin), super::registry::GeneralTargetChannel::Fixed(channel)) => {
+                qualified_record_external(&pin.record, channel, symbol, entry)
+            }
+            (Self::General(pin), super::registry::GeneralTargetChannel::General(channel)) => {
+                pin.record.qualified_external(channel, symbol, entry)
+            }
+            _ => Err(LoanError::TargetMismatch),
+        }
+    }
+    /// Erase only the fixed scalar marker while retaining the funded historical use.
+    pub(super) fn into_record(self) -> GeneralExternalUse {
+        match self {
+            Self::Fixed32(pin) => GeneralExternalUse::Fixed(RecordPin::from_typed(pin)),
+            Self::Fixed64(pin) => GeneralExternalUse::Fixed(RecordPin::from_typed(pin)),
+            Self::General(pin) => GeneralExternalUse::General(pin.record),
+        }
+    }
 }
 /// General publication transfers its prepared initial use without acquiring a second edge.
 #[derive(Debug)]
@@ -81,7 +122,7 @@ impl GeneralBundlePin {
             .record
             .bundle
             .payload
-            .as_ref()
+            .get()
             .ok_or(LoanError::WrongLoan)?;
         let correct_use = self.record.group == bundle.identity
             && self.record.account != 0
@@ -189,6 +230,7 @@ impl GeneralTileReader<'_> {
         self.read_component(ordinal, cell, component, account)
     }
 
+    /// Load one qualified component after the format-specific public boundary checks.
     fn read_component<P: Scalar + 'static>(
         &self,
         ordinal: usize,
@@ -261,43 +303,52 @@ impl RecordPin {
         symbol: &nrz_bindings::ManagedSymbol,
         entry: usize,
     ) -> Result<bool, LoanError> {
-        let pin = self.record.payload.as_ref().ok_or(LoanError::WrongLoan)?;
-        let bundle = pin.bundle.payload.as_ref().ok_or(LoanError::WrongLoan)?;
-        if let Some(law) = &bundle.retained_law {
-            law.validate()?;
-        }
-        match bundle.identity.format {
-            crate::storage::Format::Binary32 => {
-                checked_record_reader::<f32>(&self.record)?;
-            }
-            crate::storage::Format::Binary64 => {
-                checked_record_reader::<f64>(&self.record)?;
-            }
-        }
-        let original = match channel {
-            HostChannel::Center => Some(bundle.declaration.symbols.value()),
-            HostChannel::Total => bundle.declaration.symbols.bound(),
-            HostChannel::Error => bundle.declaration.symbols.error(),
-        }
-        .ok_or(LoanError::TargetMismatch)?;
-        let nrz_bindings::ManagedSymbol::Quantity(selected) = symbol else {
-            return Err(LoanError::TargetMismatch);
-        };
-        if selected.node() != original.node() {
-            return Err(LoanError::TargetMismatch);
-        }
-        let [rows, columns] = original.shape();
-        let rows = usize::try_from(rows).map_err(|_| LoanError::CountOverflow)?;
-        let columns = usize::try_from(columns).map_err(|_| LoanError::CountOverflow)?;
-        if entry >= rows.checked_mul(columns).ok_or(LoanError::CountOverflow)? {
-            return Err(LoanError::TargetMismatch);
-        }
-        let qualified = bundle.qualified[channel.index()].ok_or(LoanError::TargetMismatch)?;
-        if qualified.identity != bundle.identity || qualified.channel != channel {
-            return Err(LoanError::WrongLoan);
-        }
-        Ok(bit(&bundle.mask.words, entry % rows))
+        qualified_record_external(&self.record, channel, symbol, entry)
     }
+}
+/// Authenticate one borrowed fixed pin without changing the use count.
+fn qualified_record_external(
+    record: &Rc<PinRecord>,
+    channel: HostChannel,
+    symbol: &nrz_bindings::ManagedSymbol,
+    entry: usize,
+) -> Result<bool, LoanError> {
+    let pin = record.payload.as_ref().ok_or(LoanError::WrongLoan)?;
+    let bundle = pin.bundle.payload.as_ref().ok_or(LoanError::WrongLoan)?;
+    if let Some(law) = &bundle.retained_law {
+        law.validate()?;
+    }
+    match bundle.identity.format {
+        crate::storage::Format::Binary32 => {
+            checked_record_reader::<f32>(record)?;
+        }
+        crate::storage::Format::Binary64 => {
+            checked_record_reader::<f64>(record)?;
+        }
+    }
+    let original = match channel {
+        HostChannel::Center => Some(bundle.declaration.symbols.value()),
+        HostChannel::Total => bundle.declaration.symbols.bound(),
+        HostChannel::Error => bundle.declaration.symbols.error(),
+    }
+    .ok_or(LoanError::TargetMismatch)?;
+    let nrz_bindings::ManagedSymbol::Quantity(selected) = symbol else {
+        return Err(LoanError::TargetMismatch);
+    };
+    if selected.node() != original.node() {
+        return Err(LoanError::TargetMismatch);
+    }
+    let [rows, columns] = original.shape();
+    let rows = usize::try_from(rows).map_err(|_| LoanError::CountOverflow)?;
+    let columns = usize::try_from(columns).map_err(|_| LoanError::CountOverflow)?;
+    if entry >= rows.checked_mul(columns).ok_or(LoanError::CountOverflow)? {
+        return Err(LoanError::TargetMismatch);
+    }
+    let qualified = bundle.qualified[channel.index()].ok_or(LoanError::TargetMismatch)?;
+    if qualified.identity != bundle.identity || qualified.channel != channel {
+        return Err(LoanError::WrongLoan);
+    }
+    Ok(bit(&bundle.mask.words, entry % rows))
 }
 /// Typed and erased pins derive the same locator from their retained bundle.
 fn record_ticket(record: &PinRecord) -> Result<LoanTicket, LoanError> {
@@ -572,6 +623,121 @@ impl<P: Scalar + 'static> TileReader<'_, P> {
     }
 }
 impl Heap {
+    /// Retain a current general publication through a separately funded use.
+    /// # Errors
+    /// Refuses a foreign or retired root, substituted use, exhausted Work or byte capacity.
+    pub fn retain_general_pin(
+        &mut self,
+        pin: &GeneralBundlePin,
+        account: &mut ExecutionAccount,
+    ) -> Result<GeneralBundlePin, LoanError> {
+        let account_identity = account.identity;
+        let bundle = account.ledger.with_work_phase(
+            super::FAMILY,
+            "general retained-use authentication",
+            |budget| {
+                charge(budget, 1)?;
+                if pin.record.group.scope != self.scope || pin.record.account != account_identity {
+                    return Err(LoanError::ForeignOwner);
+                }
+                pin.checked_reader()?;
+                let group = self.loans.general_group(pin.record.group)?;
+                let GeneralState::Published(bundle) = &group.state else {
+                    return Err(LoanError::StaleOccupation);
+                };
+                if !Rc::ptr_eq(bundle, &pin.record.bundle) {
+                    return Err(LoanError::WrongLoan);
+                }
+                Ok(Rc::clone(bundle))
+            },
+        )?;
+        self.make_general_use(bundle, account)
+    }
+
+    /// Prepare one header, possible debit-table replacement and retaining edge.
+    fn make_general_use(
+        &mut self,
+        bundle: Rc<GeneralBundleOwner>,
+        account: &mut ExecutionAccount,
+    ) -> Result<GeneralBundlePin, LoanError> {
+        account.ledger.with_work_phase(
+            super::FAMILY,
+            "general retained-use acquisition",
+            |budget| {
+                // One debit record, two possible allocations and one bundle edge,
+                // each with its prepaid acquisition and cleanup entitlement.
+                charge(budget, 8)?;
+                let revision = self.loans.next_revision()?;
+                let debit_slot = self.loans.vacant_debits(1)?[0];
+                let debits = debit_slot
+                    .checked_add(1)
+                    .ok_or(LoanError::CountOverflow)?
+                    .max(self.loans.debits.capacity());
+                self.limits.check_inventory_records(debits)?;
+                let (growth, old) =
+                    super::lifecycle::admission::growth(&self.loans.debits, debits)?;
+                let bytes = rc_bytes::<GeneralUseRecord>();
+                charge(budget, self.resource_work()?)?;
+                self.preflight_resources_scoped(
+                    ResourcePlan {
+                        retained: bytes.checked_add(growth).ok_or(LoanError::ByteOverflow)?,
+                        scratch: old.checked_mul(2).ok_or(LoanError::ByteOverflow)?,
+                        ..ResourcePlan::default()
+                    },
+                    ResourcePolicy::from_budget(budget),
+                    Some(old),
+                )?;
+                let identity = bundle.payload.get().ok_or(LoanError::WrongLoan)?.identity;
+                let mut guard =
+                    super::preparation::Preparation::new(super::registry::CleanupReceipt {
+                        identity: identity.receipt,
+                        allocations: 2,
+                        records: 1,
+                        edges: 1,
+                    });
+                super::lifecycle::admission::grow_tracked(
+                    &mut self.loans.debits,
+                    debits,
+                    &mut guard,
+                )?;
+                let key = crate::heap::identity::identity()?;
+                #[cfg(test)]
+                super::fault::before()?;
+                let record = Rc::new(GeneralUseRecord {
+                    identity: key,
+                    account: account.identity,
+                    group: identity,
+                    bundle,
+                    token: Token {
+                        slot: debit_slot,
+                        key,
+                        receipt: identity.receipt,
+                    },
+                });
+                guard.acquired(false)?;
+                let receipt = guard.finish()?;
+                if receipt.identity != identity.receipt {
+                    return Err(LoanError::WrongLoan);
+                }
+                self.loans.install(
+                    debit_slot,
+                    Debit {
+                        kind: AllocationKind::GeneralUse(Rc::downgrade(&record)),
+                        owner: DebitOwner::General {
+                            identity,
+                            format: None,
+                        },
+                        key,
+                        elements: 0,
+                        bytes,
+                    },
+                );
+                self.loans.revision = revision;
+                Ok(GeneralBundlePin { record })
+            },
+        )
+    }
+
     /// Current access pairs the supplied pin with the exact live registry root.
     pub(super) fn current_bundle<P: Scalar + 'static>(
         &self,

@@ -7,23 +7,83 @@ use super::super::publication::closure::{
 };
 use crate::{
     Heap,
-    loan::{
-        ExecutionAccount, GeneralTileDeclaration, LoanError, declaration::GeneralChannelGeometry,
-        registry::GeneralExternalUse,
+    heap::{
+        descriptors::DescriptorRecord,
+        resources::{ResourcePlan, ResourcePolicy, add, slab_bytes},
     },
+    loan::{
+        ExecutionAccount, GeneralNativeRequest, GeneralTileDeclaration, LoanError, charge,
+        declaration::GeneralChannelGeometry,
+        lifecycle::general::{GeneralCore, GeneralLoanChannel, OwnedGeneralLoan},
+        rc_bytes,
+        registry::{
+            AllocationKind, CleanupReceipt, Debit, DebitOwner, GeneralBundleOwner,
+            GeneralChannelDescriptor, GeneralChannelIdentity, GeneralChannelOccupation,
+            GeneralExternalUse, GeneralGroup, GeneralHeaderDebit, GeneralIdentity, GeneralLiveness,
+            GeneralQualifiedMaskVersion, GeneralRootDescriptor, GeneralState, GeneralTerminal,
+            GeneralUseRecord, GroupEntry, Token,
+        },
+        vector, words,
+    },
+    mask::storage::{LayoutRecord, MaskRecord, Native},
+    storage::Format,
 };
 use nrz_bindings::{ManagedSymbol, readings::algebra::Location};
+use std::rc::Rc;
 
+/// Native admission charges the original account before any reservation.
 const AT: Location = Location::new("general loan native preflight");
+
+/// Private owners become visible only after all fallible construction has ended.
+struct Prepared {
+    /// Sole detached owner with its original receipt.
+    core: Box<GeneralCore>,
+    /// Root and channel records prepared for one installation.
+    group: Box<GeneralGroup>,
+    /// Exact descriptor occupations.
+    descriptors: crate::heap::slots::PreparedSlots<DescriptorRecord>,
+    /// Exact layout occupations.
+    layouts: crate::heap::slots::PreparedSlots<Native<LayoutRecord>>,
+    /// Exact mask occupations.
+    masks: crate::heap::slots::PreparedSlots<Native<MaskRecord>>,
+    /// Nonowning byte and element records.
+    debits: Vec<Debit>,
+    /// Vacant or appended debit destinations in key order.
+    debit_slots: Vec<usize>,
+    /// Checked next mutation revision.
+    revision: u64,
+}
+
+/// Reserve one non-owning debit for an allocation already included in the resource plan.
+fn debit(
+    identity: GeneralIdentity,
+    kind: AllocationKind,
+    format: Option<Format>,
+    elements: usize,
+    bytes: usize,
+    records: &mut Vec<Debit>,
+    slots: &[usize],
+) -> Result<Token, LoanError> {
+    let key = crate::heap::identity::identity()?;
+    let slot = *slots.get(records.len()).ok_or(LoanError::CountOverflow)?;
+    records.push(Debit {
+        kind,
+        owner: DebitOwner::General { identity, format },
+        key,
+        elements,
+        bytes,
+    });
+    Ok(Token {
+        slot,
+        key,
+        receipt: identity.receipt,
+    })
+}
 
 /// Authenticated incidence has no native occupation and can be discarded on refusal.
 #[derive(Debug)]
 pub(in crate::loan) struct Checked {
     /// Contiguous channel-cell rows and reserved closure scratch.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "native admission retains these rows")
-    )]
     pub(in crate::loan) rows: ForwardIncidence,
     /// Ordered coordinates used to derive pinned coverage exactly once.
     #[cfg_attr(
@@ -55,10 +115,19 @@ pub(in crate::loan) fn check(
     coverage: &mut [bool],
     account: &mut ExecutionAccount,
 ) -> Result<Checked, LoanError> {
-    let counts = account.ledger.with_work_phase(
-        crate::loan::FAMILY,
-        "general native metadata",
-        |budget| {
+    let counts = metadata(declaration, account)?;
+    declaration.authenticate_geometry(heap, account, selected, geometry)?;
+    rows_and_external(declaration, counts, uses, selections, coverage, account)
+}
+
+/// Pay exactly one entry and the request's declared H+M+V+E+P positional visits.
+fn metadata(
+    declaration: &GeneralTileDeclaration,
+    account: &mut ExecutionAccount,
+) -> Result<[usize; 4], LoanError> {
+    account
+        .ledger
+        .with_work_phase(crate::loan::FAMILY, "general native metadata", |budget| {
             budget.work(1, AT)?;
             let counts = inventory_counts(declaration.inventory())?;
             let [vertices, entries, incidences, external] = counts;
@@ -76,15 +145,36 @@ pub(in crate::loan) fn check(
                 AT,
             )?;
             Ok::<[usize; 4], LoanError>(counts)
-        },
-    )?;
-    declaration.authenticate_geometry(heap, account, selected, geometry)?;
+        })
+}
+
+/// Construct rows and derive immutable external predicates after admission has paid metadata.
+fn rows_and_external(
+    declaration: &GeneralTileDeclaration,
+    counts: [usize; 4],
+    uses: &[GeneralExternalUse],
+    selections: &[ExternalPinSelection],
+    coverage: &mut [bool],
+    account: &mut ExecutionAccount,
+) -> Result<Checked, LoanError> {
+    account
+        .ledger
+        .with_work_phase(crate::loan::FAMILY, "general native rows", |budget| {
+            rows_and_external_on_budget(declaration, counts, uses, selections, coverage, budget)
+        })
+}
+
+/// Expand the already funded semantic rows and authenticate every pinned target.
+fn rows_and_external_on_budget<U: super::super::publication::closure::QualifiedExternalUse>(
+    declaration: &GeneralTileDeclaration,
+    counts: [usize; 4],
+    uses: &[U],
+    selections: &[ExternalPinSelection],
+    coverage: &mut [bool],
+    budget: &mut nrz_bindings::Budget,
+) -> Result<Checked, LoanError> {
     let (rows, sources) =
-        account
-            .ledger
-            .with_work_phase(crate::loan::FAMILY, "general native rows", |budget| {
-                ForwardIncidence::from_inventory_prepaid(declaration.inventory(), counts, budget)
-            })?;
+        ForwardIncidence::from_inventory_prepaid(declaration.inventory(), counts, budget)?;
     authenticated_external_coverage(
         declaration.inventory(),
         &sources,
@@ -93,4 +183,826 @@ pub(in crate::loan) fn check(
         coverage,
     )?;
     Ok(Checked { rows, sources })
+}
+
+/// Fixed request counts and conservative simultaneous byte plan before native reservation.
+struct Plan {
+    /// Exact dynamic allocation debit count, including zero-byte entries.
+    debit_count: usize,
+    /// Planned group backing capacity.
+    group_capacity: usize,
+    /// Planned debit backing capacity.
+    debit_capacity: usize,
+    /// Vacant or appended debit destinations in ascending order.
+    debit_slots: Vec<usize>,
+    /// Nonwrapping publication/terminal headroom.
+    revision: u64,
+    /// Sole original cleanup identity and entitlements.
+    cleanup: CleanupReceipt,
+}
+impl Plan {
+    /// Pay the request envelope and check native inventory limits before allocation.
+    fn new(
+        heap: &Heap,
+        request: &GeneralNativeRequest,
+        [vertices, entries, incidences, external_count]: [usize; 4],
+        budget: &mut nrz_bindings::Budget,
+    ) -> Result<Self, LoanError> {
+        let channels = request.geometry.len();
+        let reservations = channels
+            .checked_mul(3)
+            .and_then(|total| total.checked_add(1))
+            .ok_or(LoanError::CountOverflow)?;
+        let debit_count = GeneralHeaderDebit::total(channels)?;
+        let allocations = channels
+            .checked_mul(7)
+            .and_then(|total| total.checked_add(23))
+            .and_then(|total| total.checked_add(usize::from(channels != 0)))
+            .and_then(|total| total.checked_add(usize::from(!request.external.is_empty())))
+            .ok_or(LoanError::CountOverflow)?;
+        let edges = channels
+            .checked_mul(3)
+            .and_then(|total| total.checked_add(request.external.len()))
+            .and_then(|total| total.checked_add(2))
+            .ok_or(LoanError::CountOverflow)?;
+        let allowance = add(add(reservations, debit_count)?, add(allocations, edges)?)?;
+        charge(budget, add(1, allowance)?)?;
+        charge(budget, allowance)?;
+        // The vacant-slot worklist is temporary and lives before the owner guard.
+        charge(budget, 2)?;
+        let mut debit_slots = vector(debit_count)?;
+        debit_slots.resize(debit_count, 0);
+        heap.loans.vacant_inventory_into(&mut debit_slots)?;
+        let group_capacity = heap
+            .descriptors
+            .slots
+            .planned_len(channels.checked_add(1).ok_or(LoanError::CountOverflow)?)?
+            .max(heap.loans.groups.capacity());
+        let debit_capacity = add(*debit_slots.last().ok_or(LoanError::CountOverflow)?, 1)?
+            .max(heap.loans.debits.capacity());
+        heap.limits.check_inventory_records(debit_capacity)?;
+        let plan = Self {
+            debit_count,
+            group_capacity,
+            debit_capacity,
+            debit_slots,
+            revision: heap.loans.admission_revision()?,
+            cleanup: CleanupReceipt {
+                identity: crate::heap::identity::identity()?,
+                allocations,
+                records: add(reservations, debit_count)?,
+                edges,
+            },
+        };
+        charge(budget, heap.resource_work()?)?;
+        plan.preflight(
+            heap,
+            request,
+            [vertices, entries, incidences, external_count],
+            budget,
+        )?;
+        Ok(plan)
+    }
+
+    /// Check the simultaneous peak, including private arrays and replaced table backing.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the byte ledger lists every native owner explicitly"
+    )]
+    fn preflight(
+        &self,
+        heap: &Heap,
+        request: &GeneralNativeRequest,
+        [vertices, entries, incidences, external_count]: [usize; 4],
+        budget: &nrz_bindings::Budget,
+    ) -> Result<(), LoanError> {
+        let channels = request.geometry.len();
+        let mut retained = 0_usize;
+        let mut elements = [0_usize; 2];
+        for geometry in &request.geometry {
+            let extent = geometry.layout.extent();
+            let length = geometry.layout.region_entries();
+            elements[geometry.format.index()] = add(elements[geometry.format.index()], length)?;
+            let slab = match geometry.format {
+                Format::Binary32 => slab_bytes::<f32>(length)?,
+                Format::Binary64 => slab_bytes::<f64>(length)?,
+            };
+            retained = add(retained, slab)?;
+            retained = add(
+                retained,
+                words(extent.entries())
+                    .checked_mul(8)
+                    .ok_or(LoanError::ByteOverflow)?,
+            )?;
+            retained = add(
+                retained,
+                words(extent.rows())
+                    .checked_mul(8)
+                    .ok_or(LoanError::ByteOverflow)?,
+            )?;
+            retained = add(retained, rc_bytes::<LayoutRecord>())?;
+            retained = add(retained, rc_bytes::<MaskRecord>())?;
+            retained = add(
+                retained,
+                words(extent.rows())
+                    .checked_mul(8)
+                    .ok_or(LoanError::ByteOverflow)?,
+            )?;
+        }
+        let headers = [
+            size_of::<GeneralCore>(),
+            rc_bytes::<GeneralBundleOwner>(),
+            rc_bytes::<GeneralUseRecord>(),
+            rc_bytes::<GeneralLiveness>(),
+            size_of::<GeneralGroup>(),
+        ];
+        for bytes in headers {
+            retained = add(retained, bytes)?;
+        }
+        for bytes in [
+            channels.checked_mul(size_of::<GeneralLoanChannel>()),
+            channels.checked_mul(size_of::<GeneralChannelOccupation>()),
+            channels.checked_mul(size_of::<crate::binding::symbols::RegionCover>()),
+            entries.checked_mul(size_of::<std::cell::Cell<u64>>()),
+            self.debit_count.checked_mul(size_of::<(usize, u64)>()),
+            channels.checked_mul(size_of::<crate::loan::registry::GeneralPublishedChannel>()),
+            channels.checked_mul(size_of::<Option<GeneralQualifiedMaskVersion>>()),
+            Some(request.roots.capacity()),
+            Some(external_count),
+            request
+                .external
+                .capacity()
+                .checked_mul(size_of::<GeneralExternalUse>()),
+            request
+                .selections
+                .capacity()
+                .checked_mul(size_of::<ExternalPinSelection>()),
+            Some(request.declaration.retained_bytes()),
+        ] {
+            retained = add(retained, bytes.ok_or(LoanError::ByteOverflow)?)?;
+        }
+        let incidence = (channels + 1)
+            .checked_mul(size_of::<usize>())
+            .and_then(|bytes| bytes.checked_add((vertices + 1).checked_mul(size_of::<usize>())?))
+            .and_then(|bytes| {
+                bytes.checked_add(
+                    incidences
+                        .checked_mul(size_of::<super::super::publication::closure::Requirement>())?,
+                )
+            })
+            .and_then(|bytes| bytes.checked_add(vertices))
+            .and_then(|bytes| bytes.checked_add(words(vertices).checked_mul(8)?))
+            .and_then(|bytes| bytes.checked_add(vertices.checked_mul(size_of::<usize>())?))
+            .ok_or(LoanError::ByteOverflow)?;
+        retained = add(retained, incidence)?;
+        let mut scratch = self
+            .debit_count
+            .checked_mul(size_of::<Debit>())
+            .ok_or(LoanError::ByteOverflow)?;
+        scratch = add(
+            scratch,
+            self.debit_count
+                .checked_mul(size_of::<usize>())
+                .ok_or(LoanError::ByteOverflow)?,
+        )?;
+        for bytes in [
+            channels
+                .checked_add(1)
+                .and_then(|count| count.checked_mul(size_of::<DescriptorRecord>())),
+            channels.checked_mul(size_of::<GeneralChannelOccupation>()),
+            channels.checked_mul(size_of::<Native<LayoutRecord>>()),
+            channels.checked_mul(size_of::<Native<MaskRecord>>()),
+            channels
+                .checked_mul(3)
+                .and_then(|count| count.checked_add(1))
+                .and_then(|count| count.checked_mul(size_of::<crate::heap::identity::Key>())),
+            Some(incidence),
+        ] {
+            scratch = add(scratch, bytes.ok_or(LoanError::ByteOverflow)?)?;
+        }
+        scratch = add(
+            scratch,
+            external_count
+                .checked_mul(size_of::<ExternalSource>())
+                .ok_or(LoanError::ByteOverflow)?,
+        )?;
+        let mut overlap = 0;
+        for (growth, old) in [
+            heap.descriptors.slots.growth_bytes_reserved(channels + 1)?,
+            heap.masks.layouts.growth_bytes_reserved(channels)?,
+            heap.masks.masks.growth_bytes_reserved(channels)?,
+            super::growth(&heap.loans.groups, self.group_capacity)?,
+            super::growth(&heap.loans.debits, self.debit_capacity)?,
+        ] {
+            retained = add(retained, growth)?;
+            overlap = add(overlap, old)?;
+            scratch = add(scratch, old.checked_mul(2).ok_or(LoanError::ByteOverflow)?)?;
+        }
+        let resources = ResourcePlan {
+            elements,
+            retained,
+            scratch,
+            ..ResourcePlan::default()
+        };
+        heap.preflight_resources_scoped(
+            resources,
+            ResourcePolicy::from_budget(budget),
+            Some(overlap),
+        )?;
+        Ok(())
+    }
+}
+
+/// Prepare the complete general owner on the original account before installing any slot.
+/// # Panics
+/// Panics only if a successful preparation lost its original request, which the private
+/// no-fail ownership move cannot arrange.
+#[expect(
+    clippy::result_large_err,
+    reason = "the original request returns on refusal without a new allocation or debit"
+)]
+pub(in crate::loan) fn request(
+    heap: &mut Heap,
+    request: GeneralNativeRequest,
+    account: &mut ExecutionAccount,
+) -> Result<OwnedGeneralLoan, (LoanError, GeneralNativeRequest)> {
+    let mut request = Some(request);
+    let prepared = try_request(heap, &mut request, account);
+    match prepared {
+        Ok(prepared) => Ok(install(heap, prepared)),
+        Err(error) => Err((
+            error,
+            request.expect("refusal retains the original request"),
+        )),
+    }
+}
+
+/// Keep the request available to the refusal branch until preparation succeeds.
+fn try_request(
+    heap: &mut Heap,
+    request: &mut Option<GeneralNativeRequest>,
+    account: &mut ExecutionAccount,
+) -> Result<Prepared, LoanError> {
+    let borrowed = request.as_ref().ok_or(LoanError::WrongLoan)?;
+    let counts = metadata(&borrowed.declaration, account)?;
+    borrowed.declaration.authenticate_geometry(
+        heap,
+        account,
+        &borrowed.selected,
+        &borrowed.geometry,
+    )?;
+    if borrowed.roots.len() != counts[0] || borrowed.selections.len() != counts[3] {
+        return Err(LoanError::LayoutMismatch);
+    }
+    let plan =
+        account
+            .ledger
+            .with_work_phase(crate::loan::FAMILY, "general native plan", |budget| {
+                Plan::new(heap, borrowed, counts, budget)
+            })?;
+    let account_id = account.identity;
+    account.ledger.with_work_phase(
+        crate::loan::FAMILY,
+        "general native preparation",
+        |budget| prepare(heap, request, account_id, counts, plan, budget),
+    )
+}
+
+/// Fallible allocation and authentication finish before the no-fail installation move.
+/// # Panics
+/// Panics only if checked preparation lost the original request, which its exclusive
+/// request slot cannot arrange.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one native admission owns the complete allocation prefix"
+)]
+fn prepare(
+    heap: &mut Heap,
+    original_request: &mut Option<GeneralNativeRequest>,
+    account_id: u64,
+    counts: [usize; 4],
+    mut plan: Plan,
+    budget: &mut nrz_bindings::Budget,
+) -> Result<Prepared, LoanError> {
+    let request = original_request.as_mut().ok_or(LoanError::WrongLoan)?;
+    let receipt_id = plan.cleanup.identity;
+    let cleanup = std::mem::replace(&mut plan.cleanup, CleanupReceipt::empty(receipt_id));
+    let mut guard = crate::loan::preparation::Preparation::new(cleanup);
+    super::grow_tracked(&mut heap.loans.groups, plan.group_capacity, &mut guard)?;
+    super::grow_tracked(&mut heap.loans.debits, plan.debit_capacity, &mut guard)?;
+    let descriptor_plan = heap.descriptors.slots.change_tracked(
+        request.geometry.len() + 1,
+        heap.limits.descriptors,
+        &mut guard,
+        heap.graph_gate.as_deref(),
+    )?;
+    let layout_plan = heap.masks.layouts.change_tracked(
+        request.geometry.len(),
+        heap.limits.descriptors,
+        &mut guard,
+        heap.graph_gate.as_deref(),
+    )?;
+    let mask_plan = heap.masks.masks.change_tracked(
+        request.geometry.len(),
+        heap.limits.descriptors,
+        &mut guard,
+        heap.graph_gate.as_deref(),
+    )?;
+    let identity = GeneralIdentity {
+        scope: heap.scope,
+        account: account_id,
+        root: *descriptor_plan
+            .keys()
+            .first()
+            .ok_or(LoanError::CountOverflow)?,
+        request: crate::heap::identity::identity()?,
+        nonce: crate::heap::identity::identity()?,
+        declaration: request.declaration.identity(),
+        receipt: receipt_id,
+    };
+    let covers = heap.symbols.prepare_general_covers(
+        identity.declaration,
+        &request.selected,
+        &descriptor_plan.keys()[1..],
+        heap.limits.descriptors,
+        budget,
+    )?;
+    if !covers.is_empty() {
+        guard.acquired(false)?;
+    }
+    for cover in &covers {
+        if !cover.versions.is_empty() {
+            guard.acquired(false)?;
+        }
+    }
+    let mut coverage = vector(counts[3])?;
+    if counts[3] != 0 {
+        guard.acquired(false)?;
+    }
+    coverage.resize(counts[3], false);
+    let mut external = vector(request.external.len())?;
+    if !request.external.is_empty() {
+        guard.acquired(false)?;
+    }
+    let checked = rows_and_external_on_budget(
+        &request.declaration,
+        counts,
+        &request.external,
+        &request.selections,
+        &mut coverage,
+        budget,
+    )?;
+    let mut debit_records = vector(plan.debit_count)?;
+    guard.acquired(true)?;
+    let mut channels = vector(request.geometry.len())?;
+    if !request.geometry.is_empty() {
+        guard.acquired(false)?;
+    }
+    let mut occupations = vector(request.geometry.len())?;
+    if !request.geometry.is_empty() {
+        guard.acquired(false)?;
+    }
+    let mut descriptor_records = vector(request.geometry.len() + 1)?;
+    guard.acquired(true)?;
+    descriptor_records.push(DescriptorRecord::GeneralRoot(GeneralRootDescriptor {
+        identity,
+    }));
+    let mut layout_records = vector(request.geometry.len())?;
+    if !request.geometry.is_empty() {
+        guard.acquired(true)?;
+    }
+    let mut mask_records = vector(request.geometry.len())?;
+    if !request.geometry.is_empty() {
+        guard.acquired(true)?;
+    }
+    for (ordinal, geometry) in request.geometry.iter().enumerate() {
+        let channel_key = *descriptor_plan
+            .keys()
+            .get(ordinal + 1)
+            .ok_or(LoanError::CountOverflow)?;
+        let layout_key = *layout_plan
+            .keys()
+            .get(ordinal)
+            .ok_or(LoanError::CountOverflow)?;
+        let mask_key = *mask_plan
+            .keys()
+            .get(ordinal)
+            .ok_or(LoanError::CountOverflow)?;
+        let layout_version = crate::CellLayoutVersion {
+            scope: heap.scope,
+            key: layout_key,
+        };
+        let mask_version = crate::MaskVersion {
+            scope: heap.scope,
+            key: mask_key,
+            layout: layout_version,
+        };
+        let occupation = GeneralChannelOccupation {
+            channel: channel_key,
+            layout: layout_version,
+            mask: mask_version,
+        };
+        let extent = geometry.layout.extent();
+        let length = geometry.layout.region_entries();
+        let component_words = words(extent.entries());
+        let cell_words = words(extent.rows());
+        let matrix = match geometry.format {
+            Format::Binary32 => crate::loan::payload::Numerical::zeroed::<f32>(length)?,
+            Format::Binary64 => crate::loan::payload::Numerical::zeroed::<f64>(length)?,
+        };
+        if length != 0 {
+            guard.acquired(false)?;
+        }
+        let mut components = vector(component_words)?;
+        if component_words != 0 {
+            guard.acquired(false)?;
+        }
+        components.resize(component_words, 0);
+        let mut complete = vector(cell_words)?;
+        if cell_words != 0 {
+            guard.acquired(false)?;
+        }
+        complete.resize(cell_words, 0);
+        let mut mask_words = vector(cell_words)?;
+        if cell_words != 0 {
+            guard.acquired(false)?;
+        }
+        mask_words.resize(cell_words, 0);
+        let layout = Rc::new(LayoutRecord {
+            axis: geometry.axis,
+            components: geometry.layout.clone(),
+            gather: None,
+        });
+        guard.acquired(false)?;
+        let mask = Rc::new(MaskRecord {
+            layout: layout_version,
+            words: mask_words,
+        });
+        guard.acquired(false)?;
+        charge(budget, length + component_words + cell_words * 2)?;
+        let rounded = match geometry.format {
+            Format::Binary32 => slab_bytes::<f32>(length)?,
+            Format::Binary64 => slab_bytes::<f64>(length)?,
+        };
+        let payload = debit(
+            identity,
+            AllocationKind::Numerical,
+            Some(geometry.format),
+            length,
+            rounded,
+            &mut debit_records,
+            &plan.debit_slots,
+        )?;
+        let components_token = debit(
+            identity,
+            AllocationKind::Tracking,
+            None,
+            0,
+            component_words * 8,
+            &mut debit_records,
+            &plan.debit_slots,
+        )?;
+        let complete_token = debit(
+            identity,
+            AllocationKind::Tracking,
+            None,
+            0,
+            cell_words * 8,
+            &mut debit_records,
+            &plan.debit_slots,
+        )?;
+        let _layout_token = debit(
+            identity,
+            AllocationKind::Owner,
+            None,
+            0,
+            rc_bytes::<LayoutRecord>(),
+            &mut debit_records,
+            &plan.debit_slots,
+        )?;
+        let _mask_token = debit(
+            identity,
+            AllocationKind::Filled,
+            None,
+            0,
+            rc_bytes::<MaskRecord>() + cell_words * 8,
+            &mut debit_records,
+            &plan.debit_slots,
+        )?;
+        channels.push(GeneralLoanChannel {
+            occupation,
+            axis: geometry.axis,
+            extent,
+            format: geometry.format,
+            layout,
+            mask,
+            payload: crate::loan::payload::LoanChannel {
+                matrix,
+                components,
+                complete,
+                tokens: [payload, components_token, complete_token],
+            },
+        });
+        occupations.push(occupation);
+        descriptor_records.push(DescriptorRecord::GeneralChannel(GeneralChannelDescriptor {
+            identity: GeneralChannelIdentity {
+                group: identity,
+                ordinal,
+                channel: channel_key,
+            },
+            filled: false,
+        }));
+        layout_records.push(Native::Reserved(identity.root));
+        mask_records.push(Native::Reserved(identity.root));
+    }
+    let published = vector(request.geometry.len())?;
+    if !request.geometry.is_empty() {
+        guard.acquired(false)?;
+    }
+    let mut qualified = vector(request.geometry.len())?;
+    if !request.geometry.is_empty() {
+        guard.acquired(false)?;
+    }
+    qualified.resize(request.geometry.len(), None);
+    let bundle = Rc::new(GeneralBundleOwner {
+        payload: std::cell::OnceCell::new(),
+    });
+    guard.acquired(false)?;
+    let witness = Rc::new(GeneralLiveness {
+        identity,
+        receipt: receipt_id,
+    });
+    guard.acquired(false)?;
+    let core_token = debit(
+        identity,
+        AllocationKind::Owner,
+        None,
+        0,
+        size_of::<GeneralCore>(),
+        &mut debit_records,
+        &plan.debit_slots,
+    )?;
+    let _bundle_token = debit(
+        identity,
+        AllocationKind::Owner,
+        None,
+        0,
+        rc_bytes::<GeneralBundleOwner>(),
+        &mut debit_records,
+        &plan.debit_slots,
+    )?;
+    let use_record_index = GeneralHeaderDebit::Use.index(request.geometry.len())?;
+    if debit_records.len() != use_record_index {
+        return Err(LoanError::WrongLoan);
+    }
+    let use_token = debit(
+        identity,
+        AllocationKind::Owner,
+        None,
+        0,
+        rc_bytes::<GeneralUseRecord>(),
+        &mut debit_records,
+        &plan.debit_slots,
+    )?;
+    let witness_token = debit(
+        identity,
+        AllocationKind::Owner,
+        None,
+        0,
+        rc_bytes::<GeneralLiveness>(),
+        &mut debit_records,
+        &plan.debit_slots,
+    )?;
+    let group_token = debit(
+        identity,
+        AllocationKind::Owner,
+        None,
+        0,
+        size_of::<GeneralGroup>(),
+        &mut debit_records,
+        &plan.debit_slots,
+    )?;
+    let _group_channels_token = debit(
+        identity,
+        AllocationKind::Owner,
+        None,
+        0,
+        occupations.capacity() * size_of::<GeneralChannelOccupation>(),
+        &mut debit_records,
+        &plan.debit_slots,
+    )?;
+    let locator_token = debit(
+        identity,
+        AllocationKind::Owner,
+        None,
+        0,
+        plan.debit_count * size_of::<(usize, u64)>(),
+        &mut debit_records,
+        &plan.debit_slots,
+    )?;
+    let core_channels_token = debit(
+        identity,
+        AllocationKind::Owner,
+        None,
+        0,
+        channels.capacity() * size_of::<GeneralLoanChannel>(),
+        &mut debit_records,
+        &plan.debit_slots,
+    )?;
+    let _published_token = debit(
+        identity,
+        AllocationKind::Owner,
+        None,
+        0,
+        published.capacity() * size_of::<crate::loan::registry::GeneralPublishedChannel>(),
+        &mut debit_records,
+        &plan.debit_slots,
+    )?;
+    let _qualified_token = debit(
+        identity,
+        AllocationKind::Owner,
+        None,
+        0,
+        qualified.capacity() * size_of::<Option<GeneralQualifiedMaskVersion>>(),
+        &mut debit_records,
+        &plan.debit_slots,
+    )?;
+    let roots_token = debit(
+        identity,
+        AllocationKind::Owner,
+        None,
+        0,
+        request.roots.capacity(),
+        &mut debit_records,
+        &plan.debit_slots,
+    )?;
+    let coverage_token = debit(
+        identity,
+        AllocationKind::Owner,
+        None,
+        0,
+        coverage.capacity(),
+        &mut debit_records,
+        &plan.debit_slots,
+    )?;
+    let _external_token = debit(
+        identity,
+        AllocationKind::Owner,
+        None,
+        0,
+        external.capacity() * size_of::<GeneralExternalUse>(),
+        &mut debit_records,
+        &plan.debit_slots,
+    )?;
+    let _selections_token = debit(
+        identity,
+        AllocationKind::Owner,
+        None,
+        0,
+        request.selections.capacity() * size_of::<ExternalPinSelection>(),
+        &mut debit_records,
+        &plan.debit_slots,
+    )?;
+    let _incidence_token = debit(
+        identity,
+        AllocationKind::Owner,
+        None,
+        0,
+        checked.rows.retained_bytes()? - size_of::<ForwardIncidence>(),
+        &mut debit_records,
+        &plan.debit_slots,
+    )?;
+    let _membership_token = debit(
+        identity,
+        AllocationKind::Owner,
+        None,
+        0,
+        request.declaration.retained_bytes(),
+        &mut debit_records,
+        &plan.debit_slots,
+    )?;
+    let covers_token = debit(
+        identity,
+        AllocationKind::Owner,
+        None,
+        0,
+        covers.capacity() * size_of::<crate::binding::symbols::RegionCover>(),
+        &mut debit_records,
+        &plan.debit_slots,
+    )?;
+    for cover in &covers {
+        let _ = debit(
+            identity,
+            AllocationKind::Owner,
+            None,
+            0,
+            cover.versions.capacity() * size_of::<std::cell::Cell<u64>>(),
+            &mut debit_records,
+            &plan.debit_slots,
+        )?;
+    }
+    if debit_records.len() != plan.debit_count {
+        return Err(LoanError::WrongLoan);
+    }
+    let initial = Rc::new(GeneralUseRecord {
+        identity: use_token.key,
+        account: identity.account,
+        group: identity,
+        bundle: Rc::clone(&bundle),
+        token: use_token,
+    });
+    guard.acquired(false)?;
+    debit_records[use_record_index].kind = AllocationKind::GeneralUse(Rc::downgrade(&initial));
+    let mut locators = vector(plan.debit_count)?;
+    guard.acquired(false)?;
+    locators.extend(
+        debit_records
+            .iter()
+            .enumerate()
+            .map(|(index, record)| (plan.debit_slots[index], record.key)),
+    );
+    let group = Box::new(GeneralGroup {
+        identity,
+        channels: occupations.into_boxed_slice(),
+        debits: locators.into_boxed_slice(),
+        group_debit: (group_token.slot, group_token.key),
+        locator_debit: (locator_token.slot, locator_token.key),
+        state: GeneralState::Reserved,
+        outcome: GeneralTerminal::Pending,
+        delivered: false,
+    });
+    guard.acquired(false)?;
+    let descriptors = descriptor_plan.bind(descriptor_records)?;
+    let layouts = layout_plan.bind(layout_records)?;
+    let masks = mask_plan.bind(mask_records)?;
+    let shell = Box::<GeneralCore>::new_uninit();
+    guard.acquired(false)?;
+    let cleanup = guard.finish()?;
+    let request = original_request
+        .take()
+        .expect("checked preparation owns the request");
+    external.extend(
+        request
+            .external
+            .into_iter()
+            .map(crate::loan::GeneralInputUse::into_record),
+    );
+    let core = Box::write(
+        shell,
+        GeneralCore {
+            identity,
+            declaration: request.declaration,
+            covers,
+            channels: channels.into_boxed_slice(),
+            incidence: checked.rows,
+            roots: request.roots,
+            external_coverage: coverage,
+            external,
+            selections: request.selections,
+            published,
+            qualified,
+            bundle,
+            initial,
+            cleanup,
+            headers: [core_token, witness_token],
+            discarded: [
+                core_channels_token,
+                roots_token,
+                coverage_token,
+                covers_token,
+            ],
+            witness,
+        },
+    );
+    Ok(Prepared {
+        core,
+        group,
+        descriptors,
+        layouts,
+        masks,
+        debits: debit_records,
+        debit_slots: plan.debit_slots,
+        revision: plan.revision,
+    })
+}
+
+/// The no-fail phase installs one root, its channels and all prepaid debits atomically.
+fn install(heap: &mut Heap, mut prepared: Prepared) -> OwnedGeneralLoan {
+    let identity = prepared.core.identity;
+    heap.descriptors.slots.publish(prepared.descriptors);
+    heap.masks.layouts.publish(prepared.layouts);
+    heap.masks.masks.publish(prepared.masks);
+    while heap.loans.groups.len() < heap.descriptors.slots.scan_work() {
+        heap.loans.groups.push(None);
+    }
+    prepared.group.state = GeneralState::Out(Rc::downgrade(&prepared.core.witness));
+    heap.loans.groups[identity.root.slot] = Some(GroupEntry::General(prepared.group));
+    for (index, debit) in prepared.debits.into_iter().enumerate() {
+        heap.loans.install(prepared.debit_slots[index], debit);
+    }
+    heap.loans.pending += 1;
+    heap.loans.revision = prepared.revision;
+    OwnedGeneralLoan {
+        core: prepared.core,
+    }
 }

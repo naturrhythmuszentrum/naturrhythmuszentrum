@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Request-owned original symbol membership before native loan reservation.
 
+use crate::heap::identity::Key;
 use crate::{
     Heap,
     loan::{ExecutionAccount, LoanError},
@@ -15,6 +16,8 @@ use nrz_bindings::{
 
 /// Stable caller-ledger location for the preparation boundary.
 const AT: Location = Location::new("managed symbol membership");
+/// The existing binding cover owner charges its general-channel preparation separately.
+const COVER_AT: Location = Location::new("managed general symbol covers");
 
 impl Heap {
     /// Ask this heap's binding inventory to seal fresh channel membership.
@@ -42,6 +45,148 @@ impl super::Inventory {
     ) -> ManagedMembershipOutcome {
         request.prepare(scope, account)
     }
+
+    /// Prepare one ordered cover per planned native channel occupation before lending.
+    pub(crate) fn prepare_general_covers(
+        &mut self,
+        declaration: u64,
+        symbols: &[ManagedSymbol],
+        keys: &[Key],
+        limit: usize,
+        budget: &mut Budget,
+    ) -> Result<Vec<super::RegionCover>, LoanError> {
+        budget.work(1, COVER_AT)?;
+        if symbols.len() != keys.len() {
+            return Err(LoanError::LayoutMismatch);
+        }
+        let channels = symbols.len();
+        let mut entries = 0_usize;
+        for symbol in symbols {
+            let [rows, columns] = symbol.shape();
+            let count = usize::try_from(u64::from(rows) * u64::from(columns))
+                .map_err(|_| LoanError::CountOverflow)?;
+            entries = entries.checked_add(count).ok_or(LoanError::CountOverflow)?;
+        }
+        // H positional visits, V initialized versions, and acquisition plus cleanup
+        // for the cover array, possible table replacement, H version arrays and H edges.
+        let visits = channels
+            .checked_mul(5)
+            .and_then(|total| total.checked_add(entries))
+            .and_then(|total| total.checked_add(4))
+            .ok_or(LoanError::CountOverflow)?;
+        budget.work(
+            u64::try_from(visits).map_err(|_| LoanError::CountOverflow)?,
+            COVER_AT,
+        )?;
+        let row = size_of::<Option<super::RegionCover>>();
+        let max_slot = keys.iter().map(|key| key.slot).max().unwrap_or(0);
+        let projected = if keys.is_empty() {
+            self.entries.capacity()
+        } else {
+            self.entries
+                .capacity()
+                .max(max_slot.checked_add(1).ok_or(LoanError::CountOverflow)?)
+        };
+        let staged = channels
+            .checked_mul(size_of::<super::RegionCover>())
+            .and_then(|bytes| {
+                bytes.checked_add(entries.checked_mul(size_of::<std::cell::Cell<u64>>())?)
+            })
+            .and_then(|bytes| bytes.checked_add(projected.checked_mul(row)?))
+            .and_then(|bytes| bytes.checked_add(self.entries.capacity().checked_mul(row)?))
+            .ok_or(LoanError::ByteOverflow)?;
+        budget.check(
+            BudgetKind::StagedPayloadBytes,
+            u64::try_from(staged).map_err(|_| LoanError::ByteOverflow)?,
+            COVER_AT,
+        )?;
+        #[cfg(test)]
+        crate::loan::fault::before()?;
+        let mut covers = super::super::buffer(channels)?;
+        for (ordinal, (symbol, key)) in symbols.iter().zip(keys).enumerate() {
+            let [rows, columns] = symbol.shape();
+            let count = usize::try_from(u64::from(rows) * u64::from(columns))
+                .map_err(|_| LoanError::CountOverflow)?;
+            let stamp = crate::ValueStamp {
+                id: crate::ValueId(crate::heap::identity::identity()?),
+                version: crate::ValueVersion(1),
+            };
+            covers.push(self.reserve_cover(
+                *key,
+                stamp,
+                super::Sponsor::General {
+                    symbol: symbol.clone(),
+                    declaration,
+                    ordinal,
+                },
+                count,
+                limit,
+            )?);
+        }
+        Ok(covers)
+    }
+
+    /// Authenticate one installed cover before any native reclaim mutation.
+    pub(crate) fn authenticate_general_cover(
+        &self,
+        declaration: u64,
+        ordinal: usize,
+        symbol: &ManagedSymbol,
+        key: Key,
+    ) -> Result<(), LoanError> {
+        let cover = self.cover(key)?;
+        let super::Sponsor::General {
+            symbol: covered,
+            declaration: actual,
+            ordinal: position,
+        } = &cover.sponsor
+        else {
+            return Err(LoanError::WrongLoan);
+        };
+        if *actual != declaration || *position != ordinal || covered.node() != symbol.node() {
+            return Err(LoanError::WrongLoan);
+        }
+        Ok(())
+    }
+
+    /// Remove one authenticated general cover after the last published use retires.
+    pub(crate) fn release_general_cover(&mut self, key: Key) {
+        if let Some(slot) = self.entries.get_mut(key.slot) {
+            *slot = None;
+        }
+    }
+}
+
+/// Distinct descriptor slots with equal generations receive different cover identities.
+/// ´test:unit:general-symbol-cover-stamps-distinct´
+#[cfg(test)]
+#[test]
+fn general_symbol_cover_stamps_distinct() -> Result<(), Box<dyn std::error::Error>> {
+    use nrz_bindings::{BindingSymbols, Descriptor};
+
+    let mut budget = Budget::new(Limits::default())?;
+    let symbols =
+        BindingSymbols::declare(&Descriptor::ratio(), [1, 1], [false, false], &mut budget)?;
+    let symbol = ManagedSymbol::Quantity(symbols.value().clone());
+    let mut inventory = super::Inventory::default();
+    let covers = inventory.prepare_general_covers(
+        7,
+        &[symbol.clone(), symbol],
+        &[
+            Key {
+                slot: 0,
+                generation: 1,
+            },
+            Key {
+                slot: 1,
+                generation: 1,
+            },
+        ],
+        2,
+        &mut budget,
+    )?;
+    assert_ne!(covers[0].stamp.id, covers[1].stamp.id);
+    Ok(())
 }
 
 /// A checked semantic inventory with the original requested channel order.
@@ -144,22 +289,8 @@ impl ManagedMembershipRequest {
 #[derive(Debug)]
 pub struct ManagedMembership {
     /// Nonreused numerical heap scope sealed during preparation.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "general native admission authenticates this scope"
-        )
-    )]
     heap_scope: u64,
     /// Caller account identity sealed during preparation.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "general native admission authenticates this account"
-        )
-    )]
     account: u64,
     /// One fresh identity adopted by the native declaration.
     identity: u64,
@@ -203,10 +334,6 @@ impl ManagedMembership {
     /// The caller prepays the native channel visits before calling this comparison.
     /// # Errors
     /// Refuses a foreign heap, account, declaration or changed channel order.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "general native admission will call this check")
-    )]
     pub(crate) fn authenticate(
         &self,
         heap: &Heap,

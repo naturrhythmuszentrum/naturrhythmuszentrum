@@ -91,7 +91,6 @@ pub(crate) struct GeneralRootDescriptor {
 }
 /// One general channel in the existing descriptor table.
 #[derive(Debug)]
-#[expect(dead_code, reason = "general admission reserves this descriptor")]
 pub(crate) struct GeneralChannelDescriptor {
     /// Compact group, ordinal and exact occupation.
     pub(super) identity: GeneralChannelIdentity,
@@ -136,7 +135,7 @@ fn loan_general_native_owner_layout() {
             size_of::<super::reader::GeneralPublishedTile>(),
             size_of::<super::reader::GeneralTileReader<'_>>(),
         ],
-        [312, 312, 248, 160, 112, 16, 264, 8, 8, 16]
+        [344, 344, 248, 160, 112, 16, 264, 8, 8, 16]
     );
 }
 /// A general qualified reader checks original target, version and hole before any load.
@@ -257,7 +256,8 @@ fn general_qualified_reader<P: nrz_scalar::Scalar + From<f32> + PartialEq + 'sta
         })]
         .into_boxed_slice(),
         incidence,
-        external: Vec::new().into_boxed_slice(),
+        external: Vec::new(),
+        selections: Vec::new(),
         cleanup: CleanupReceipt::empty(identity.receipt),
     };
     assert!(bundle.qualified_external(0, &original, 0)?);
@@ -288,7 +288,7 @@ fn general_qualified_reader<P: nrz_scalar::Scalar + From<f32> + PartialEq + 'sta
         .key
         .generation -= 1;
     let owner = Rc::new(GeneralBundleOwner {
-        payload: Some(bundle),
+        payload: std::cell::OnceCell::from(bundle),
     });
     let use_record = Rc::new(GeneralUseRecord {
         identity: 9,
@@ -470,6 +470,41 @@ fn loan_general_debit_locator_order() -> Result<(), LoanError> {
     registry.vacant_inventory_into(&mut positions)?;
     assert_eq!(positions, [0, 2, 3, 4]);
     registry.vacant_inventory_into(&mut [])?;
+    assert_eq!(GeneralHeaderDebit::total(0)?, GeneralHeaderDebit::COUNT);
+    assert_eq!(
+        GeneralHeaderDebit::total(4)?,
+        4 * 6 + GeneralHeaderDebit::COUNT
+    );
+    assert_eq!(GeneralHeaderDebit::Use.index(4)?, 4 * 5 + 2);
+    assert!(GeneralHeaderDebit::released_after_publication(1, 4));
+    assert!(GeneralHeaderDebit::released_after_publication(
+        4 * 5 + 16,
+        4
+    ));
+    assert!(!GeneralHeaderDebit::released_after_publication(
+        4 * 5 + 1,
+        4
+    ));
+    assert_eq!(
+        GeneralHeaderDebit::publication_release_allocations(0, false, false)?,
+        0
+    );
+    assert_eq!(
+        GeneralHeaderDebit::publication_release_allocations(0, true, false)?,
+        2
+    );
+    assert_eq!(
+        GeneralHeaderDebit::publication_release_allocations(1, true, false)?,
+        3
+    );
+    assert_eq!(
+        GeneralHeaderDebit::publication_release_allocations(2, true, false)?,
+        4
+    );
+    assert_eq!(
+        GeneralHeaderDebit::publication_release_allocations(2, true, true)?,
+        5
+    );
     Ok(())
 }
 /// General slab debits partition scalar counts by their own formats.
@@ -622,13 +657,8 @@ pub enum GeneralProducerOutcome {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum GeneralTerminal {
     /// Detached owner remains active.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "general admission will set this state")
-    )]
     Pending,
     /// Complete publication is installed.
-    #[expect(dead_code, reason = "general publication will set this state")]
     Published,
     /// Original owner ended without publication.
     Absent(AbsenceReason),
@@ -665,10 +695,6 @@ pub(super) enum AllocationKind {
     /// Each independently admitted public pin header.
     Pin,
     /// Independent general use header with a compact weak expiration witness.
-    #[expect(
-        dead_code,
-        reason = "general publication will install initial and later uses"
-    )]
     GeneralUse(Weak<GeneralUseRecord>),
     /// One shared filled-word owner and its aligned shell.
     Filled,
@@ -719,13 +745,6 @@ pub(super) enum DebitOwner {
     /// Numerical group occupation.
     Bundle(Identity),
     /// General allocation: only numerical slabs carry a scalar format.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "general admission installs this compact debit owner"
-        )
-    )]
     General {
         /// Exact request and root authority.
         identity: GeneralIdentity,
@@ -838,7 +857,7 @@ pub(super) struct GeneralLiveness {
 #[derive(Debug)]
 pub(super) struct GeneralBundleOwner {
     /// Immutable payload, absent only in the private preparation shell.
-    pub(super) payload: Option<GeneralBundle>,
+    pub(super) payload: std::cell::OnceCell<GeneralBundle>,
 }
 /// One original channel's published numerical and qualified native owners.
 #[derive(Debug)]
@@ -870,13 +889,6 @@ pub(super) struct GeneralQualifiedMaskVersion {
 }
 /// Every external use keeps its own published numerical ancestor alive.
 #[derive(Debug)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "general admission will retain external published uses"
-    )
-)]
 pub(super) enum GeneralExternalUse {
     /// Existing fixed published use.
     Fixed(super::reader::RecordPin),
@@ -885,14 +897,7 @@ pub(super) enum GeneralExternalUse {
 }
 /// A retained use selects one of its exact published channel kinds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "general admission supplies ordered external selections"
-    )
-)]
-pub(super) enum GeneralTargetChannel {
+pub enum GeneralTargetChannel {
     /// Existing fixed route channel.
     Fixed(HostChannel),
     /// Ordered channel of a previously published general bundle.
@@ -911,20 +916,7 @@ impl GeneralExternalUse {
                 pin.qualified_external(channel, symbol, entry)
             }
             (Self::General(use_record), GeneralTargetChannel::General(channel)) => {
-                let bundle = use_record
-                    .bundle
-                    .payload
-                    .as_ref()
-                    .ok_or(LoanError::WrongLoan)?;
-                let correct_use = use_record.group == bundle.identity
-                    && use_record.account != 0
-                    && use_record.identity != 0
-                    && use_record.token.key == use_record.identity
-                    && use_record.token.receipt == bundle.identity.receipt;
-                if !correct_use {
-                    return Err(LoanError::WrongLoan);
-                }
-                bundle.qualified_external(channel, symbol, entry)
+                use_record.qualified_external(channel, symbol, entry)
             }
             _ => Err(LoanError::TargetMismatch),
         }
@@ -943,6 +935,26 @@ pub(super) struct GeneralUseRecord {
     pub(super) bundle: Rc<GeneralBundleOwner>,
     /// Unique conservative header debit.
     pub(super) token: Token,
+}
+impl GeneralUseRecord {
+    /// Authenticate this original general use and its selected qualified target.
+    pub(super) fn qualified_external(
+        &self,
+        channel: usize,
+        symbol: &nrz_bindings::ManagedSymbol,
+        entry: usize,
+    ) -> Result<bool, LoanError> {
+        let bundle = self.bundle.payload.get().ok_or(LoanError::WrongLoan)?;
+        let correct_use = self.group == bundle.identity
+            && self.account != 0
+            && self.identity != 0
+            && self.token.key == self.identity
+            && self.token.receipt == bundle.identity.receipt;
+        if !correct_use {
+            return Err(LoanError::WrongLoan);
+        }
+        bundle.qualified_external(channel, symbol, entry)
+    }
 }
 /// Immutable general bundle retains its declaration, channels and external ancestors.
 #[derive(Debug)]
@@ -966,7 +978,13 @@ pub(super) struct GeneralBundle {
         dead_code,
         reason = "general readers will inspect retained external uses"
     )]
-    pub(super) external: Box<[GeneralExternalUse]>,
+    pub(super) external: Vec<GeneralExternalUse>,
+    /// Ordered use/channel selections authenticate each original external incidence.
+    #[expect(
+        dead_code,
+        reason = "general readers inspect retained target selections"
+    )]
+    pub(super) selections: Vec<super::lifecycle::publication::closure::ExternalPinSelection>,
     /// Same prepaid destruction identity through core-to-bundle transfer.
     #[expect(dead_code, reason = "general reclaim will inspect the cleanup receipt")]
     pub(super) cleanup: CleanupReceipt,
@@ -1031,10 +1049,6 @@ impl GeneralBundle {
         Ok(super::payload::bit(&channel.mask.words, cell))
     }
     /// Check original graph-backed target identity before a general external edge is satisfied.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "general external uses call this check")
-    )]
     pub(super) fn qualified_external(
         &self,
         ordinal: usize,
@@ -1197,12 +1211,129 @@ pub(super) struct GeneralGroup {
     /// One terminal delivery, including empty declarations.
     pub(super) delivered: bool,
 }
+/// Ordered general debit headers follow five debits per channel and precede version debits.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(usize)]
+pub(super) enum GeneralHeaderDebit {
+    /// Detached core box.
+    Core,
+    /// Published bundle shell.
+    Bundle,
+    /// Initial funded use.
+    Use,
+    /// Detached liveness witness.
+    Witness,
+    /// Root group box.
+    Group,
+    /// Group channel occupations.
+    GroupChannels,
+    /// Cancellation locators.
+    Locators,
+    /// Detached channel records.
+    CoreChannels,
+    /// Published channel records.
+    Published,
+    /// Qualified attachments.
+    Qualified,
+    /// Requested roots.
+    Roots,
+    /// External coverage scratch.
+    Coverage,
+    /// Retained external uses.
+    External,
+    /// Target selections.
+    Selections,
+    /// Contiguous incidence rows.
+    Incidence,
+    /// Sealed symbol membership.
+    Membership,
+    /// Prepared original symbol covers.
+    Covers,
+}
+impl GeneralHeaderDebit {
+    /// Every channel contributes slab, component, cell, layout and mask debits.
+    const CHANNEL_STRIDE: usize = 5;
+    /// Component tracking is released at publication.
+    const CHANNEL_COMPONENTS: usize = 1;
+    /// Complete-cell tracking is released at publication.
+    const CHANNEL_COMPLETE: usize = 2;
+    /// Fixed header extent before one variable version debit per channel.
+    pub(super) const COUNT: usize = Self::Covers as usize + 1;
+    /// One authoritative ordinal order, including headers retained at publication.
+    const ORDER: [Self; Self::COUNT] = [
+        Self::Core,
+        Self::Bundle,
+        Self::Use,
+        Self::Witness,
+        Self::Group,
+        Self::GroupChannels,
+        Self::Locators,
+        Self::CoreChannels,
+        Self::Published,
+        Self::Qualified,
+        Self::Roots,
+        Self::Coverage,
+        Self::External,
+        Self::Selections,
+        Self::Incidence,
+        Self::Membership,
+        Self::Covers,
+    ];
+
+    /// Locate one header after the complete channel prefix.
+    pub(super) fn index(self, channels: usize) -> Result<usize, LoanError> {
+        channels
+            .checked_mul(Self::CHANNEL_STRIDE)
+            .and_then(|prefix| prefix.checked_add(self as usize))
+            .ok_or(LoanError::CountOverflow)
+    }
+
+    /// Count all channel, header and per-cover version debits.
+    pub(super) fn total(channels: usize) -> Result<usize, LoanError> {
+        channels
+            .checked_mul(Self::CHANNEL_STRIDE + 1)
+            .and_then(|prefix| prefix.checked_add(Self::COUNT))
+            .ok_or(LoanError::CountOverflow)
+    }
+
+    /// Released original debit positions may be vacant after publication or use expiry.
+    pub(super) fn released_after_publication(index: usize, channels: usize) -> bool {
+        let Some(prefix) = channels.checked_mul(Self::CHANNEL_STRIDE) else {
+            return false;
+        };
+        if index < prefix {
+            let part = index % Self::CHANNEL_STRIDE;
+            return part == Self::CHANNEL_COMPONENTS || part == Self::CHANNEL_COMPLETE;
+        }
+        let offset = index - prefix;
+        matches!(
+            Self::ORDER.get(offset).copied(),
+            Some(
+                Self::Core
+                    | Self::Use
+                    | Self::Witness
+                    | Self::CoreChannels
+                    | Self::Roots
+                    | Self::Coverage
+                    | Self::Covers
+            )
+        )
+    }
+
+    /// Count only guarded allocations discarded when publication moves the bundle.
+    pub(super) fn publication_release_allocations(
+        tracking: usize,
+        channels_nonempty: bool,
+        coverage_nonempty: bool,
+    ) -> Result<usize, LoanError> {
+        tracking
+            .checked_add(2 * usize::from(channels_nonempty))
+            .and_then(|count| count.checked_add(usize::from(coverage_nonempty)))
+            .ok_or(LoanError::CountOverflow)
+    }
+}
 /// General roots use a typed owner instead of reusing the fixed three-channel payload.
 #[derive(Debug)]
-#[expect(
-    dead_code,
-    reason = "general admission and publication install these states"
-)]
 pub(super) enum GeneralState {
     /// Private occupation before the detached owner escapes.
     Reserved,
@@ -1223,13 +1354,6 @@ pub(super) enum GroupEntry {
     /// Existing fixed routes keep their inline group representation.
     Fixed(Group),
     /// General routes own one variable record without widening fixed payloads.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "native general admission constructs this alternative"
-        )
-    )]
     General(Box<GeneralGroup>),
 }
 impl GroupEntry {
@@ -1558,13 +1682,6 @@ impl Registry {
     /// Work debit depends on the number of unrelated occupied rows.
     /// # Errors
     /// Refuses unrepresentable appended positions.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "general admission supplies the prepaid locator destination"
-        )
-    )]
     pub(super) fn vacant_inventory_into(&self, positions: &mut [usize]) -> Result<(), LoanError> {
         let mut found = 0;
         for (slot, entry) in self.debits.iter().enumerate() {

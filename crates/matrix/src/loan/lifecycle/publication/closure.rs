@@ -7,18 +7,14 @@ use nrz_bindings::readings::algebra::{
     Location,
     limits::{Budget, BudgetKind},
 };
-use nrz_bindings::{ManagedInventory, ManagedTarget};
+use nrz_bindings::{ManagedInventory, ManagedSymbol, ManagedTarget};
 
 /// Fixed caller-ledger location for the forward-incidence walk.
 const AT: Location = Location::new("general loan filled closure");
 
 /// One local requirement or an ordinal into the caller's checked external coverage.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "general native admission supplies these rows")
-)]
-pub(super) enum Requirement {
+pub(in crate::loan) enum Requirement {
     /// Bundle-local channel-cell ordinal.
     Local(usize),
     /// External target selection whose pin is authenticated by native admission.
@@ -37,27 +33,29 @@ pub(in crate::loan) struct ExternalSource {
 }
 /// One external occurrence selects a retained use and its qualified channel.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "native admission supplies selections")
-)]
-pub(in crate::loan) struct ExternalPinSelection {
+pub struct ExternalPinSelection {
     /// Ordered position in the caller's retained published-use array.
     pub(in crate::loan) use_ordinal: usize,
     /// Exact fixed or general channel whose original symbol the incidence targets.
     pub(in crate::loan) channel: GeneralTargetChannel,
 }
+impl ExternalPinSelection {
+    /// Name one supplied published use and its exact original channel kind.
+    #[must_use]
+    pub const fn new(use_ordinal: usize, channel: GeneralTargetChannel) -> Self {
+        Self {
+            use_ordinal,
+            channel,
+        }
+    }
+}
 
 /// Fill one exact-length private coverage slice from authenticated published uses.
 /// The metadata visit already paid each occurrence before this bounded traversal.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "native admission consumes coverage")
-)]
-pub(in crate::loan) fn authenticated_external_coverage(
+pub(in crate::loan) fn authenticated_external_coverage<U: QualifiedExternalUse>(
     inventory: &ManagedInventory,
     sources: &[ExternalSource],
-    uses: &[GeneralExternalUse],
+    uses: &[U],
     selections: &[ExternalPinSelection],
     coverage: &mut [bool],
 ) -> Result<(), LoanError> {
@@ -82,6 +80,37 @@ pub(in crate::loan) fn authenticated_external_coverage(
     Ok(())
 }
 
+/// A retained or still request-owned use supplies the same qualified coverage check.
+pub(in crate::loan) trait QualifiedExternalUse {
+    /// Authenticate one original published target and its filled mask.
+    fn qualified_external(
+        &self,
+        channel: GeneralTargetChannel,
+        symbol: &ManagedSymbol,
+        entry: usize,
+    ) -> Result<bool, LoanError>;
+}
+impl QualifiedExternalUse for GeneralExternalUse {
+    fn qualified_external(
+        &self,
+        channel: GeneralTargetChannel,
+        symbol: &ManagedSymbol,
+        entry: usize,
+    ) -> Result<bool, LoanError> {
+        self.qualified_external(channel, symbol, entry)
+    }
+}
+impl QualifiedExternalUse for crate::loan::GeneralInputUse {
+    fn qualified_external(
+        &self,
+        channel: GeneralTargetChannel,
+        symbol: &ManagedSymbol,
+        entry: usize,
+    ) -> Result<bool, LoanError> {
+        self.qualified_external(channel, symbol, entry)
+    }
+}
+
 /// Contiguous rows and their exact original external target coordinates.
 type ExpandedRows = (
     Vec<usize>,
@@ -92,10 +121,6 @@ type ExpandedRows = (
 
 /// Sealed contiguous forward rows; no reverse index or strong local edge exists.
 #[derive(Debug)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "general native admission retains this inventory")
-)]
 pub(in crate::loan) struct ForwardIncidence {
     /// Ordered channel-cell prefixes retained for native root and qualified reads.
     channels: Vec<usize>,
@@ -314,7 +339,7 @@ impl ForwardIncidence {
     ///
     /// # Errors
     /// Refuses mismatched bitmaps, scratch ceiling, allocation or exhausted Work.
-    pub(super) fn closed(
+    pub(in crate::loan) fn closed(
         &mut self,
         complete: &[bool],
         roots: &[bool],
@@ -393,7 +418,7 @@ impl ForwardIncidence {
     }
 
     /// Full owned header and vector backing capacity, excluding external pins.
-    pub(super) fn retained_bytes(&self) -> Result<usize, LoanError> {
+    pub(in crate::loan) fn retained_bytes(&self) -> Result<usize, LoanError> {
         size_of::<Self>()
             .checked_add(
                 self.channels

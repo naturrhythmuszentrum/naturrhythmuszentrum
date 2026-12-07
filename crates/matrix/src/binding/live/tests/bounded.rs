@@ -162,10 +162,10 @@ fn unchanged(
 #[test]
 fn bounded_reading_write_resource_boundaries() -> TestResult {
     for (work, staged, precharge, succeeds) in [
-        (201, 1392, 0, true),
-        (200, 1392, 0, false),
-        (201, 1391, 0, false),
-        (201, 1392, 1, false),
+        (201, 1440, 0, true),
+        (200, 1440, 0, false),
+        (201, 1439, 0, false),
+        (201, 1440, 1, false),
     ] {
         let (mut heap, readings, handle, _) = fixture::<f64>()?;
         let before = heap.value(handle)?.stamp();

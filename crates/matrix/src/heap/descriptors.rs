@@ -16,10 +16,8 @@ pub(crate) enum DescriptorRecord {
     /// A managed channel never resolves to a legacy region.
     Managed(crate::loan::ManagedDescriptor),
     /// A general root carries no numerical channel or legacy region.
-    #[expect(dead_code, reason = "general admission will reserve this tag")]
     GeneralRoot(crate::loan::GeneralRootDescriptor),
     /// A general channel never resolves through a legacy region accessor.
-    #[expect(dead_code, reason = "general admission will reserve this tag")]
     GeneralChannel(crate::loan::GeneralChannelDescriptor),
 }
 impl From<Record> for DescriptorRecord {

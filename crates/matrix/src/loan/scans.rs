@@ -4,8 +4,8 @@
 use super::{
     ExecutionAccount, LoanError, charge,
     registry::{
-        AbsenceReason, CancellationReceipt, GeneralLoanTicket, GeneralProducerOutcome,
-        GeneralState, GeneralTerminal, LoanTicket, ProducerOutcome, State,
+        AbsenceReason, CancellationReceipt, GeneralHeaderDebit, GeneralLoanTicket,
+        GeneralProducerOutcome, GeneralState, GeneralTerminal, LoanTicket, ProducerOutcome, State,
     },
 };
 use crate::Heap;
@@ -437,7 +437,7 @@ impl Heap {
         Ok(())
     }
     /// Authenticate the exact general root and ordered channel occupations.
-    fn authenticate_general_reservations(
+    pub(in crate::loan) fn authenticate_general_reservations(
         &self,
         identity: super::registry::GeneralIdentity,
     ) -> Result<(), LoanError> {
@@ -472,7 +472,7 @@ impl Heap {
         Ok(())
     }
     /// Validate every variable locator before any general debit can be removed.
-    fn authenticate_general_debits(
+    pub(in crate::loan) fn authenticate_general_debits(
         &self,
         identity: super::registry::GeneralIdentity,
         retiring: bool,
@@ -485,10 +485,14 @@ impl Heap {
         {
             return Err(LoanError::WrongLoan);
         }
-        for &(slot, key) in &group.debits {
+        for (index, &(slot, key)) in group.debits.iter().enumerate() {
             let record = self.loans.debits.get(slot).and_then(Option::as_ref);
             let expired_payload = retiring && !protected.contains(&(slot, key));
-            if expired_payload && record.is_none_or(|record| record.key != key) {
+            let published_release = matches!(group.state, GeneralState::Published(_))
+                && GeneralHeaderDebit::released_after_publication(index, group.channels.len());
+            if (expired_payload || published_release)
+                && record.is_none_or(|record| record.key != key)
+            {
                 continue;
             }
             let valid = record.is_some_and(|record| {
@@ -522,16 +526,32 @@ impl Heap {
         self.authenticate_general_reservations(identity)?;
         self.authenticate_general_debits(identity, false)?;
         let revision = self.loans.terminal_revision()?;
+        self.finish_general_retirement(identity, revision, AbsenceReason::Abandoned, false);
+        Ok(())
+    }
+
+    /// Finish an already authenticated general terminal transition after the owner has died.
+    /// # Panics
+    /// Panics only if the authenticated group disappears during this exclusive heap operation.
+    pub(in crate::loan) fn finish_general_retirement(
+        &mut self,
+        identity: super::registry::GeneralIdentity,
+        revision: u64,
+        reason: AbsenceReason,
+        delivered: bool,
+    ) {
+        let slot = identity.root.slot;
         let group = self.loans.groups[slot]
             .as_mut()
             .and_then(super::registry::GroupEntry::general_mut)
-            .ok_or(LoanError::WrongLoan)?;
+            .expect("authenticated general group remains installed");
         group.state = GeneralState::Retiring;
-        group.outcome = GeneralTerminal::Absent(AbsenceReason::Abandoned);
+        group.outcome = GeneralTerminal::Absent(reason);
+        group.delivered = delivered;
         let group = self.loans.groups[slot]
             .as_ref()
             .and_then(super::registry::GroupEntry::general)
-            .ok_or(LoanError::WrongLoan)?;
+            .expect("authenticated general group remains installed");
         for channel in &group.channels {
             drop(self.masks.layouts.remove(channel.layout.key));
             drop(self.masks.masks.remove(channel.mask.key));
@@ -541,7 +561,7 @@ impl Heap {
             let group = self.loans.groups[slot]
                 .as_ref()
                 .and_then(super::registry::GroupEntry::general)
-                .ok_or(LoanError::WrongLoan)?;
+                .expect("authenticated general group remains installed");
             let locator = group.debits[index];
             if locator != group.group_debit && locator != group.locator_debit {
                 self.loans.release(locator.0, locator.1);
@@ -549,7 +569,6 @@ impl Heap {
         }
         self.loans.revision = revision;
         self.loans.pending -= 1;
-        Ok(())
     }
     /// A rows witness keeps the header allocation alive regardless of scan order.
     fn lc_rows_remain(&self, identity: super::lc_origin::LcJoinIdentity) -> bool {
@@ -773,7 +792,7 @@ impl Heap {
         self.authenticate_general_reservations(identity)?;
         self.authenticate_general_debits(identity, matches!(group.state, GeneralState::Retiring))?;
         if let GeneralState::Published(owner) = &group.state {
-            let bundle = owner.payload.as_ref().ok_or(LoanError::WrongLoan)?;
+            let bundle = owner.payload.get().ok_or(LoanError::WrongLoan)?;
             let channels_match = bundle.channels.len() == group.channels.len()
                 && bundle
                     .channels
@@ -783,7 +802,17 @@ impl Heap {
             if bundle.identity != identity || !channels_match {
                 return Err(LoanError::WrongLoan);
             }
+            for (ordinal, channel) in bundle.channels.iter().enumerate() {
+                let symbol = bundle.declaration.inventory().channels()[ordinal].symbol();
+                self.symbols.authenticate_general_cover(
+                    identity.declaration,
+                    ordinal,
+                    symbol,
+                    channel.occupation.channel,
+                )?;
+            }
         }
+        let published = matches!(group.state, GeneralState::Published(_));
         let revision = self.loans.next_revision()?;
         let entry = self.loans.groups[slot].take().ok_or(LoanError::WrongLoan)?;
         let super::registry::GroupEntry::General(mut group) = entry else {
@@ -794,6 +823,11 @@ impl Heap {
         let group_debit = group.group_debit;
         let locator_debit = group.locator_debit;
         drop(group);
+        if published {
+            for channel in &channels {
+                self.symbols.release_general_cover(channel.channel);
+            }
+        }
         for channel in &channels {
             drop(self.masks.layouts.remove(channel.layout.key));
             drop(self.masks.masks.remove(channel.mask.key));

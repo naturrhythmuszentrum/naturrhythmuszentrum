@@ -2,7 +2,11 @@
 //! Admission, initialized setters and recoverable handback retain one unchanged owner core.
 
 pub(super) mod admission;
+mod general;
 pub(super) mod publication;
+pub use general::{
+    GeneralCancelOutcome, GeneralHandbackOutcome, GeneralLoanRequest, OwnedGeneralLoan,
+};
 
 use super::{
     ExecutionAccount, HostChannel, HostTileDeclaration, LoanError, charge,

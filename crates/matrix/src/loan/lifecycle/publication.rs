@@ -2,6 +2,7 @@
 //! All fallible staging precedes the final allocation-free publication move.
 
 pub(in crate::loan) mod closure;
+pub(in crate::loan) mod general;
 
 use super::{HandbackOutcome, OwnedLoan, complete};
 use crate::loan::{

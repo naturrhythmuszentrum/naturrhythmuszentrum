@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The sealed independent declaration adapter admits only identity cell incidences.
 
-use super::{ExecutionAccount, LoanError, ManagedMembership, charge};
+use super::{
+    ExecutionAccount, ExternalPinSelection, GeneralInputUse, LoanError, ManagedMembership, charge,
+};
 use crate::{CellAxis, Coverage, Extent, Heap, Layout, storage::Format};
 use nrz_bindings::{BindingSymbols, ManagedInventory, ManagedSymbol};
 use nrz_scalar::Scalar;
@@ -144,18 +146,82 @@ pub struct GeneralTileDeclaration {
     membership: Box<ManagedMembership>,
 }
 /// One requested channel's independently checked native cell and component geometry.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GeneralScalarFormat {
+    /// Binary32 numerical slab.
+    Binary32,
+    /// Binary64 numerical slab.
+    Binary64,
+}
+impl GeneralScalarFormat {
+    /// Exact internal scalar partition for native allocation accounting.
+    pub(crate) const fn native(self) -> Format {
+        match self {
+            Self::Binary32 => Format::Binary32,
+            Self::Binary64 => Format::Binary64,
+        }
+    }
+}
+
+/// One requested channel's independently checked native cell and component geometry.
 #[derive(Debug)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "general admission consumes native geometry")
-)]
-pub(crate) struct GeneralChannelGeometry {
+pub struct GeneralChannelGeometry {
     /// Ordered cell identity belongs to the admitting heap.
     pub(crate) axis: CellAxis,
     /// Checked map into this channel's separate numerical slab.
     pub(crate) layout: Layout,
     /// This channel's own scalar format, also used by its slab debit.
     pub(crate) format: Format,
+}
+
+impl GeneralChannelGeometry {
+    /// Keep a channel's original axis, injective component map and scalar format together.
+    #[must_use]
+    pub const fn new(axis: CellAxis, layout: Layout, format: GeneralScalarFormat) -> Self {
+        Self {
+            axis,
+            layout,
+            format: format.native(),
+        }
+    }
+}
+
+/// One owned native request keeps symbols, geometry, roots and pinned ancestors in original order.
+#[derive(Debug)]
+pub struct GeneralNativeRequest {
+    /// The same sealed witness adopted by the resulting native bundle.
+    pub(super) declaration: GeneralTileDeclaration,
+    /// Exact ordered native selections compared against that witness before reservation.
+    pub(super) selected: Vec<ManagedSymbol>,
+    /// Independently shaped and formatted physical channels.
+    pub(super) geometry: Vec<GeneralChannelGeometry>,
+    /// Explicit requested local channel-cell roots in prefix order.
+    pub(super) roots: Vec<bool>,
+    /// Already published ancestors, retained by move.
+    pub(super) external: Vec<GeneralInputUse>,
+    /// One target-use/channel selection for every original external incidence.
+    pub(super) selections: Vec<ExternalPinSelection>,
+}
+impl GeneralNativeRequest {
+    /// The request takes all authority by move; native admission performs the checks.
+    #[must_use]
+    pub const fn new(
+        declaration: GeneralTileDeclaration,
+        selected: Vec<ManagedSymbol>,
+        geometry: Vec<GeneralChannelGeometry>,
+        roots: Vec<bool>,
+        external: Vec<GeneralInputUse>,
+        selections: Vec<ExternalPinSelection>,
+    ) -> Self {
+        Self {
+            declaration,
+            selected,
+            geometry,
+            roots,
+            external,
+            selections,
+        }
+    }
 }
 
 impl GeneralTileDeclaration {
@@ -180,13 +246,15 @@ impl GeneralTileDeclaration {
         self.membership.inventory()
     }
 
+    /// Retained semantic backing transfers from preparation into the native debit inventory.
+    #[must_use]
+    pub const fn retained_bytes(&self) -> usize {
+        self.membership.retained_bytes()
+    }
+
     /// Authenticate heap, account, declaration and ordered native selections before reservation.
     /// # Errors
     /// Refuses a foreign preparation or a changed ordered declaration.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "native general admission will call this check")
-    )]
     pub(crate) fn authenticate(
         &self,
         heap: &Heap,
@@ -201,10 +269,6 @@ impl GeneralTileDeclaration {
     /// The caller's prepaid H metadata visits cover this positional traversal.
     /// # Errors
     /// Refuses foreign membership, shape, axis, noninjective writes or changed channel order.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "general admission calls this check")
-    )]
     pub(crate) fn authenticate_geometry(
         &self,
         heap: &Heap,
@@ -252,6 +316,10 @@ fn loan_general_declaration_header_layout() {
 /// Fresh membership checks independent native axes and maps before any occupation exists.
 /// ´test:unit:loan-general-native-geometry-preflight´
 #[test]
+#[expect(
+    clippy::assert_is_empty,
+    reason = "the lane requires the direct emptiness assertion"
+)]
 fn loan_general_native_geometry_preflight() -> Result<(), Box<dyn std::error::Error>> {
     use super::{ManagedMembershipOutcome, ManagedMembershipRequest};
     use nrz_bindings::{Budget, Descriptor, Limits, ManagedChannel, ManagedRole};
@@ -324,19 +392,37 @@ fn loan_general_native_geometry_preflight() -> Result<(), Box<dyn std::error::Er
 /// More than three independently shaped and formatted channels preflight without a native slot.
 /// ´test:unit:loan-general-four-channel-native-preflight´
 #[test]
+#[expect(
+    clippy::assert_is_empty,
+    reason = "the lane requires the direct emptiness assertion"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one control carries the four-channel lifecycle"
+)]
 fn loan_general_four_channel_native_preflight() -> Result<(), Box<dyn std::error::Error>> {
     use super::{ManagedMembershipOutcome, ManagedMembershipRequest};
-    use nrz_bindings::{Budget, Descriptor, Limits, ManagedChannel, ManagedRole};
+    use nrz_bindings::{Budget, Descriptor, Limits, ManagedChannel, ManagedRole, ManagedTarget};
 
-    let heap = Heap::new(crate::HeapLimits::default())?;
+    let mut heap = Heap::new(crate::HeapLimits::default())?;
     let mut budget = Budget::new(Limits::default())?;
     let mut selected = Vec::new();
     let mut semantic = Vec::new();
     let mut geometry = Vec::new();
+    let mut error_symbol = None;
+    let mut ancestor_symbol = None;
     for rows in 1..=4 {
-        let symbols =
-            BindingSymbols::declare(&Descriptor::ratio(), [rows, 1], [false, false], &mut budget)?;
+        let symbols = BindingSymbols::declare(
+            &Descriptor::ratio(),
+            [rows, 1],
+            [rows == 1, rows == 1],
+            &mut budget,
+        )?;
         let symbol = ManagedSymbol::Quantity(symbols.value().clone());
+        if rows == 1 {
+            ancestor_symbol = Some(symbol.clone());
+            error_symbol = symbols.error().cloned().map(ManagedSymbol::Quantity);
+        }
         selected.push(symbol.clone());
         semantic.push(ManagedChannel::new(
             symbol,
@@ -379,5 +465,572 @@ fn loan_general_four_channel_native_preflight() -> Result<(), Box<dyn std::error
     assert_eq!(heap.descriptors.slots.scan_work(), 0);
     assert!(heap.loans.groups.is_empty());
     assert!(heap.loans.debits.is_empty());
+    let mut roots = vec![true; 10];
+    roots[2] = false;
+    let request = GeneralNativeRequest::new(
+        declaration,
+        selected,
+        geometry,
+        roots,
+        Vec::new(),
+        Vec::new(),
+    );
+    let mut loan = match heap.request_general_loan(request, &mut account) {
+        super::GeneralLoanRequest::Granted(loan) => loan,
+        super::GeneralLoanRequest::Refused(error, _) => return Err(error.into()),
+    };
+    assert_eq!(loan.channels(), 4);
+    loan.write_f32(0, 0, 0, 1.0, &mut account)?;
+    loan.write_f64(1, 0, 0, 2.0, &mut account)?;
+    loan.write_f64(1, 1, 0, f64::NAN, &mut account)?;
+    loan.write_f32(2, 0, 0, 3.0, &mut account)?;
+    loan.write_f64(3, 3, 0, 4.0, &mut account)?;
+    assert!(matches!(
+        loan.write_f64(0, 0, 0, 1.0, &mut account),
+        Err(LoanError::LayoutMismatch)
+    ));
+    let published = match heap.handback_general_loan(loan, &mut account) {
+        super::GeneralHandbackOutcome::Published(tile) => tile,
+        super::GeneralHandbackOutcome::Repair(error, _) => return Err(error.into()),
+    };
+    let reader = published.reader(&heap, &mut account)?;
+    assert!(reader.contains(0, 0, &mut account)?);
+    assert!(!reader.contains(1, 1, &mut account)?);
+    assert_eq!(reader.read_f32(0, 0, 0, &mut account)?, 1.0);
+    assert_eq!(reader.read_f64(1, 0, 0, &mut account)?, 2.0);
+    assert_eq!(reader.read_f32(2, 0, 0, &mut account)?, 3.0);
+    assert_eq!(reader.read_f64(3, 3, 0, &mut account)?, 4.0);
+    let historical = published.into_pin();
+    let ticket = historical.ticket()?;
+    let first_channel = heap.loans.general_group(ticket.identity)?.channels[0].channel;
+    heap.symbols.authenticate_general_cover(
+        ticket.identity.declaration,
+        0,
+        ancestor_symbol.as_ref().ok_or("missing ancestor")?,
+        first_channel,
+    )?;
+    assert_eq!(
+        historical
+            .historical_reader(&mut account)?
+            .read_f64(3, 3, 0, &mut account)?,
+        4.0
+    );
+    heap.authenticate_general_reservations(ticket.identity)?;
+    heap.authenticate_general_debits(ticket.identity, false)?;
+
+    // A selected malformed component returns the same writable owner, whose
+    // cancellation consumes the original prepaid receipt and terminal revision.
+    let symbol = error_symbol.ok_or("missing error symbol")?;
+    let ancestor = ancestor_symbol.ok_or("missing ancestor symbol")?;
+    let inventory = ManagedInventory::check(
+        vec![ManagedChannel::new(
+            symbol.clone(),
+            ManagedRole::NumericalError,
+            vec![vec![ManagedTarget::External {
+                symbol: ancestor,
+                entry: 0,
+            }]],
+        )],
+        &mut budget,
+    )?;
+    let membership = match heap.prepare_managed_membership(
+        ManagedMembershipRequest::new(vec![symbol.clone()], inventory),
+        &mut account,
+    ) {
+        ManagedMembershipOutcome::Prepared(membership) => membership,
+        ManagedMembershipOutcome::Refused(error, _) => return Err(error.into()),
+    };
+    let extent = Extent::new(1, 1)?;
+    let request = GeneralNativeRequest::new(
+        GeneralTileDeclaration::from_membership(membership),
+        vec![symbol],
+        vec![GeneralChannelGeometry {
+            axis: heap.create_cell_axis(1, &mut budget)?,
+            layout: Layout::contiguous(extent)?,
+            format: Format::Binary32,
+        }],
+        vec![true],
+        vec![GeneralInputUse::General(historical)],
+        vec![ExternalPinSelection::new(
+            0,
+            super::GeneralTargetChannel::General(0),
+        )],
+    );
+    let mut loan = match heap.request_general_loan(request, &mut account) {
+        super::GeneralLoanRequest::Granted(loan) => loan,
+        super::GeneralLoanRequest::Refused(error, _) => return Err(error.into()),
+    };
+    loan.write_f32(0, 0, 0, f32::NAN, &mut account)?;
+    let mut loan = match heap.handback_general_loan(loan, &mut account) {
+        super::GeneralHandbackOutcome::Repair(
+            LoanError::InvalidGeneralPayload {
+                ordinal: 0,
+                cell: 0,
+                component: 0,
+            },
+            loan,
+        ) => loan,
+        other => return Err(format!("expected malformed repair: {other:?}").into()),
+    };
+    loan.write_f32(0, 0, 0, 5.0, &mut account)?;
+    let repaired = match heap.handback_general_loan(loan, &mut account) {
+        super::GeneralHandbackOutcome::Published(tile) => tile,
+        other @ super::GeneralHandbackOutcome::Repair(..) => {
+            return Err(format!("expected repaired publication: {other:?}").into());
+        }
+    };
+    assert_eq!(
+        repaired
+            .reader(&heap, &mut account)?
+            .read_f32(0, 0, 0, &mut account)?,
+        5.0
+    );
+    let repaired_pin = repaired.into_pin();
+    let repaired_ticket = repaired_pin.ticket()?;
+    drop(repaired_pin);
+    heap.residence(&mut account, 1024)?;
+    assert!(heap.loans.general_group(repaired_ticket.identity).is_err());
+    assert!(heap.loans.general_group(ticket.identity).is_err());
+    assert!(heap.symbols.cover(first_channel).is_err());
+
+    let empty = ManagedInventory::check(Vec::new(), &mut budget)?;
+    let membership = match heap.prepare_managed_membership(
+        ManagedMembershipRequest::new(Vec::new(), empty),
+        &mut account,
+    ) {
+        ManagedMembershipOutcome::Prepared(membership) => membership,
+        ManagedMembershipOutcome::Refused(error, _) => return Err(error.into()),
+    };
+    let request = GeneralNativeRequest::new(
+        GeneralTileDeclaration::from_membership(membership),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+    );
+    let loan = match heap.request_general_loan(request, &mut account) {
+        super::GeneralLoanRequest::Granted(loan) => loan,
+        super::GeneralLoanRequest::Refused(error, _) => return Err(error.into()),
+    };
+    let ticket = loan.ticket();
+    assert!(matches!(
+        heap.cancel_general_loan(loan, &mut account),
+        super::GeneralCancelOutcome::Cancelled(actual) if actual == ticket
+    ));
+    heap.residence(&mut account, 1024)?;
+    assert!(heap.loans.general_group(ticket.identity).is_err());
+    Ok(())
+}
+
+/// Prepare a fresh original symbol for one native occupation on the supplied heap.
+#[cfg(test)]
+fn one_general_channel(
+    heap: &Heap,
+    account: &mut ExecutionAccount,
+    semantic_budget: &mut nrz_bindings::Budget,
+    format: GeneralScalarFormat,
+) -> Result<GeneralNativeRequest, Box<dyn std::error::Error>> {
+    general_channel_rows(heap, account, semantic_budget, format, 1)
+}
+
+#[cfg(test)]
+fn general_channel_rows(
+    heap: &Heap,
+    account: &mut ExecutionAccount,
+    semantic_budget: &mut nrz_bindings::Budget,
+    format: GeneralScalarFormat,
+    rows: usize,
+) -> Result<GeneralNativeRequest, Box<dyn std::error::Error>> {
+    use super::{ManagedMembershipOutcome, ManagedMembershipRequest};
+    use nrz_bindings::{Descriptor, ManagedChannel, ManagedRole};
+
+    let symbols = BindingSymbols::declare(
+        &Descriptor::ratio(),
+        [u32::try_from(rows)?, 1],
+        [false, false],
+        semantic_budget,
+    )?;
+    let symbol = ManagedSymbol::Quantity(symbols.value().clone());
+    let inventory = ManagedInventory::check(
+        vec![ManagedChannel::new(
+            symbol.clone(),
+            ManagedRole::Value,
+            vec![vec![]; rows],
+        )],
+        semantic_budget,
+    )?;
+    let membership = match heap.prepare_managed_membership(
+        ManagedMembershipRequest::new(vec![symbol.clone()], inventory),
+        account,
+    ) {
+        ManagedMembershipOutcome::Prepared(membership) => membership,
+        ManagedMembershipOutcome::Refused(error, _) => return Err(error.into()),
+    };
+    Ok(GeneralNativeRequest::new(
+        GeneralTileDeclaration::from_membership(membership),
+        vec![symbol],
+        vec![GeneralChannelGeometry::new(
+            heap.create_cell_axis(rows, semantic_budget)?,
+            Layout::contiguous(Extent::new(rows, 1)?)?,
+            format,
+        )],
+        vec![true; rows],
+        Vec::new(),
+        Vec::new(),
+    ))
+}
+
+/// Nonempty cancellation, abandonment and historical use release every cover and owner.
+/// ´test:unit:loan-general-nonempty-retirement´
+#[test]
+fn loan_general_nonempty_retirement() -> Result<(), Box<dyn std::error::Error>> {
+    use nrz_bindings::{Budget, Limits};
+
+    for format in [GeneralScalarFormat::Binary32, GeneralScalarFormat::Binary64] {
+        let mut heap = Heap::new(crate::HeapLimits::default())?;
+        let mut account = ExecutionAccount::new(Budget::new(Limits::default())?)?;
+        let mut semantic_budget = Budget::new(Limits::default())?;
+        let request = one_general_channel(&heap, &mut account, &mut semantic_budget, format)?;
+        let loan = match heap.request_general_loan(request, &mut account) {
+            super::GeneralLoanRequest::Granted(loan) => loan,
+            super::GeneralLoanRequest::Refused(error, _) => {
+                return Err(format!("cancel admission: {error:?}").into());
+            }
+        };
+        let cancelled = loan.ticket();
+        let cancelled_key = heap.loans.general_group(cancelled.identity)?.channels[0].channel;
+        assert!(matches!(
+            heap.cancel_general_loan(loan, &mut account),
+            super::GeneralCancelOutcome::Cancelled(ticket) if ticket == cancelled
+        ));
+        assert!(heap.symbols.cover(cancelled_key).is_err());
+
+        let request = one_general_channel(&heap, &mut account, &mut semantic_budget, format)?;
+        let loan = match heap.request_general_loan(request, &mut account) {
+            super::GeneralLoanRequest::Granted(loan) => loan,
+            super::GeneralLoanRequest::Refused(error, _) => {
+                return Err(format!("abandon admission: {error:?}").into());
+            }
+        };
+        let abandoned = loan.ticket();
+        let abandoned_key = heap.loans.general_group(abandoned.identity)?.channels[0].channel;
+        drop(loan);
+        heap.authenticate_general_reservations(abandoned.identity)
+            .map_err(|error| format!("abandon reservation: {error:?}"))?;
+        heap.authenticate_general_debits(abandoned.identity, false)
+            .map_err(|error| format!("abandon debits: {error:?}"))?;
+        heap.residence(&mut account, 1024)
+            .map_err(|error| format!("abandon residence: {error:?}"))?;
+        assert!(matches!(
+            heap.take_general_producer_outcome(abandoned, &mut account)?,
+            super::GeneralProducerOutcome::Absent(ticket, super::AbsenceReason::Abandoned)
+                if ticket == abandoned
+        ));
+        heap.residence(&mut account, 1024)?;
+        assert!(heap.loans.general_group(abandoned.identity).is_err());
+        assert!(heap.symbols.cover(abandoned_key).is_err());
+
+        let request = one_general_channel(&heap, &mut account, &mut semantic_budget, format)?;
+        let mut loan = match heap.request_general_loan(request, &mut account) {
+            super::GeneralLoanRequest::Granted(loan) => loan,
+            super::GeneralLoanRequest::Refused(error, _) => {
+                return Err(format!("publish admission: {error:?}").into());
+            }
+        };
+        match format {
+            GeneralScalarFormat::Binary32 => loan.write_f32(0, 0, 0, 7.0, &mut account)?,
+            GeneralScalarFormat::Binary64 => loan.write_f64(0, 0, 0, 7.0, &mut account)?,
+        }
+        let published = match heap.handback_general_loan(loan, &mut account) {
+            super::GeneralHandbackOutcome::Published(tile) => tile,
+            super::GeneralHandbackOutcome::Repair(error, _) => {
+                return Err(format!("publication: {error:?}").into());
+            }
+        };
+        let pin = heap.retain_general_pin(published.pin(), &mut account)?;
+        let initial = published.into_pin();
+        let initial_weak = std::rc::Rc::downgrade(&initial.record);
+        let weak = std::rc::Rc::downgrade(&pin.record);
+        drop(initial);
+        assert!(initial_weak.upgrade().is_none());
+        let retained_ticket = pin.ticket()?;
+        heap.residence(&mut account, 1024)?;
+        assert!(heap.loans.general_group(retained_ticket.identity).is_ok());
+        drop(heap);
+        let reader = pin.historical_reader(&mut account)?;
+        assert!(reader.contains(0, 0, &mut account)?);
+        match format {
+            GeneralScalarFormat::Binary32 => {
+                assert_eq!(reader.read_f32(0, 0, 0, &mut account)?, 7.0);
+            }
+            GeneralScalarFormat::Binary64 => {
+                assert_eq!(reader.read_f64(0, 0, 0, &mut account)?, 7.0);
+            }
+        }
+        drop(pin);
+        assert!(weak.upgrade().is_none());
+    }
+    Ok(())
+}
+
+/// A present zero-cell channel releases only guarded owners it acquired.
+/// ´test:unit:loan-general-zero-cell-cleanup´
+#[test]
+fn loan_general_zero_cell_cleanup() -> Result<(), Box<dyn std::error::Error>> {
+    use nrz_bindings::{Budget, Limits};
+
+    for format in [GeneralScalarFormat::Binary32, GeneralScalarFormat::Binary64] {
+        let mut heap = Heap::new(crate::HeapLimits::default())?;
+        let mut account = ExecutionAccount::new(Budget::new(Limits::default())?)?;
+        let mut semantic_budget = Budget::new(Limits::default())?;
+        let request = general_channel_rows(&heap, &mut account, &mut semantic_budget, format, 0)?;
+        let loan = match heap.request_general_loan(request, &mut account) {
+            super::GeneralLoanRequest::Granted(loan) => loan,
+            super::GeneralLoanRequest::Refused(error, _) => return Err(error.into()),
+        };
+        let tile = match heap.handback_general_loan(loan, &mut account) {
+            super::GeneralHandbackOutcome::Published(tile) => tile,
+            super::GeneralHandbackOutcome::Repair(error, _) => return Err(error.into()),
+        };
+        let ticket = tile.pin().ticket()?;
+        drop(tile);
+        heap.residence(&mut account, 1024)?;
+        assert!(heap.loans.general_group(ticket.identity).is_err());
+    }
+    Ok(())
+}
+
+/// A later general use pays its own Work even when a vacant debit slot is ready.
+/// ´test:unit:loan-general-later-use-work-boundary´
+#[test]
+fn loan_general_later_use_work_boundary() -> Result<(), Box<dyn std::error::Error>> {
+    use nrz_bindings::{Budget, Limits};
+
+    for format in [GeneralScalarFormat::Binary32, GeneralScalarFormat::Binary64] {
+        for spare in [false, true] {
+            for (remaining, success) in [(10_u64, true), (9, false)] {
+                let mut heap = Heap::new(crate::HeapLimits::default())?;
+                let mut account = ExecutionAccount::new(Budget::new(Limits::default())?)?;
+                let mut semantic_budget = Budget::new(Limits::default())?;
+                let request =
+                    one_general_channel(&heap, &mut account, &mut semantic_budget, format)?;
+                let loan = match heap.request_general_loan(request, &mut account) {
+                    super::GeneralLoanRequest::Granted(loan) => loan,
+                    super::GeneralLoanRequest::Refused(error, _) => return Err(error.into()),
+                };
+                let tile = match heap.handback_general_loan(loan, &mut account) {
+                    super::GeneralHandbackOutcome::Published(tile) => tile,
+                    super::GeneralHandbackOutcome::Repair(error, _) => return Err(error.into()),
+                };
+                if spare {
+                    heap.loans.debits.try_reserve_exact(1)?;
+                }
+                let spend = account.limits().work - account.usage().work - remaining;
+                account.ledger.work(spend, super::AT)?;
+                let before = account.usage().work;
+                let result = heap.retain_general_pin(tile.pin(), &mut account);
+                if success {
+                    let pin = result?;
+                    assert_eq!(account.usage().work - before, 10);
+                    drop(tile);
+                    assert!(pin.historical_reader(&mut account).is_err());
+                    drop(pin);
+                } else {
+                    assert!(matches!(result, Err(LoanError::Budget(_))));
+                    assert_eq!(account.usage().work - before, 9);
+                    drop(tile);
+                }
+                let mut scanner = ExecutionAccount::new(Budget::new(Limits::default())?)?;
+                heap.residence(&mut scanner, 1024)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Pin native retained and simultaneous staged bytes with adjacent one-below refusals.
+/// ´test:unit:loan-general-byte-boundaries´
+#[test]
+fn loan_general_byte_boundaries() -> Result<(), Box<dyn std::error::Error>> {
+    use nrz_bindings::{Budget, Limits};
+
+    for format in [GeneralScalarFormat::Binary32, GeneralScalarFormat::Binary64] {
+        for staged in [false, true] {
+            let required = if staged { 19_027 } else { 12_026 };
+            for short in [false, true] {
+                let mut heap = Heap::new(crate::HeapLimits::default())?;
+                let mut account = ExecutionAccount::new(Budget::new(Limits {
+                    output_bytes: if staged {
+                        u64::MAX
+                    } else {
+                        required - u64::from(short)
+                    },
+                    staged_payload_bytes: if staged {
+                        required - u64::from(short)
+                    } else {
+                        u64::MAX
+                    },
+                    ..Limits::default()
+                })?)?;
+                let mut semantic_budget = Budget::new(Limits::default())?;
+                let request =
+                    one_general_channel(&heap, &mut account, &mut semantic_budget, format)?;
+                match heap.request_general_loan(request, &mut account) {
+                    super::GeneralLoanRequest::Granted(loan) if !short => {
+                        assert!(matches!(
+                            heap.cancel_general_loan(loan, &mut account),
+                            super::GeneralCancelOutcome::Cancelled(_)
+                        ));
+                    }
+                    super::GeneralLoanRequest::Refused(
+                        LoanError::Heap(crate::HeapError::ResourceBytes {
+                            staged: actual,
+                            used,
+                            limit,
+                        }),
+                        _,
+                    ) if short => {
+                        assert_eq!(actual, staged);
+                        assert_eq!(used, required);
+                        assert_eq!(limit, required - 1);
+                        assert!(heap.loans.groups.is_empty());
+                    }
+                    other => return Err(format!("unexpected byte boundary: {other:?}").into()),
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Refuse every observed general preparation acquisition while retaining no native owner.
+#[cfg(test)]
+fn general_prefix_attempt(
+    format: GeneralScalarFormat,
+    after: usize,
+) -> Result<(usize, bool), Box<dyn std::error::Error>> {
+    use nrz_bindings::{Budget, Limits};
+
+    let mut heap = Heap::new(crate::HeapLimits::default())?;
+    let mut account = ExecutionAccount::new(Budget::new(Limits::default())?)?;
+    let mut semantic_budget = Budget::new(Limits::default())?;
+    let request = one_general_channel(&heap, &mut account, &mut semantic_budget, format)?;
+    let injection = crate::loan::fault::Injection::after(after);
+    let outcome = heap.request_general_loan(request, &mut account);
+    let attempts = crate::loan::fault::Injection::attempts();
+    let [acquired, retained, destroyed] = crate::loan::fault::Injection::prefix();
+    drop(injection);
+    match outcome {
+        super::GeneralLoanRequest::Granted(loan) => {
+            assert!(matches!(
+                heap.cancel_general_loan(loan, &mut account),
+                super::GeneralCancelOutcome::Cancelled(_)
+            ));
+            Ok((attempts, true))
+        }
+        super::GeneralLoanRequest::Refused(_, _) => {
+            assert_eq!(attempts, after + 1);
+            assert_eq!(acquired, retained + destroyed);
+            assert_eq!(heap.descriptors.slots.scan_work(), 0);
+            assert!(heap.loans.groups.is_empty());
+            assert!(heap.loans.debits.is_empty());
+            Ok((attempts, false))
+        }
+    }
+}
+
+/// Every allocation-prefix refusal includes the cover preparation and both formats.
+/// ´test:unit:loan-general-acquisition-prefixes´
+#[test]
+fn loan_general_acquisition_prefixes() -> Result<(), Box<dyn std::error::Error>> {
+    for format in [GeneralScalarFormat::Binary32, GeneralScalarFormat::Binary64] {
+        let (boundaries, granted) = general_prefix_attempt(format, usize::MAX)?;
+        assert!(granted);
+        assert_eq!(boundaries, 30);
+        for after in 0..boundaries {
+            let (attempts, granted) = general_prefix_attempt(format, after)?;
+            assert!(!granted, "prefix {after} unexpectedly granted");
+            assert_eq!(attempts, after + 1);
+        }
+    }
+    Ok(())
+}
+
+/// A late preparation refusal returns the same membership for a fresh attempt.
+/// ´test:unit:loan-general-refused-request-retry´
+#[test]
+fn loan_general_refused_request_retry() -> Result<(), Box<dyn std::error::Error>> {
+    use nrz_bindings::{Budget, Limits};
+
+    for format in [GeneralScalarFormat::Binary32, GeneralScalarFormat::Binary64] {
+        let mut heap = Heap::new(crate::HeapLimits::default())?;
+        let mut account = ExecutionAccount::new(Budget::new(Limits::default())?)?;
+        let mut semantic_budget = Budget::new(Limits::default())?;
+        let request = one_general_channel(&heap, &mut account, &mut semantic_budget, format)?;
+        let membership = request.declaration.identity();
+        let injection = crate::loan::fault::Injection::after(29);
+        let returned = match heap.request_general_loan(request, &mut account) {
+            super::GeneralLoanRequest::Granted(_) => return Err("late refusal granted".into()),
+            super::GeneralLoanRequest::Refused(_, returned) => returned,
+        };
+        drop(injection);
+        assert_eq!(returned.declaration.identity(), membership);
+        let loan = match heap.request_general_loan(returned, &mut account) {
+            super::GeneralLoanRequest::Granted(loan) => loan,
+            super::GeneralLoanRequest::Refused(error, _) => return Err(error.into()),
+        };
+        assert!(matches!(
+            heap.cancel_general_loan(loan, &mut account),
+            super::GeneralCancelOutcome::Cancelled(_)
+        ));
+    }
+    Ok(())
+}
+
+/// Empty general admission pins the full membership, plan and row Work boundary.
+/// ´test:unit:loan-general-empty-admission-work-boundary´
+#[test]
+fn loan_general_empty_admission_work_boundary() -> Result<(), Box<dyn std::error::Error>> {
+    use super::{ManagedMembershipOutcome, ManagedMembershipRequest};
+    use nrz_bindings::{Budget, Limits};
+
+    for (allowance, admitted) in [(113, true), (112, false)] {
+        let mut heap = Heap::new(crate::HeapLimits::default())?;
+        let mut semantic_budget = Budget::new(Limits::default())?;
+        let inventory = ManagedInventory::check(Vec::new(), &mut semantic_budget)?;
+        let mut account = ExecutionAccount::new(Budget::new(Limits {
+            work: allowance,
+            ..Limits::default()
+        })?)?;
+        let membership = match heap.prepare_managed_membership(
+            ManagedMembershipRequest::new(Vec::new(), inventory),
+            &mut account,
+        ) {
+            ManagedMembershipOutcome::Prepared(membership) => membership,
+            ManagedMembershipOutcome::Refused(error, _) => return Err(error.into()),
+        };
+        let request = GeneralNativeRequest::new(
+            GeneralTileDeclaration::from_membership(membership),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
+        match heap.request_general_loan(request, &mut account) {
+            super::GeneralLoanRequest::Granted(loan) if admitted => {
+                assert_eq!(loan.channels(), 0);
+                assert_eq!(account.usage().work, 113);
+                drop(loan);
+            }
+            super::GeneralLoanRequest::Refused(LoanError::Budget(_), _) if !admitted => {
+                assert_eq!(account.usage().work, 107);
+                assert!(heap.loans.groups.iter().all(Option::is_none));
+                assert!(heap.loans.debits.iter().all(Option::is_none));
+            }
+            other => return Err(format!("unexpected empty admission: {other:?}").into()),
+        }
+    }
     Ok(())
 }

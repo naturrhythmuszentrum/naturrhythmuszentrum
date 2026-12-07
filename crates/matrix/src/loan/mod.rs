@@ -63,16 +63,25 @@ pub use application::{
     PointwiseBinaryOperation, PointwiseBinaryRequest, PointwiseDyadicPowerRequest,
     PointwiseExpm1Request, PointwiseRequest, PreparedDyadicPowerOperation, PreparedExpm1Operation,
 };
-pub use declaration::{GeneralTileDeclaration, HostChannel, HostTileDeclaration};
+pub use declaration::{
+    GeneralChannelGeometry, GeneralNativeRequest, GeneralScalarFormat, GeneralTileDeclaration,
+    HostChannel, HostTileDeclaration,
+};
 pub use endpoint_view::{EndpointReadError, EndpointReading, EndpointTileReader};
 pub use error::LoanError;
 pub use inventory::LoanInventory;
-pub use lifecycle::{CancelOutcome, HandbackOutcome, LoanRequest, OwnedLoan};
+pub use lifecycle::publication::closure::ExternalPinSelection;
+pub use lifecycle::{
+    CancelOutcome, GeneralCancelOutcome, GeneralHandbackOutcome, GeneralLoanRequest,
+    HandbackOutcome, LoanRequest, OwnedGeneralLoan, OwnedLoan,
+};
 pub use masked_reader::MaskedTileReader;
 pub use owned_selection::OwnedSelectedTile;
 pub use reader::{
-    BundlePin, GeneralBundlePin, GeneralPublishedTile, GeneralTileReader, PublishedTile, TileReader,
+    BundlePin, GeneralBundlePin, GeneralInputUse, GeneralPublishedTile, GeneralTileReader,
+    PublishedTile, TileReader,
 };
+pub use registry::GeneralTargetChannel;
 pub use registry::{
     AbsenceReason, CancellationReceipt, GeneralLoanTicket, GeneralProducerOutcome, LoanTicket,
     ProducerOutcome, PublicationReceipt, QualifiedMaskVersion,

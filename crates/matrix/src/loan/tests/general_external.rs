@@ -3,7 +3,8 @@
 
 use super::{TestResult, fixture, granted};
 use crate::loan::{
-    HandbackOutcome, HostChannel, LoanError,
+    BundlePin, GeneralInputUse, GeneralLoanRequest, GeneralNativeRequest, GeneralTileDeclaration,
+    HandbackOutcome, HostChannel, LoanError, ManagedMembershipOutcome, ManagedMembershipRequest,
     lifecycle::publication::closure::{
         ExternalPinSelection, ForwardIncidence, authenticated_external_coverage,
     },
@@ -105,4 +106,57 @@ fn qualified_fixed_target<P: Scalar + From<f32> + 'static>() -> TestResult {
 fn general_external_fixed_qualified_coverage() -> TestResult {
     qualified_fixed_target::<f32>()?;
     qualified_fixed_target::<f64>()
+}
+
+fn returned_external_use<P: Scalar + From<f32> + 'static>(
+    wrap: fn(BundlePin<P>) -> GeneralInputUse,
+) -> TestResult {
+    let (mut heap, mut account, declaration) =
+        fixture::<P>(1, 1, [false, false], Limits::default())?;
+    let mut loan = granted(heap.request_loan(declaration, &mut account))?;
+    loan.write_cell(HostChannel::Center, 0, &[P::from(1.0_f32)], &mut account)?;
+    let pin = match heap.handback(loan, &mut account) {
+        HandbackOutcome::Published(tile, _) => tile.into_pin(),
+        other => return Err(format!("fixed source handback: {other:?}").into()),
+    };
+    let inventory = ManagedInventory::check(Vec::new(), &mut Budget::new(Limits::default())?)?;
+    let membership = match heap.prepare_managed_membership(
+        ManagedMembershipRequest::new(Vec::new(), inventory),
+        &mut account,
+    ) {
+        ManagedMembershipOutcome::Prepared(membership) => membership,
+        ManagedMembershipOutcome::Refused(error, _) => return Err(error.into()),
+    };
+    let request = GeneralNativeRequest::new(
+        GeneralTileDeclaration::from_membership(membership),
+        Vec::new(),
+        Vec::new(),
+        vec![true],
+        vec![wrap(pin)],
+        Vec::new(),
+    );
+    let returned = match heap.request_general_loan(request, &mut account) {
+        GeneralLoanRequest::Refused(LoanError::LayoutMismatch, returned) => returned,
+        other => return Err(format!("request refusal: {other:?}").into()),
+    };
+    assert_eq!(returned.external.len(), 1);
+    let mut returned = returned;
+    returned.roots.clear();
+    let admitted = match heap.request_general_loan(returned, &mut account) {
+        GeneralLoanRequest::Granted(loan) => loan,
+        GeneralLoanRequest::Refused(error, _) => return Err(error.into()),
+    };
+    assert!(matches!(
+        heap.cancel_general_loan(admitted, &mut account),
+        crate::loan::GeneralCancelOutcome::Cancelled(_)
+    ));
+    Ok(())
+}
+
+/// A refused request returns its original fixed pin in both scalar formats.
+/// ´test:unit:loan-general-refused-external-use´
+#[test]
+fn general_refused_external_use() -> TestResult {
+    returned_external_use::<f32>(GeneralInputUse::Fixed32)?;
+    returned_external_use::<f64>(GeneralInputUse::Fixed64)
 }
