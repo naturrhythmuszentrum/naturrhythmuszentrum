@@ -5,7 +5,8 @@ use crate::testing::declarations::TestResult;
 use nrz_bindings::{
     AdmissionError, BindingSymbols, CompanionKind, Descriptor, HomogeneousRecipe, Kind,
     ManagedChannel, ManagedInventory, ManagedRole, ManagedSymbol, ManagedTarget, Measure,
-    ParameterEntry, ParameterSymbol, ParameterTarget, Role, SymbolKind,
+    PairingWitness, ParameterEntry, ParameterSymbol, ParameterTarget, Role, SymbolKind,
+    UncertaintyMode,
 };
 use nrz_cas::{
     Location, Rational,
@@ -252,6 +253,110 @@ fn managed_companion_inventory_unequal_targets() -> TestResult {
         ),
     ];
     ManagedInventory::check(channels, &mut budget)?;
+    Ok(())
+}
+
+/// Distinct first and second cross-target maps retain their own original order.
+/// ´test:integration:managed-companion-inventory-cross-target-order´
+#[test]
+fn managed_companion_inventory_cross_target_order() -> TestResult {
+    let mut budget = Budget::new(Limits::default())?;
+    let descriptor = Descriptor::ratio();
+    let first = BindingSymbols::declare(&descriptor, [3, 1], [false, false], &mut budget)?;
+    let second = BindingSymbols::declare(&descriptor, [4, 1], [false, false], &mut budget)?;
+    let pairing = PairingWitness::uncertainty(
+        UncertaintyMode::Covariance,
+        &descriptor,
+        Some(&descriptor),
+        None,
+    )?;
+    let cross = ParameterSymbol::declare(
+        [2, 1],
+        vec![
+            ParameterEntry::paired(
+                pairing.clone(),
+                ParameterTarget::new(first.value().clone(), 2)?,
+                Some(ParameterTarget::new(second.value().clone(), 3)?),
+            )?,
+            ParameterEntry::paired(
+                pairing,
+                ParameterTarget::new(first.value().clone(), 0)?,
+                Some(ParameterTarget::new(second.value().clone(), 1)?),
+            )?,
+        ],
+        &mut budget,
+    )?;
+    let value_channels = [
+        ManagedChannel::new(
+            ManagedSymbol::Quantity(first.value().clone()),
+            ManagedRole::Value,
+            vec![vec![]; 3],
+        ),
+        ManagedChannel::new(
+            ManagedSymbol::Quantity(second.value().clone()),
+            ManagedRole::Value,
+            vec![vec![]; 4],
+        ),
+    ];
+    let expected = ManagedChannel::new(
+        ManagedSymbol::Parameter(cross.clone()),
+        ManagedRole::Parameter,
+        vec![
+            vec![
+                ManagedTarget::Local {
+                    channel: 0,
+                    entry: 2,
+                },
+                ManagedTarget::Local {
+                    channel: 1,
+                    entry: 3,
+                },
+            ],
+            vec![
+                ManagedTarget::Local {
+                    channel: 0,
+                    entry: 0,
+                },
+                ManagedTarget::Local {
+                    channel: 1,
+                    entry: 1,
+                },
+            ],
+        ],
+    );
+    let [first_channel, second_channel] = value_channels.clone();
+    ManagedInventory::check(vec![first_channel, second_channel, expected], &mut budget)?;
+    let swapped = ManagedChannel::new(
+        ManagedSymbol::Parameter(cross),
+        ManagedRole::Parameter,
+        vec![
+            vec![
+                ManagedTarget::Local {
+                    channel: 1,
+                    entry: 3,
+                },
+                ManagedTarget::Local {
+                    channel: 0,
+                    entry: 2,
+                },
+            ],
+            vec![
+                ManagedTarget::Local {
+                    channel: 0,
+                    entry: 0,
+                },
+                ManagedTarget::Local {
+                    channel: 1,
+                    entry: 1,
+                },
+            ],
+        ],
+    );
+    let [first_channel, second_channel] = value_channels;
+    assert!(matches!(
+        ManagedInventory::check(vec![first_channel, second_channel, swapped], &mut budget),
+        Err(AdmissionError::CompanionMismatch)
+    ));
     Ok(())
 }
 
