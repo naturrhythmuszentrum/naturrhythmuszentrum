@@ -5,7 +5,10 @@ use super::{
     ExecutionAccount, HostChannel, LoanError, charge,
     payload::bit,
     rc_bytes,
-    registry::{Bundle, Debit, LoanTicket, PinIndex, PinPayload, PinRecord, State, Token},
+    registry::{
+        Bundle, Debit, GeneralBundle, GeneralLoanTicket, GeneralState, GeneralUseRecord,
+        LoanTicket, PinIndex, PinPayload, PinRecord, State, Token,
+    },
 };
 use crate::{
     Heap,
@@ -34,6 +37,173 @@ pub struct TileReader<'a, P: Scalar> {
     pub(super) account: u64,
     /// Sealed scalar type.
     marker: PhantomData<P>,
+}
+/// One funded general use retains its complete published bundle and original account.
+#[derive(Debug)]
+pub struct GeneralBundlePin {
+    /// Only admission and explicit retained-use acquisition construct this edge.
+    pub(super) record: Rc<GeneralUseRecord>,
+}
+/// General publication transfers its prepared initial use without acquiring a second edge.
+#[derive(Debug)]
+pub struct GeneralPublishedTile {
+    /// One immutable qualified general use.
+    pub(super) pin: GeneralBundlePin,
+}
+/// Borrowed selected access authenticates each channel's own immutable attachment.
+#[derive(Debug)]
+pub struct GeneralTileReader<'a> {
+    /// Complete immutable bundle retained by the authenticated use.
+    bundle: &'a GeneralBundle,
+    /// Original execution account; unrelated accounts cannot spend its reader Work.
+    account: u64,
+}
+impl GeneralBundlePin {
+    /// Historical selected access survives root retirement and heap destruction.
+    /// # Errors
+    /// Refuses a foreign account, incomplete shell or substituted compact use identity.
+    pub fn historical_reader(
+        &self,
+        account: &mut ExecutionAccount,
+    ) -> Result<GeneralTileReader<'_>, LoanError> {
+        account.authenticate(self.record.account)?;
+        account
+            .ledger
+            .with_work_phase(super::FAMILY, "general historical reader", |budget| {
+                charge(budget, 3)?;
+                self.checked_reader()
+            })
+    }
+
+    /// Check the immutable use before borrowing its qualified channels.
+    fn checked_reader(&self) -> Result<GeneralTileReader<'_>, LoanError> {
+        let bundle = self
+            .record
+            .bundle
+            .payload
+            .as_ref()
+            .ok_or(LoanError::WrongLoan)?;
+        let correct_use = self.record.group == bundle.identity
+            && self.record.account != 0
+            && self.record.identity != 0
+            && self.record.token.key == self.record.identity
+            && self.record.token.receipt == bundle.identity.receipt;
+        if !correct_use {
+            return Err(LoanError::WrongLoan);
+        }
+        Ok(GeneralTileReader {
+            bundle,
+            account: self.record.account,
+        })
+    }
+
+    /// Diagnostic locator carries no ownership or numerical use edge.
+    /// # Errors
+    /// Refuses an incomplete private publication shell.
+    pub fn ticket(&self) -> Result<GeneralLoanTicket, LoanError> {
+        self.checked_reader()?;
+        Ok(GeneralLoanTicket {
+            identity: self.record.group,
+        })
+    }
+}
+impl GeneralPublishedTile {
+    /// Authenticate current publication while borrowing the initial qualified use.
+    /// # Errors
+    /// Refuses foreign, retired or substituted root authority.
+    pub fn reader<'a>(
+        &'a self,
+        heap: &'a Heap,
+        account: &mut ExecutionAccount,
+    ) -> Result<GeneralTileReader<'a>, LoanError> {
+        account.authenticate(self.pin.record.account)?;
+        account
+            .ledger
+            .with_work_phase(super::FAMILY, "general current reader", |budget| {
+                charge(budget, 3)?;
+                let group = heap.loans.general_group(self.pin.record.group)?;
+                let GeneralState::Published(bundle) = &group.state else {
+                    return Err(LoanError::StaleOccupation);
+                };
+                if !Rc::ptr_eq(bundle, &self.pin.record.bundle) {
+                    return Err(LoanError::WrongLoan);
+                }
+                self.pin.checked_reader()
+            })
+    }
+
+    /// Move the already funded initial use into a historical reader capability.
+    #[must_use]
+    pub fn into_pin(self) -> GeneralBundlePin {
+        self.pin
+    }
+
+    /// Borrow the initial use for explicit later acquisition.
+    #[must_use]
+    pub const fn pin(&self) -> &GeneralBundlePin {
+        &self.pin
+    }
+}
+impl GeneralTileReader<'_> {
+    /// Authenticate one channel's exact filled attachment and cell coverage.
+    /// # Errors
+    /// Refuses a foreign account, changed attachment, out-of-range cell or exhausted Work.
+    pub fn contains(
+        &self,
+        ordinal: usize,
+        cell: usize,
+        account: &mut ExecutionAccount,
+    ) -> Result<bool, LoanError> {
+        account.authenticate(self.account)?;
+        account
+            .ledger
+            .with_work_phase(super::FAMILY, "general selected coverage", |budget| {
+                charge(budget, 1)?;
+                self.bundle.qualified_contains(ordinal, cell)
+            })
+    }
+
+    /// Load one binary32 component only after its channel's qualified coverage check.
+    /// # Errors
+    /// Refuses a foreign account, hole, wrong format, changed attachment or exhausted Work.
+    pub fn read_f32(
+        &self,
+        ordinal: usize,
+        cell: usize,
+        component: usize,
+        account: &mut ExecutionAccount,
+    ) -> Result<f32, LoanError> {
+        self.read_component(ordinal, cell, component, account)
+    }
+
+    /// Load one binary64 component only after its channel's qualified coverage check.
+    /// # Errors
+    /// Refuses a foreign account, hole, wrong format, changed attachment or exhausted Work.
+    pub fn read_f64(
+        &self,
+        ordinal: usize,
+        cell: usize,
+        component: usize,
+        account: &mut ExecutionAccount,
+    ) -> Result<f64, LoanError> {
+        self.read_component(ordinal, cell, component, account)
+    }
+
+    fn read_component<P: Scalar + 'static>(
+        &self,
+        ordinal: usize,
+        cell: usize,
+        component: usize,
+        account: &mut ExecutionAccount,
+    ) -> Result<P, LoanError> {
+        account.authenticate(self.account)?;
+        account
+            .ledger
+            .with_work_phase(super::FAMILY, "general selected load", |budget| {
+                charge(budget, 1)?;
+                self.bundle.read_component::<P>(ordinal, cell, component)
+            })
+    }
 }
 impl<P: Scalar> std::fmt::Debug for BundlePin<P> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

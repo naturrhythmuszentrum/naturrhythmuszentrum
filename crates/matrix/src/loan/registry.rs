@@ -132,8 +132,11 @@ fn loan_general_native_owner_layout() {
             size_of::<GeneralUseRecord>(),
             size_of::<GeneralExternalUse>(),
             size_of::<Option<Debit>>(),
+            size_of::<super::reader::GeneralBundlePin>(),
+            size_of::<super::reader::GeneralPublishedTile>(),
+            size_of::<super::reader::GeneralTileReader<'_>>(),
         ],
-        [312, 312, 248, 160, 112, 16, 264]
+        [312, 312, 248, 160, 112, 16, 264, 8, 8, 16]
     );
 }
 /// A general qualified reader checks original target, version and hole before any load.
@@ -298,6 +301,50 @@ fn general_qualified_reader<P: nrz_scalar::Scalar + From<f32> + PartialEq + 'sta
             receipt: identity.receipt,
         },
     });
+    let pin = super::reader::GeneralBundlePin {
+        record: Rc::clone(&use_record),
+    };
+    let reader = pin.historical_reader(&mut account)?;
+    assert!(reader.contains(0, 0, &mut account)?);
+    assert!(!reader.contains(0, 1, &mut account)?);
+    match Format::of::<P>() {
+        Format::Binary32 => {
+            assert_eq!(reader.read_f32(0, 0, 0, &mut account)?, 3.0_f32);
+            assert!(matches!(
+                reader.read_f64(0, 0, 0, &mut account),
+                Err(LoanError::LayoutMismatch)
+            ));
+        }
+        Format::Binary64 => {
+            assert_eq!(reader.read_f64(0, 0, 0, &mut account)?, 3.0_f64);
+            assert!(matches!(
+                reader.read_f32(0, 0, 0, &mut account),
+                Err(LoanError::LayoutMismatch)
+            ));
+        }
+    }
+    assert!(matches!(
+        reader.read_f32(0, 1, 0, &mut account),
+        Err(LoanError::CoverageMismatch)
+    ));
+    assert_eq!(pin.ticket()?.identity, identity);
+    let substituted = super::reader::GeneralBundlePin {
+        record: Rc::new(GeneralUseRecord {
+            identity: 10,
+            account: account.identity,
+            group: identity,
+            bundle: Rc::clone(&use_record.bundle),
+            token: Token {
+                slot: 1,
+                key: 9,
+                receipt: identity.receipt,
+            },
+        }),
+    };
+    assert!(matches!(
+        substituted.historical_reader(&mut account),
+        Err(LoanError::WrongLoan)
+    ));
     let external = GeneralExternalUse::General(use_record);
     assert!(external.qualified_external(GeneralTargetChannel::General(0), &original, 0)?);
     assert!(!external.qualified_external(GeneralTargetChannel::General(0), &original, 1)?);
@@ -885,10 +932,6 @@ impl GeneralExternalUse {
 }
 /// An independent general use has its own debit witness, not a fixed pin-index row.
 #[derive(Debug)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "general publication will create the first use")
-)]
 pub(super) struct GeneralUseRecord {
     /// Nonreused use-header identity.
     pub(super) identity: u64,
@@ -930,10 +973,6 @@ pub(super) struct GeneralBundle {
 }
 impl GeneralBundle {
     /// Authenticate this channel's separate qualified attachment before reading coverage.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "general readers call this check")
-    )]
     pub(super) fn qualified_contains(
         &self,
         ordinal: usize,
@@ -1022,10 +1061,6 @@ impl GeneralBundle {
         self.qualified_contains(ordinal, entry % rows)
     }
     /// Load one selected component only after full qualified-mask authentication.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "general readers call this load")
-    )]
     pub(super) fn read_component<P: nrz_scalar::Scalar + 'static>(
         &self,
         ordinal: usize,

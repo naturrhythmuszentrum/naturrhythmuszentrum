@@ -70,7 +70,9 @@ pub use inventory::LoanInventory;
 pub use lifecycle::{CancelOutcome, HandbackOutcome, LoanRequest, OwnedLoan};
 pub use masked_reader::MaskedTileReader;
 pub use owned_selection::OwnedSelectedTile;
-pub use reader::{BundlePin, PublishedTile, TileReader};
+pub use reader::{
+    BundlePin, GeneralBundlePin, GeneralPublishedTile, GeneralTileReader, PublishedTile, TileReader,
+};
 pub use registry::{
     AbsenceReason, CancellationReceipt, GeneralLoanTicket, GeneralProducerOutcome, LoanTicket,
     ProducerOutcome, PublicationReceipt, QualifiedMaskVersion,
