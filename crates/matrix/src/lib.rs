@@ -60,6 +60,7 @@ pub(crate) mod prepared_dyadic_power;
     reason = "owned preparation parts are shared with managed law retention"
 )]
 mod prepared_expm1;
+mod prepared_sincos;
 pub use prepared_constant::{ConstantImport, PreparedConstant, PreparedConstantError};
 pub use prepared_dyadic_power::{DyadicPowerEvaluation, PreparedDyadicPowerError};
 pub use prepared_expm1::{ExpEvaluation, ExpPreparationPolicy, PreparedExp, PreparedExpError};
@@ -68,6 +69,9 @@ pub use prepared_expm1::{
     PreparedSigmoid, PreparedSigmoidError, SigmoidEvaluation, SigmoidPreparationPolicy,
 };
 pub use prepared_expm1::{PreparedTanh, PreparedTanhError, TanhEvaluation, TanhPreparationPolicy};
+pub use prepared_sincos::{
+    PreparedTrigAllocation, PreparedTrigFailure, TrigNativeDomain, TrigSourceRow,
+};
 mod quantity;
 pub use lc_relation::{
     LcAliasProjection, LcCapacitanceProjection, LcClockProjection, LcForwardProjection,
