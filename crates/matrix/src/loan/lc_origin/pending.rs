@@ -347,6 +347,7 @@ pub(in crate::loan) fn reverse_slots<P: Scalar, const N: usize>(
 ) {
     let group = heap.loans.groups[owner.identity.root.slot]
         .as_mut()
+        .and_then(crate::loan::registry::GroupEntry::fixed_mut)
         .expect("pending group");
     let crate::loan::registry::DebitInventory::LcApplication(entries) = &mut group.debits else {
         panic!("LC inventory")

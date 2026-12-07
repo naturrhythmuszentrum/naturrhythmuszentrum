@@ -367,6 +367,7 @@ fn publish_group(
         .groups
         .get_mut(identity.root.slot)
         .and_then(Option::as_mut)
+        .and_then(crate::loan::registry::GroupEntry::fixed_mut)
     {
         for entry in group.debits.entries_mut() {
             if *entry == Some(pin_debit) {

@@ -476,6 +476,7 @@ fn install_result(
         .groups
         .get_mut(identity.root.slot)
         .and_then(Option::as_mut)
+        .and_then(crate::loan::registry::GroupEntry::fixed_mut)
     {
         for debit in group.debits.entries_mut() {
             if *debit == Some(pin_debit) {
@@ -518,6 +519,7 @@ pub(super) fn cancel<P: Scalar + 'static>(
         .groups
         .get_mut(identity.root.slot)
         .and_then(Option::as_mut)
+        .and_then(crate::loan::registry::GroupEntry::fixed_mut)
     {
         group.state = State::Retiring;
         group.outcome = ProducerOutcome::Absent(receipt);

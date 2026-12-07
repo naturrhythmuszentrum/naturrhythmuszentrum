@@ -8,7 +8,7 @@ use crate::loan::{
     payload::{LoanChannel, Numerical},
     preparation::Preparation,
     registry::{
-        AllocationKind, BundleOwner, Debit, Declaration, Group, Identity, Liveness,
+        AllocationKind, BundleOwner, Debit, Declaration, Group, GroupEntry, Identity, Liveness,
         ManagedDescriptor, PinRecord, ProducerOutcome, State, Token,
     },
     vector,
@@ -364,22 +364,28 @@ fn install<P: Scalar>(heap: &mut Heap, prepared: Prepared) -> OwnedLoan<P> {
     while heap.loans.groups.len() < heap.descriptors.slots.scan_work() {
         heap.loans.groups.push(None);
     }
-    heap.loans.groups[identity.root.slot] = Some(Group {
+    heap.loans.groups[identity.root.slot] = Some(GroupEntry::Fixed(Group {
         identity,
         state: State::Reserved,
         outcome: ProducerOutcome::Pending,
         delivered: false,
         pin: prepared.pin_slot,
         debits: crate::loan::registry::DebitInventory::Host([None; 15]),
-    });
+    }));
     for (index, debit) in prepared.debits.into_iter().enumerate() {
         let slot = prepared.debit_slots[index];
-        if let Some(group) = heap.loans.groups[identity.root.slot].as_mut() {
+        if let Some(group) = heap.loans.groups[identity.root.slot]
+            .as_mut()
+            .and_then(GroupEntry::fixed_mut)
+        {
             group.debits.entries_mut()[index] = Some((slot, debit.key));
         }
         heap.loans.install(slot, debit);
     }
-    if let Some(group) = heap.loans.groups[identity.root.slot].as_mut() {
+    if let Some(group) = heap.loans.groups[identity.root.slot]
+        .as_mut()
+        .and_then(GroupEntry::fixed_mut)
+    {
         group.state = State::Out(Rc::downgrade(&prepared.core.witness));
     }
     let pin_token = &prepared.core.headers[4];

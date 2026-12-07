@@ -102,6 +102,7 @@ impl Heap {
             .groups
             .get_mut(ticket.identity.root.slot)
             .and_then(Option::as_mut)
+            .and_then(super::registry::GroupEntry::fixed_mut)
         {
             group.delivered = true;
         }
@@ -356,9 +357,10 @@ impl Heap {
             }
             return Ok(());
         }
-        let Some(group) = self.loans.groups.get(slot).and_then(Option::as_ref) else {
+        let Some(entry) = self.loans.groups.get(slot).and_then(Option::as_ref) else {
             return Ok(());
         };
+        let group = entry.fixed().ok_or(LoanError::WrongLoan)?;
         if matches!(group.state, State::LcOut(_)) {
             return super::lc_origin::pending::reclaim::abandoned(self, slot);
         }
@@ -371,7 +373,10 @@ impl Heap {
         let identity = group.identity;
         self.authenticate_identity(identity)?;
         let revision = self.loans.terminal_revision()?;
-        if let Some(group) = self.loans.groups[slot].as_mut() {
+        if let Some(group) = self.loans.groups[slot]
+            .as_mut()
+            .and_then(super::registry::GroupEntry::fixed_mut)
+        {
             group.state = State::Retiring;
             group.outcome = ProducerOutcome::Absent(CancellationReceipt {
                 ticket: LoanTicket { identity },
@@ -495,9 +500,10 @@ impl Heap {
     }
     /// Prepay outgoing/index traversal before removing a protected root or any related record.
     fn reclaim_slot(&mut self, slot: usize, changed: &mut bool) -> Result<(), LoanError> {
-        let Some(group) = self.loans.groups.get(slot).and_then(Option::as_ref) else {
+        let Some(entry) = self.loans.groups.get(slot).and_then(Option::as_ref) else {
             return Ok(());
         };
+        let group = entry.fixed().ok_or(LoanError::WrongLoan)?;
         if !group.delivered {
             return Ok(());
         }

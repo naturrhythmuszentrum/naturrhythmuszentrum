@@ -88,6 +88,7 @@ pub(super) fn publish<P: Scalar, const N: usize>(
     };
     let group = heap.loans.groups[identity.root.slot]
         .as_mut()
+        .and_then(crate::loan::registry::GroupEntry::fixed_mut)
         .expect("validated output group");
     group.state = State::LcPublished(bundle);
     group.outcome = ProducerOutcome::Published(PublicationReceipt {

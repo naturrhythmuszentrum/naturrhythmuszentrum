@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The liveness header stays charged until all other retaining witnesses are gone.
 use crate::loan::registry::{
-    AbsenceReason, AllocationKind, CancellationReceipt, DebitOwner, Identity, LoanTicket,
-    ProducerOutcome, State,
+    AbsenceReason, AllocationKind, CancellationReceipt, DebitOwner, GroupEntry, Identity,
+    LoanTicket, ProducerOutcome, State,
 };
 use crate::{Heap, LoanError};
 
@@ -18,6 +18,7 @@ pub(super) fn terminal(
         .groups
         .get_mut(identity.root.slot)
         .and_then(Option::as_mut)
+        .and_then(GroupEntry::fixed_mut)
         .ok_or(LoanError::StaleOccupation)?;
     let receipt = CancellationReceipt {
         ticket: LoanTicket { identity },
@@ -35,7 +36,13 @@ pub(super) fn terminal(
 
 /// Expiration is terminal absence, never a numerical result or inferred missing input.
 pub(in crate::loan) fn abandoned(heap: &mut Heap, slot: usize) -> Result<(), LoanError> {
-    let Some(group) = heap.loans.groups.get(slot).and_then(Option::as_ref) else {
+    let Some(group) = heap
+        .loans
+        .groups
+        .get(slot)
+        .and_then(Option::as_ref)
+        .and_then(GroupEntry::fixed)
+    else {
         return Ok(());
     };
     let State::LcOut(witness) = &group.state else {
@@ -69,6 +76,7 @@ fn other_witnesses(
         .groups
         .get(identity.root.slot)
         .and_then(Option::as_ref)
+        .and_then(GroupEntry::fixed)
         .is_some_and(|group| {
             crate::loan::registry::LcDebitIdentity::of(group.identity) == identity
                 && matches!(group.state, State::LcOut(_))

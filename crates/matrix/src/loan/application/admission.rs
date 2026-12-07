@@ -240,7 +240,9 @@ pub(super) fn request_binary<P: Scalar + 'static>(
 
 /// Install only complete private records; no fallible work or allocation follows the input move.
 fn install<P: Scalar>(heap: &mut Heap, prepared: Prepared<P>) -> OwnedApplication<P> {
-    use crate::loan::registry::{DebitInventory, Group, PinIndex, ProducerOutcome, State};
+    use crate::loan::registry::{
+        DebitInventory, Group, GroupEntry, PinIndex, ProducerOutcome, State,
+    };
     let identity = prepared.core.host.identity;
     heap.descriptors.slots.publish(prepared.descriptors);
     heap.masks.layouts.publish(prepared.layouts);
@@ -254,7 +256,7 @@ fn install<P: Scalar>(heap: &mut Heap, prepared: Prepared<P>) -> OwnedApplicatio
         inventory[index] = Some((slot, debit.key));
         heap.loans.install(slot, debit);
     }
-    heap.loans.groups[identity.root.slot] = Some(Group {
+    heap.loans.groups[identity.root.slot] = Some(GroupEntry::Fixed(Group {
         identity,
         state: State::Out(Rc::downgrade(&prepared.core.host.witness)),
         outcome: ProducerOutcome::Pending,
@@ -267,7 +269,7 @@ fn install<P: Scalar>(heap: &mut Heap, prepared: Prepared<P>) -> OwnedApplicatio
         } else {
             DebitInventory::Application(std::array::from_fn(|index| inventory[index]))
         },
-    });
+    }));
     let pin = &prepared.core.host.headers[4];
     heap.loans.install_pin(
         prepared.pin_slot,

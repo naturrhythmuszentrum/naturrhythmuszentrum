@@ -39,10 +39,6 @@ pub(super) struct Identity {
 }
 /// General root authority omits fixed channel, layout, mask and format arrays.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[allow(
-    dead_code,
-    reason = "general group admission adopts this compact identity"
-)]
 pub(crate) struct GeneralIdentity {
     /// Owning heap scope.
     pub(super) scope: u64,
@@ -61,7 +57,6 @@ pub(crate) struct GeneralIdentity {
 }
 /// A checked ordinal and exact channel occupation extend one general root identity.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[allow(dead_code, reason = "general channel admission adopts this identity")]
 pub(crate) struct GeneralChannelIdentity {
     /// Complete general root identity.
     pub(super) group: GeneralIdentity,
@@ -72,14 +67,14 @@ pub(crate) struct GeneralChannelIdentity {
 }
 /// Nonnumerical general root in the existing descriptor table.
 #[derive(Debug)]
-#[allow(dead_code, reason = "general admission reserves this descriptor")]
+#[expect(dead_code, reason = "general admission reserves this descriptor")]
 pub(crate) struct GeneralRootDescriptor {
     /// Compact root authority.
     pub(super) identity: GeneralIdentity,
 }
 /// One general channel in the existing descriptor table.
 #[derive(Debug)]
-#[allow(dead_code, reason = "general admission reserves this descriptor")]
+#[expect(dead_code, reason = "general admission reserves this descriptor")]
 pub(crate) struct GeneralChannelDescriptor {
     /// Compact group, ordinal and exact occupation.
     pub(super) identity: GeneralChannelIdentity,
@@ -97,11 +92,74 @@ fn loan_general_descriptor_row_layout() {
     assert_eq!(size_of::<GeneralChannelIdentity>(), 88);
     assert_eq!(size_of::<GeneralRootDescriptor>(), 64);
     assert_eq!(size_of::<GeneralChannelDescriptor>(), 96);
+    assert_eq!(size_of::<GeneralGroup>(), 88);
+    assert_eq!(size_of::<Option<GroupEntry>>(), 1032);
     assert_eq!(size_of::<crate::heap::descriptors::DescriptorRecord>(), 248);
     assert_eq!(
         size_of::<(u64, Option<crate::heap::descriptors::DescriptorRecord>)>(),
         256
     );
+}
+/// A general root cannot be read as a fixed producer by the shared table accessor.
+/// ´test:unit:loan-general-group-alternative-is-closed´
+#[test]
+fn loan_general_group_alternative_is_closed() -> Result<(), LoanError> {
+    let identity = GeneralIdentity {
+        scope: 1,
+        account: 2,
+        root: Key {
+            slot: 0,
+            generation: 3,
+        },
+        request: 4,
+        nonce: 5,
+        declaration: 6,
+        receipt: 7,
+    };
+    let entry = GroupEntry::General(Box::new(GeneralGroup {
+        identity,
+        debits: Vec::new().into_boxed_slice(),
+        delivered: false,
+    }));
+    assert!(entry.fixed().is_none());
+    let mut registry = Registry::new(1);
+    registry.groups.push(Some(entry));
+    let group = registry.general_group(identity)?;
+    assert_eq!(group.identity, identity);
+    assert!(group.debits.is_empty());
+    assert!(!group.delivered);
+    let mut substitute = identity;
+    substitute.declaration += 1;
+    assert!(matches!(
+        registry.general_group(substitute),
+        Err(LoanError::WrongLoan)
+    ));
+    let mut stale = identity;
+    stale.root.generation += 1;
+    assert!(matches!(
+        registry.general_group(stale),
+        Err(LoanError::StaleOccupation)
+    ));
+    Ok(())
+}
+/// General debit planning preserves ascending vacancy and append order.
+/// ´test:unit:loan-general-debit-locator-order´
+#[test]
+fn loan_general_debit_locator_order() -> Result<(), LoanError> {
+    let mut registry = Registry::new(8);
+    registry.debits.resize_with(3, || None);
+    registry.debits[1] = Some(Debit {
+        kind: AllocationKind::Numerical,
+        owner: DebitOwner::Constant(1),
+        key: 7,
+        elements: 0,
+        bytes: 0,
+    });
+    let mut positions = [usize::MAX; 4];
+    registry.vacant_inventory_into(&mut positions)?;
+    assert_eq!(positions, [0, 2, 3, 4]);
+    registry.vacant_inventory_into(&mut [])?;
+    Ok(())
 }
 /// A selected filled role is constructed only by complete authenticated publication.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -455,6 +513,76 @@ pub(super) struct Group {
     /// Fixed cancellation inventory; each locator authenticates its exact allocation identity.
     pub(super) debits: DebitInventory,
 }
+/// A general root keeps its variable cancellation locators beside one compact identity.
+#[derive(Debug)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "native general admission constructs this group")
+)]
+pub(super) struct GeneralGroup {
+    /// Original heap, account, request and declaration authority.
+    pub(super) identity: GeneralIdentity,
+    /// Exact debit positions and nonreused allocation identities.
+    pub(super) debits: Box<[(usize, u64)]>,
+    /// One terminal delivery, including empty declarations.
+    pub(super) delivered: bool,
+}
+/// One root-indexed table owns either the unchanged fixed record or a boxed general record.
+#[derive(Debug)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "the fixed payload stays inline while only the general alternative is boxed"
+)]
+pub(super) enum GroupEntry {
+    /// Existing fixed routes keep their inline group representation.
+    Fixed(Group),
+    /// General routes own one variable record without widening fixed payloads.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "native general admission constructs this alternative"
+        )
+    )]
+    General(Box<GeneralGroup>),
+}
+impl GroupEntry {
+    /// Fixed routes authenticate their complete legacy identity before field access.
+    pub(super) const fn fixed(&self) -> Option<&Group> {
+        match self {
+            Self::Fixed(group) => Some(group),
+            Self::General(_) => None,
+        }
+    }
+    /// Mutable fixed access uses the same closed alternative check.
+    pub(super) const fn fixed_mut(&mut self) -> Option<&mut Group> {
+        match self {
+            Self::Fixed(group) => Some(group),
+            Self::General(_) => None,
+        }
+    }
+    /// General roots retain their compact authority without exposing fixed fields.
+    pub(super) const fn general(&self) -> Option<&GeneralGroup> {
+        match self {
+            Self::Fixed(_) => None,
+            Self::General(group) => Some(group),
+        }
+    }
+}
+#[cfg(test)]
+impl std::ops::Deref for GroupEntry {
+    type Target = Group;
+
+    fn deref(&self) -> &Self::Target {
+        self.fixed().expect("fixed-route test fixture")
+    }
+}
+#[cfg(test)]
+impl std::ops::DerefMut for GroupEntry {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.fixed_mut().expect("fixed-route test fixture")
+    }
+}
 /// Bounded cancellation inventories preserve the host's fifteen-entry representation.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum DebitInventory {
@@ -513,7 +641,7 @@ pub(crate) struct Registry {
     /// Installed physical backing ceiling for debit and pin indexes.
     inventory_records: usize,
     /// Parallel group slots indexed by the root descriptor position.
-    pub(super) groups: Vec<Option<Group>>,
+    pub(super) groups: Vec<Option<GroupEntry>>,
     /// Non-owning conservative per-allocation capacity records.
     pub(super) debits: Vec<Option<Debit>>,
     /// Non-owning pin expiration records.
@@ -562,7 +690,7 @@ impl Registry {
         let mut bytes = add(
             self.groups
                 .capacity()
-                .checked_mul(size_of::<Option<Group>>())
+                .checked_mul(size_of::<Option<GroupEntry>>())
                 .ok_or(crate::HeapError::Capacity)?,
             self.debits
                 .capacity()
@@ -614,11 +742,35 @@ impl Registry {
 
     /// Exact live root identity; stale tickets cannot inspect a reused occupant.
     pub(super) fn group(&self, identity: Identity) -> Result<&Group, LoanError> {
-        let group = self
+        let entry = self
             .groups
             .get(identity.root.slot)
             .and_then(Option::as_ref)
             .ok_or(LoanError::StaleOccupation)?;
+        let group = entry.fixed().ok_or(LoanError::WrongLoan)?;
+        if group.identity.root != identity.root {
+            return Err(LoanError::StaleOccupation);
+        }
+        if group.identity != identity {
+            return Err(LoanError::WrongLoan);
+        }
+        Ok(group)
+    }
+    /// Exact general root identity rejects substituted declarations and reused occupations.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "general admission and readers call this accessor")
+    )]
+    pub(super) fn general_group(
+        &self,
+        identity: GeneralIdentity,
+    ) -> Result<&GeneralGroup, LoanError> {
+        let entry = self
+            .groups
+            .get(identity.root.slot)
+            .and_then(Option::as_ref)
+            .ok_or(LoanError::StaleOccupation)?;
+        let group = entry.general().ok_or(LoanError::WrongLoan)?;
         if group.identity.root != identity.root {
             return Err(LoanError::StaleOccupation);
         }
@@ -702,6 +854,35 @@ impl Registry {
             next = next.checked_add(1).ok_or(LoanError::CountOverflow)?;
         }
         Ok(slots)
+    }
+    /// Fill a request-sized destination with vacant positions before appended positions.
+    ///
+    /// The caller reserves this destination and prepays the shared-table pass. No allocation or
+    /// Work debit depends on the number of unrelated occupied rows.
+    /// # Errors
+    /// Refuses unrepresentable appended positions.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "general admission supplies the prepaid locator destination"
+        )
+    )]
+    pub(super) fn vacant_inventory_into(&self, positions: &mut [usize]) -> Result<(), LoanError> {
+        let mut found = 0;
+        for (slot, entry) in self.debits.iter().enumerate() {
+            if entry.is_none() && found < positions.len() {
+                positions[found] = slot;
+                found += 1;
+            }
+        }
+        let mut next = self.debits.len();
+        while found < positions.len() {
+            positions[found] = next;
+            found += 1;
+            next = next.checked_add(1).ok_or(LoanError::CountOverflow)?;
+        }
+        Ok(())
     }
     /// Install a preallocated exact debit row without searching another owner's records.
     pub(super) fn install(&mut self, slot: usize, debit: Debit) {

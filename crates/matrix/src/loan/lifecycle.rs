@@ -396,6 +396,7 @@ impl Heap {
             .groups
             .get_mut(identity.root.slot)
             .and_then(Option::as_mut)
+            .and_then(super::registry::GroupEntry::fixed_mut)
         {
             group.state = State::Retiring;
             group.outcome = super::ProducerOutcome::Absent(receipt);
@@ -416,6 +417,7 @@ impl Heap {
             .groups
             .get(identity.root.slot)
             .and_then(Option::as_ref)
+            .and_then(super::registry::GroupEntry::fixed)
         {
             let keys = group.debits;
             for (slot, key) in keys.entries().iter().copied().flatten() {
@@ -430,6 +432,7 @@ impl Heap {
             .groups
             .get(identity.root.slot)
             .and_then(Option::as_ref)
+            .and_then(super::registry::GroupEntry::fixed)
         {
             if matches!(
                 group.debits,

@@ -12,8 +12,8 @@ use crate::loan::{
     preparation::Preparation,
     rc_bytes,
     registry::{
-        AllocationKind, CleanupReceipt, Debit, DebitInventory, DebitOwner, Group, Identity,
-        ManagedDescriptor, ProducerOutcome, State, Token,
+        AllocationKind, CleanupReceipt, Debit, DebitInventory, DebitOwner, Group, GroupEntry,
+        Identity, ManagedDescriptor, ProducerOutcome, State, Token,
     },
     vector,
 };
@@ -428,14 +428,14 @@ pub(super) fn install<'i, P: Scalar, const N: usize>(
     while heap.loans.groups.len() < heap.descriptors.slots.scan_work() {
         heap.loans.groups.push(None);
     }
-    heap.loans.groups[identity.root.slot] = Some(Group {
+    heap.loans.groups[identity.root.slot] = Some(GroupEntry::Fixed(Group {
         identity,
         state: State::LcOut(Rc::downgrade(&storage.liveness)),
         outcome: ProducerOutcome::Pending,
         delivered: false,
         pin: 0,
         debits: DebitInventory::LcApplication(inventory),
-    });
+    }));
     for (index, record) in records.into_iter().enumerate() {
         heap.loans.install(plan.slots[index], record);
     }

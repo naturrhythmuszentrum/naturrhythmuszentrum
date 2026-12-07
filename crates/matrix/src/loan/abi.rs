@@ -343,7 +343,7 @@ pub(super) const fn outcome_width() -> usize {
 }
 /// Every occupied or vacant group row uses the largest inventory alternative.
 pub(super) const fn group_row() -> usize {
-    size_of::<Option<Group>>()
+    size_of::<Option<super::registry::GroupEntry>>()
 }
 /// Changed immutable bundle header, including both endpoint records and original correspondence.
 pub(super) const fn bundle_header() -> usize {
@@ -391,6 +391,7 @@ fn prepared_application_independent_abi_layouts() {
         size_of::<super::payload::PublishedChannel>()
     );
     assert_eq!(size_of::<Bundle>(), size_of::<super::registry::Bundle>());
+    assert_eq!(size_of::<Group>(), size_of::<super::registry::Group>());
     assert_eq!(
         size_of::<Core<f64>>(),
         size_of::<super::application::ApplicationCore<f64>>()
@@ -400,7 +401,10 @@ fn prepared_application_independent_abi_layouts() {
     assert_eq!(size_of::<Outcome>(), 32);
     assert_eq!(std::mem::align_of::<Outcome>(), 8);
     assert_eq!(std::mem::align_of::<crate::CellOutcome>(), 8);
-    assert_eq!(group_row(), size_of::<Option<super::registry::Group>>());
+    assert_eq!(
+        group_row(),
+        size_of::<Option<super::registry::GroupEntry>>()
+    );
     // The local seal has 16-byte inputs, a 24-byte extent, a two-byte kind,
     // six alignment bytes and eight Work bytes: 56 instead of the former 128.
     assert_eq!(size_of::<CellContract>(), 56);
