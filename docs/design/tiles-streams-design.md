@@ -142,6 +142,8 @@ Propose amending (`rule:nrz:tiles-streams-cache-bounds`) to fund unlink/release 
 
 ## Lowered lambdas and numerical reuse · `sec:nrz:tiles-streams-lowered-reuse`
 
+The nonbinding concept (`spec:nrz:lowering-stages-concept`) proposes reusable stage identities inside these lowered schedules without changing their application or compatibility contracts.
+
 **Definition (Lowered tile lambda)** · `def:nrz:tiles-streams-lowered-lambda`
 
 A lowered lambda is the checked finite subgraph between semantic barriers, abstracted over formal input/output tile bindings, shape parameters, layout maps, masks and permitted prelude inputs. Its body contains only closed kernel applications and their numerical guards, temporary regions and companion propagation; its boundary retains checked correspondence to the original descriptor subgraph under (`def:nrz:descriptor-binding-lowered-subgraph`). The template has no actual input occupation and owns no computed answer. Application substitutes live versions and reserves concrete output bindings before kernels run. A numerical guard may authorize an admitted numerical law; a new exact conclusion ends this lambda at a decision barrier (`rule:nrz:decision-crossing-authority`).

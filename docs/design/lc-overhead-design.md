@@ -84,6 +84,8 @@ Freeze the attribution order before data: center, radius, rounding, comparison, 
 
 ## Observation and reconciliation · `sec:nrz:lc-overhead-observation`
 
+The nonbinding concept (`spec:nrz:lowering-stages-concept`) gives stage and application structure for comparing these evidence choices without adopting the grouped-tracking amendment or changing this verdict.
+
 **Requirement (Deterministic component receipts)** · `req:nrz:lc-overhead-counters`
 
 Use the fixed spans and ledger-interval reconciliation of (`sec:nrz:tiles-streams-observability`), including causal identity, family, recipe revision, question, tile, attempt, source versions and ledger incarnation. Existing exact Work remains the sole charged budget; new native instruction/byte/occupancy counters are deterministic observation receipts alongside Work, not new Work tariffs. They count executed semantic operations from the actual path and independently reconcile to the selected recipe; they do not infer instruction lowering or physical cache misses from elapsed time. Instruction selection requires a retained lowering audit; bytes by cache/memory level are modeled unless independently observed and explicitly identified as such. Logical plane bytes are exact. A missing private ledger, open interval or observer loss makes the receipt incomplete, never zero.

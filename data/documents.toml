@@ -275,6 +275,10 @@ output = "docs/design/lc-overhead-design.md"
 requires = []
 
 [[document]]
+output = "docs/design/lowering-stages-concept.md"
+requires = []
+
+[[document]]
 output = "docs/design/lc-compute-concept.md"
 requires = []
 

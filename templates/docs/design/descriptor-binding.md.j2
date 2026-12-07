@@ -63,6 +63,8 @@ Each region retains one designated allocating binding as the sponsor of its rese
 
 ## Graphs, kernels and lowering · `sec:nrz:descriptor-binding-execution`
 
+The nonbinding concept (`spec:nrz:lowering-stages-concept`) examines internal stage structure and fused or split schedules within these application and binding contracts.
+
 **Definition (Descriptor graph)** · `def:nrz:descriptor-binding-descriptor-graph`
 
 The descriptor graph consists of immutable, scoped CAS symbols, operation nodes such as `C = A*B`, and checked relational evidence. Ordered operand/result edges, exact sort and quantity declarations, axes, blocks, domains and coordinate maps determine the operation; a physical relation may be implicit, and its chosen executable solve is a separate operation. Syntax admission establishes well-formed structure, while checked witnesses establish the asserted relations under their contexts. Proof and construction dependencies are acyclic even when model relations express coupled constraints. Bindings validates every original occurrence before normalization as required by (`rule:nrz:plan-validation`); an operation with valid units still needs its own lowering proof.
