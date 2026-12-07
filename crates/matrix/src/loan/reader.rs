@@ -84,6 +84,50 @@ impl RecordPin {
     pub(super) fn ticket(&self) -> Result<LoanTicket, LoanError> {
         record_ticket(&self.record)
     }
+    /// Authenticate one original fixed target and its immutable filled coverage without a load.
+    pub(super) fn qualified_external(
+        &self,
+        channel: HostChannel,
+        symbol: &nrz_bindings::ManagedSymbol,
+        entry: usize,
+    ) -> Result<bool, LoanError> {
+        let pin = self.record.payload.as_ref().ok_or(LoanError::WrongLoan)?;
+        let bundle = pin.bundle.payload.as_ref().ok_or(LoanError::WrongLoan)?;
+        if let Some(law) = &bundle.retained_law {
+            law.validate()?;
+        }
+        match bundle.identity.format {
+            crate::storage::Format::Binary32 => {
+                checked_record_reader::<f32>(&self.record)?;
+            }
+            crate::storage::Format::Binary64 => {
+                checked_record_reader::<f64>(&self.record)?;
+            }
+        }
+        let original = match channel {
+            HostChannel::Center => Some(bundle.declaration.symbols.value()),
+            HostChannel::Total => bundle.declaration.symbols.bound(),
+            HostChannel::Error => bundle.declaration.symbols.error(),
+        }
+        .ok_or(LoanError::TargetMismatch)?;
+        let nrz_bindings::ManagedSymbol::Quantity(selected) = symbol else {
+            return Err(LoanError::TargetMismatch);
+        };
+        if selected.node() != original.node() {
+            return Err(LoanError::TargetMismatch);
+        }
+        let [rows, columns] = original.shape();
+        let rows = usize::try_from(rows).map_err(|_| LoanError::CountOverflow)?;
+        let columns = usize::try_from(columns).map_err(|_| LoanError::CountOverflow)?;
+        if entry >= rows.checked_mul(columns).ok_or(LoanError::CountOverflow)? {
+            return Err(LoanError::TargetMismatch);
+        }
+        let qualified = bundle.qualified[channel.index()].ok_or(LoanError::TargetMismatch)?;
+        if qualified.identity != bundle.identity || qualified.channel != channel {
+            return Err(LoanError::WrongLoan);
+        }
+        Ok(bit(&bundle.mask.words, entry % rows))
+    }
 }
 /// Typed and erased pins derive the same locator from their retained bundle.
 fn record_ticket(record: &PinRecord) -> Result<LoanTicket, LoanError> {

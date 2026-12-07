@@ -4,6 +4,7 @@
 mod affine;
 mod boundaries;
 mod endpoint_view;
+mod general_external;
 mod invariants;
 mod mapped;
 mod mapped_kernels;
