@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Admission finishes every allocation and cleanup prepayment before installing Out.
 
+pub(in crate::loan) mod general;
 mod plan;
 use super::{HostCore, OwnedLoan};
 use crate::loan::{

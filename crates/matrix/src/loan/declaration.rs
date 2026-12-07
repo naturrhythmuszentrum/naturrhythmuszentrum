@@ -287,6 +287,20 @@ fn loan_general_native_geometry_preflight() -> Result<(), Box<dyn std::error::Er
         format: Format::Binary32,
     }];
     declaration.authenticate_geometry(&heap, &account, &selected, &native)?;
+    let before = account.usage().work;
+    let checked = super::lifecycle::admission::general::check(
+        &heap,
+        &declaration,
+        &selected,
+        &native,
+        &[],
+        &[],
+        &mut [],
+        &mut account,
+    )?;
+    assert!(checked.sources.is_empty());
+    assert_eq!(checked.rows.vertex(0, 1)?, 1);
+    assert!(account.usage().work > before);
     assert!(matches!(
         declaration.authenticate_geometry(&other, &account, &selected, &native),
         Err(LoanError::ForeignOwner)
@@ -304,5 +318,66 @@ fn loan_general_native_geometry_preflight() -> Result<(), Box<dyn std::error::Er
         declaration.authenticate_geometry(&heap, &account, &selected, &wrong),
         Err(LoanError::LayoutMismatch)
     ));
+    Ok(())
+}
+
+/// More than three independently shaped and formatted channels preflight without a native slot.
+/// ´test:unit:loan-general-four-channel-native-preflight´
+#[test]
+fn loan_general_four_channel_native_preflight() -> Result<(), Box<dyn std::error::Error>> {
+    use super::{ManagedMembershipOutcome, ManagedMembershipRequest};
+    use nrz_bindings::{Budget, Descriptor, Limits, ManagedChannel, ManagedRole};
+
+    let heap = Heap::new(crate::HeapLimits::default())?;
+    let mut budget = Budget::new(Limits::default())?;
+    let mut selected = Vec::new();
+    let mut semantic = Vec::new();
+    let mut geometry = Vec::new();
+    for rows in 1..=4 {
+        let symbols =
+            BindingSymbols::declare(&Descriptor::ratio(), [rows, 1], [false, false], &mut budget)?;
+        let symbol = ManagedSymbol::Quantity(symbols.value().clone());
+        selected.push(symbol.clone());
+        semantic.push(ManagedChannel::new(
+            symbol,
+            ManagedRole::Value,
+            vec![vec![]; usize::try_from(rows)?],
+        ));
+        let extent = Extent::new(usize::try_from(rows)?, 1)?;
+        geometry.push(GeneralChannelGeometry {
+            axis: heap.create_cell_axis(extent.rows(), &mut budget)?,
+            layout: Layout::contiguous(extent)?,
+            format: if rows.is_multiple_of(2) {
+                Format::Binary64
+            } else {
+                Format::Binary32
+            },
+        });
+    }
+    let inventory = ManagedInventory::check(semantic, &mut budget)?;
+    let mut account = ExecutionAccount::new(Budget::new(Limits::default())?)?;
+    let membership = match heap.prepare_managed_membership(
+        ManagedMembershipRequest::new(selected.clone(), inventory),
+        &mut account,
+    ) {
+        ManagedMembershipOutcome::Prepared(membership) => membership,
+        ManagedMembershipOutcome::Refused(error, _) => return Err(error.into()),
+    };
+    let declaration = GeneralTileDeclaration::from_membership(membership);
+    let checked = super::lifecycle::admission::general::check(
+        &heap,
+        &declaration,
+        &selected,
+        &geometry,
+        &[],
+        &[],
+        &mut [],
+        &mut account,
+    )?;
+    assert_eq!(checked.rows.vertex(3, 3)?, 9);
+    assert!(checked.sources.is_empty());
+    assert_eq!(heap.descriptors.slots.scan_work(), 0);
+    assert!(heap.loans.groups.is_empty());
+    assert!(heap.loans.debits.is_empty());
     Ok(())
 }

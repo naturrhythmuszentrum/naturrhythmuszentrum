@@ -136,7 +136,8 @@ impl ForwardIncidence {
     ) -> Result<(Self, Vec<ExternalSource>), LoanError> {
         budget.work(1, AT)?;
         let channels = inventory.channels();
-        let [vertices, entries, incidences, external_count] = inventory_counts(inventory)?;
+        let counts = inventory_counts(inventory)?;
+        let [vertices, entries, incidences, external_count] = counts;
         let visits = channels
             .len()
             .checked_add(entries)
@@ -148,6 +149,16 @@ impl ForwardIncidence {
             u64::try_from(visits).map_err(|_| LoanError::CountOverflow)?,
             AT,
         )?;
+        Self::from_inventory_prepaid(inventory, counts, budget)
+    }
+
+    /// Admission has already paid the entry and H+M+V+E+P visits before membership checks.
+    pub(in crate::loan) fn from_inventory_prepaid(
+        inventory: &ManagedInventory,
+        [vertices, _entries, incidences, external_count]: [usize; 4],
+        budget: &mut Budget,
+    ) -> Result<(Self, Vec<ExternalSource>), LoanError> {
+        let channels = inventory.channels();
         let base_len = channels
             .len()
             .checked_add(1)
@@ -285,7 +296,7 @@ impl ForwardIncidence {
     }
 
     /// Resolve one native channel cell into the checked contiguous closure row.
-    pub(super) fn vertex(&self, channel: usize, cell: usize) -> Result<usize, LoanError> {
+    pub(in crate::loan) fn vertex(&self, channel: usize, cell: usize) -> Result<usize, LoanError> {
         let start = *self
             .channels
             .get(channel)
@@ -415,7 +426,9 @@ impl ForwardIncidence {
 }
 
 /// Count original entries and target occurrences before any native array allocation.
-fn inventory_counts(inventory: &ManagedInventory) -> Result<[usize; 4], LoanError> {
+pub(in crate::loan) fn inventory_counts(
+    inventory: &ManagedInventory,
+) -> Result<[usize; 4], LoanError> {
     let mut vertices = 0_usize;
     let mut entries = 0_usize;
     let mut incidences = 0_usize;
