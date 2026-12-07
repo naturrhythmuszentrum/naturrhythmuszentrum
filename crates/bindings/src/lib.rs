@@ -83,6 +83,9 @@ mod trig_lowering;
 
 pub use constants::{ExpressionEnclosure, ExpressionEnclosureError};
 pub use dyadic_power::{DyadicPowerPreparation, DyadicPowerPreparationError};
+pub use nrz_cas::{
+    CheckedSincosWidth, SincosBinaryFormat, SincosWidthClaim, check_sincos_native_width,
+};
 pub use nrz_cas::{ExactConstant, PositiveConstant, Rational};
 
 pub use nrz_cas::limits::{Budget, Limits, LimitsOverride};
