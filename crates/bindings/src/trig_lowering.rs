@@ -5,7 +5,10 @@ use std::{convert::Infallible, rc::Rc};
 
 use nrz_cas::limits::{Budget, BudgetKind};
 use nrz_cas::syntax::{AtomicSort, Draft, ExpressionDraft, Field, Operator, Sort};
-use nrz_cas::{Fault, Handle, InvalidCode, Location, Reference};
+use nrz_cas::{
+    CheckedSincosWidth, Fault, Handle, InvalidCode, Location, Reference, SincosWidthClaim,
+    check_sincos_native_width,
+};
 
 use crate::{
     CheckedDeclarations, CheckedExpression, Conversion, Descriptor, Kind, Role, SnapshotError,
@@ -127,6 +130,120 @@ pub struct CheckedTrigLowering {
     header: Handle,
     /// Closed CAS result, whose physical meaning requires this owner.
     node: Handle,
+}
+
+/// Same-original closed sine/cosine pair and its conditional exact native-width replay.
+///
+/// The numerical owner must still match the checked binary claim and revisions to
+/// its frozen scalar program and authenticate the original input enclosure.
+#[derive(Debug)]
+pub struct CheckedTrigAllocation {
+    /// Checked closed sine operation and its complete original correspondence.
+    sine: Rc<CheckedTrigLowering>,
+    /// Checked closed cosine operation over the same original coordinate.
+    cosine: Rc<CheckedTrigLowering>,
+    /// Exact analytic and native-width replay for the supplied numeric claim.
+    width: CheckedSincosWidth,
+    /// Native arithmetic environment revision to match at application.
+    arithmetic_revision: u32,
+    /// Distinct frozen allocation schedule identity.
+    schedule_revision: u32,
+}
+
+/// Refusals at the joint original and conditional numeric replay boundary.
+#[derive(Debug, thiserror::Error)]
+pub enum TrigAllocationError {
+    /// The supplied frozen schedule or arithmetic environment is unsupported.
+    #[error("sine/cosine allocation revision mismatch")]
+    RevisionMismatch,
+    /// Original or kind correspondence refused.
+    #[error(transparent)]
+    Lowering(#[from] TrigLoweringError),
+    /// Exact analytic or native-width checking refused.
+    #[error(transparent)]
+    Exact(#[from] Fault),
+}
+
+impl CheckedTrigAllocation {
+    /// Pair two checked closed operations with one exact whole-program width replay.
+    ///
+    /// This conditional record cannot certify an unpaired scalar schedule or an
+    /// unproved native input map. The numerical owner compares those before use.
+    /// # Errors
+    /// Refuses stale originals, changed revisions, failed exact replay or Work.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the original and exact ledgers stay explicit"
+    )]
+    pub fn new(
+        sine: Rc<CheckedTrigLowering>,
+        cosine: Rc<CheckedTrigLowering>,
+        owner: &CheckedDeclarations,
+        expected: &CheckedExpression,
+        arithmetic_revision: u32,
+        schedule_revision: u32,
+        claim: SincosWidthClaim,
+        budget: &mut Budget,
+    ) -> Result<Self, TrigAllocationError> {
+        budget.work(1, AT)?;
+        // Four metadata records and two retained original-law edges.
+        budget.work(8, AT)?;
+        if arithmetic_revision != 1 || schedule_revision != 2 {
+            return Err(TrigAllocationError::RevisionMismatch);
+        }
+        sine.check_expected(
+            owner,
+            TrigBuiltin::Sine,
+            expected,
+            &Descriptor::ratio(),
+            budget,
+        )?;
+        cosine.check_expected(
+            owner,
+            TrigBuiltin::Cosine,
+            expected,
+            &Descriptor::ratio(),
+            budget,
+        )?;
+        let width = check_sincos_native_width(claim, budget)?;
+        Ok(Self {
+            sine,
+            cosine,
+            width,
+            arithmetic_revision,
+            schedule_revision,
+        })
+    }
+
+    /// Checked sine operation with its retained physical original.
+    #[must_use]
+    pub const fn sine(&self) -> &Rc<CheckedTrigLowering> {
+        &self.sine
+    }
+
+    /// Checked cosine operation over the same original argument.
+    #[must_use]
+    pub const fn cosine(&self) -> &Rc<CheckedTrigLowering> {
+        &self.cosine
+    }
+
+    /// Independently checked finite native width and its complete checkpoint trace.
+    #[must_use]
+    pub const fn width(&self) -> &CheckedSincosWidth {
+        &self.width
+    }
+
+    /// Frozen arithmetic environment revision.
+    #[must_use]
+    pub const fn arithmetic_revision(&self) -> u32 {
+        self.arithmetic_revision
+    }
+
+    /// Frozen allocation schedule identity.
+    #[must_use]
+    pub const fn schedule_revision(&self) -> u32 {
+        self.schedule_revision
+    }
 }
 
 impl CheckedTrigLowering {

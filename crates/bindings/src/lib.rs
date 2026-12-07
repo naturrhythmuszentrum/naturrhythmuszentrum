@@ -149,7 +149,10 @@ pub use sensitivity::{
     CheckedSensitivity, JacobianEntry, JacobianEvidence, SensitivityEntry, SensitivityError,
     SensitivityKernel, SensitivityObligation, SensitivityRecipe, SensitivityWork, SolveSymbols,
 };
-pub use trig_lowering::{CheckedTrigLowering, TrigApplication, TrigBuiltin, TrigLoweringError};
+pub use trig_lowering::{
+    CheckedTrigAllocation, CheckedTrigLowering, TrigAllocationError, TrigApplication, TrigBuiltin,
+    TrigLoweringError,
+};
 
 #[cfg(test)]
 mod tests;

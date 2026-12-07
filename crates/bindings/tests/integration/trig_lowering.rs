@@ -4,12 +4,13 @@
 use std::rc::Rc;
 
 use nrz_bindings::{
-    CheckedTrigLowering, Context, Declaration, Descriptor, Evidence, ExponentPolicy, Kind, Measure,
-    Registry, Role, Scale, TrigApplication, TrigBuiltin,
+    CheckedTrigAllocation, CheckedTrigLowering, Context, Declaration, Descriptor, Evidence,
+    ExponentPolicy, Kind, Measure, Registry, Role, Scale, TrigAllocationError, TrigApplication,
+    TrigBuiltin,
 };
 use nrz_cas::limits::{Budget, Limits};
 use nrz_cas::syntax::{Constant, Operator};
-use nrz_cas::{ExactConstant, Rational};
+use nrz_cas::{ExactConstant, Rational, SincosBinaryFormat, SincosWidthClaim};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -121,5 +122,102 @@ fn trig_lowering_exact_angle_coordinates() -> TestResult {
         owner.cas()?.expression(inverse.node(), &mut budget()?)?.0,
         &Operator::Arctangent
     );
+    Ok(())
+}
+
+/// Same-original sine/cosine and its exact width pair; a foreign cosine refuses.
+/// # Panics
+/// Panics if one checked operation can be relabeled with another original.
+/// ´test:integration:trig-allocation-original-pairing´
+#[test]
+fn trig_allocation_original_pairing() -> TestResult {
+    let radian = Descriptor::new(Kind::Angle, Measure::coherent(), Role::Difference)?;
+    let mut context = Context::with_real_symbols(
+        Registry::new(ExponentPolicy::Rational),
+        Limits::default(),
+        &["angle", "other"],
+    )?;
+    constant(&mut context, "angle", &radian, 1)?;
+    constant(&mut context, "other", &radian, 1)?;
+    let original = Rc::new(context.check(&context.parse("trig:allocation:angle", "angle")?)?);
+    let foreign = Rc::new(context.check(&context.parse("trig:allocation:other", "other")?)?);
+    let owner = Rc::new(context.freeze()?);
+    let sine = Rc::new(CheckedTrigLowering::new(
+        &owner,
+        TrigApplication::builtin(TrigBuiltin::Sine, &original),
+        &mut budget()?,
+    )?);
+    let cosine = Rc::new(CheckedTrigLowering::new(
+        &owner,
+        TrigApplication::builtin(TrigBuiltin::Cosine, &original),
+        &mut budget()?,
+    )?);
+    let foreign_cosine = Rc::new(CheckedTrigLowering::new(
+        &owner,
+        TrigApplication::builtin(TrigBuiltin::Cosine, &foreign),
+        &mut budget()?,
+    )?);
+    let claim = SincosWidthClaim {
+        format: SincosBinaryFormat::Binary32,
+        degree: 0,
+        pi_lower: rational(314, 100)?,
+        pi_upper: rational(315, 100)?,
+        quarter_upper: rational(4, 5)?,
+        input_magnitude: rational(16, 1)?,
+        input_diameter: Rational::zero(),
+        rho: rational(9, 10)?,
+        sine_tail: rational(1, 5)?,
+        cosine_tail: rational(1, 2)?,
+        proposed_width: rational(4, 1)?,
+        target: rational(4, 1)?,
+    };
+    let limits = Limits {
+        work: 100_000_000,
+        component_bits: 32_768,
+        intermediate_bits: 65_536,
+        output_bytes: 65_536,
+        ..Limits::default()
+    };
+    let checked = CheckedTrigAllocation::new(
+        Rc::clone(&sine),
+        Rc::clone(&cosine),
+        &owner,
+        &original,
+        1,
+        2,
+        claim.clone(),
+        &mut Budget::new(limits.clone())?,
+    )?;
+    assert_eq!(
+        checked.sine().original().root,
+        checked.cosine().original().root
+    );
+    assert_eq!(checked.width().checkpoints().len(), 16);
+    assert!(matches!(
+        CheckedTrigAllocation::new(
+            Rc::clone(&sine),
+            foreign_cosine,
+            &owner,
+            &original,
+            1,
+            2,
+            claim.clone(),
+            &mut Budget::new(limits.clone())?,
+        ),
+        Err(TrigAllocationError::Lowering(_))
+    ));
+    assert!(matches!(
+        CheckedTrigAllocation::new(
+            sine,
+            cosine,
+            &owner,
+            &original,
+            1,
+            1,
+            claim,
+            &mut Budget::new(limits)?,
+        ),
+        Err(TrigAllocationError::RevisionMismatch)
+    ));
     Ok(())
 }
