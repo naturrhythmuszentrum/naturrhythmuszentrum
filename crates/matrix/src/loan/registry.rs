@@ -136,6 +136,157 @@ fn loan_general_native_owner_layout() {
         [312, 312, 248, 160, 112, 16, 264]
     );
 }
+/// A general qualified reader checks original target, version and hole before any load.
+#[cfg(test)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the fixture constructs one complete original and numerical owner chain"
+)]
+fn general_qualified_reader<P: nrz_scalar::Scalar + From<f32> + PartialEq + 'static>()
+-> Result<(), Box<dyn std::error::Error>> {
+    use nrz_bindings::{
+        BindingSymbols, Budget, Descriptor, Limits, ManagedChannel, ManagedInventory, ManagedRole,
+        ManagedSymbol,
+    };
+
+    let heap = crate::Heap::new(crate::HeapLimits::default())?;
+    let mut budget = Budget::new(Limits::default())?;
+    let symbols =
+        BindingSymbols::declare(&Descriptor::ratio(), [2, 1], [false, false], &mut budget)?;
+    let original = ManagedSymbol::Quantity(symbols.value().clone());
+    let inventory = ManagedInventory::check(
+        vec![ManagedChannel::new(
+            original.clone(),
+            ManagedRole::Value,
+            vec![vec![], vec![]],
+        )],
+        &mut budget,
+    )?;
+    let mut account = super::ExecutionAccount::new(Budget::new(Limits::default())?)?;
+    let membership = match heap.prepare_managed_membership(
+        super::ManagedMembershipRequest::new(vec![original.clone()], inventory),
+        &mut account,
+    ) {
+        super::ManagedMembershipOutcome::Prepared(membership) => membership,
+        super::ManagedMembershipOutcome::Refused(error, _) => return Err(error.into()),
+    };
+    let declaration = super::GeneralTileDeclaration::from_membership(membership);
+    let axis = heap.create_cell_axis(2, &mut budget)?;
+    let identity = GeneralIdentity {
+        scope: heap.scope,
+        account: account.identity,
+        root: Key {
+            slot: 0,
+            generation: 1,
+        },
+        request: 2,
+        nonce: 3,
+        declaration: declaration.identity(),
+        receipt: 4,
+    };
+    let layout_version = CellLayoutVersion {
+        scope: heap.scope,
+        key: Key {
+            slot: 0,
+            generation: 5,
+        },
+    };
+    let mask_version = MaskVersion {
+        scope: heap.scope,
+        key: Key {
+            slot: 0,
+            generation: 6,
+        },
+        layout: layout_version,
+    };
+    let occupation = GeneralChannelOccupation {
+        channel: Key {
+            slot: 1,
+            generation: 7,
+        },
+        layout: layout_version,
+        mask: mask_version,
+    };
+    let mut matrix = super::payload::Numerical::zeroed::<P>(2)?;
+    matrix.write(0, P::from(3.0_f32))?;
+    let extent = Extent::new(2, 1)?;
+    let layout = Rc::new(crate::mask::storage::LayoutRecord {
+        axis,
+        components: crate::Layout::contiguous(extent)?,
+        gather: None,
+    });
+    let mask = Rc::new(crate::mask::storage::MaskRecord {
+        layout: layout_version,
+        words: vec![1],
+    });
+    let (incidence, _) = super::lifecycle::publication::closure::ForwardIncidence::from_inventory(
+        declaration.inventory(),
+        &mut budget,
+    )?;
+    let mut bundle = GeneralBundle {
+        identity,
+        declaration,
+        channels: vec![GeneralPublishedChannel {
+            occupation,
+            axis,
+            extent,
+            format: Format::of::<P>(),
+            layout,
+            mask,
+            payload: PublishedChannel {
+                matrix,
+                token: Token {
+                    slot: 0,
+                    key: 8,
+                    receipt: identity.receipt,
+                },
+            },
+        }]
+        .into_boxed_slice(),
+        qualified: vec![Some(GeneralQualifiedMaskVersion {
+            identity: GeneralChannelIdentity {
+                group: identity,
+                ordinal: 0,
+                channel: occupation.channel,
+            },
+            layout: layout_version,
+            mask: mask_version,
+        })]
+        .into_boxed_slice(),
+        incidence,
+        external: Vec::new().into_boxed_slice(),
+        cleanup: CleanupReceipt::empty(identity.receipt),
+    };
+    assert!(bundle.qualified_external(0, &original, 0)?);
+    assert!(!bundle.qualified_external(0, &original, 1)?);
+    assert_eq!(bundle.read_component::<P>(0, 0, 0)?, P::from(3.0_f32));
+    assert!(matches!(
+        bundle.read_component::<P>(0, 1, 0),
+        Err(LoanError::CoverageMismatch)
+    ));
+    assert!(matches!(
+        bundle.qualified_external(0, &original, 2),
+        Err(LoanError::TargetMismatch)
+    ));
+    bundle.qualified[0]
+        .as_mut()
+        .ok_or(LoanError::WrongLoan)?
+        .mask
+        .key
+        .generation += 1;
+    assert!(matches!(
+        bundle.read_component::<P>(0, 0, 0),
+        Err(LoanError::WrongLoan)
+    ));
+    Ok(())
+}
+
+/// ´test:unit:loan-general-qualified-reader-both-formats´
+#[test]
+fn loan_general_qualified_reader_both_formats() -> Result<(), Box<dyn std::error::Error>> {
+    general_qualified_reader::<f32>()?;
+    general_qualified_reader::<f64>()
+}
 /// A general root cannot be read as a fixed producer by the shared table accessor.
 /// ´test:unit:loan-general-group-alternative-is-closed´
 #[test]
@@ -613,10 +764,6 @@ pub(super) struct GeneralBundleOwner {
 }
 /// One original channel's published numerical and qualified native owners.
 #[derive(Debug)]
-#[expect(
-    dead_code,
-    reason = "general publication will move each native channel"
-)]
 pub(super) struct GeneralPublishedChannel {
     /// Exact separately reserved descriptor and native versions.
     pub(super) occupation: GeneralChannelOccupation,
@@ -676,15 +823,10 @@ pub(super) struct GeneralBundle {
     /// Exact root identity of the published group.
     pub(super) identity: GeneralIdentity,
     /// Original sealed membership and checked semantic target inventory.
-    #[expect(dead_code, reason = "general readers will inspect retained membership")]
     pub(super) declaration: super::GeneralTileDeclaration,
     /// Every separately shaped and formatted channel in declaration order.
     pub(super) channels: Box<[GeneralPublishedChannel]>,
     /// One contiguous qualified attachment position per declared channel.
-    #[expect(
-        dead_code,
-        reason = "general readers will authenticate qualified attachments"
-    )]
     pub(super) qualified: Box<[Option<GeneralQualifiedMaskVersion>]>,
     /// Contiguous local/external incidence and retained closure scratch.
     #[expect(
@@ -701,6 +843,124 @@ pub(super) struct GeneralBundle {
     /// Same prepaid destruction identity through core-to-bundle transfer.
     #[expect(dead_code, reason = "general reclaim will inspect the cleanup receipt")]
     pub(super) cleanup: CleanupReceipt,
+}
+impl GeneralBundle {
+    /// Authenticate this channel's separate qualified attachment before reading coverage.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "general readers call this check")
+    )]
+    pub(super) fn qualified_contains(
+        &self,
+        ordinal: usize,
+        cell: usize,
+    ) -> Result<bool, LoanError> {
+        if self.declaration.identity() != self.identity.declaration
+            || self.channels.len() != self.declaration.inventory().channels().len()
+            || self.qualified.len() != self.channels.len()
+        {
+            return Err(LoanError::WrongLoan);
+        }
+        let channel = self
+            .channels
+            .get(ordinal)
+            .ok_or(LoanError::TargetMismatch)?;
+        let [rows, columns] = self.declaration.inventory().channels()[ordinal]
+            .symbol()
+            .shape();
+        if channel.extent.rows() != usize::try_from(rows).map_err(|_| LoanError::CountOverflow)?
+            || channel.extent.columns()
+                != usize::try_from(columns).map_err(|_| LoanError::CountOverflow)?
+        {
+            return Err(LoanError::TargetMismatch);
+        }
+        let attachment = self
+            .qualified
+            .get(ordinal)
+            .and_then(Option::as_ref)
+            .ok_or(LoanError::TargetMismatch)?;
+        let correct_identity = attachment.identity.group == self.identity
+            && attachment.identity.ordinal == ordinal
+            && attachment.identity.channel == channel.occupation.channel;
+        let correct_native = attachment.layout == channel.occupation.layout
+            && attachment.mask == channel.occupation.mask
+            && attachment.mask.layout == attachment.layout
+            && attachment.layout.scope == self.identity.scope
+            && attachment.mask.scope == self.identity.scope
+            && channel.axis.scope == self.identity.scope
+            && channel.layout.axis == channel.axis
+            && channel.layout.components.extent() == channel.extent
+            && channel
+                .payload
+                .matrix
+                .matches(channel.format, channel.layout.components.region_entries())
+            && channel.mask.layout == attachment.layout;
+        if !correct_identity || !correct_native {
+            return Err(LoanError::WrongLoan);
+        }
+        if cell >= channel.extent.rows() {
+            return Err(LoanError::TargetMismatch);
+        }
+        let words = channel.extent.rows().div_ceil(64);
+        if channel.mask.words.len() < words {
+            return Err(LoanError::LayoutMismatch);
+        }
+        Ok(super::payload::bit(&channel.mask.words, cell))
+    }
+    /// Check original graph-backed target identity before a general external edge is satisfied.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "general external uses call this check")
+    )]
+    pub(super) fn qualified_external(
+        &self,
+        ordinal: usize,
+        symbol: &nrz_bindings::ManagedSymbol,
+        entry: usize,
+    ) -> Result<bool, LoanError> {
+        let original = self
+            .declaration
+            .inventory()
+            .channels()
+            .get(ordinal)
+            .ok_or(LoanError::TargetMismatch)?
+            .symbol();
+        let same_kind = std::mem::discriminant(original) == std::mem::discriminant(symbol);
+        if !same_kind || original.node() != symbol.node() {
+            return Err(LoanError::TargetMismatch);
+        }
+        let [rows, columns] = original.shape();
+        let rows = usize::try_from(rows).map_err(|_| LoanError::CountOverflow)?;
+        let columns = usize::try_from(columns).map_err(|_| LoanError::CountOverflow)?;
+        if entry >= rows.checked_mul(columns).ok_or(LoanError::CountOverflow)? {
+            return Err(LoanError::TargetMismatch);
+        }
+        self.qualified_contains(ordinal, entry % rows)
+    }
+    /// Load one selected component only after full qualified-mask authentication.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "general readers call this load")
+    )]
+    pub(super) fn read_component<P: nrz_scalar::Scalar + 'static>(
+        &self,
+        ordinal: usize,
+        cell: usize,
+        component: usize,
+    ) -> Result<P, LoanError> {
+        if !self.qualified_contains(ordinal, cell)? {
+            return Err(LoanError::CoverageMismatch);
+        }
+        let channel = self
+            .channels
+            .get(ordinal)
+            .ok_or(LoanError::TargetMismatch)?;
+        if channel.format != Format::of::<P>() || component >= channel.extent.columns() {
+            return Err(LoanError::LayoutMismatch);
+        }
+        let address = channel.layout.components.index(cell, component)?;
+        channel.payload.matrix.read(address)
+    }
 }
 #[cfg(test)]
 impl Drop for Liveness {
