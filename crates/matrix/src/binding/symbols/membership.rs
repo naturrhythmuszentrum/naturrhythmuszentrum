@@ -565,8 +565,8 @@ mod tests {
             &mut budget,
         )?;
         let selected = vec![
-            ManagedSymbol::Parameter(parameter.clone()),
-            ManagedSymbol::Parameter(error.clone()),
+            ManagedSymbol::Parameter(parameter),
+            ManagedSymbol::Parameter(error),
         ];
         let channels = vec![
             ManagedChannel::new(

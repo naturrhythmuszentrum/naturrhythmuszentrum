@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! All fallible staging precedes the final allocation-free publication move.
 
+pub(in crate::loan) mod closure;
+
 use super::{HandbackOutcome, OwnedLoan, complete};
 use crate::loan::{
     ExecutionAccount, HostChannel, LoanError, charge,
