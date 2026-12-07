@@ -36,7 +36,12 @@ pub(in crate::loan) struct ExternalSource {
 }
 
 /// Contiguous rows and their exact original external target coordinates.
-type ExpandedRows = (Vec<usize>, Vec<Requirement>, Vec<ExternalSource>);
+type ExpandedRows = (
+    Vec<usize>,
+    Vec<usize>,
+    Vec<Requirement>,
+    Vec<ExternalSource>,
+);
 
 /// Sealed contiguous forward rows; no reverse index or strong local edge exists.
 #[derive(Debug)]
@@ -45,6 +50,8 @@ type ExpandedRows = (Vec<usize>, Vec<Requirement>, Vec<ExternalSource>);
     expect(dead_code, reason = "general native admission retains this inventory")
 )]
 pub(in crate::loan) struct ForwardIncidence {
+    /// Ordered channel-cell prefixes retained for native root and qualified reads.
+    channels: Vec<usize>,
     /// Prefix offset for each admitted channel cell plus the terminal offset.
     offsets: Vec<usize>,
     /// Ordered requirements; a repeated target keeps its own occurrence.
@@ -121,10 +128,10 @@ impl ForwardIncidence {
         )?;
         // Four temporary array acquisitions and their cleanup are funded before allocation.
         budget.work(8, AT)?;
-        let (offsets, edges, external) =
+        let (bases, offsets, edges, external) =
             expand_rows(inventory, base_len, offset_len, incidences, external_count)?;
         Ok((
-            Self::new_prepaid(offsets, edges, external_count, budget)?,
+            Self::new_prepaid(bases, offsets, edges, external_count, budget)?,
             external,
         ))
     }
@@ -134,6 +141,7 @@ impl ForwardIncidence {
     /// # Errors
     /// Refuses malformed offsets or local targets, count overflow or exhausted Work.
     pub(super) fn new(
+        channels: Vec<usize>,
         offsets: Vec<usize>,
         edges: Vec<Requirement>,
         external_count: usize,
@@ -146,16 +154,18 @@ impl ForwardIncidence {
             .ok_or(LoanError::LayoutMismatch)?;
         let visits = vertices
             .checked_add(edges.len())
+            .and_then(|total| total.checked_add(channels.len().saturating_sub(1)))
             .ok_or(LoanError::CountOverflow)?;
         budget.work(
             u64::try_from(visits).map_err(|_| LoanError::CountOverflow)?,
             AT,
         )?;
-        Self::new_prepaid(offsets, edges, external_count, budget)
+        Self::new_prepaid(channels, offsets, edges, external_count, budget)
     }
 
     /// Validate already prepaid metadata and reserve reusable closure scratch.
     fn new_prepaid(
+        channels: Vec<usize>,
         offsets: Vec<usize>,
         edges: Vec<Requirement>,
         external_count: usize,
@@ -165,6 +175,12 @@ impl ForwardIncidence {
             .len()
             .checked_sub(1)
             .ok_or(LoanError::LayoutMismatch)?;
+        if channels.first() != Some(&0)
+            || channels.last() != Some(&vertices)
+            || !channels.windows(2).all(|pair| pair[0] <= pair[1])
+        {
+            return Err(LoanError::LayoutMismatch);
+        }
         if offsets[0] != 0 || offsets[vertices] != edges.len() {
             return Err(LoanError::LayoutMismatch);
         }
@@ -185,11 +201,14 @@ impl ForwardIncidence {
         let scratch_bytes = scratch_bytes(vertices, visited_words, vertices)?;
         let retained_bytes = size_of::<Self>()
             .checked_add(
-                offsets
+                channels
                     .capacity()
                     .checked_mul(size_of::<usize>())
                     .ok_or(LoanError::ByteOverflow)?,
             )
+            .and_then(|bytes| {
+                bytes.checked_add(offsets.capacity().checked_mul(size_of::<usize>())?)
+            })
             .and_then(|bytes| {
                 bytes.checked_add(edges.capacity().checked_mul(size_of::<Requirement>())?)
             })
@@ -208,6 +227,7 @@ impl ForwardIncidence {
         visited.resize(visited_words, 0);
         let stack = vector::<usize>(vertices)?;
         Ok(Self {
+            channels,
             offsets,
             edges,
             external_count,
@@ -215,6 +235,20 @@ impl ForwardIncidence {
             visited,
             stack,
         })
+    }
+
+    /// Resolve one native channel cell into the checked contiguous closure row.
+    pub(super) fn vertex(&self, channel: usize, cell: usize) -> Result<usize, LoanError> {
+        let start = *self
+            .channels
+            .get(channel)
+            .ok_or(LoanError::TargetMismatch)?;
+        let next = channel.checked_add(1).ok_or(LoanError::CountOverflow)?;
+        let end = *self.channels.get(next).ok_or(LoanError::TargetMismatch)?;
+        if cell >= end - start {
+            return Err(LoanError::TargetMismatch);
+        }
+        start.checked_add(cell).ok_or(LoanError::CountOverflow)
     }
 
     /// Greatest closed subset, restricted to cells reachable from declared outputs.
@@ -304,11 +338,14 @@ impl ForwardIncidence {
     pub(super) fn retained_bytes(&self) -> Result<usize, LoanError> {
         size_of::<Self>()
             .checked_add(
-                self.offsets
+                self.channels
                     .capacity()
                     .checked_mul(size_of::<usize>())
                     .ok_or(LoanError::ByteOverflow)?,
             )
+            .and_then(|bytes| {
+                bytes.checked_add(self.offsets.capacity().checked_mul(size_of::<usize>())?)
+            })
             .and_then(|bytes| {
                 bytes.checked_add(
                     self.edges
@@ -440,7 +477,7 @@ fn expand_rows(
     if edges.len() != incidences || external.len() != external_count {
         return Err(LoanError::LayoutMismatch);
     }
-    Ok((offsets, edges, external))
+    Ok((bases, offsets, edges, external))
 }
 
 /// Complete reserved candidate, bitmap and stack backing at their simultaneous peak.
@@ -544,7 +581,7 @@ mod tests {
         assert_eq!(size_of::<ExternalSource>(), 24);
         let limits = Limits {
             work: 38,
-            staged_payload_bytes: 359,
+            staged_payload_bytes: 383,
             ..Limits::default()
         };
         let mut budget = Budget::new(limits.clone())?;
@@ -558,7 +595,10 @@ mod tests {
                 target: 0
             }]
         );
-        assert_eq!(rows.retained_bytes()?, 295);
+        assert_eq!(rows.retained_bytes()?, 359);
+        assert_eq!(rows.vertex(1, 0)?, 2);
+        assert_eq!(rows.vertex(3, 2)?, 6);
+        assert!(matches!(rows.vertex(1, 1), Err(LoanError::TargetMismatch)));
         assert_eq!(
             rows.closed(
                 &[true; 7],
@@ -584,7 +624,7 @@ mod tests {
             Err(LoanError::Budget(_))
         ));
         let mut short_bytes = Budget::new(Limits {
-            staged_payload_bytes: 358,
+            staged_payload_bytes: 382,
             ..limits
         })?;
         assert!(matches!(
@@ -650,6 +690,7 @@ mod tests {
     fn cycles_and_holes() -> TestResult {
         let mut budget = Budget::new(Limits::default())?;
         let mut cycle = ForwardIncidence::new(
+            vec![0, 4],
             vec![0, 1, 2, 3, 4],
             vec![
                 Requirement::Local(1),
@@ -660,13 +701,14 @@ mod tests {
             0,
             &mut budget,
         )?;
-        assert_eq!(cycle.retained_bytes()?, 128 + 5 * 8 + 4 * 16 + 44);
+        assert_eq!(cycle.retained_bytes()?, 152 + 2 * 8 + 5 * 8 + 4 * 16 + 44);
         assert_eq!(
             cycle.closed(&[true; 4], &[true, false, false, false], &[], &mut budget)?,
             [true, true, false, false]
         );
 
         let mut chain = ForwardIncidence::new(
+            vec![0, 4],
             vec![0, 1, 2, 3, 4],
             vec![
                 Requirement::Local(1),
@@ -693,7 +735,13 @@ mod tests {
             Err(LoanError::LayoutMismatch)
         ));
         assert!(matches!(
-            ForwardIncidence::new(vec![0, 1], vec![Requirement::External(1)], 1, &mut budget),
+            ForwardIncidence::new(
+                vec![0, 1],
+                vec![0, 1],
+                vec![Requirement::External(1)],
+                1,
+                &mut budget
+            ),
             Err(LoanError::TargetMismatch)
         ));
         Ok(())
@@ -705,6 +753,7 @@ mod tests {
     fn external_ordinals() -> TestResult {
         let mut budget = Budget::new(Limits::default())?;
         let mut rows = ForwardIncidence::new(
+            vec![0, 2],
             vec![0, 1, 2],
             vec![Requirement::External(0), Requirement::External(1)],
             2,
@@ -748,7 +797,8 @@ mod tests {
         ];
         let mut budget = Budget::new(Limits::default())?;
         for (offsets, edges) in graphs {
-            let mut rows = ForwardIncidence::new(offsets.clone(), edges.clone(), 1, &mut budget)?;
+            let mut rows =
+                ForwardIncidence::new(vec![0, 4], offsets.clone(), edges.clone(), 1, &mut budget)?;
             for complete_mask in 0..16 {
                 let complete: [bool; 4] =
                     std::array::from_fn(|vertex| complete_mask & (1 << vertex) != 0);
@@ -771,13 +821,14 @@ mod tests {
     #[test]
     fn work_and_bytes() -> TestResult {
         assert_eq!(size_of::<Requirement>(), 16);
-        assert_eq!(size_of::<ForwardIncidence>(), 128);
+        assert_eq!(size_of::<ForwardIncidence>(), 152);
         let mut exact = Budget::new(Limits {
-            work: 27,
-            staged_payload_bytes: 210,
+            work: 28,
+            staged_payload_bytes: 250,
             ..Limits::default()
         })?;
         let mut cycle = ForwardIncidence::new(
+            vec![0, 2],
             vec![0, 1, 2],
             vec![Requirement::Local(1), Requirement::Local(0)],
             0,
@@ -787,14 +838,15 @@ mod tests {
             cycle.closed(&[true; 2], &[true, false], &[], &mut exact)?,
             [true; 2]
         );
-        assert_eq!(exact.usage().work, 27);
-        assert_eq!(cycle.retained_bytes()?, 210);
+        assert_eq!(exact.usage().work, 28);
+        assert_eq!(cycle.retained_bytes()?, 250);
         let mut short = Budget::new(Limits {
-            work: 26,
-            staged_payload_bytes: 210,
+            work: 27,
+            staged_payload_bytes: 250,
             ..Limits::default()
         })?;
         let mut cycle = ForwardIncidence::new(
+            vec![0, 2],
             vec![0, 1, 2],
             vec![Requirement::Local(1), Requirement::Local(0)],
             0,
@@ -805,11 +857,12 @@ mod tests {
             Err(LoanError::Budget(_))
         ));
         let mut short_bytes = Budget::new(Limits {
-            staged_payload_bytes: 209,
+            staged_payload_bytes: 249,
             ..Limits::default()
         })?;
         assert!(matches!(
             ForwardIncidence::new(
+                vec![0, 2],
                 vec![0, 1, 2],
                 vec![Requirement::Local(1), Requirement::Local(0)],
                 0,
