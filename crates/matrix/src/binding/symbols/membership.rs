@@ -477,6 +477,32 @@ mod tests {
         }
     }
 
+    /// ´test:unit:loan-general-declaration-adopts-prepared-membership´
+    #[test]
+    fn general_declaration_adopts_prepared_membership() -> TestResult {
+        let first = value()?;
+        let second = value()?;
+        let selected = vec![first, second];
+        let heap = Heap::new(HeapLimits::default())?;
+        let foreign = Heap::new(HeapLimits::default())?;
+        let mut account = ExecutionAccount::new(Budget::new(Limits::default())?)?;
+        let witness = prepared(request(&selected)?, &heap, &mut account)?;
+        let identity = witness.identity();
+        let declaration = crate::loan::GeneralTileDeclaration::from_membership(witness);
+        assert_eq!(declaration.identity(), identity);
+        assert_eq!(declaration.inventory().channels().len(), 2);
+        declaration.authenticate(&heap, &account, &selected)?;
+        assert!(matches!(
+            declaration.authenticate(&foreign, &account, &selected),
+            Err(LoanError::ForeignOwner)
+        ));
+        assert!(matches!(
+            declaration.authenticate(&heap, &account, &[selected[1].clone(), selected[0].clone()]),
+            Err(LoanError::TargetMismatch)
+        ));
+        Ok(())
+    }
+
     /// ´test:unit:loan-managed-membership-identity-and-order´
     #[test]
     fn identity_and_order() -> TestResult {

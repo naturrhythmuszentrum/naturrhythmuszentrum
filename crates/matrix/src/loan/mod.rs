@@ -63,7 +63,7 @@ pub use application::{
     PointwiseBinaryOperation, PointwiseBinaryRequest, PointwiseDyadicPowerRequest,
     PointwiseExpm1Request, PointwiseRequest, PreparedDyadicPowerOperation, PreparedExpm1Operation,
 };
-pub use declaration::{HostChannel, HostTileDeclaration};
+pub use declaration::{GeneralTileDeclaration, HostChannel, HostTileDeclaration};
 pub use endpoint_view::{EndpointReadError, EndpointReading, EndpointTileReader};
 pub use error::LoanError;
 pub use inventory::LoanInventory;

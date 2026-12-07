@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The sealed independent declaration adapter admits only identity cell incidences.
 
-use super::{ExecutionAccount, LoanError, charge};
-use crate::{CellAxis, Coverage, Extent};
-use nrz_bindings::BindingSymbols;
+use super::{ExecutionAccount, LoanError, ManagedMembership, charge};
+use crate::{CellAxis, Coverage, Extent, Heap};
+use nrz_bindings::{BindingSymbols, ManagedInventory, ManagedSymbol};
 use nrz_scalar::Scalar;
 use std::marker::PhantomData;
 
@@ -133,4 +133,60 @@ impl<P: Scalar> HostTileDeclaration<P> {
             self.symbols.error().is_some(),
         ]
     }
+}
+
+/// Fresh general declaration owns its exact prepared binding-store membership.
+#[derive(Debug)]
+pub struct GeneralTileDeclaration {
+    /// The preparation's fresh identity is the declaration identity, without reminting.
+    identity: u64,
+    /// Ordered original graph owners and checked semantic inventory move together.
+    membership: Box<ManagedMembership>,
+}
+
+impl GeneralTileDeclaration {
+    /// Adopt one sealed preparation by move without reserving numerical storage.
+    #[must_use]
+    pub fn from_membership(membership: Box<ManagedMembership>) -> Self {
+        Self {
+            identity: membership.identity(),
+            membership,
+        }
+    }
+
+    /// Identity shared by the declaration and its owned preparation.
+    #[must_use]
+    pub const fn identity(&self) -> u64 {
+        self.identity
+    }
+
+    /// Checked original semantic inventory, retained for later native planning.
+    #[must_use]
+    pub const fn inventory(&self) -> &ManagedInventory {
+        self.membership.inventory()
+    }
+
+    /// Authenticate heap, account, declaration and ordered native selections before reservation.
+    /// # Errors
+    /// Refuses a foreign preparation or a changed ordered declaration.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "native general admission will call this check")
+    )]
+    pub(crate) fn authenticate(
+        &self,
+        heap: &Heap,
+        account: &ExecutionAccount,
+        selected: &[ManagedSymbol],
+    ) -> Result<(), LoanError> {
+        self.membership
+            .authenticate(heap, account, self.identity, selected)
+    }
+}
+
+/// The general declaration adds only one identity beside the witness pointer.
+/// ´test:unit:loan-general-declaration-header-layout´
+#[test]
+fn loan_general_declaration_header_layout() {
+    assert_eq!(std::mem::size_of::<GeneralTileDeclaration>(), 16);
 }
