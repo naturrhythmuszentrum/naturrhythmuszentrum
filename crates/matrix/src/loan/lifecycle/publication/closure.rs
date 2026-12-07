@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! General coverage uses the same descending-set handback rule as the fixed subset.
 
-use crate::loan::{HostChannel, reader::RecordPin};
+use crate::loan::registry::{GeneralExternalUse, GeneralTargetChannel};
 use crate::loan::{LoanError, vector};
 use nrz_bindings::readings::algebra::{
     Location,
@@ -35,7 +35,7 @@ pub(in crate::loan) struct ExternalSource {
     /// Ordered target position within that entry.
     pub(in crate::loan) target: usize,
 }
-/// One external occurrence selects a retained use and its qualified fixed channel.
+/// One external occurrence selects a retained use and its qualified channel.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(
     not(test),
@@ -44,20 +44,20 @@ pub(in crate::loan) struct ExternalSource {
 pub(in crate::loan) struct ExternalPinSelection {
     /// Ordered position in the caller's retained published-use array.
     pub(in crate::loan) use_ordinal: usize,
-    /// Exact fixed channel whose original symbol the incidence targets.
-    pub(in crate::loan) channel: HostChannel,
+    /// Exact fixed or general channel whose original symbol the incidence targets.
+    pub(in crate::loan) channel: GeneralTargetChannel,
 }
 
-/// Fill one exact-length private coverage slice from authenticated fixed published uses.
+/// Fill one exact-length private coverage slice from authenticated published uses.
 /// The metadata visit already paid each occurrence before this bounded traversal.
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "native admission consumes coverage")
 )]
-pub(in crate::loan) fn authenticated_fixed_coverage(
+pub(in crate::loan) fn authenticated_external_coverage(
     inventory: &ManagedInventory,
     sources: &[ExternalSource],
-    uses: &[RecordPin],
+    uses: &[GeneralExternalUse],
     selections: &[ExternalPinSelection],
     coverage: &mut [bool],
 ) -> Result<(), LoanError> {

@@ -278,6 +278,37 @@ fn general_qualified_reader<P: nrz_scalar::Scalar + From<f32> + PartialEq + 'sta
         bundle.read_component::<P>(0, 0, 0),
         Err(LoanError::WrongLoan)
     ));
+    bundle.qualified[0]
+        .as_mut()
+        .ok_or(LoanError::WrongLoan)?
+        .mask
+        .key
+        .generation -= 1;
+    let owner = Rc::new(GeneralBundleOwner {
+        payload: Some(bundle),
+    });
+    let use_record = Rc::new(GeneralUseRecord {
+        identity: 9,
+        account: account.identity,
+        group: identity,
+        bundle: owner,
+        token: Token {
+            slot: 1,
+            key: 9,
+            receipt: identity.receipt,
+        },
+    });
+    let external = GeneralExternalUse::General(use_record);
+    assert!(external.qualified_external(GeneralTargetChannel::General(0), &original, 0)?);
+    assert!(!external.qualified_external(GeneralTargetChannel::General(0), &original, 1)?);
+    assert!(matches!(
+        external.qualified_external(
+            GeneralTargetChannel::Fixed(HostChannel::Center),
+            &original,
+            0
+        ),
+        Err(LoanError::TargetMismatch)
+    ));
     Ok(())
 }
 
@@ -792,9 +823,12 @@ pub(super) struct GeneralQualifiedMaskVersion {
 }
 /// Every external use keeps its own published numerical ancestor alive.
 #[derive(Debug)]
-#[expect(
-    dead_code,
-    reason = "general admission will retain external published uses"
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "general admission will retain external published uses"
+    )
 )]
 pub(super) enum GeneralExternalUse {
     /// Existing fixed published use.
@@ -802,9 +836,59 @@ pub(super) enum GeneralExternalUse {
     /// General published use with its compact witness.
     General(Rc<GeneralUseRecord>),
 }
+/// A retained use selects one of its exact published channel kinds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "general admission supplies ordered external selections"
+    )
+)]
+pub(super) enum GeneralTargetChannel {
+    /// Existing fixed route channel.
+    Fixed(HostChannel),
+    /// Ordered channel of a previously published general bundle.
+    General(usize),
+}
+impl GeneralExternalUse {
+    /// Authenticate original target and qualified historical coverage through the retained use.
+    pub(super) fn qualified_external(
+        &self,
+        selected: GeneralTargetChannel,
+        symbol: &nrz_bindings::ManagedSymbol,
+        entry: usize,
+    ) -> Result<bool, LoanError> {
+        match (self, selected) {
+            (Self::Fixed(pin), GeneralTargetChannel::Fixed(channel)) => {
+                pin.qualified_external(channel, symbol, entry)
+            }
+            (Self::General(use_record), GeneralTargetChannel::General(channel)) => {
+                let bundle = use_record
+                    .bundle
+                    .payload
+                    .as_ref()
+                    .ok_or(LoanError::WrongLoan)?;
+                let correct_use = use_record.group == bundle.identity
+                    && use_record.account != 0
+                    && use_record.identity != 0
+                    && use_record.token.key == use_record.identity
+                    && use_record.token.receipt == bundle.identity.receipt;
+                if !correct_use {
+                    return Err(LoanError::WrongLoan);
+                }
+                bundle.qualified_external(channel, symbol, entry)
+            }
+            _ => Err(LoanError::TargetMismatch),
+        }
+    }
+}
 /// An independent general use has its own debit witness, not a fixed pin-index row.
 #[derive(Debug)]
-#[expect(dead_code, reason = "general publication will create the first use")]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "general publication will create the first use")
+)]
 pub(super) struct GeneralUseRecord {
     /// Nonreused use-header identity.
     pub(super) identity: u64,

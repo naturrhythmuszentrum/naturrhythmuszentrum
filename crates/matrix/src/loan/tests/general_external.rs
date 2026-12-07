@@ -5,9 +5,10 @@ use super::{TestResult, fixture, granted};
 use crate::loan::{
     HandbackOutcome, HostChannel, LoanError,
     lifecycle::publication::closure::{
-        ExternalPinSelection, ForwardIncidence, authenticated_fixed_coverage,
+        ExternalPinSelection, ForwardIncidence, authenticated_external_coverage,
     },
     reader::RecordPin,
+    registry::{GeneralExternalUse, GeneralTargetChannel},
 };
 use nrz_bindings::{
     BindingSymbols, Budget, Descriptor, Limits, ManagedChannel, ManagedInventory, ManagedRole,
@@ -72,24 +73,24 @@ fn qualified_fixed_target<P: Scalar + From<f32> + 'static>() -> TestResult {
         ForwardIncidence::from_inventory(&inventory, &mut Budget::new(Limits::default())?)?;
     let selection = [ExternalPinSelection {
         use_ordinal: 0,
-        channel: HostChannel::Center,
+        channel: GeneralTargetChannel::Fixed(HostChannel::Center),
     }];
-    let uses = [pin];
+    let uses = [GeneralExternalUse::Fixed(pin)];
     let mut coverage = [false];
-    authenticated_fixed_coverage(&inventory, &sources, &uses, &selection, &mut coverage)?;
+    authenticated_external_coverage(&inventory, &sources, &uses, &selection, &mut coverage)?;
     assert_eq!(coverage, [true]);
     assert!(matches!(
-        authenticated_fixed_coverage(&inventory, &sources, &uses, &selection, &mut []),
+        authenticated_external_coverage(&inventory, &sources, &uses, &selection, &mut []),
         Err(LoanError::LayoutMismatch)
     ));
     assert!(matches!(
-        authenticated_fixed_coverage(
+        authenticated_external_coverage(
             &inventory,
             &sources,
             &uses,
             &[ExternalPinSelection {
                 use_ordinal: 1,
-                channel: HostChannel::Center,
+                channel: GeneralTargetChannel::Fixed(HostChannel::Center),
             }],
             &mut coverage,
         ),
