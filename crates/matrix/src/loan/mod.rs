@@ -75,7 +75,9 @@ pub use registry::{
     AbsenceReason, CancellationReceipt, LoanTicket, ProducerOutcome, PublicationReceipt,
     QualifiedMaskVersion,
 };
-pub(crate) use registry::{ManagedDescriptor, Registry};
+pub(crate) use registry::{
+    GeneralChannelDescriptor, GeneralRootDescriptor, ManagedDescriptor, Registry,
+};
 pub use retained_dyadic_power::{
     RetainedDyadicPower, RetainedDyadicPowerError, RetainedDyadicPowerInventory,
 };

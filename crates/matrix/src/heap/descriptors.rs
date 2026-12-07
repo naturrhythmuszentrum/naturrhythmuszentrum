@@ -15,6 +15,12 @@ pub(crate) enum DescriptorRecord {
     Legacy(Record),
     /// A managed channel never resolves to a legacy region.
     Managed(crate::loan::ManagedDescriptor),
+    /// A general root carries no numerical channel or legacy region.
+    #[expect(dead_code, reason = "general admission will reserve this tag")]
+    GeneralRoot(crate::loan::GeneralRootDescriptor),
+    /// A general channel never resolves through a legacy region accessor.
+    #[expect(dead_code, reason = "general admission will reserve this tag")]
+    GeneralChannel(crate::loan::GeneralChannelDescriptor),
 }
 impl From<Record> for DescriptorRecord {
     fn from(value: Record) -> Self {
@@ -53,14 +59,18 @@ impl Descriptors {
     pub(crate) fn get(&self, key: Key) -> Result<&Record, HeapError> {
         match self.slots.get(key)? {
             DescriptorRecord::Legacy(record) => Ok(record),
-            DescriptorRecord::Managed(_) => Err(HeapError::OwnershipPending),
+            DescriptorRecord::Managed(_)
+            | DescriptorRecord::GeneralRoot(_)
+            | DescriptorRecord::GeneralChannel(_) => Err(HeapError::OwnershipPending),
         }
     }
     /// Legacy relocation visits only legacy owners.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (Key, &Record)> {
         self.slots.iter().filter_map(|(key, record)| match record {
             DescriptorRecord::Legacy(record) => Some((key, record)),
-            DescriptorRecord::Managed(_) => None,
+            DescriptorRecord::Managed(_)
+            | DescriptorRecord::GeneralRoot(_)
+            | DescriptorRecord::GeneralChannel(_) => None,
         })
     }
     /// Legacy mutation cannot reach a managed channel.
@@ -69,7 +79,9 @@ impl Descriptors {
             .iter_mut()
             .filter_map(|(key, record)| match record {
                 DescriptorRecord::Legacy(record) => Some((key, record)),
-                DescriptorRecord::Managed(_) => None,
+                DescriptorRecord::Managed(_)
+                | DescriptorRecord::GeneralRoot(_)
+                | DescriptorRecord::GeneralChannel(_) => None,
             })
     }
     /// Private corruption controls retain their legacy checked accessor.
@@ -77,7 +89,9 @@ impl Descriptors {
     pub(crate) fn get_mut(&mut self, key: Key) -> Result<&mut Record, HeapError> {
         match self.slots.get_mut(key)? {
             DescriptorRecord::Legacy(record) => Ok(record),
-            DescriptorRecord::Managed(_) => Err(HeapError::OwnershipPending),
+            DescriptorRecord::Managed(_)
+            | DescriptorRecord::GeneralRoot(_)
+            | DescriptorRecord::GeneralChannel(_) => Err(HeapError::OwnershipPending),
         }
     }
 }

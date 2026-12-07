@@ -37,6 +37,72 @@ pub(super) struct Identity {
     /// Sealed precision.
     pub(super) format: Format,
 }
+/// General root authority omits fixed channel, layout, mask and format arrays.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[allow(
+    dead_code,
+    reason = "general group admission adopts this compact identity"
+)]
+pub(crate) struct GeneralIdentity {
+    /// Owning heap scope.
+    pub(super) scope: u64,
+    /// Original execution account.
+    pub(super) account: u64,
+    /// Exact separately reserved root occupation.
+    pub(super) root: Key,
+    /// Nonwrapping request identity.
+    pub(super) request: u64,
+    /// Nonwrapping loan nonce.
+    pub(super) nonce: u64,
+    /// Adopted fresh symbol membership identity.
+    pub(super) declaration: u64,
+    /// Unique prepaid cleanup receipt.
+    pub(super) receipt: u64,
+}
+/// A checked ordinal and exact channel occupation extend one general root identity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[allow(dead_code, reason = "general channel admission adopts this identity")]
+pub(crate) struct GeneralChannelIdentity {
+    /// Complete general root identity.
+    pub(super) group: GeneralIdentity,
+    /// Position in the checked ordered declaration.
+    pub(super) ordinal: usize,
+    /// Nonreused descriptor occupation of this channel.
+    pub(super) channel: Key,
+}
+/// Nonnumerical general root in the existing descriptor table.
+#[derive(Debug)]
+#[allow(dead_code, reason = "general admission reserves this descriptor")]
+pub(crate) struct GeneralRootDescriptor {
+    /// Compact root authority.
+    pub(super) identity: GeneralIdentity,
+}
+/// One general channel in the existing descriptor table.
+#[derive(Debug)]
+#[allow(dead_code, reason = "general admission reserves this descriptor")]
+pub(crate) struct GeneralChannelDescriptor {
+    /// Compact group, ordinal and exact occupation.
+    pub(super) identity: GeneralChannelIdentity,
+    /// Filled attachment exists only after complete publication.
+    pub(super) filled: bool,
+}
+
+/// General tags retain the established 248-byte record and 256-byte slot stride.
+/// ´test:unit:loan-general-descriptor-row-layout´
+#[test]
+fn loan_general_descriptor_row_layout() {
+    use std::mem::size_of;
+
+    assert_eq!(size_of::<GeneralIdentity>(), 64);
+    assert_eq!(size_of::<GeneralChannelIdentity>(), 88);
+    assert_eq!(size_of::<GeneralRootDescriptor>(), 64);
+    assert_eq!(size_of::<GeneralChannelDescriptor>(), 96);
+    assert_eq!(size_of::<crate::heap::descriptors::DescriptorRecord>(), 248);
+    assert_eq!(
+        size_of::<(u64, Option<crate::heap::descriptors::DescriptorRecord>)>(),
+        256
+    );
+}
 /// A selected filled role is constructed only by complete authenticated publication.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct QualifiedMaskVersion {
