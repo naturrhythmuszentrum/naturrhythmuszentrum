@@ -318,6 +318,10 @@ pub use exact_constant::{
 };
 pub use graph::{Cas, Handle, LogicalId, Reference};
 pub use number::Rational;
+pub use trig::allocation::{
+    CheckedSincosWidth, SincosBinaryFormat, SincosWidthCheckpoint, SincosWidthClaim,
+    check_sincos_native_width,
+};
 pub use trig::support::{CriticalIndexRange, SupportInterval, WaveformSupport};
 pub use trig::symbolic::{HalfPiFamily, QuadrantEdge, QuadrantFamily};
 pub use trig::taylor::{CheckedSincosTaylor, SincosTaylorClaim, check_sincos_taylor};
