@@ -52,6 +52,9 @@ pub use graph::{
     LcGraphScopeProgress, LcGraphSnapshot, LcGraphState, LcGraphWitness,
 };
 
+pub use crate::binding::symbols::{
+    ManagedMembership, ManagedMembershipOutcome, ManagedMembershipRequest,
+};
 pub use account::ExecutionAccount;
 pub use application::{
     ApplicationCancellation, ApplicationError, ApplicationEvaluation, ApplicationPublication,
@@ -81,7 +84,7 @@ pub use scans::{Residence, ScanCursor, ScanOutcome};
 
 use nrz_bindings::{Budget, readings::algebra::Location};
 /// Native ownership phases share the original ledger's observation boundary.
-const FAMILY: &str = "matrix.loan";
+pub(crate) const FAMILY: &str = "matrix.loan";
 /// Stable accounting location independent of optional receipt observation.
 const AT: Location = Location::new("native owned host input");
 /// Debit exact checked native steps before mutation.

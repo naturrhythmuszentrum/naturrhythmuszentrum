@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Total numerical entry coverage matched to bindings-owned exact symbol relations.
 
+mod membership;
+pub use membership::{ManagedMembership, ManagedMembershipOutcome, ManagedMembershipRequest};
+
 use crate::heap::identity::Key;
 use crate::{Extent, Handle, Heap, HeapError, PublishedBundle, Value, ValueStamp};
 use nrz_bindings::{BindingSymbols, Budget, Descriptor, Limits, QuantitySymbol};
