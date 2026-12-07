@@ -161,6 +161,41 @@ fn loan_general_debit_locator_order() -> Result<(), LoanError> {
     registry.vacant_inventory_into(&mut [])?;
     Ok(())
 }
+/// General slab debits partition scalar counts by their own formats.
+/// ´test:unit:loan-general-debit-format-partition´
+#[test]
+fn loan_general_debit_format_partition() -> Result<(), crate::HeapError> {
+    let identity = GeneralIdentity {
+        scope: 1,
+        account: 2,
+        root: Key {
+            slot: 0,
+            generation: 3,
+        },
+        request: 4,
+        nonce: 5,
+        declaration: 6,
+        receipt: 7,
+    };
+    let mut registry = Registry::new(3);
+    for (key, kind, format, elements, bytes) in [
+        (11, AllocationKind::Numerical, Some(Format::Binary32), 3, 64),
+        (12, AllocationKind::Numerical, Some(Format::Binary64), 5, 80),
+        (13, AllocationKind::Owner, None, 0, 16),
+    ] {
+        registry.debits.push(Some(Debit {
+            kind,
+            owner: DebitOwner::General { identity, format },
+            key,
+            elements,
+            bytes,
+        }));
+    }
+    assert_eq!(registry.elements()?, [3, 5]);
+    assert_eq!(registry.graph_partition()?, ([3, 5], 144, 0));
+    assert_eq!(size_of::<Option<Debit>>(), 264);
+    Ok(())
+}
 /// A selected filled role is constructed only by complete authenticated publication.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct QualifiedMaskVersion {
@@ -327,6 +362,20 @@ pub(super) enum AllocationKind {
 pub(super) enum DebitOwner {
     /// Numerical group occupation.
     Bundle(Identity),
+    /// General allocation: only numerical slabs carry a scalar format.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "general admission installs this compact debit owner"
+        )
+    )]
+    General {
+        /// Exact request and root authority.
+        identity: GeneralIdentity,
+        /// Numerical slab format, absent for metadata allocations.
+        format: Option<Format>,
+    },
     /// Checked LC application occupation, separate from ordinary bundle authority.
     LcApplication(LcDebitIdentity),
     /// Heap/account/owner identity, without fictitious numerical occupations.
@@ -669,6 +718,10 @@ impl Registry {
         for debit in self.debits.iter().flatten() {
             let format = match debit.owner {
                 DebitOwner::Bundle(identity) => identity.format,
+                DebitOwner::General {
+                    format: Some(format),
+                    ..
+                } => format,
                 DebitOwner::LcApplication(identity) => identity.format,
                 _ => {
                     if debit.elements != 0 {
@@ -723,6 +776,10 @@ impl Registry {
             }
             let format = match debit.owner {
                 DebitOwner::Bundle(identity) => identity.format,
+                DebitOwner::General {
+                    format: Some(format),
+                    ..
+                } => format,
                 DebitOwner::LcApplication(identity) => identity.format,
                 _ => {
                     if debit.elements != 0 {
