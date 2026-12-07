@@ -3,7 +3,10 @@
 
 use super::{
     ExecutionAccount, LoanError, charge,
-    registry::{AbsenceReason, CancellationReceipt, LoanTicket, ProducerOutcome, State},
+    registry::{
+        AbsenceReason, CancellationReceipt, GeneralLoanTicket, GeneralProducerOutcome,
+        GeneralState, GeneralTerminal, LoanTicket, ProducerOutcome, State,
+    },
 };
 use crate::Heap;
 use std::rc::Rc;
@@ -108,6 +111,48 @@ impl Heap {
         }
         self.loans.revision = revision;
         Ok(outcome)
+    }
+    /// Deliver one general terminal outcome from its exact root occupation.
+    /// # Errors
+    /// Refuses foreign, stale or wrong accounts and charges the original record access.
+    pub fn take_general_producer_outcome(
+        &mut self,
+        ticket: GeneralLoanTicket,
+        account: &mut ExecutionAccount,
+    ) -> Result<GeneralProducerOutcome, LoanError> {
+        if ticket.identity.scope != self.scope {
+            return Err(LoanError::ForeignOwner);
+        }
+        account.authenticate(ticket.identity.account)?;
+        account
+            .ledger
+            .with_work_phase(super::FAMILY, "general producer delivery", |budget| {
+                charge(budget, 1)
+            })?;
+        let group = self.loans.general_group(ticket.identity)?;
+        if group.delivered {
+            return Ok(GeneralProducerOutcome::AlreadyDelivered);
+        }
+        let terminal = group.outcome;
+        if matches!(terminal, GeneralTerminal::Pending) {
+            return Ok(GeneralProducerOutcome::Pending);
+        }
+        let revision = self.loans.next_revision()?;
+        if let Some(group) = self
+            .loans
+            .groups
+            .get_mut(ticket.identity.root.slot)
+            .and_then(Option::as_mut)
+            .and_then(super::registry::GroupEntry::general_mut)
+        {
+            group.delivered = true;
+        }
+        self.loans.revision = revision;
+        Ok(match terminal {
+            GeneralTerminal::Pending => GeneralProducerOutcome::Pending,
+            GeneralTerminal::Published => GeneralProducerOutcome::Published(ticket),
+            GeneralTerminal::Absent(reason) => GeneralProducerOutcome::Absent(ticket, reason),
+        })
     }
     /// Reconciliation and reclamation must finish before zero managed residence is reported.
     /// # Errors
@@ -360,7 +405,9 @@ impl Heap {
         let Some(entry) = self.loans.groups.get(slot).and_then(Option::as_ref) else {
             return Ok(());
         };
-        let group = entry.fixed().ok_or(LoanError::WrongLoan)?;
+        let Some(group) = entry.fixed() else {
+            return self.reconcile_general_slot(slot);
+        };
         if matches!(group.state, State::LcOut(_)) {
             return super::lc_origin::pending::reclaim::abandoned(self, slot);
         }
@@ -385,6 +432,121 @@ impl Heap {
         }
         self.release_owner_debits(identity);
         self.retire_native_reservations(identity);
+        self.loans.revision = revision;
+        self.loans.pending -= 1;
+        Ok(())
+    }
+    /// Authenticate the exact general root and ordered channel occupations.
+    fn authenticate_general_reservations(
+        &self,
+        identity: super::registry::GeneralIdentity,
+    ) -> Result<(), LoanError> {
+        if identity.scope != self.scope {
+            return Err(LoanError::ForeignOwner);
+        }
+        let group = self.loans.general_group(identity)?;
+        let root = self
+            .descriptors
+            .slots
+            .get(identity.root)
+            .map_err(|_| LoanError::StaleOccupation)?;
+        if !matches!(root, crate::heap::descriptors::DescriptorRecord::GeneralRoot(record) if record.identity == identity)
+        {
+            return Err(LoanError::WrongLoan);
+        }
+        for (ordinal, occupation) in group.channels.iter().enumerate() {
+            let record = self
+                .descriptors
+                .slots
+                .get(occupation.channel)
+                .map_err(|_| LoanError::StaleOccupation)?;
+            let valid = matches!(record,
+                crate::heap::descriptors::DescriptorRecord::GeneralChannel(record)
+                if record.identity.group == identity
+                    && record.identity.ordinal == ordinal
+                    && record.identity.channel == occupation.channel);
+            if !valid {
+                return Err(LoanError::WrongLoan);
+            }
+        }
+        Ok(())
+    }
+    /// Validate every variable locator before any general debit can be removed.
+    fn authenticate_general_debits(
+        &self,
+        identity: super::registry::GeneralIdentity,
+        retiring: bool,
+    ) -> Result<(), LoanError> {
+        let group = self.loans.general_group(identity)?;
+        let protected = [group.group_debit, group.locator_debit];
+        if protected[0] == protected[1]
+            || !protected.iter().all(|key| group.debits.contains(key))
+            || !group.debits.windows(2).all(|pair| pair[0] < pair[1])
+        {
+            return Err(LoanError::WrongLoan);
+        }
+        for &(slot, key) in &group.debits {
+            let record = self.loans.debits.get(slot).and_then(Option::as_ref);
+            let expired_payload = retiring && !protected.contains(&(slot, key));
+            if expired_payload && record.is_none_or(|record| record.key != key) {
+                continue;
+            }
+            let valid = record.is_some_and(|record| {
+                record.key == key
+                    && matches!(record.owner,
+                        super::registry::DebitOwner::General { identity: owner, .. }
+                        if owner == identity)
+            });
+            if !valid {
+                return Err(LoanError::WrongLoan);
+            }
+        }
+        Ok(())
+    }
+    /// Expired general writable owners release their payload debits, retaining terminal headers.
+    fn reconcile_general_slot(&mut self, slot: usize) -> Result<(), LoanError> {
+        let group = self
+            .loans
+            .groups
+            .get(slot)
+            .and_then(Option::as_ref)
+            .and_then(super::registry::GroupEntry::general)
+            .ok_or(LoanError::WrongLoan)?;
+        let GeneralState::Out(witness) = &group.state else {
+            return Ok(());
+        };
+        if witness.strong_count() != 0 {
+            return Ok(());
+        }
+        let identity = group.identity;
+        self.authenticate_general_reservations(identity)?;
+        self.authenticate_general_debits(identity, false)?;
+        let revision = self.loans.terminal_revision()?;
+        let group = self.loans.groups[slot]
+            .as_mut()
+            .and_then(super::registry::GroupEntry::general_mut)
+            .ok_or(LoanError::WrongLoan)?;
+        group.state = GeneralState::Retiring;
+        group.outcome = GeneralTerminal::Absent(AbsenceReason::Abandoned);
+        let group = self.loans.groups[slot]
+            .as_ref()
+            .and_then(super::registry::GroupEntry::general)
+            .ok_or(LoanError::WrongLoan)?;
+        for channel in &group.channels {
+            drop(self.masks.layouts.remove(channel.layout.key));
+            drop(self.masks.masks.remove(channel.mask.key));
+        }
+        let count = group.debits.len();
+        for index in 0..count {
+            let group = self.loans.groups[slot]
+                .as_ref()
+                .and_then(super::registry::GroupEntry::general)
+                .ok_or(LoanError::WrongLoan)?;
+            let locator = group.debits[index];
+            if locator != group.group_debit && locator != group.locator_debit {
+                self.loans.release(locator.0, locator.1);
+            }
+        }
         self.loans.revision = revision;
         self.loans.pending -= 1;
         Ok(())
@@ -503,7 +665,9 @@ impl Heap {
         let Some(entry) = self.loans.groups.get(slot).and_then(Option::as_ref) else {
             return Ok(());
         };
-        let group = entry.fixed().ok_or(LoanError::WrongLoan)?;
+        let Some(group) = entry.fixed() else {
+            return self.reclaim_general_slot(slot, changed);
+        };
         if !group.delivered {
             return Ok(());
         }
@@ -545,6 +709,61 @@ impl Heap {
         for key in identity.channels.into_iter().flatten() {
             drop(self.descriptors.slots.remove(key));
         }
+        self.loans.revision = revision;
+        *changed = true;
+        Ok(())
+    }
+    /// General roots retain their box and locator backing until the final removal event.
+    fn reclaim_general_slot(&mut self, slot: usize, changed: &mut bool) -> Result<(), LoanError> {
+        let group = self.loans.groups[slot]
+            .as_ref()
+            .and_then(super::registry::GroupEntry::general)
+            .ok_or(LoanError::WrongLoan)?;
+        if !group.delivered {
+            return Ok(());
+        }
+        let eligible = match &group.state {
+            GeneralState::Retiring => true,
+            GeneralState::Published(owner) => Rc::strong_count(owner) == 1,
+            GeneralState::Out(_) | GeneralState::Reserved => false,
+        };
+        if !eligible {
+            return Ok(());
+        }
+        let identity = group.identity;
+        self.authenticate_general_reservations(identity)?;
+        self.authenticate_general_debits(identity, matches!(group.state, GeneralState::Retiring))?;
+        if let GeneralState::Published(owner) = &group.state {
+            let bundle = owner.payload.as_ref().ok_or(LoanError::WrongLoan)?;
+            if bundle.identity != identity || bundle.channels.as_ref() != group.channels.as_ref() {
+                return Err(LoanError::WrongLoan);
+            }
+        }
+        let revision = self.loans.next_revision()?;
+        let entry = self.loans.groups[slot].take().ok_or(LoanError::WrongLoan)?;
+        let super::registry::GroupEntry::General(mut group) = entry else {
+            return Err(LoanError::WrongLoan);
+        };
+        let debits = std::mem::take(&mut group.debits);
+        let channels = std::mem::take(&mut group.channels);
+        let group_debit = group.group_debit;
+        let locator_debit = group.locator_debit;
+        drop(group);
+        for channel in &channels {
+            drop(self.masks.layouts.remove(channel.layout.key));
+            drop(self.masks.masks.remove(channel.mask.key));
+            drop(self.descriptors.slots.remove(channel.channel));
+        }
+        drop(channels);
+        drop(self.descriptors.slots.remove(identity.root));
+        for locator in debits.iter().copied() {
+            if locator != group_debit && locator != locator_debit {
+                self.loans.release(locator.0, locator.1);
+            }
+        }
+        drop(debits);
+        self.loans.release(locator_debit.0, locator_debit.1);
+        self.loans.release(group_debit.0, group_debit.1);
         self.loans.revision = revision;
         *changed = true;
         Ok(())

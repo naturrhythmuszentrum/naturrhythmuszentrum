@@ -72,8 +72,8 @@ pub use masked_reader::MaskedTileReader;
 pub use owned_selection::OwnedSelectedTile;
 pub use reader::{BundlePin, PublishedTile, TileReader};
 pub use registry::{
-    AbsenceReason, CancellationReceipt, LoanTicket, ProducerOutcome, PublicationReceipt,
-    QualifiedMaskVersion,
+    AbsenceReason, CancellationReceipt, GeneralLoanTicket, GeneralProducerOutcome, LoanTicket,
+    ProducerOutcome, PublicationReceipt, QualifiedMaskVersion,
 };
 pub(crate) use registry::{
     GeneralChannelDescriptor, GeneralRootDescriptor, ManagedDescriptor, Registry,

@@ -11,6 +11,12 @@ pub struct LoanTicket {
     /// Exact sealed identity, including grouped occupations.
     pub(super) identity: Identity,
 }
+/// General diagnostic locator carries the complete compact request authority.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GeneralLoanTicket {
+    /// Sealed root identity, including the adopted declaration membership.
+    pub(super) identity: GeneralIdentity,
+}
 /// Complete authority authenticated before inspecting a returned payload.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct Identity {
@@ -65,9 +71,18 @@ pub(crate) struct GeneralChannelIdentity {
     /// Nonreused descriptor occupation of this channel.
     pub(super) channel: Key,
 }
+/// Native reservations retained until general root reclamation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct GeneralChannelOccupation {
+    /// Exact separately reserved descriptor slot.
+    pub(super) channel: Key,
+    /// This channel's own component layout version.
+    pub(super) layout: CellLayoutVersion,
+    /// This channel's own filled-mask version.
+    pub(super) mask: MaskVersion,
+}
 /// Nonnumerical general root in the existing descriptor table.
 #[derive(Debug)]
-#[expect(dead_code, reason = "general admission reserves this descriptor")]
 pub(crate) struct GeneralRootDescriptor {
     /// Compact root authority.
     pub(super) identity: GeneralIdentity,
@@ -92,7 +107,7 @@ fn loan_general_descriptor_row_layout() {
     assert_eq!(size_of::<GeneralChannelIdentity>(), 88);
     assert_eq!(size_of::<GeneralRootDescriptor>(), 64);
     assert_eq!(size_of::<GeneralChannelDescriptor>(), 96);
-    assert_eq!(size_of::<GeneralGroup>(), 88);
+    assert_eq!(size_of::<GeneralGroup>(), 152);
     assert_eq!(size_of::<Option<GroupEntry>>(), 1032);
     assert_eq!(size_of::<crate::heap::descriptors::DescriptorRecord>(), 248);
     assert_eq!(
@@ -118,7 +133,12 @@ fn loan_general_group_alternative_is_closed() -> Result<(), LoanError> {
     };
     let entry = GroupEntry::General(Box::new(GeneralGroup {
         identity,
+        channels: Vec::new().into_boxed_slice(),
         debits: Vec::new().into_boxed_slice(),
+        group_debit: (usize::MAX, 0),
+        locator_debit: (usize::MAX, 0),
+        state: GeneralState::Reserved,
+        outcome: GeneralTerminal::Pending,
         delivered: false,
     }));
     assert!(entry.fixed().is_none());
@@ -139,6 +159,47 @@ fn loan_general_group_alternative_is_closed() -> Result<(), LoanError> {
     assert!(matches!(
         registry.general_group(stale),
         Err(LoanError::StaleOccupation)
+    ));
+    Ok(())
+}
+/// A general root participates in the shared scan without fixed-record authentication.
+/// ´test:unit:loan-general-reserved-scan-dispatch´
+#[test]
+fn loan_general_reserved_scan_dispatch() -> Result<(), Box<dyn std::error::Error>> {
+    let mut heap = crate::Heap::new(crate::HeapLimits::default())?;
+    let mut account =
+        super::ExecutionAccount::new(nrz_bindings::Budget::new(nrz_bindings::Limits::default())?)?;
+    let identity = GeneralIdentity {
+        scope: heap.scope,
+        account: account.identity,
+        root: Key {
+            slot: 0,
+            generation: 1,
+        },
+        request: 2,
+        nonce: 3,
+        declaration: 4,
+        receipt: 5,
+    };
+    heap.loans
+        .groups
+        .push(Some(GroupEntry::General(Box::new(GeneralGroup {
+            identity,
+            channels: Vec::new().into_boxed_slice(),
+            debits: Vec::new().into_boxed_slice(),
+            group_debit: (usize::MAX, 0),
+            locator_debit: (usize::MAX, 0),
+            state: GeneralState::Reserved,
+            outcome: GeneralTerminal::Pending,
+            delivered: false,
+        }))));
+    assert!(matches!(
+        heap.reconcile_detached(&mut account, 1, None),
+        super::ScanOutcome::Complete
+    ));
+    assert!(matches!(
+        heap.take_general_producer_outcome(GeneralLoanTicket { identity }, &mut account)?,
+        GeneralProducerOutcome::Pending
     ));
     Ok(())
 }
@@ -193,6 +254,18 @@ fn loan_general_debit_format_partition() -> Result<(), crate::HeapError> {
     }
     assert_eq!(registry.elements()?, [3, 5]);
     assert_eq!(registry.graph_partition()?, ([3, 5], 144, 0));
+    let token = Token {
+        slot: 0,
+        key: 11,
+        receipt: identity.receipt,
+    };
+    assert!(registry.authentic_general_token(&token, identity, Some(Format::Binary32)));
+    assert!(!registry.authentic_general_token(&token, identity, Some(Format::Binary64)));
+    assert!(!registry.authentic_general_token(
+        &Token { key: 12, ..token },
+        identity,
+        Some(Format::Binary32)
+    ));
     assert_eq!(size_of::<Option<Debit>>(), 264);
     Ok(())
 }
@@ -282,6 +355,33 @@ pub enum ProducerOutcome {
     Absent(CancellationReceipt),
     /// The fixed terminal receipt has already been delivered once.
     AlreadyDelivered,
+}
+/// One general terminal result uses its own compact ticket.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GeneralProducerOutcome {
+    /// The detached general owner has not reached a terminal transition.
+    Pending,
+    /// All selected general channels were sealed together.
+    Published(GeneralLoanTicket),
+    /// The original general owner was cancelled or abandoned.
+    Absent(GeneralLoanTicket, AbsenceReason),
+    /// A terminal result was already taken from this root.
+    AlreadyDelivered,
+}
+/// Root-local terminal state avoids storing its compact identity twice.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum GeneralTerminal {
+    /// Detached owner remains active.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "general admission will set this state")
+    )]
+    Pending,
+    /// Complete publication is installed.
+    #[expect(dead_code, reason = "general publication will set this state")]
+    Published,
+    /// Original owner ended without publication.
+    Absent(AbsenceReason),
 }
 /// One occupied channel is unavailable to every legacy dense/view route.
 #[derive(Debug)]
@@ -466,6 +566,32 @@ pub(super) struct Liveness {
     /// Same receipt identity through every move and repair.
     pub(super) receipt: u64,
 }
+/// The sole detached general owner keeps one weak expiration witness in the root.
+#[derive(Debug)]
+#[expect(
+    dead_code,
+    reason = "general admission will create the detached witness"
+)]
+pub(super) struct GeneralLiveness {
+    /// Original compact request authority.
+    pub(super) identity: GeneralIdentity,
+    /// Same receipt through repair and cancellation.
+    pub(super) receipt: u64,
+}
+/// General publication shell is filled before any external use can retain it.
+#[derive(Debug)]
+pub(super) struct GeneralBundleOwner {
+    /// Immutable payload, absent only in the private preparation shell.
+    pub(super) payload: Option<GeneralBundle>,
+}
+/// Minimal immutable root authority; channel arrays are added with native admission.
+#[derive(Debug)]
+pub(super) struct GeneralBundle {
+    /// Exact root identity of the published group.
+    pub(super) identity: GeneralIdentity,
+    /// Every channel occupation in declaration order.
+    pub(super) channels: Box<[GeneralChannelOccupation]>,
+}
 #[cfg(test)]
 impl Drop for Liveness {
     fn drop(&mut self) {
@@ -564,21 +690,43 @@ pub(super) struct Group {
 }
 /// A general root keeps its variable cancellation locators beside one compact identity.
 #[derive(Debug)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "native general admission constructs this group")
-)]
 pub(super) struct GeneralGroup {
     /// Original heap, account, request and declaration authority.
     pub(super) identity: GeneralIdentity,
+    /// Exact per-channel descriptor and native reservation identities.
+    pub(super) channels: Box<[GeneralChannelOccupation]>,
     /// Exact debit positions and nonreused allocation identities.
     pub(super) debits: Box<[(usize, u64)]>,
+    /// Box charge remains until this root's terminal record is removed.
+    pub(super) group_debit: (usize, u64),
+    /// Locator backing stays charged until its final release pass completes.
+    pub(super) locator_debit: (usize, u64),
+    /// Reserved, detached, published or retiring ownership transition.
+    pub(super) state: GeneralState,
+    /// One fixed terminal result; no replay log grows with publication.
+    pub(super) outcome: GeneralTerminal,
     /// One terminal delivery, including empty declarations.
     pub(super) delivered: bool,
 }
+/// General roots use a typed owner instead of reusing the fixed three-channel payload.
+#[derive(Debug)]
+#[expect(
+    dead_code,
+    reason = "general admission and publication install these states"
+)]
+pub(super) enum GeneralState {
+    /// Private occupation before the detached owner escapes.
+    Reserved,
+    /// Sole writable owner lives outside the heap.
+    Out(Weak<GeneralLiveness>),
+    /// Exactly one immutable owner is retained by the registry root.
+    Published(Rc<GeneralBundleOwner>),
+    /// Payload is gone while terminal delivery remains due.
+    Retiring,
+}
 /// One root-indexed table owns either the unchanged fixed record or a boxed general record.
 #[derive(Debug)]
-#[allow(
+#[expect(
     clippy::large_enum_variant,
     reason = "the fixed payload stays inline while only the general alternative is boxed"
 )]
@@ -612,6 +760,13 @@ impl GroupEntry {
     }
     /// General roots retain their compact authority without exposing fixed fields.
     pub(super) const fn general(&self) -> Option<&GeneralGroup> {
+        match self {
+            Self::Fixed(_) => None,
+            Self::General(group) => Some(group),
+        }
+    }
+    /// Mutable general access keeps fixed-group fields inaccessible.
+    pub(super) const fn general_mut(&mut self) -> Option<&mut GeneralGroup> {
         match self {
             Self::Fixed(_) => None,
             Self::General(group) => Some(group),
@@ -814,10 +969,6 @@ impl Registry {
         Ok(group)
     }
     /// Exact general root identity rejects substituted declarations and reused occupations.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "general admission and readers call this accessor")
-    )]
     pub(super) fn general_group(
         &self,
         identity: GeneralIdentity,
@@ -970,6 +1121,27 @@ impl Registry {
                     let same_allocation = debit.key == token.key;
                     let same_owner = debit.owner == DebitOwner::Bundle(identity);
                     same_allocation && same_owner
+                })
+    }
+    /// Authenticate one compact general allocation without borrowing fixed channel identity.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "general handback checks each owned token")
+    )]
+    pub(super) fn authentic_general_token(
+        &self,
+        token: &Token,
+        identity: GeneralIdentity,
+        format: Option<Format>,
+    ) -> bool {
+        token.receipt == identity.receipt
+            && self
+                .debits
+                .get(token.slot)
+                .and_then(Option::as_ref)
+                .is_some_and(|debit| {
+                    debit.key == token.key
+                        && debit.owner == DebitOwner::General { identity, format }
                 })
     }
 }
