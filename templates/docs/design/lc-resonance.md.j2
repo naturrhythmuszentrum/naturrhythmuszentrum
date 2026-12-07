@@ -379,7 +379,7 @@ LC closing requires distinct phase, value-tolerance and event-number horizon pre
 
 **Claim (Waveform tile and stream publication)** · `claim:nrz:lc-closing-waveform-publication`
 
-LC closing requires waveform value/event groups on indexed tile, sample and branch axes, shared preparation, standing stream inference, arrivals, versioned refinement, complete masks and evidence-preserving drain (`req:nrz:lc-grid-waveform-questions`), (`req:nrz:lc-grid-waveform-reuse`), (`req:nrz:lc-stream-waveform-questions`), (`req:nrz:lc-stream-waveform-refinement`), (`req:nrz:tiles-streams-waveform-groups`), (`req:nrz:tiles-streams-waveform-refinement`). The stream recipe choice remains open (`open:nrz:tiles-streams-sinusoid-recipes`). This claim is not yet met.
+LC closing requires waveform value/event groups on indexed tile, sample and branch axes, shared preparation, standing stream inference, arrivals, versioned refinement, complete masks and evidence-preserving drain (`req:nrz:lc-grid-waveform-questions`), (`req:nrz:lc-grid-waveform-reuse`), (`req:nrz:lc-stream-waveform-questions`), (`req:nrz:lc-stream-waveform-refinement`), (`req:nrz:tiles-streams-waveform-groups`), (`req:nrz:tiles-streams-waveform-refinement`). The admitted stream recipe choice is (`dec:nrz:tiles-streams-sinusoid-stream-recipes`); implementation and publication/drain evidence remain outstanding. This claim is not yet met.
 
 **Claim (Independent waveform acceptance and cost evidence)** · `claim:nrz:lc-closing-waveform-acceptance`
 
@@ -397,7 +397,7 @@ LC closing requires independent physical and refusal oracles in both formats, co
 |(`claim:nrz:lc-closing-waveform-one-term`)|No complete one-term level/event family evidence identified.|open|Deliver exact branches, aliases and checked member brackets (`req:nrz:lc-evaluation-waveform-events`).|
 |(`claim:nrz:lc-closing-waveform-inference`)|No mixed measured-waveform inference evidence identified.|open|Implement checked alias, bounded-sweep and conditional linear recipes (`dec:nrz:lc-evaluation-waveform-inverse-grammar`) and prove original-witness coverage (`req:nrz:lc-evaluation-waveform-fibres`).|
 |(`claim:nrz:lc-closing-waveform-horizons`)|No waveform value/event horizon or lifetime evidence identified.|open|Deliver predicate-specific horizons and source-version retirement (`req:nrz:lc-evaluation-waveform-horizons`), (`req:nrz:lc-evaluation-waveform-lifetime`).|
-|(`claim:nrz:lc-closing-waveform-publication`)|No tiled or standing waveform publication evidence identified.|open|Settle stream recipes (`open:nrz:tiles-streams-sinusoid-recipes`) and deliver tile/stream groups and drain (`req:nrz:tiles-streams-waveform-groups`).|
+|(`claim:nrz:lc-closing-waveform-publication`)|No tiled or standing waveform publication evidence identified.|open|Implement the admitted stream recipes (`dec:nrz:tiles-streams-sinusoid-stream-recipes`) and deliver tile/stream groups and drain (`req:nrz:tiles-streams-waveform-groups`).|
 |(`claim:nrz:lc-closing-waveform-acceptance`)|No independent waveform acceptance or measured cost evidence identified.|open|Settle reference selection (`open:nrz:lc-overhead-waveform-reference-selection`) and run full physical, resource and cost controls (`req:nrz:lc-overhead-waveform-manifest`).|
 
 ### Explained certification overhead · `sec:nrz:lc-closing-certification-cost`
