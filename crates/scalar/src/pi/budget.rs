@@ -70,7 +70,7 @@ impl PiBudget {
     }
 
     /// Prepay a fixed bounded arithmetic schedule without refund on later refusal.
-    pub(super) fn work(&mut self, amount: u64) -> Result<(), PiError> {
+    pub(crate) fn work(&mut self, amount: u64) -> Result<(), PiError> {
         let total = self
             .usage
             .work
@@ -95,7 +95,7 @@ impl PiBudget {
     }
 
     /// Reserve the fixed logical scratch and result before numerical evaluation.
-    pub(super) fn storage(&self, state: usize, output: usize) -> Result<(usize, usize), PiError> {
+    pub(crate) fn storage(&self, state: usize, output: usize) -> Result<(usize, usize), PiError> {
         let staged = state.checked_add(output).ok_or(PiError::StagedBytesLimit)?;
         if staged > self.limits.staged_bytes {
             return Err(PiError::StagedBytesLimit);
@@ -111,8 +111,25 @@ impl PiBudget {
         Ok((self.usage.staged_bytes.max(staged), total))
     }
 
+    /// Check result staging and output headroom for a bounded set of later child results.
+    pub(crate) fn storage_with_future_output(
+        &self,
+        state: usize,
+        output: usize,
+        future_output: usize,
+    ) -> Result<(), PiError> {
+        let (_, total) = self.storage(state, output)?;
+        let maximum = total
+            .checked_add(future_output)
+            .ok_or(PiError::OutputBytesLimit)?;
+        if maximum > self.limits.output_bytes {
+            return Err(PiError::OutputBytesLimit);
+        }
+        Ok(())
+    }
+
     /// Publish a prechecked storage reservation after a complete enclosure succeeds.
-    pub(super) const fn publish(&mut self, (staged, output): (usize, usize)) {
+    pub(crate) const fn publish(&mut self, (staged, output): (usize, usize)) {
         self.usage.staged_bytes = staged;
         self.usage.output_bytes = output;
     }

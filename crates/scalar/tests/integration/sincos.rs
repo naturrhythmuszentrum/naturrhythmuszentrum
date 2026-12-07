@@ -3,7 +3,8 @@
 
 use crate::testing::{Binary, Rational};
 use nrz_scalar::{
-    ArithmeticContext, Finite, PiBudget, PiEnclosure, PiLimits, Scalar, SincosOutput, SincosProgram,
+    ArithmeticContext, Enclosure, Finite, PiBudget, PiEnclosure, PiLimits, Scalar, SincosFailure,
+    SincosOutput, SincosProgram,
 };
 use num_bigint::BigInt;
 use num_traits::{One, Signed, Zero};
@@ -186,5 +187,66 @@ fn sincos_ambiguous_quadrant_cover() -> TestResult {
     assert_eq!(result.alternatives[0].expect("left").quadrant, 0);
     assert_eq!(result.alternatives[1].expect("right").quadrant, 1);
     check(x, result, 0);
+    Ok(())
+}
+
+/// A pointwise input enclosure keeps import width separate from the full physical stratum.
+/// # Panics
+/// Panics if one original endpoint or the frozen native width escapes its rational oracle.
+/// ´claim:scalar:sincos-allocated-pointwise-import´
+/// ´test:integration:sincos-allocated-pointwise-import´
+#[test]
+fn sincos_allocated_pointwise_import() -> TestResult {
+    fn run<P: Binary>(goal: P, bits: u32) -> TestResult {
+        let context = ArithmeticContext::new()?;
+        let x = P::ONE;
+        let next = x.next_up();
+        // The runtime stratum check rounds its binary64 diameter upper once.
+        let diameter = (next - x).next_up();
+        let mut budget = PiBudget::new(PiLimits {
+            work: 1_000_000,
+            steps: 100,
+            staged_bytes: 4096,
+            output_bytes: 8192,
+        });
+        let program = SincosProgram::prepare_allocated(
+            &[goal],
+            12,
+            bits,
+            P::from_u8(16),
+            diameter,
+            &context,
+            &mut budget,
+        )?;
+        assert_eq!(program.schedule_revision(), 2);
+        assert!(program.allocation_width().is_some());
+        let output = program.evaluate_enclosure(Enclosure::new(x, next)?, &context)?;
+        check(x, output, bits);
+        check(next, output, bits);
+        let mut exact_only_budget = PiBudget::new(PiLimits {
+            work: 1_000_000,
+            steps: 100,
+            staged_bytes: 4096,
+            output_bytes: 8192,
+        });
+        let exact_only = SincosProgram::prepare_allocated(
+            &[goal],
+            12,
+            bits,
+            P::from_u8(16),
+            P::ZERO,
+            &context,
+            &mut exact_only_budget,
+        )?;
+        assert_eq!(
+            exact_only
+                .evaluate_enclosure(Enclosure::new(x, next)?, &context)
+                .expect_err("wider import lacks input-error evidence"),
+            SincosFailure::OutsideReductionRange
+        );
+        Ok(())
+    }
+    run(0.000_000_3_f32, 10)?;
+    run(5e-16_f64, 35)?;
     Ok(())
 }

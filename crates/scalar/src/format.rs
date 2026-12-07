@@ -67,6 +67,9 @@ pub trait Scalar:
     fn parse_nearest(text: &str) -> Option<Self>;
     /// Exact representation in binary64.
     fn to_f64(self) -> f64;
+    /// Round a finite binary64 proposal to this format during preparation.
+    /// A caller must compare the result against the proposal before using it as an upper bound.
+    fn from_f64_nearest(value: f64) -> Self;
     /// Whether two primitive values have identical bit patterns.
     fn same_bits(self, other: Self) -> bool;
 }
@@ -144,6 +147,15 @@ impl Scalar for f32 {
     const ONE: Self = 1.0;
 
     scalar_methods!(0x7f80_0000);
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "nearest proposal; the caller verifies and widens it upward"
+    )]
+    fn from_f64_nearest(value: f64) -> Self {
+        // The caller verifies and, when needed, widens this nearest proposal.
+        value as Self
+    }
 }
 
 impl Scalar for f64 {
@@ -161,4 +173,8 @@ impl Scalar for f64 {
     const ONE: Self = 1.0;
 
     scalar_methods!(0x7ff0_0000_0000_0000);
+
+    fn from_f64_nearest(value: f64) -> Self {
+        value
+    }
 }

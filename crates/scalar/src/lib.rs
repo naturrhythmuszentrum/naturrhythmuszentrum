@@ -43,7 +43,9 @@ pub use prepared_dyadic_power::{
 pub use prepared_expm1::{ExpFailure, ExpInput, ExpOutput, ExpProgram};
 pub use prepared_expm1::{Expm1Failure, Expm1Input, Expm1Output, Expm1Parameters, Expm1Program};
 pub use prepared_expm1::{SigmoidFailure, SigmoidInput, SigmoidOutput, SigmoidProgram};
-pub use prepared_sincos::{SincosAlternative, SincosFailure, SincosOutput, SincosProgram};
+pub use prepared_sincos::{
+    SincosAlternative, SincosFailure, SincosInputStratum, SincosOutput, SincosProgram,
+};
 pub use reduction::{dot, norm_upper, sum};
 
 #[cfg(any(doc, doctest))]
