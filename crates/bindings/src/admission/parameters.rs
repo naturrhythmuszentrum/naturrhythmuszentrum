@@ -196,6 +196,16 @@ struct Data {
 }
 
 impl ParameterSymbol {
+    /// Direct shared-record allocation, including the two `Rc` reference counters.
+    /// Descendant graph and entry backing retains its separate reservation owner.
+    #[must_use]
+    pub fn record_allocation_bytes() -> Option<usize> {
+        std::alloc::Layout::new::<[usize; 2]>()
+            .extend(std::alloc::Layout::new::<Data>())
+            .ok()
+            .map(|(layout, _)| layout.pad_to_align().size())
+    }
+
     /// Declare the mathematical matrix and every physical parameter before numerical allocation.
     /// # Errors
     /// Refuses incomplete per-entry meanings or exhausted exact Work and payload ceilings.

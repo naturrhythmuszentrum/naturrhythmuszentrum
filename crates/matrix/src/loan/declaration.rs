@@ -873,16 +873,8 @@ fn loan_general_byte_boundaries() -> Result<(), Box<dyn std::error::Error>> {
                 let selected_limit = if short { one_below } else { required };
                 let mut heap = Heap::new(crate::HeapLimits::default())?;
                 let mut account = ExecutionAccount::new(Budget::new(Limits {
-                    output_bytes: if staged {
-                        u64::MAX
-                    } else {
-                        selected_limit
-                    },
-                    staged_payload_bytes: if staged {
-                        selected_limit
-                    } else {
-                        u64::MAX
-                    },
+                    output_bytes: if staged { u64::MAX } else { selected_limit },
+                    staged_payload_bytes: if staged { selected_limit } else { u64::MAX },
                     ..Limits::default()
                 })?)?;
                 let mut semantic_budget = Budget::new(Limits::default())?;

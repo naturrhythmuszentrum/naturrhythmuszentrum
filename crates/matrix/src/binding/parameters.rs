@@ -93,7 +93,8 @@ pub(crate) fn validate(
         if matches.next().is_some() || cover.versions.len() != record.layout.extent().entries() {
             return Err(HeapError::MissingBinding);
         }
-        if let super::symbols::Sponsor::Parameter(symbol) = &cover.sponsor
+        if let super::symbols::Sponsor::Parameter(symbol)
+        | super::symbols::Sponsor::OwnedParameter(symbol) = &cover.sponsor
             && symbol.entries().len() != cover.versions.len()
         {
             return Err(HeapError::MissingBinding);

@@ -16,6 +16,8 @@ pub(crate) enum Sponsor {
     Homogeneous(QuantitySymbol),
     /// Per-entry parameter meanings and their exact mathematical targets.
     Parameter(nrz_bindings::ParameterSymbol),
+    /// Contribution parameter allocated by this heap's cover preparation.
+    OwnedParameter(nrz_bindings::ParameterSymbol),
     /// Full checked entry universe with any number of proved overlapping readers.
     Readings(std::rc::Rc<super::live::Group>),
     /// Exact graph-backed general channel retained with its adopted declaration identity.
@@ -55,7 +57,7 @@ pub(crate) struct Inventory {
     observers: Vec<std::rc::Rc<super::live::Group>>,
 }
 
-/// Direct resident backing with the transitive child inventory stated separately.
+/// Direct resident backing of the binding tables and transferred record allocations.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(
     not(test),
@@ -67,8 +69,8 @@ pub(crate) struct Inventory {
 pub(crate) struct Residence {
     /// Actual capacity backing of the tables and installed cover vectors.
     pub(crate) direct: usize,
-    /// None means retained symbols, selections or shared groups are not decomposed yet.
-    pub(crate) children: Option<usize>,
+    /// Transferred record allocations held by this inventory under their reservations.
+    pub(crate) owned: usize,
 }
 
 /// An alias retains the symbols constructed only for its selected companion inventory.
@@ -128,14 +130,49 @@ fn binding_direct_residence_capacities() -> Result<(), Box<dyn std::error::Error
         + inventory.observers.capacity() * size_of::<Rc<super::live::Group>>()
         + nested;
     assert_eq!(inventory.residence()?.direct, expected);
-    assert_eq!(inventory.residence()?.children, None);
+    assert_eq!(inventory.residence()?.owned, 0);
     inventory.entries[1] = None;
     assert_eq!(inventory.residence()?.direct, expected - nested);
     Ok(())
 }
 
+/// A heap-prepared contribution record adds one owned allocation, while an imported one does not.
+/// ´test:unit:binding-contribution-record-residence´
+#[test]
+fn binding_contribution_record_residence() -> Result<(), Box<dyn std::error::Error>> {
+    let mut budget = Budget::new(Limits::default())?;
+    let symbols =
+        BindingSymbols::declare(&Descriptor::ratio(), [1, 1], [false, false], &mut budget)?;
+    let mut inventory = Inventory::default();
+    let first = inventory.prepare_owned_parameter(
+        Key {
+            slot: 0,
+            generation: 1,
+        },
+        super::parameters::radii(symbols.value())?,
+        4,
+    )?;
+    inventory.publish(vec![first]);
+    let allocation = nrz_bindings::ParameterSymbol::record_allocation_bytes()
+        .ok_or("record allocation overflow")?;
+    assert_eq!(allocation, 1_088);
+    assert_eq!(inventory.residence()?.owned, allocation);
+    let imported = super::parameters::radii(symbols.value())?;
+    let second = inventory.prepare_parameter(
+        Key {
+            slot: 1,
+            generation: 1,
+        },
+        imported,
+        4,
+    )?;
+    inventory.publish(vec![second]);
+    assert_eq!(inventory.residence()?.owned, allocation);
+    Ok(())
+}
+
 impl Inventory {
-    /// Inventory direct binding backing without treating unknown child owners as zero.
+    /// Inventory direct binding backing and transferred contribution records.
     #[cfg_attr(
         not(test),
         expect(
@@ -183,10 +220,23 @@ impl Inventory {
                     .and_then(|sum| sum.checked_add(readers))
                     .ok_or(HeapError::Capacity)
             })?;
-        Ok(Residence {
-            direct,
-            children: None,
-        })
+        let owned = self
+            .entries
+            .iter()
+            .flatten()
+            .try_fold(0_usize, |bytes, cover| {
+                if matches!(&cover.sponsor, Sponsor::OwnedParameter(_)) {
+                    bytes
+                        .checked_add(
+                            nrz_bindings::ParameterSymbol::record_allocation_bytes()
+                                .ok_or(HeapError::Capacity)?,
+                        )
+                        .ok_or(HeapError::Capacity)
+                } else {
+                    Ok(bytes)
+                }
+            })?;
+        Ok(Residence { direct, owned })
     }
     /// Read table backing directly in capacity-refusal tests.
     #[cfg(test)]
@@ -311,6 +361,21 @@ impl Inventory {
             version: crate::ValueVersion(1),
         };
         self.reserve_cover(key, stamp, Sponsor::Parameter(symbol), count, limit)
+    }
+
+    /// Retain the parameter record created by this heap's contribution preparation.
+    pub(crate) fn prepare_owned_parameter(
+        &mut self,
+        key: Key,
+        symbol: nrz_bindings::ParameterSymbol,
+        limit: usize,
+    ) -> Result<RegionCover, HeapError> {
+        let count = symbol.entries().len();
+        let stamp = ValueStamp {
+            id: crate::ValueId(crate::heap::identity::identity()?),
+            version: crate::ValueVersion(1),
+        };
+        self.reserve_cover(key, stamp, Sponsor::OwnedParameter(symbol), count, limit)
     }
 
     /// Reserve the single sponsor occupation and all entry versions without publishing it.
@@ -517,7 +582,7 @@ pub(crate) fn prepare<P: Scalar>(
     if let Some(contributions) = bundle.contributions {
         for handle in contributions {
             let declaration = super::parameters::radii(symbols.value())?;
-            covers.push(heap.symbols.prepare_parameter(
+            covers.push(heap.symbols.prepare_owned_parameter(
                 handle.key,
                 declaration,
                 heap.limits.descriptors,
