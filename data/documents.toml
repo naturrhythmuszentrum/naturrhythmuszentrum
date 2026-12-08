@@ -343,6 +343,10 @@ output = "docs/design/scalar-derivative-enclosures-design.md"
 requires = []
 
 [[document]]
+output = "docs/design/scalar-derivative-golden-values-schema.md"
+requires = []
+
+[[document]]
 output = "docs/design/placement-concept.md"
 requires = []
 
