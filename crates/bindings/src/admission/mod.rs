@@ -21,6 +21,7 @@ mod parameters;
 mod recipe;
 mod schema;
 mod selected;
+mod square_pair;
 mod symbols;
 
 pub use binding::SymbolBinding;
@@ -28,6 +29,7 @@ pub use inventory::{ManagedChannel, ManagedInventory, ManagedRole, ManagedSymbol
 pub use parameters::{ParameterEntry, ParameterSymbol, ParameterTarget};
 pub use recipe::{CopyWitness, HomogeneousRecipe};
 pub use schema::SymbolSchema;
+pub use square_pair::SquarePairSymbols;
 pub use symbols::{BindingSymbols, CompanionKind, QuantitySymbol, SymbolKind};
 
 /// A refused exact symbol relation, independent of any numerical heap.

@@ -60,8 +60,11 @@ pub use application::{
     ApplicationCancellation, ApplicationError, ApplicationEvaluation, ApplicationPublication,
     ApplicationRequest, BinaryApplicationRequest, BinaryRegion, CellOutcome,
     DyadicPowerApplicationRequest, Expm1ApplicationRequest, NumericalErrorScope, OwnedApplication,
-    PointwiseBinaryOperation, PointwiseBinaryRequest, PointwiseDyadicPowerRequest,
+    OwnedSquarePair, PointwiseBinaryOperation, PointwiseBinaryRequest, PointwiseDyadicPowerRequest,
     PointwiseExpm1Request, PointwiseRequest, PreparedDyadicPowerOperation, PreparedExpm1Operation,
+    SquarePairAdmission, SquarePairCancellation, SquarePairCellOutcome, SquarePairError,
+    SquarePairEvaluation, SquarePairNumericalError, SquarePairPin, SquarePairPublication,
+    SquarePairPublished, SquarePairRequest,
 };
 pub use declaration::{
     GeneralChannelGeometry, GeneralNativeRequest, GeneralScalarFormat, GeneralTileDeclaration,

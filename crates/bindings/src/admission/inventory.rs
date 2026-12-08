@@ -63,6 +63,8 @@ pub enum ManagedRole {
     NumericalError,
     /// A paired or otherwise value-like parameter.
     Parameter,
+    /// Deterministic whole-family radius on a paired parameter reading.
+    ParameterBound,
     /// Numerical error whose exact target is a parameter entry.
     ParameterError,
 }
@@ -282,6 +284,16 @@ fn expected_targets(
                 .ok_or(AdmissionError::RegionInventory)?;
             let (target, index) = selected
                 .evaluation_target()
+                .ok_or(AdmissionError::CompanionMismatch)?;
+            Ok([Some((target.node(), index)), None])
+        }
+        (ManagedSymbol::Parameter(symbol), ManagedRole::ParameterBound) => {
+            let selected = symbol
+                .entries()
+                .get(entry)
+                .ok_or(AdmissionError::RegionInventory)?;
+            let (target, index) = selected
+                .bound_target()
                 .ok_or(AdmissionError::CompanionMismatch)?;
             Ok([Some((target.node(), index)), None])
         }

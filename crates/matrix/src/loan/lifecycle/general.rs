@@ -124,6 +124,27 @@ impl OwnedGeneralLoan {
         self.core.channels.len()
     }
 
+    /// Read one requested first-channel root from this owner's reserved root backing.
+    /// # Errors
+    /// Refuses a cell outside the first channel's original extent.
+    pub(crate) fn root_selected(&self, cell: usize) -> Result<bool, LoanError> {
+        let rows = self
+            .core
+            .channels
+            .first()
+            .ok_or(LoanError::LayoutMismatch)?
+            .extent
+            .rows();
+        if cell >= rows {
+            return Err(LoanError::LayoutMismatch);
+        }
+        self.core
+            .roots
+            .get(cell)
+            .copied()
+            .ok_or(LoanError::LayoutMismatch)
+    }
+
     /// Store one binary32 component after its exact channel, bounds and Work checks.
     /// # Errors
     /// Refuses a foreign account, wrong format, out-of-range component or exhausted Work.

@@ -47,28 +47,82 @@ impl Context {
             .iter()
             .map(|original| self.check(original))
             .collect::<Result<Vec<_>, _>>()?;
-        let (jacobian, entries, obligations) =
-            lower(&self, recipe, checked, coordinates, &inputs, limits)?;
-        let outputs = jacobian
-            .originals
-            .iter()
-            .map(|original| original.descriptor().coherent())
-            .collect();
-        Ok(CheckedSensitivity {
-            declarations: CheckedDeclarations::new(self, checks),
+        let lowered = lower(&self, recipe, checked, coordinates, &inputs, limits, false)?;
+        Ok(assemble(
+            self,
+            checks,
             recipe,
-            coordinates: coordinates.to_vec(),
-            originals: jacobian.originals.clone(),
-            auxiliary: Vec::new(),
-            inputs: inputs
-                .iter()
-                .map(|input| input.descriptor().clone())
-                .collect(),
-            outputs,
-            jacobian,
-            entries,
-            obligations,
-        })
+            coordinates,
+            &inputs,
+            lowered,
+        ))
+    }
+
+    /// Check one Square of the differentiated coordinate or of an independent fixed input.
+    /// # Errors
+    /// Refuses other original operators, invalid coordinate declarations and unfinished proof.
+    pub fn check_square_pair(
+        self,
+        original: &OriginalForm,
+        coordinate: &str,
+        limits: &LimitsOverride,
+    ) -> Result<CheckedSensitivity, SensitivityError> {
+        let checks = self.check_all()?;
+        let coordinates = [coordinate.to_owned()];
+        let inputs = coordinate_checks(&self, &checks, &coordinates)?;
+        let checked = vec![self.check(original)?];
+        let lowered = lower(
+            &self,
+            SensitivityRecipe::Square,
+            checked,
+            &coordinates,
+            &inputs,
+            limits,
+            true,
+        )?;
+        Ok(assemble(
+            self,
+            checks,
+            SensitivityRecipe::Square,
+            &coordinates,
+            &inputs,
+            lowered,
+        ))
+    }
+}
+
+/// Keep the native Square and general sensitivity result assembly in one place.
+fn assemble(
+    context: Context,
+    checks: BTreeMap<String, CheckedExpression>,
+    recipe: SensitivityRecipe,
+    coordinates: &[String],
+    inputs: &[CheckedExpression],
+    (jacobian, entries, obligations): (
+        JacobianEvidence,
+        Vec<SensitivityEntry>,
+        Vec<SensitivityObligation>,
+    ),
+) -> CheckedSensitivity {
+    let outputs = jacobian
+        .originals
+        .iter()
+        .map(|original| original.descriptor().coherent())
+        .collect();
+    CheckedSensitivity {
+        declarations: CheckedDeclarations::new(context, checks),
+        recipe,
+        coordinates: coordinates.to_vec(),
+        originals: jacobian.originals.clone(),
+        auxiliary: Vec::new(),
+        inputs: inputs
+            .iter()
+            .map(|input| input.descriptor().clone())
+            .collect(),
+        outputs,
+        jacobian,
+        entries,
+        obligations,
     }
 }
 
@@ -107,6 +161,7 @@ fn lower(
     coordinates: &[String],
     inputs: &[CheckedExpression],
     limits: &LimitsOverride,
+    allow_fixed: bool,
 ) -> Result<
     (
         JacobianEvidence,
@@ -119,7 +174,16 @@ fn lower(
     graph.extent(originals.len(), coordinates.len())?;
     let selected = originals
         .iter()
-        .map(|original| select(&mut graph, recipe, original, coordinates))
+        .map(|original| {
+            select(
+                &mut graph,
+                builder,
+                recipe,
+                original,
+                coordinates,
+                allow_fixed,
+            )
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let obligations = premises(&mut graph, recipe, &selected, inputs)?;
     let witness = graph.jacobian(&originals, coordinates)?;
@@ -145,14 +209,14 @@ fn lower_entries(
     recipe: SensitivityRecipe,
     originals: &[CheckedExpression],
     inputs: &[CheckedExpression],
-    selected: &[usize],
+    selected: &[Option<usize>],
     cells: &[Handle],
 ) -> Result<(Vec<JacobianEntry>, Vec<SensitivityEntry>), SensitivityError> {
     let mut entries = Vec::new();
     let mut derivatives = Vec::new();
     for (column, input) in inputs.iter().enumerate() {
         for (row, original) in originals.iter().enumerate() {
-            let active = selected.get(row) == Some(&column);
+            let active = selected.get(row).copied().flatten() == Some(column);
             let expected = coefficient(graph, recipe, input, active)?;
             let cell = cells
                 .get(derivatives.len())
@@ -178,10 +242,12 @@ fn lower_entries(
 /// Inspect exactly the original native syntax, never a cancellation or normalized substitute.
 fn select(
     graph: &mut Graph<'_>,
+    builder: &Context,
     recipe: SensitivityRecipe,
     original: &CheckedExpression,
     coordinates: &[String],
-) -> Result<usize, SensitivityError> {
+    allow_fixed: bool,
+) -> Result<Option<usize>, SensitivityError> {
     let syntax = &original.original().syntax;
     let operands = graph.cas.operands(syntax, &mut graph.budget)?;
     let (operator, _) = graph.cas.expression(syntax, &mut graph.budget)?;
@@ -199,23 +265,32 @@ fn select(
     let (Operator::Free(key), _) = graph.cas.expression(operand, &mut graph.budget)? else {
         return Err(SensitivityError::UnsupportedRecipe);
     };
-    coordinates
-        .iter()
-        .position(|coordinate| coordinate == key)
-        .ok_or(SensitivityError::Coordinates)
+    match coordinates.iter().position(|coordinate| coordinate == key) {
+        Some(index) => Ok(Some(index)),
+        None if allow_fixed
+            && recipe == SensitivityRecipe::Square
+            && matches!(
+                builder.declarations.get(key),
+                Some(Declaration::Input { .. })
+            ) =>
+        {
+            Ok(None)
+        }
+        None => Err(SensitivityError::Coordinates),
+    }
 }
 
 /// Symbolic nonzero hypotheses are independent of caller-supplied physical input claims.
 fn premises(
     graph: &mut Graph<'_>,
     recipe: SensitivityRecipe,
-    selected: &[usize],
+    selected: &[Option<usize>],
     inputs: &[CheckedExpression],
 ) -> Result<Vec<SensitivityObligation>, SensitivityError> {
     if recipe == SensitivityRecipe::Square {
         return Ok(Vec::new());
     }
-    let unique = selected.iter().copied().collect::<BTreeSet<_>>();
+    let unique = selected.iter().copied().flatten().collect::<BTreeSet<_>>();
     let mut terms = Vec::new();
     let mut obligations = Vec::new();
     for coordinate in unique {

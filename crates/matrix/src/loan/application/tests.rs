@@ -16,6 +16,7 @@ mod resources;
 mod retained;
 mod review;
 mod spare;
+mod square_pair;
 mod square_root;
 mod work;
 

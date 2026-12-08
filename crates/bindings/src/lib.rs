@@ -93,7 +93,7 @@ pub use nrz_cas::limits::{Budget, Limits, LimitsOverride};
 pub use admission::{
     AdmissionError, BindingSymbols, CompanionKind, CopyWitness, HomogeneousRecipe, ManagedChannel,
     ManagedInventory, ManagedRole, ManagedSymbol, ManagedTarget, ParameterEntry, ParameterSymbol,
-    ParameterTarget, QuantitySymbol, SymbolBinding, SymbolKind, SymbolSchema,
+    ParameterTarget, QuantitySymbol, SquarePairSymbols, SymbolBinding, SymbolKind, SymbolSchema,
 };
 
 pub use checked::{CheckedExpression, CompanionEvidence, NodeEvidence};
