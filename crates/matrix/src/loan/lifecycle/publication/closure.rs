@@ -470,7 +470,7 @@ pub(in crate::loan) fn inventory_counts(
             incidences = incidences
                 .checked_add(targets.len())
                 .ok_or(LoanError::CountOverflow)?;
-            if channel.role() == ManagedRole::ParameterError {
+            if required_companion_target(channel.role()).is_some() {
                 incidences = incidences
                     .checked_add(
                         targets
@@ -493,7 +493,7 @@ pub(in crate::loan) fn inventory_counts(
     Ok([vertices, entries, incidences, external_count])
 }
 
-/// Preserve original target order and add each local parameter's required-error edge.
+/// Preserve original target order and add each local companion's reverse requirement.
 #[expect(
     clippy::too_many_lines,
     reason = "the bounded count and fill passes share one request-sized incidence inventory"
@@ -542,17 +542,12 @@ fn expand_rows(
                     .get(entry)
                     .ok_or(LoanError::LayoutMismatch)?;
                 add_row_count(&mut offsets, source, targets.len())?;
-                if channel.role() == ManagedRole::ParameterError {
+                if required_companion_target(channel.role()).is_some() {
                     for target in targets {
                         if let ManagedTarget::Local { channel, entry } = target {
-                            if channels
-                                .get(*channel)
-                                .is_none_or(|target| target.role() != ManagedRole::Parameter)
-                            {
-                                return Err(LoanError::TargetMismatch);
-                            }
-                            let parameter = local_vertex(&bases, *channel, *entry)?;
-                            add_row_count(&mut offsets, parameter, 1)?;
+                            channel_is_companion_target(channels, channel_index, *channel)?;
+                            let target_vertex = local_vertex(&bases, *channel, *entry)?;
+                            add_row_count(&mut offsets, target_vertex, 1)?;
                         }
                     }
                 }
@@ -593,8 +588,7 @@ fn expand_rows(
                     let requirement = match target {
                         ManagedTarget::Local { channel, entry } => {
                             let target_vertex = local_vertex(&bases, *channel, *entry)?;
-                            if channel_is_parameter_error_target(channels, channel_index, *channel)?
-                            {
+                            if channel_is_companion_target(channels, channel_index, *channel)? {
                                 place_edge(
                                     &mut offsets,
                                     &mut edges,
@@ -665,18 +659,27 @@ fn place_edge(
     Ok(())
 }
 
-/// A local parameter-error target contributes the parameter-to-error half of the cycle.
-fn channel_is_parameter_error_target(
+/// The role pair states which local target requires this companion cell.
+const fn required_companion_target(role: ManagedRole) -> Option<ManagedRole> {
+    match role {
+        ManagedRole::NumericalError | ManagedRole::DeterministicBound => Some(ManagedRole::Value),
+        ManagedRole::ParameterBound | ManagedRole::ParameterError => Some(ManagedRole::Parameter),
+        ManagedRole::Value | ManagedRole::Parameter => None,
+    }
+}
+
+/// Authenticate the checked local role pair before deriving its reverse edge.
+fn channel_is_companion_target(
     channels: &[nrz_bindings::ManagedChannel],
     source: usize,
     target: usize,
 ) -> Result<bool, LoanError> {
-    if channels[source].role() != ManagedRole::ParameterError {
+    let Some(required_role) = required_companion_target(channels[source].role()) else {
         return Ok(false);
-    }
+    };
     if channels
         .get(target)
-        .is_none_or(|channel| channel.role() != ManagedRole::Parameter)
+        .is_none_or(|channel| channel.role() != required_role)
     {
         return Err(LoanError::TargetMismatch);
     }
@@ -826,6 +829,89 @@ pub(crate) mod tests {
         ));
         let mut short_bytes = Budget::new(Limits {
             staged_payload_bytes: 398,
+            ..limits
+        })?;
+        assert!(matches!(
+            ForwardIncidence::from_inventory(&inventory, &mut short_bytes),
+            Err(LoanError::Budget(_))
+        ));
+        Ok(())
+    }
+
+    /// Value, bound and error rows carry both derived reverse requirements.
+    #[expect(
+        clippy::assert_is_empty,
+        reason = "the evidence uses the direct empty check"
+    )]
+    pub(crate) fn value_companion_expansion() -> TestResult {
+        let mut semantic_budget = Budget::new(Limits::default())?;
+        let symbols = BindingSymbols::declare(
+            &Descriptor::ratio(),
+            [1, 1],
+            [true, true],
+            &mut semantic_budget,
+        )?;
+        let inventory = ManagedInventory::check(
+            vec![
+                ManagedChannel::new(
+                    ManagedSymbol::Quantity(symbols.value().clone()),
+                    ManagedRole::Value,
+                    vec![vec![]],
+                ),
+                ManagedChannel::new(
+                    ManagedSymbol::Quantity(symbols.bound().ok_or("missing bound")?.clone()),
+                    ManagedRole::DeterministicBound,
+                    vec![vec![ManagedTarget::Local {
+                        channel: 0,
+                        entry: 0,
+                    }]],
+                ),
+                ManagedChannel::new(
+                    ManagedSymbol::Quantity(symbols.error().ok_or("missing error")?.clone()),
+                    ManagedRole::NumericalError,
+                    vec![vec![ManagedTarget::Local {
+                        channel: 0,
+                        entry: 0,
+                    }]],
+                ),
+            ],
+            &mut semantic_budget,
+        )?;
+        let limits = Limits {
+            work: 28,
+            staged_payload_bytes: 315,
+            ..Limits::default()
+        };
+        let mut budget = Budget::new(limits.clone())?;
+        let (mut rows, external) = ForwardIncidence::from_inventory(&inventory, &mut budget)?;
+        assert!(external.is_empty());
+        assert_eq!(budget.usage().work, 28);
+        assert_eq!(rows.retained_bytes()?, 315);
+        assert_eq!(
+            rows.closed(
+                &[true, true, false],
+                &[true, false, false],
+                &[],
+                &mut Budget::new(Limits::default())?,
+            )?,
+            [false, false, false]
+        );
+        assert_eq!(
+            rows.closed(
+                &[true; 3],
+                &[true, false, false],
+                &[],
+                &mut Budget::new(Limits::default())?,
+            )?,
+            [true; 3]
+        );
+        let mut short_work = Budget::new(Limits { work: 27, ..limits })?;
+        assert!(matches!(
+            ForwardIncidence::from_inventory(&inventory, &mut short_work),
+            Err(LoanError::Budget(_))
+        ));
+        let mut short_bytes = Budget::new(Limits {
+            staged_payload_bytes: 314,
             ..limits
         })?;
         assert!(matches!(

@@ -636,6 +636,13 @@ fn loan_general_filled_closure_managed_expansion() -> Result<(), Box<dyn std::er
     super::lifecycle::publication::closure::tests::managed_expansion()
 }
 
+/// Local value companions have exact expansion Work and byte neighbours.
+/// ´test:unit:loan-general-value-companion-expansion-boundaries´
+#[test]
+fn loan_general_value_companion_expansion_boundaries() -> Result<(), Box<dyn std::error::Error>> {
+    super::lifecycle::publication::closure::tests::value_companion_expansion()
+}
+
 /// A parameter and its error follow a nonlocal two-component source cell through publication.
 /// ´test:unit:loan-general-nonlocal-parameter-closure-lifecycle´
 #[test]
@@ -654,7 +661,12 @@ fn loan_general_nonlocal_parameter_closure_lifecycle() -> Result<(), Box<dyn std
     };
 
     for format in [GeneralScalarFormat::Binary32, GeneralScalarFormat::Binary64] {
-        for (missing_component, missing_error) in [(false, false), (true, false), (false, true)] {
+        for (missing_component, missing_error, value_root) in [
+            (false, false, false),
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ] {
             let mut heap = Heap::new(crate::HeapLimits::default())?;
             let mut account = ExecutionAccount::new(Budget::new(Limits::default())?)?;
             let mut semantic_budget = Budget::new(Limits::default())?;
@@ -732,7 +744,11 @@ fn loan_general_nonlocal_parameter_closure_lifecycle() -> Result<(), Box<dyn std
                 GeneralTileDeclaration::from_membership(membership),
                 selected,
                 geometry,
-                vec![false, false, true, false],
+                if value_root {
+                    vec![false, true, false, false]
+                } else {
+                    vec![false, false, true, false]
+                },
                 Vec::new(),
                 Vec::new(),
             );
@@ -746,8 +762,10 @@ fn loan_general_nonlocal_parameter_closure_lifecycle() -> Result<(), Box<dyn std
                     if !missing_component {
                         loan.write_f32(0, 1, 1, 5.0, &mut account)?;
                     }
-                    loan.write_f32(1, 0, 0, 7.0, &mut account)?;
-                    if !missing_error {
+                    if !value_root {
+                        loan.write_f32(1, 0, 0, 7.0, &mut account)?;
+                    }
+                    if !missing_error && !value_root {
                         loan.write_f32(2, 0, 0, 0.125, &mut account)?;
                     }
                 }
@@ -756,8 +774,10 @@ fn loan_general_nonlocal_parameter_closure_lifecycle() -> Result<(), Box<dyn std
                     if !missing_component {
                         loan.write_f64(0, 1, 1, 5.0, &mut account)?;
                     }
-                    loan.write_f64(1, 0, 0, 7.0, &mut account)?;
-                    if !missing_error {
+                    if !value_root {
+                        loan.write_f64(1, 0, 0, 7.0, &mut account)?;
+                    }
+                    if !missing_error && !value_root {
                         loan.write_f64(2, 0, 0, 0.125, &mut account)?;
                     }
                 }
@@ -768,6 +788,12 @@ fn loan_general_nonlocal_parameter_closure_lifecycle() -> Result<(), Box<dyn std
             };
             let reader = published.reader(&heap, &mut account)?;
             assert!(!reader.contains(0, 0, &mut account)?);
+            if value_root {
+                assert!(reader.contains(0, 1, &mut account)?);
+                assert!(!reader.contains(1, 0, &mut account)?);
+                assert!(!reader.contains(2, 0, &mut account)?);
+                continue;
+            }
             for (channel, cell) in [(0, 1), (1, 0), (2, 0)] {
                 assert_eq!(
                     reader.contains(channel, cell, &mut account)?,
@@ -775,6 +801,111 @@ fn loan_general_nonlocal_parameter_closure_lifecycle() -> Result<(), Box<dyn std
                     "channel {channel} cell {cell}"
                 );
             }
+        }
+    }
+    Ok(())
+}
+
+/// A value root requires its local numerical-error companion in both formats.
+/// ´test:unit:loan-general-value-error-closure-lifecycle´
+#[test]
+fn loan_general_value_error_closure_lifecycle() -> Result<(), Box<dyn std::error::Error>> {
+    use super::{
+        GeneralHandbackOutcome, GeneralLoanRequest, ManagedMembershipOutcome,
+        ManagedMembershipRequest,
+    };
+    use nrz_bindings::{Budget, Descriptor, Limits, ManagedChannel, ManagedRole, ManagedTarget};
+
+    for format in [GeneralScalarFormat::Binary32, GeneralScalarFormat::Binary64] {
+        for missing_error in [true, false] {
+            let mut heap = Heap::new(crate::HeapLimits::default())?;
+            let mut account = ExecutionAccount::new(Budget::new(Limits::default())?)?;
+            let mut semantic_budget = Budget::new(Limits::default())?;
+            let symbols = BindingSymbols::declare(
+                &Descriptor::ratio(),
+                [1, 1],
+                [true, true],
+                &mut semantic_budget,
+            )?;
+            let selected = vec![
+                ManagedSymbol::Quantity(symbols.value().clone()),
+                ManagedSymbol::Quantity(symbols.bound().ok_or("missing bound")?.clone()),
+                ManagedSymbol::Quantity(symbols.error().ok_or("missing error")?.clone()),
+            ];
+            let inventory = ManagedInventory::check(
+                vec![
+                    ManagedChannel::new(selected[0].clone(), ManagedRole::Value, vec![vec![]]),
+                    ManagedChannel::new(
+                        selected[1].clone(),
+                        ManagedRole::DeterministicBound,
+                        vec![vec![ManagedTarget::Local {
+                            channel: 0,
+                            entry: 0,
+                        }]],
+                    ),
+                    ManagedChannel::new(
+                        selected[2].clone(),
+                        ManagedRole::NumericalError,
+                        vec![vec![ManagedTarget::Local {
+                            channel: 0,
+                            entry: 0,
+                        }]],
+                    ),
+                ],
+                &mut semantic_budget,
+            )?;
+            let membership = match heap.prepare_managed_membership(
+                ManagedMembershipRequest::new(selected.clone(), inventory),
+                &mut account,
+            ) {
+                ManagedMembershipOutcome::Prepared(membership) => membership,
+                ManagedMembershipOutcome::Refused(cause, _) => return Err(cause.into()),
+            };
+            let geometry = (0..3)
+                .map(|_| {
+                    Ok(GeneralChannelGeometry::new(
+                        heap.create_cell_axis(1, &mut semantic_budget)?,
+                        Layout::contiguous(Extent::new(1, 1)?)?,
+                        format,
+                    ))
+                })
+                .collect::<Result<Vec<_>, Box<dyn std::error::Error>>>()?;
+            let request = GeneralNativeRequest::new(
+                GeneralTileDeclaration::from_membership(membership),
+                selected,
+                geometry,
+                vec![true, false, false],
+                Vec::new(),
+                Vec::new(),
+            );
+            let mut loan = match heap.request_general_loan(request, &mut account) {
+                GeneralLoanRequest::Granted(loan) => loan,
+                GeneralLoanRequest::Refused(cause, _) => return Err(cause.into()),
+            };
+            match format {
+                GeneralScalarFormat::Binary32 => {
+                    loan.write_f32(0, 0, 0, 3.0, &mut account)?;
+                    loan.write_f32(1, 0, 0, 1.0, &mut account)?;
+                    if !missing_error {
+                        loan.write_f32(2, 0, 0, 0.125, &mut account)?;
+                    }
+                }
+                GeneralScalarFormat::Binary64 => {
+                    loan.write_f64(0, 0, 0, 3.0, &mut account)?;
+                    loan.write_f64(1, 0, 0, 1.0, &mut account)?;
+                    if !missing_error {
+                        loan.write_f64(2, 0, 0, 0.125, &mut account)?;
+                    }
+                }
+            }
+            let published = match heap.handback_general_loan(loan, &mut account) {
+                GeneralHandbackOutcome::Published(tile) => tile,
+                GeneralHandbackOutcome::Repair(cause, _) => return Err(cause.into()),
+            };
+            let reader = published.reader(&heap, &mut account)?;
+            assert_eq!(reader.contains(0, 0, &mut account)?, !missing_error);
+            assert_eq!(reader.contains(1, 0, &mut account)?, !missing_error);
+            assert_eq!(reader.contains(2, 0, &mut account)?, !missing_error);
         }
     }
     Ok(())
