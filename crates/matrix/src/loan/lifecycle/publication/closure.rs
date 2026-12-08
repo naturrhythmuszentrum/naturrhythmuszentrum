@@ -7,7 +7,7 @@ use nrz_bindings::readings::algebra::{
     Location,
     limits::{Budget, BudgetKind},
 };
-use nrz_bindings::{ManagedInventory, ManagedSymbol, ManagedTarget};
+use nrz_bindings::{ManagedInventory, ManagedRole, ManagedSymbol, ManagedTarget};
 
 /// Fixed caller-ledger location for the forward-incidence walk.
 const AT: Location = Location::new("general loan filled closure");
@@ -470,6 +470,16 @@ pub(in crate::loan) fn inventory_counts(
             incidences = incidences
                 .checked_add(targets.len())
                 .ok_or(LoanError::CountOverflow)?;
+            if channel.role() == ManagedRole::ParameterError {
+                incidences = incidences
+                    .checked_add(
+                        targets
+                            .iter()
+                            .filter(|target| matches!(target, ManagedTarget::Local { .. }))
+                            .count(),
+                    )
+                    .ok_or(LoanError::CountOverflow)?;
+            }
             external_count = external_count
                 .checked_add(
                     targets
@@ -483,7 +493,11 @@ pub(in crate::loan) fn inventory_counts(
     Ok([vertices, entries, incidences, external_count])
 }
 
-/// Preserve original channel, entry and target order in contiguous cell rows.
+/// Preserve original target order and add each local parameter's required-error edge.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the bounded count and fill passes share one request-sized incidence inventory"
+)]
 fn expand_rows(
     inventory: &ManagedInventory,
     base_len: usize,
@@ -507,14 +521,63 @@ fn expand_rows(
         );
     }
     let mut offsets = vector::<usize>(offset_len)?;
-    offsets.push(0);
+    offsets.resize(offset_len, 0);
+    for (channel_index, channel) in channels.iter().enumerate() {
+        let [rows, columns] = channel.symbol().shape();
+        let rows = usize::try_from(rows).map_err(|_| LoanError::CountOverflow)?;
+        let columns = usize::try_from(columns).map_err(|_| LoanError::CountOverflow)?;
+        for cell in 0..rows {
+            let source = bases[channel_index]
+                .checked_add(cell)
+                .ok_or(LoanError::CountOverflow)?;
+            for component in 0..columns {
+                let entry = cell
+                    .checked_add(
+                        rows.checked_mul(component)
+                            .ok_or(LoanError::CountOverflow)?,
+                    )
+                    .ok_or(LoanError::CountOverflow)?;
+                let targets = channel
+                    .targets()
+                    .get(entry)
+                    .ok_or(LoanError::LayoutMismatch)?;
+                add_row_count(&mut offsets, source, targets.len())?;
+                if channel.role() == ManagedRole::ParameterError {
+                    for target in targets {
+                        if let ManagedTarget::Local { channel, entry } = target {
+                            if channels
+                                .get(*channel)
+                                .is_none_or(|target| target.role() != ManagedRole::Parameter)
+                            {
+                                return Err(LoanError::TargetMismatch);
+                            }
+                            let parameter = local_vertex(&bases, *channel, *entry)?;
+                            add_row_count(&mut offsets, parameter, 1)?;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut total = 0_usize;
+    for count in &mut offsets[1..] {
+        total = total.checked_add(*count).ok_or(LoanError::CountOverflow)?;
+        *count = total;
+    }
+    if total != incidences {
+        return Err(LoanError::LayoutMismatch);
+    }
     let mut edges = vector::<Requirement>(incidences)?;
+    edges.resize(incidences, Requirement::Local(0));
     let mut external = vector::<ExternalSource>(external_count)?;
     for (channel_index, channel) in channels.iter().enumerate() {
         let [rows, columns] = channel.symbol().shape();
         let rows = usize::try_from(rows).map_err(|_| LoanError::CountOverflow)?;
         let columns = usize::try_from(columns).map_err(|_| LoanError::CountOverflow)?;
         for cell in 0..rows {
+            let source = bases[channel_index]
+                .checked_add(cell)
+                .ok_or(LoanError::CountOverflow)?;
             for component in 0..columns {
                 let entry = cell
                     .checked_add(
@@ -529,19 +592,17 @@ fn expand_rows(
                 for (target_index, target) in targets.iter().enumerate() {
                     let requirement = match target {
                         ManagedTarget::Local { channel, entry } => {
-                            let start = *bases.get(*channel).ok_or(LoanError::TargetMismatch)?;
-                            let end = *bases
-                                .get(channel.checked_add(1).ok_or(LoanError::CountOverflow)?)
-                                .ok_or(LoanError::TargetMismatch)?;
-                            let target_rows = end - start;
-                            if target_rows == 0 {
-                                return Err(LoanError::TargetMismatch);
+                            let target_vertex = local_vertex(&bases, *channel, *entry)?;
+                            if channel_is_parameter_error_target(channels, channel_index, *channel)?
+                            {
+                                place_edge(
+                                    &mut offsets,
+                                    &mut edges,
+                                    target_vertex,
+                                    Requirement::Local(source),
+                                )?;
                             }
-                            Requirement::Local(
-                                start
-                                    .checked_add(entry % target_rows)
-                                    .ok_or(LoanError::CountOverflow)?,
-                            )
+                            Requirement::Local(target_vertex)
                         }
                         ManagedTarget::External { .. } => {
                             let ordinal = external.len();
@@ -553,16 +614,73 @@ fn expand_rows(
                             Requirement::External(ordinal)
                         }
                     };
-                    edges.push(requirement);
+                    place_edge(&mut offsets, &mut edges, source, requirement)?;
                 }
             }
-            offsets.push(edges.len());
         }
     }
-    if edges.len() != incidences || external.len() != external_count {
+    offsets.rotate_right(1);
+    offsets[0] = 0;
+    if external.len() != external_count {
         return Err(LoanError::LayoutMismatch);
     }
     Ok((bases, offsets, edges, external))
+}
+
+/// Resolve an original column-ordered entry to its target channel cell.
+fn local_vertex(bases: &[usize], channel: usize, entry: usize) -> Result<usize, LoanError> {
+    let start = *bases.get(channel).ok_or(LoanError::TargetMismatch)?;
+    let end = *bases
+        .get(channel.checked_add(1).ok_or(LoanError::CountOverflow)?)
+        .ok_or(LoanError::TargetMismatch)?;
+    let rows = end - start;
+    if rows == 0 {
+        return Err(LoanError::TargetMismatch);
+    }
+    start
+        .checked_add(entry % rows)
+        .ok_or(LoanError::CountOverflow)
+}
+
+/// Count a fixed-width requirement before filling the one reserved edge array.
+fn add_row_count(offsets: &mut [usize], vertex: usize, count: usize) -> Result<(), LoanError> {
+    let slot = offsets
+        .get_mut(vertex.checked_add(1).ok_or(LoanError::CountOverflow)?)
+        .ok_or(LoanError::TargetMismatch)?;
+    *slot = slot.checked_add(count).ok_or(LoanError::CountOverflow)?;
+    Ok(())
+}
+
+/// Use row starts as write cursors; rotate them back to starts after the fill.
+fn place_edge(
+    offsets: &mut [usize],
+    edges: &mut [Requirement],
+    vertex: usize,
+    edge: Requirement,
+) -> Result<(), LoanError> {
+    let cursor = offsets.get_mut(vertex).ok_or(LoanError::TargetMismatch)?;
+    let slot = edges.get_mut(*cursor).ok_or(LoanError::LayoutMismatch)?;
+    *slot = edge;
+    *cursor = cursor.checked_add(1).ok_or(LoanError::CountOverflow)?;
+    Ok(())
+}
+
+/// A local parameter-error target contributes the parameter-to-error half of the cycle.
+fn channel_is_parameter_error_target(
+    channels: &[nrz_bindings::ManagedChannel],
+    source: usize,
+    target: usize,
+) -> Result<bool, LoanError> {
+    if channels[source].role() != ManagedRole::ParameterError {
+        return Ok(false);
+    }
+    if channels
+        .get(target)
+        .is_none_or(|channel| channel.role() != ManagedRole::Parameter)
+    {
+        return Err(LoanError::TargetMismatch);
+    }
+    Ok(true)
 }
 
 /// Complete reserved candidate, bitmap and stack backing at their simultaneous peak.
@@ -600,7 +718,7 @@ const fn marked(words: &[u64], vertex: usize) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use nrz_bindings::{
         BindingSymbols, Descriptor, Limits, ManagedChannel, ManagedRole, ManagedSymbol,
@@ -659,19 +777,17 @@ mod tests {
     }
 
     /// Original entry order becomes channel-cell rows without collapsing external positions.
-    /// ´test:unit:loan-general-filled-closure-managed-expansion´
-    #[test]
-    fn managed_expansion() -> TestResult {
+    pub(crate) fn managed_expansion() -> TestResult {
         let inventory = managed_inventory()?;
         assert_eq!(size_of::<ExternalSource>(), 24);
         let limits = Limits {
-            work: 38,
-            staged_payload_bytes: 383,
+            work: 39,
+            staged_payload_bytes: 399,
             ..Limits::default()
         };
         let mut budget = Budget::new(limits.clone())?;
         let (mut rows, external) = ForwardIncidence::from_inventory(&inventory, &mut budget)?;
-        assert_eq!(budget.usage().work, 38);
+        assert_eq!(budget.usage().work, 39);
         assert_eq!(
             external,
             [ExternalSource {
@@ -680,7 +796,7 @@ mod tests {
                 target: 0
             }]
         );
-        assert_eq!(rows.retained_bytes()?, 359);
+        assert_eq!(rows.retained_bytes()?, 375);
         assert_eq!(rows.vertex(1, 0)?, 2);
         assert_eq!(rows.vertex(3, 2)?, 6);
         assert!(matches!(rows.vertex(1, 1), Err(LoanError::TargetMismatch)));
@@ -703,13 +819,13 @@ mod tests {
             .iter()
             .all(|selected| !selected)
         );
-        let mut short_work = Budget::new(Limits { work: 37, ..limits })?;
+        let mut short_work = Budget::new(Limits { work: 38, ..limits })?;
         assert!(matches!(
             ForwardIncidence::from_inventory(&inventory, &mut short_work),
             Err(LoanError::Budget(_))
         ));
         let mut short_bytes = Budget::new(Limits {
-            staged_payload_bytes: 382,
+            staged_payload_bytes: 398,
             ..limits
         })?;
         assert!(matches!(

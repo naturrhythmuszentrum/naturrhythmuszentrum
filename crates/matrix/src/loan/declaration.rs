@@ -629,6 +629,13 @@ fn loan_general_four_channel_native_preflight() -> Result<(), Box<dyn std::error
     Ok(())
 }
 
+/// Managed channels expand to ordered incidence rows with the required error edge.
+/// ´test:unit:loan-general-filled-closure-managed-expansion´
+#[test]
+fn loan_general_filled_closure_managed_expansion() -> Result<(), Box<dyn std::error::Error>> {
+    super::lifecycle::publication::closure::tests::managed_expansion()
+}
+
 /// A parameter and its error follow a nonlocal two-component source cell through publication.
 /// ´test:unit:loan-general-nonlocal-parameter-closure-lifecycle´
 #[test]
