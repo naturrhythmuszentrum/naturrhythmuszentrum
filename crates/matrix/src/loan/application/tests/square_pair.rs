@@ -5,7 +5,9 @@ use super::TestResult;
 use crate::{
     Coverage, ExecutionAccount, ExecutionLimits, GeneralTileReader, HandbackOutcome, Heap,
     HeapLimits, HostChannel, HostTileDeclaration, LoanRequest, PointwiseRequest,
-    SquarePairAdmission, SquarePairCancellation, SquarePairCellOutcome, SquarePairError,
+    SquarePairAdmission, SquarePairCancellation, SquarePairCellOutcome,
+    SquarePairContinuationAdmission, SquarePairContinuationEvaluation,
+    SquarePairContinuationPublication, SquarePairContinuationRequest, SquarePairError,
     SquarePairEvaluation, SquarePairNumericalError, SquarePairPublication, SquarePairRequest,
 };
 use nrz_bindings::{
@@ -516,5 +518,305 @@ fn square_derivative_general_owner_cancellation() -> TestResult {
         heap.cancel_square_pair(owner, &mut account),
         SquarePairCancellation::Cancelled(_)
     ));
+    Ok(())
+}
+
+fn continuation_setup(
+    fixed: bool,
+) -> TestResult<(Heap, ExecutionAccount, SquarePairContinuationRequest)> {
+    let (mut heap, mut account, published) = complete(setup(fixed)?)?;
+    let pin = published.into_pin();
+    let axis = pin.axis()?;
+    let layout = pin.layout()?;
+    let mut symbolic = Budget::new(Limits::default())?;
+    let output =
+        BindingSymbols::declare(&Descriptor::ratio(), [5, 1], [true, true], &mut symbolic)?;
+    let destination =
+        HostTileDeclaration::<f64>::check(output, axis, Coverage::RepresentedInputs, &mut account)?;
+    let declarations = crate::kernel_testing::owner()?;
+    let domain = crate::kernel_testing::axis(1)?;
+    let codomain = crate::kernel_testing::axis(5)?;
+    let input_shape = crate::kernel_testing::shape(&declarations, &domain, &codomain)?;
+    let output_shape = crate::kernel_testing::shape(&declarations, &domain, &codomain)?;
+    let operation = crate::OperationDraft::map_elementwise(
+        input_shape,
+        output_shape,
+        crate::Elementwise::Square,
+    )?
+    .check(ExecutionLimits::default())?;
+    let demand = heap.create_mask(layout, &[0, 1, 2, 3], &mut account.ledger)?;
+    let request = SquarePairContinuationRequest::check(
+        pin,
+        operation,
+        destination,
+        demand,
+        ExecutionLimits::default(),
+        &mut symbolic,
+    )
+    .map_err(|(error, _)| format!("continuation check: {error}"))?;
+    Ok((heap, account, request))
+}
+
+/// Square after Square encloses 4s³ and keeps error at the original s₀=1/2.
+/// For S=[-1,2], s⁴ has extrema 0,16 and 4s³ has extrema -4,32.
+/// On the original nominal box [1/4,3/4], the true value s⁴ has image
+/// [1/256,81/256], while 4s³ has image [1/16,27/16]. Their greatest
+/// displacements from y=1/16 and d=1/2 are 65/256 and 19/16 respectively.
+/// ´test:unit:square-derivative-unary-original-nominal-continuation´
+#[test]
+fn square_derivative_unary_original_nominal_continuation() -> TestResult {
+    let (mut heap, mut account, request) = continuation_setup(false)?;
+    let owner = match heap.request_square_pair_continuation(request, &mut account) {
+        SquarePairContinuationAdmission::Ready(owner) => owner,
+        other @ SquarePairContinuationAdmission::Refused(..) => {
+            return Err(format!("continuation admission: {other:?}").into());
+        }
+    };
+    let owner = match owner.evaluate(&mut account) {
+        SquarePairContinuationEvaluation::Evaluated(owner) => owner,
+        other @ SquarePairContinuationEvaluation::Rejected(..) => {
+            return Err(format!("continuation evaluation: {other:?}").into());
+        }
+    };
+    let published = match heap.publish_square_pair_continuation(owner, &mut account) {
+        SquarePairContinuationPublication::Published(published) => published,
+        other @ SquarePairContinuationPublication::Repair(..) => {
+            return Err(format!("continuation publication: {other:?}").into());
+        }
+    };
+    assert!(matches!(
+        published.first_failure(),
+        Some((2, SquarePairCellOutcome::MissingInput))
+    ));
+    let reader = published.reader(&heap, &mut account)?;
+    let broad = readings(&reader, 0, &mut account)?;
+    assert_eq!(broad[0], 1.0 / 16.0);
+    assert!(broad[0] - broad[1] <= 0.0 && broad[0] + broad[1] >= 16.0);
+    assert!(broad[2] >= 65.0 / 256.0 && broad[2] <= broad[1]);
+    assert_eq!(broad[3], 0.5);
+    assert!(broad[3] - broad[4] <= -4.0 && broad[3] + broad[4] >= 32.0);
+    assert!(broad[5] >= 19.0 / 16.0 && broad[5] <= broad[4]);
+    assert!(!reader.contains(0, 2, &mut account)?);
+    assert!(reader.contains(0, 3, &mut account)?);
+    Ok(())
+}
+
+/// A fixed coordinate retains seed zero across the published unary boundary.
+/// ´test:unit:square-derivative-unary-fixed-parameter-zero´
+#[test]
+fn square_derivative_unary_fixed_parameter_zero() -> TestResult {
+    let (mut heap, mut account, request) = continuation_setup(true)?;
+    let owner = match heap.request_square_pair_continuation(request, &mut account) {
+        SquarePairContinuationAdmission::Ready(owner) => owner,
+        other @ SquarePairContinuationAdmission::Refused(..) => {
+            return Err(format!("fixed continuation admission: {other:?}").into());
+        }
+    };
+    let owner = match owner.evaluate(&mut account) {
+        SquarePairContinuationEvaluation::Evaluated(owner) => owner,
+        other @ SquarePairContinuationEvaluation::Rejected(..) => {
+            return Err(format!("fixed continuation evaluation: {other:?}").into());
+        }
+    };
+    let published = match heap.publish_square_pair_continuation(owner, &mut account) {
+        SquarePairContinuationPublication::Published(published) => published,
+        other @ SquarePairContinuationPublication::Repair(..) => {
+            return Err(format!("fixed continuation publication: {other:?}").into());
+        }
+    };
+    let reader = published.reader(&heap, &mut account)?;
+    assert_eq!(readings(&reader, 0, &mut account)?[3..], [0.0, 0.0, 0.0]);
+    Ok(())
+}
+
+/// A checked pair remains unusable for composition in another heap's lineage.
+/// ´test:unit:square-derivative-unary-foreign-lineage-refusal´
+#[test]
+fn square_derivative_unary_foreign_lineage_refusal() -> TestResult {
+    let (_source_heap, mut account, request) = continuation_setup(false)?;
+    let mut foreign_heap = Heap::new(HeapLimits::default())?;
+    let returned = match foreign_heap.request_square_pair_continuation(request, &mut account) {
+        SquarePairContinuationAdmission::Refused(
+            SquarePairError::Loan(crate::LoanError::ForeignOwner),
+            returned,
+        ) => returned,
+        SquarePairContinuationAdmission::Ready(_) => {
+            return Err("foreign Square lineage admitted".into());
+        }
+        SquarePairContinuationAdmission::Refused(error, _) => {
+            return Err(format!("wrong foreign-lineage refusal: {error}").into());
+        }
+    };
+    assert!(returned.inventory().is_some());
+    assert!(returned.input().historical_reader(&mut account).is_ok());
+    Ok(())
+}
+
+/// One general ancestor, one fixed ancestor, structure, roles and root visits cost 74 Work.
+/// The request stages six root flags per cell, one external selection per cell and six geometries.
+/// ´test:unit:square-derivative-unary-work-and-byte-boundaries´
+#[test]
+fn square_derivative_unary_work_and_byte_boundaries() -> TestResult {
+    let expected_work = 1 + 1 + (3 + 8 + 4 + 3 + 3) + 2 * 5 + 6 + 7 * 5;
+    let expected_bytes = 6 * 5 * size_of::<bool>()
+        + 5 * size_of::<crate::loan::ExternalPinSelection>()
+        + 6 * size_of::<crate::loan::GeneralChannelGeometry>();
+    assert_eq!(expected_work, 74);
+    assert_eq!(expected_bytes, 726);
+    for (work_short, bytes_short) in [(false, false), (true, false), (false, true)] {
+        let (heap, mut account, request) = continuation_setup(false)?;
+        let prior = account.usage().work;
+        account.ledger = Budget::new(Limits {
+            work: prior + expected_work - u64::from(work_short),
+            staged_payload_bytes: u64::try_from(expected_bytes - usize::from(bytes_short))?,
+            ..Limits::default()
+        })?;
+        account.ledger.work(prior, crate::loan::AT)?;
+        let result = heap.prepare_square_pair_continuation(&request, &mut account);
+        match (work_short, bytes_short) {
+            (false, false) => {
+                assert!(result.is_ok(), "{result:?}");
+                assert_eq!(account.usage().work, prior + expected_work);
+            }
+            (true, false) | (false, true) => {
+                assert!(matches!(
+                    result,
+                    Err(SquarePairError::Loan(crate::LoanError::Budget(_)))
+                ));
+                assert_eq!(account.usage().work, prior + expected_work - 7 * 5);
+            }
+            _ => return Err("unplanned boundary case".into()),
+        }
+    }
+    Ok(())
+}
+
+/// A late request-local allocation failure preserves spent Work and destroys its prefix.
+/// ´test:unit:square-derivative-unary-late-allocation-prefix´
+#[test]
+fn square_derivative_unary_late_allocation_prefix() -> TestResult {
+    let (mut heap, mut account, request) = continuation_setup(false)?;
+    let injection = crate::loan::fault::Injection::after(usize::MAX);
+    let owner = match heap.request_square_pair_continuation(request, &mut account) {
+        SquarePairContinuationAdmission::Ready(owner) => owner,
+        other @ SquarePairContinuationAdmission::Refused(..) => {
+            return Err(format!("calibration continuation admission: {other:?}").into());
+        }
+    };
+    let final_allocation = crate::loan::fault::Injection::attempts() - 1;
+    drop(injection);
+    assert!(matches!(
+        heap.cancel_square_pair_continuation(owner, &mut account),
+        crate::SquarePairContinuationCancellation::Cancelled(_)
+    ));
+
+    let (mut heap, mut account, request) = continuation_setup(false)?;
+    let prior = account.usage().work;
+    let injection = crate::loan::fault::Injection::after(final_allocation);
+    let outcome = heap.request_square_pair_continuation(request, &mut account);
+    let attempts = crate::loan::fault::Injection::attempts();
+    let [acquired, retained, destroyed] = crate::loan::fault::Injection::prefix();
+    drop(injection);
+    let returned = match outcome {
+        SquarePairContinuationAdmission::Refused(
+            SquarePairError::Loan(crate::LoanError::AllocationRefused),
+            returned,
+        ) => returned,
+        other => return Err(format!("late continuation admission: {other:?}").into()),
+    };
+    assert!(returned.inventory().is_some());
+    assert_eq!(attempts, final_allocation + 1);
+    assert!(account.usage().work > prior);
+    assert!(acquired > 0);
+    assert_eq!(acquired, retained + destroyed);
+    assert!(returned.input().historical_reader(&mut account).is_ok());
+    Ok(())
+}
+
+/// Source and fixed-coordinate pin owners refuse after membership while returning original uses.
+/// ´test:unit:square-derivative-pin-retention-refusals-return-original-uses´
+#[test]
+fn square_derivative_pin_retention_refusals_return_original_uses() -> TestResult {
+    square_retention_refusal(false, 4, false)?;
+    square_retention_refusal(true, 6, false)
+}
+
+/// The general native owner refuses after membership and input pin retention.
+/// ´test:unit:square-derivative-native-route-refusal-returns-original-uses´
+#[test]
+fn square_derivative_native_route_refusal_returns_original_uses() -> TestResult {
+    square_retention_refusal(true, 8, true)
+}
+
+fn square_retention_refusal(fixed: bool, ordinal: usize, native: bool) -> TestResult {
+    let Setup {
+        mut heap,
+        mut account,
+        request,
+    } = setup(fixed)?;
+    let prior = account.usage().work;
+    let before = heap.loans.elements()?;
+    let source = request.value.input.ticket()?;
+    let coordinate = request
+        .coordinate
+        .as_ref()
+        .map(crate::BundlePin::ticket)
+        .transpose()?;
+    let expected_inventory = request
+        .inventory()
+        .ok_or("missing Square target inventory")?
+        .backing_bytes();
+    let injection = crate::loan::fault::Injection::after(ordinal);
+    let result = heap.request_square_pair(request, &mut account);
+    let attempts = crate::loan::fault::Injection::attempts();
+    let prefix = crate::loan::fault::Injection::prefix();
+    drop(injection);
+    let SquarePairAdmission::Refused(
+        SquarePairError::Loan(crate::LoanError::AllocationRefused),
+        returned,
+    ) = result
+    else {
+        return Err(format!("expected allocation refusal at {ordinal}").into());
+    };
+    assert!(attempts > 0);
+    assert!(account.usage().work > prior);
+    assert_eq!(prefix[0] > 0, native);
+    assert_eq!(heap.loans.elements()?, before);
+    assert_eq!(
+        returned
+            .inventory()
+            .ok_or("lost Square targets")?
+            .backing_bytes(),
+        expected_inventory
+    );
+    assert_eq!(returned.value.input.ticket()?, source);
+    assert!(
+        returned
+            .value
+            .input
+            .historical_reader(&mut account)?
+            .read_component(HostChannel::Center, 0, 0, &mut account)?
+            .is_finite()
+    );
+    if let Some(expected) = coordinate {
+        let pin = returned
+            .coordinate
+            .as_ref()
+            .ok_or("fixed coordinate lost")?;
+        assert_eq!(pin.ticket()?, expected);
+        assert!(
+            pin.historical_reader(&mut account)?
+                .read_component(HostChannel::Center, 0, 0, &mut account)?
+                .is_finite()
+        );
+    }
+    let SquarePairAdmission::Ready(owner) = heap.request_square_pair(returned, &mut account) else {
+        return Err("retention retry refused".into());
+    };
+    assert!(matches!(
+        heap.cancel_square_pair(owner, &mut account),
+        SquarePairCancellation::Cancelled(_)
+    ));
+    assert_eq!(heap.loans.elements()?, before);
     Ok(())
 }

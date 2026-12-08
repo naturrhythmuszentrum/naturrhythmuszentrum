@@ -23,9 +23,11 @@ mod publication;
 mod square_pair;
 pub use prepared::{Expm1ApplicationRequest, PointwiseExpm1Request, PreparedExpm1Operation};
 pub use square_pair::{
-    OwnedSquarePair, SquarePairAdmission, SquarePairCancellation, SquarePairCellOutcome,
-    SquarePairError, SquarePairEvaluation, SquarePairNumericalError, SquarePairPin,
-    SquarePairPublication, SquarePairPublished, SquarePairRequest,
+    OwnedSquarePair, OwnedSquarePairContinuation, SquarePairAdmission, SquarePairCancellation,
+    SquarePairCellOutcome, SquarePairContinuationAdmission, SquarePairContinuationCancellation,
+    SquarePairContinuationEvaluation, SquarePairContinuationPublication,
+    SquarePairContinuationRequest, SquarePairError, SquarePairEvaluation, SquarePairNumericalError,
+    SquarePairPin, SquarePairPublication, SquarePairPublished, SquarePairRequest,
 };
 
 use super::registry::{

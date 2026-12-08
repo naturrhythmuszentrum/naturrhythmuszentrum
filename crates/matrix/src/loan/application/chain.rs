@@ -5,13 +5,18 @@ use super::{Evidence, member::Member};
 use crate::loan::{
     charge,
     registry::{
-        Bundle, DebitInventory, Declaration, Group, Identity, ProducerOutcome,
-        QualifiedMaskVersion, State,
+        Bundle, DebitInventory, Declaration, GeneralBundle, GeneralBundleOwner, GeneralExternalUse,
+        GeneralState, GeneralTerminal, Group, Identity, ProducerOutcome, QualifiedMaskVersion,
+        State,
     },
 };
-use crate::{ApplicationRequest, BundlePin, ExecutionAccount, Heap, LoanError, PointwiseRequest};
+use crate::{
+    ApplicationRequest, BundlePin, ExecutionAccount, GeneralBundlePin, Heap, LoanError,
+    PointwiseRequest,
+};
 use nrz_bindings::Budget;
 use nrz_scalar::Scalar;
+use std::rc::Rc;
 
 /// Admission policy is temporary; publication derives it from the actual immutable input.
 #[derive(Clone, Copy)]
@@ -65,6 +70,84 @@ impl Heap {
             account,
         )
     }
+}
+
+/// Authenticate the current general source and its strictly older retained lineage.
+/// The typed paired request supplies derivative authority separately; this walk never
+/// upgrades an ordinary general tile into a derivative source.
+/// A live general pin and each external use keep their published ancestors alive, so
+/// retired-source arms are defensive; a foreign heap tests the reachable refusal.
+pub(super) fn authenticate_general<'a>(
+    heap: &Heap,
+    pin: &'a GeneralBundlePin,
+    budget: &mut Budget,
+) -> Result<&'a GeneralBundle, LoanError> {
+    let original = pin
+        .record
+        .bundle
+        .payload
+        .get()
+        .ok_or(LoanError::WrongLoan)?;
+    let mut owner: &'a Rc<GeneralBundleOwner> = &pin.record.bundle;
+    let mut child = None;
+    loop {
+        charge(budget, 1)?;
+        let bundle = owner.payload.get().ok_or(LoanError::WrongLoan)?;
+        let identity = bundle.identity;
+        if identity.scope != heap.scope || identity.account != pin.record.account {
+            return Err(LoanError::ForeignOwner);
+        }
+        if child.is_some_and(|request| identity.request >= request) {
+            return Err(LoanError::WrongLoan);
+        }
+        let group = heap.loans.general_group(identity)?;
+        let GeneralState::Published(current) = &group.state else {
+            return Err(LoanError::StaleDependency);
+        };
+        if !Rc::ptr_eq(current, owner) || group.outcome != GeneralTerminal::Published {
+            return Err(LoanError::WrongLoan);
+        }
+        let mut next = None;
+        for use_record in &bundle.external {
+            charge(budget, 1)?;
+            match use_record {
+                GeneralExternalUse::Fixed(record) => {
+                    heap.current_record(&record.record, budget)?;
+                    let source = record
+                        .record
+                        .payload
+                        .as_ref()
+                        .and_then(|pin| pin.bundle.payload.as_ref())
+                        .ok_or(LoanError::WrongLoan)?;
+                    if source.origin.evidence.is_some() {
+                        return Err(LoanError::UnsupportedContract);
+                    }
+                }
+                GeneralExternalUse::General(record) => {
+                    if next.replace(&record.bundle).is_some() {
+                        return Err(LoanError::UnsupportedContract);
+                    }
+                    if record.group
+                        != record
+                            .bundle
+                            .payload
+                            .get()
+                            .ok_or(LoanError::WrongLoan)?
+                            .identity
+                        || record.account != pin.record.account
+                    {
+                        return Err(LoanError::WrongLoan);
+                    }
+                }
+            }
+        }
+        let Some(parent) = next else {
+            break;
+        };
+        child = Some(identity.request);
+        owner = parent;
+    }
+    Ok(original)
 }
 
 /// Borrow the pinned immutable owner without introducing another retaining edge.

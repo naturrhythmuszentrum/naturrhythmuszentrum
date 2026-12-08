@@ -89,6 +89,104 @@ impl Context {
             lowered,
         ))
     }
+
+    /// Check the exact original power produced by repeated unary Squares.
+    ///
+    /// The caller still authenticates every published intermediate occupation;
+    /// this witness proves the complete derivative at the original coordinate.
+    /// # Errors
+    /// Refuses another expression, coordinate, descriptor or unfinished graph proof.
+    pub fn check_square_power(
+        self,
+        original: &OriginalForm,
+        coordinate: &str,
+        exponent: i64,
+        limits: &LimitsOverride,
+    ) -> Result<CheckedSensitivity, SensitivityError> {
+        if exponent < 4 || exponent & (exponent - 1) != 0 {
+            return Err(SensitivityError::UnsupportedRecipe);
+        }
+        let checks = self.check_all()?;
+        let coordinates = [coordinate.to_owned()];
+        let inputs = coordinate_checks(&self, &checks, &coordinates)?;
+        let checked = self.check(original)?;
+        let mut graph = Graph::new(&self, limits)?;
+        graph.extent(1, 1)?;
+        let syntax = &checked.original().syntax;
+        let operands = graph.cas.operands(syntax, &mut graph.budget)?;
+        let (operator, _) = graph.cas.expression(syntax, &mut graph.budget)?;
+        let [operand] = operands.as_slice() else {
+            return Err(SensitivityError::UnsupportedRecipe);
+        };
+        if operator != &Operator::IntegerPower(exponent) {
+            return Err(SensitivityError::UnsupportedRecipe);
+        }
+        let (Operator::Free(key), _) = graph.cas.expression(operand, &mut graph.budget)? else {
+            return Err(SensitivityError::UnsupportedRecipe);
+        };
+        let active = key == coordinate;
+        if !active && !matches!(self.declarations.get(key), Some(Declaration::Input { .. })) {
+            return Err(SensitivityError::Coordinates);
+        }
+        let witness = graph.jacobian(std::slice::from_ref(&checked), &coordinates)?;
+        let cells = super::replay::jacobian_cells(
+            &mut graph,
+            &witness,
+            std::slice::from_ref(&checked),
+            &coordinates,
+        )?;
+        let expected = if active {
+            let value = Rational::from_ratio(exponent, 1, &mut graph.budget)?;
+            let factor = graph.constant(value)?;
+            let power = graph.term(
+                Operator::IntegerPower(exponent - 1),
+                std::slice::from_ref(operand),
+            )?;
+            let derivative = graph.term(Operator::Mul, &[factor, power])?;
+            let scale =
+                graph.constant(inputs[0].descriptor().measure().rational_scale()?.clone())?;
+            graph.term(Operator::Mul, &[derivative, scale])?
+        } else {
+            graph.constant(Rational::zero())?
+        };
+        let expression = cells.first().ok_or(SensitivityError::WitnessMismatch)?;
+        let identity = graph.equal(expression, &expected)?;
+        let pairing =
+            PairingWitness::sensitivity(&checked.descriptor().coherent(), inputs[0].descriptor())?;
+        let entry = SensitivityEntry {
+            pairing: pairing.clone(),
+            kernel: if active {
+                SensitivityKernel::QuantityIntegerPower { exponent }
+            } else {
+                SensitivityKernel::Zero
+            },
+        };
+        let proof = (
+            JacobianEvidence {
+                originals: vec![checked],
+                coordinates: coordinates.to_vec(),
+                witnesses: vec![witness],
+                work: graph.work,
+                entries: vec![JacobianEntry {
+                    expression: expression.clone(),
+                    witness_index: 0,
+                    pairing,
+                    identity,
+                }],
+            },
+            vec![entry],
+            Vec::new(),
+        );
+        drop(graph);
+        Ok(assemble(
+            self,
+            checks,
+            SensitivityRecipe::QuantityIntegerPower { exponent },
+            &coordinates,
+            &inputs,
+            proof,
+        ))
+    }
 }
 
 /// Keep the native Square and general sensitivity result assembly in one place.

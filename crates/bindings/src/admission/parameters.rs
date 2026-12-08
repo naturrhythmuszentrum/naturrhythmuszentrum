@@ -55,6 +55,19 @@ enum Meaning {
         /// Exact second covariance or sensitivity coordinate.
         other: Option<ParameterTarget>,
     },
+    /// A unary derivative retains the published predecessor's derivative target.
+    Continued {
+        /// Original output-to-coordinate quotient meaning.
+        pairing: Box<PairingWitness>,
+        /// Exact new value target.
+        first: ParameterTarget,
+        /// Published predecessor's derivative parameter.
+        source: ParameterSymbol,
+        /// Original differentiated coordinate retained by identity.
+        coordinate: QuantitySymbol,
+        /// Exact predecessor logical entry.
+        index: usize,
+    },
     /// Numerical error on the parameter itself, retaining its exact symbol and entry.
     Evaluation {
         /// Actual parameter declaration targeted by this error.
@@ -101,6 +114,49 @@ impl ParameterEntry {
             other,
         }))
     }
+
+    /// Bind an original-coordinate derivative to one exact preceding parameter entry.
+    /// # Errors
+    /// Refuses a substituted coordinate, unrelated value or non-derivative predecessor.
+    pub fn continued(
+        pairing: PairingWitness,
+        first: ParameterTarget,
+        coordinate: &QuantitySymbol,
+        source: ParameterSymbol,
+        index: usize,
+    ) -> Result<Self, AdmissionError> {
+        pairing
+            .validate_targets(first.symbol().descriptor(), Some(coordinate.descriptor()))
+            .map_err(|_| AdmissionError::CompanionMismatch)?;
+        let previous = source
+            .entries()
+            .get(index)
+            .ok_or(AdmissionError::RegionInventory)?;
+        let prior_pairing = previous
+            .pairing()
+            .ok_or(AdmissionError::CompanionMismatch)?;
+        if prior_pairing.other() != Some(coordinate.descriptor()) {
+            return Err(AdmissionError::CompanionMismatch);
+        }
+        let prior_coordinate = match &previous.0 {
+            Meaning::Paired {
+                other: Some(target),
+                ..
+            } => target.symbol(),
+            Meaning::Continued { coordinate, .. } => coordinate,
+            _ => return Err(AdmissionError::CompanionMismatch),
+        };
+        if prior_coordinate != coordinate {
+            return Err(AdmissionError::CompanionMismatch);
+        }
+        Ok(Self(Meaning::Continued {
+            pairing: Box::new(pairing),
+            first,
+            source,
+            coordinate: coordinate.clone(),
+            index,
+        }))
+    }
     /// Declare an evaluation-radius entry on a complete exact parameter coordinate.
     /// # Errors
     /// Refuses a missing coordinate or an error nested on an error or bound declaration.
@@ -139,7 +195,7 @@ impl ParameterEntry {
     #[must_use]
     pub const fn pairing(&self) -> Option<&PairingWitness> {
         match &self.0 {
-            Meaning::Paired { pairing, .. } => Some(pairing),
+            Meaning::Paired { pairing, .. } | Meaning::Continued { pairing, .. } => Some(pairing),
             _ => None,
         }
     }
@@ -149,7 +205,20 @@ impl ParameterEntry {
         match &self.0 {
             Meaning::Value(target) => Some((target, None)),
             Meaning::Paired { first, other, .. } => Some((first, other.as_ref())),
-            Meaning::Evaluation { .. } | Meaning::Bound { .. } => None,
+            Meaning::Continued { .. } | Meaning::Evaluation { .. } | Meaning::Bound { .. } => None,
+        }
+    }
+    /// Exact published derivative target carried into a unary continuation.
+    #[must_use]
+    pub const fn continued_target(&self) -> Option<(&ParameterTarget, &ParameterSymbol, usize)> {
+        match &self.0 {
+            Meaning::Continued {
+                first,
+                source,
+                index,
+                ..
+            } => Some((first, source, *index)),
+            _ => None,
         }
     }
     /// Exact parameter identity and entry targeted by numerical evaluation error.

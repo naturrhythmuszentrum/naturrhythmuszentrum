@@ -305,6 +305,15 @@ fn expected_targets(
 fn parameter_targets(
     entry: &ParameterEntry,
 ) -> Result<[Option<(&Handle, usize)>; 2], AdmissionError> {
+    if let Some((first, source, index)) = entry.continued_target() {
+        return Ok([
+            Some((
+                first.symbol().node(),
+                usize::try_from(first.index()).map_err(|_| AdmissionError::ResourceLimit)?,
+            )),
+            Some((source.node(), index)),
+        ]);
+    }
     let (first, other) = entry.targets().ok_or(AdmissionError::CompanionMismatch)?;
     let first_index = usize::try_from(first.index()).map_err(|_| AdmissionError::ResourceLimit)?;
     let other = other

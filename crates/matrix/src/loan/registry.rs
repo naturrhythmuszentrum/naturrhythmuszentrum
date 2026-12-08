@@ -974,10 +974,6 @@ pub(super) struct GeneralBundle {
     )]
     pub(super) incidence: super::lifecycle::publication::closure::ForwardIncidence,
     /// Ordered published uses retain exact historical external versions.
-    #[expect(
-        dead_code,
-        reason = "general readers will inspect retained external uses"
-    )]
     pub(super) external: Vec<GeneralExternalUse>,
     /// Ordered use/channel selections authenticate each original external incidence.
     #[expect(
