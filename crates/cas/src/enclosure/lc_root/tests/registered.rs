@@ -227,14 +227,15 @@ fn lc_root_registered_boundaries() -> TestResult {
     // Transfer: candidate888 + 2*7038 key buffers + 16 Arc counts + 24 Vec + 16 Arc.
     // Append: retained8110 + (18*4+24) dependency buffer. Transfer is the larger peak.
     // Replay retains the supplied 7036+24 bytes and reserves one fewer binder handle (24).
-    boundaries(&certificate, 0, 173_210, 41_803)?;
+    boundaries(&certificate, 0, 173_210, 41_811)?;
     // The receiving service reserves this getter, not a separately copied buffer.
     assert_eq!(certificate.retained_bytes(), 7036 + 24);
+    assert_eq!(41_811 + certificate.retained_bytes() - 24, 48_847);
     boundaries(
         &certificate,
         1,
         187_385,
-        41_803 + certificate.retained_bytes() - 24,
+        41_811 + certificate.retained_bytes() - 24,
     )?;
     rollback()?;
     shared_ledger()?;

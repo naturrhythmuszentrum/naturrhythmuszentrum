@@ -163,7 +163,7 @@ pub(in crate::loan::lc_shape) fn layout<P: Scalar>() {
             size_of::<LcOmegaCandidate>(),
             align_of::<LcOmegaCandidate>()
         ),
-        (56, 8)
+        (64, 8)
     );
     assert_eq!(
         [

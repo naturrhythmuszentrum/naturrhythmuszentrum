@@ -129,12 +129,15 @@ pub(super) fn graph() -> u64 {
 
 /// New retained ownership excludes the caller's existing physical original union.
 pub(super) fn retained(replay: bool) -> u64 {
-    48 + size_of::<nrz_cas::Cas>() as u64
+    let bytes = 56
+        + size_of::<nrz_cas::Cas>() as u64
         + 384
         + 16
         + graph()
         + 10119
-        + if replay { 1146 } else { 1170 }
+        + if replay { 1146 } else { 1170 };
+    assert_eq!(bytes, if replay { 33_251 } else { 33_275 });
+    bytes
 }
 
 /// `syntax_key` gathers one DAG while the earlier canonical blobs remain live.
@@ -165,6 +168,7 @@ fn registered_scope() -> u64 {
 /// Maximum simultaneous service phase, before caller P and original baseline U.
 pub(super) fn staged(replay: bool) -> u64 {
     let store = size_of::<nrz_cas::Cas>() as u64 + 384;
+    assert_eq!(store, 1_400);
     let certificate = if replay { 10_119 + 24 } else { 0 };
     let candidate = if replay { 960 } else { 984 };
     let service = store + graph() + 5 * 64 + certificate;
@@ -172,7 +176,9 @@ pub(super) fn staged(replay: bool) -> u64 {
     let candidate_build = 12_864 + 24 + 576 + 984 + if replay { 296 } else { 0 };
     let encoding = 12_864 + 24 + 576 + candidate + 64 + 10_119;
     let checking = 12_864 + 24 + 19_952 + 24 + 576 + candidate + 16;
-    let publication = 576 + 19_952 + 24 + 32 + 2 * 10_119 + if replay { 1020 } else { 1044 };
+    // One receipt gains eight staged bytes in the enclosing CAS publication scope.
+    let publication = 576 + 19_952 + 24 + 40 + 2 * 10_119 + if replay { 1020 } else { 1044 };
+    assert_eq!(publication, if replay { 41_850 } else { 41_874 });
     // Draft: 24+40*328 +10*144 +150 +38*24 +289 rational payload, plus indices104.
     let draft = 24 + 40 * 328 + 10 * 144 + 150 + 38 * 24 + 289 + 104;
     assert_eq!(draft, 16_039);
@@ -185,7 +191,7 @@ pub(super) fn staged(replay: bool) -> u64 {
         + 10_119
         + if replay { 1146 } else { 1170 }
         + 576
-        + 32
+        + 40
         + size_of::<nrz_cas::Cas>() as u64
         + 32
         + certificate;
@@ -201,8 +207,20 @@ pub(super) fn staged(replay: bool) -> u64 {
         service + publication,
         freeze,
     ];
+    assert_eq!(
+        phases,
+        if replay {
+            [
+                10_431, 27_582, 47_180, 33_721, 63_513, 47_121, 56_984, 66_793, 74_227, 44_986,
+            ]
+        } else {
+            [
+                288, 17_439, 37_037, 23_578, 53_370, 36_682, 46_865, 56_674, 64_108, 34_867,
+            ]
+        }
+    );
     let maximum = phases.into_iter().max().unwrap_or_default();
-    assert_eq!(maximum, if replay { 74_219 } else { 64_100 });
+    assert_eq!(maximum, if replay { 74_227 } else { 64_108 });
     maximum
 }
 

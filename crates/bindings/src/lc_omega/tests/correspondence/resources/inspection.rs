@@ -14,6 +14,37 @@ pub(super) fn boundaries(
         let work = if export { 10_120 } else { 1 };
         let temporary = if export { 10_119 + 24 } else { 0 };
         let staged = CALLER + ORIGINAL + retained + temporary + if export { 128 } else { 0 };
+        if export {
+            let expected = if certificate.is_some() {
+                1_043_983
+            } else {
+                1_044_007
+            };
+            assert_eq!(staged, expected);
+            assert_eq!(
+                staged - 1,
+                if certificate.is_some() {
+                    1_043_982
+                } else {
+                    1_044_006
+                }
+            );
+        } else {
+            let expected = if certificate.is_some() {
+                1_033_712
+            } else {
+                1_033_736
+            };
+            assert_eq!(staged, expected);
+            assert_eq!(
+                staged - 1,
+                if certificate.is_some() {
+                    1_033_711
+                } else {
+                    1_033_735
+                }
+            );
+        }
         for kind in [BudgetKind::Work, BudgetKind::StagedPayloadBytes] {
             let exact = if kind == BudgetKind::Work {
                 PRIOR + work

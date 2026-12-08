@@ -111,6 +111,10 @@ fn bytes(
     } else {
         CALLER + ORIGINAL + oracle::staged(replay) + 128
     };
+    if kind == BudgetKind::StagedPayloadBytes {
+        assert_eq!(exact, if replay { 1_074_816 } else { 1_064_697 });
+        assert_eq!(exact - 1, if replay { 1_074_815 } else { 1_064_696 });
+    }
     for ceiling in [exact, exact - 1] {
         let mut limits = Limits::default();
         if kind == BudgetKind::OutputBytes {

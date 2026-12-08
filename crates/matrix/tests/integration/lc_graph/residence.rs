@@ -230,8 +230,9 @@ fn exact() -> u64 {
         + (3 * 20 + 256)
         + (3 * 23 + 256);
     assert_eq!(graph, 22_522);
-    // Captured416; correspondence carrier48, store ABI+384, root16, records, wire10342, maps1170.
-    416 + 48
+    // Captured416; correspondence carrier56, store ABI+384, root16, records, wire10342, maps1170.
+    // One retained receipt slot moves the former 48-byte carrier by eight bytes.
+    416 + 56
         + size_of::<nrz_bindings::readings::algebra::Cas>() as u64
         + 384
         + 16

@@ -30,6 +30,203 @@ fn ledger() -> Result<Budget, Fault> {
     Budget::new(Limits::default())
 }
 
+/// A matching index key cannot promote an unrelated graph handle to root authority.
+/// ´test:unit:lc-root-cache-skips-ineligible-first-proof´
+#[test]
+fn lc_root_cache_skips_ineligible_first_proof() -> TestResult {
+    let mut f = fixture()?;
+    let mut cache = crate::exact_cache::ExactCacheSession::new();
+    let first = f
+        .cas
+        .construct_lc_root_indexed(&mut cache, &f.request, &mut ledger()?)?;
+    cache.prepend_candidate_for_test(f.header.clone());
+
+    let mut budget = ledger()?;
+    let selected = f
+        .cas
+        .construct_lc_root_indexed(&mut cache, &f.request, &mut budget)?;
+    assert_eq!(selected.judgment, first.judgment);
+    assert_eq!(cache.len(), 2);
+    assert!(cache.allocated_bytes() > cache.retained_bytes());
+    assert!(budget.usage().work > 0);
+    let probes: Vec<_> = selected
+        .probe_receipt()
+        .ok_or("missing indexed probe receipt")?
+        .iter()
+        .collect();
+    assert_eq!(probes.len(), 2);
+    assert!(matches!(
+        probes[0].reason,
+        crate::exact_cache::ProbeReason::Refused(crate::FaultKind::Invalid(_))
+    ));
+    assert_eq!(probes[1].reason, crate::exact_cache::ProbeReason::Selected);
+
+    let mut warm = crate::exact_cache::ExactWarmIndex::new();
+    f.cas
+        .construct_lc_root_indexed_with_warm(&mut cache, &mut warm, &f.request, &mut ledger()?)?;
+    warm.replace_first_judgment_for_test(f.header.clone());
+    let selected = f.cas.construct_lc_root_indexed_with_warm(
+        &mut cache,
+        &mut warm,
+        &f.request,
+        &mut ledger()?,
+    )?;
+    assert_eq!(selected.judgment, first.judgment);
+    assert_eq!(warm.len(), 2);
+    let probes: Vec<_> = selected
+        .probe_receipt()
+        .ok_or("missing warm and session probes")?
+        .iter()
+        .collect();
+    assert_eq!(probes.len(), 3);
+    assert!(matches!(
+        probes[0].reason,
+        crate::exact_cache::ProbeReason::Refused(crate::FaultKind::Invalid(_))
+    ));
+    assert!(matches!(
+        probes[1].reason,
+        crate::exact_cache::ProbeReason::Refused(crate::FaultKind::Invalid(_))
+    ));
+    assert_eq!(probes[2].reason, crate::exact_cache::ProbeReason::Selected);
+    Ok(())
+}
+
+/// Same-key stale entries change ordered probes but not the request's Work charge.
+/// ´test:unit:lc-root-cache-stale-candidate-work-locality´
+#[test]
+fn lc_root_cache_stale_candidate_work_locality() -> TestResult {
+    let mut f = fixture()?;
+    let mut session = crate::exact_cache::ExactCacheSession::new();
+    let first = f
+        .cas
+        .construct_lc_root_indexed(&mut session, &f.request, &mut ledger()?)?;
+    let mut other_request = f.request.clone();
+    other_request.positions[0] = 3;
+    let other = f.cas.construct_lc_root(&other_request, &mut ledger()?)?;
+
+    let mut clean = ledger()?;
+    let selected = f
+        .cas
+        .construct_lc_root_indexed(&mut session, &f.request, &mut clean)?;
+    assert_eq!(selected.judgment, first.judgment);
+    for _ in 0..3 {
+        session.prepend_candidate_for_test(other.judgment.clone());
+    }
+    let mut stale = ledger()?;
+    let selected = f
+        .cas
+        .construct_lc_root_indexed(&mut session, &f.request, &mut stale)?;
+    assert_eq!(selected.judgment, first.judgment);
+    assert_eq!(stale.usage().work, clean.usage().work);
+    let probes: Vec<_> = selected
+        .probe_receipt()
+        .ok_or("missing session probe receipt")?
+        .iter()
+        .collect();
+    assert_eq!(probes.len(), 4);
+    assert!(
+        probes[..3]
+            .iter()
+            .all(|probe| probe.reason == crate::exact_cache::ProbeReason::Claim)
+    );
+    assert_eq!(probes[3].reason, crate::exact_cache::ProbeReason::Selected);
+
+    let mut warm = crate::exact_cache::ExactWarmIndex::new();
+    f.cas.construct_lc_root_indexed_with_warm(
+        &mut session,
+        &mut warm,
+        &f.request,
+        &mut ledger()?,
+    )?;
+    let mut clean = ledger()?;
+    let selected = f.cas.construct_lc_root_indexed_with_warm(
+        &mut session,
+        &mut warm,
+        &f.request,
+        &mut clean,
+    )?;
+    assert_eq!(selected.judgment, first.judgment);
+    for _ in 0..3 {
+        warm.prepend_candidate_for_test(other.judgment.clone());
+    }
+    let mut stale = ledger()?;
+    let selected = f.cas.construct_lc_root_indexed_with_warm(
+        &mut session,
+        &mut warm,
+        &f.request,
+        &mut stale,
+    )?;
+    assert_eq!(selected.judgment, first.judgment);
+    assert_eq!(stale.usage().work, clean.usage().work);
+    let probes: Vec<_> = selected
+        .probe_receipt()
+        .ok_or("missing warm probe receipt")?
+        .iter()
+        .collect();
+    assert_eq!(probes.len(), 4);
+    assert!(
+        probes[..3]
+            .iter()
+            .all(|probe| probe.reason == crate::exact_cache::ProbeReason::Claim)
+    );
+    assert_eq!(probes[3].reason, crate::exact_cache::ProbeReason::Selected);
+    Ok(())
+}
+
+/// A cold indexed publication keeps graph, both indexes, key copies and probe backing live.
+/// ´test:unit:lc-root-indexed-publication-storage-peak´
+#[test]
+fn lc_root_indexed_publication_storage_peak() -> TestResult {
+    fn attempt(limit: u64) -> TestResult<Result<(), crate::Fault>> {
+        let mut f = fixture()?;
+        let mut session = crate::exact_cache::ExactCacheSession::new();
+        let mut warm = crate::exact_cache::ExactWarmIndex::new();
+        session.seed_unrelated(&f.cas, &f.header, 16)?;
+        warm.seed_unrelated(&f.cas, &f.header, 16)?;
+        let mut budget = Budget::new(Limits {
+            staged_payload_bytes: limit,
+            ..Limits::default()
+        })?;
+        Ok(f.cas
+            .construct_lc_root_indexed_with_warm(&mut session, &mut warm, &f.request, &mut budget)
+            .map(|_| ()))
+    }
+
+    let mut lower = 0_u64;
+    let mut upper = Limits::default().staged_payload_bytes;
+    while lower < upper {
+        let middle = lower + (upper - lower) / 2;
+        match attempt(middle)? {
+            Ok(()) => upper = middle,
+            Err(error)
+                if matches!(
+                    error.kind,
+                    crate::FaultKind::Exhausted {
+                        budget: crate::budget::BudgetKind::StagedPayloadBytes,
+                        ..
+                    }
+                ) =>
+            {
+                lower = middle + 1;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    // One cold publication: graph and proof, both index owners, two proposal keys,
+    // statement key, 32 probe records, receipt and their concurrent backing.
+    assert_eq!(upper, 76_580);
+    assert!(attempt(upper)?.is_ok());
+    let error = attempt(upper - 1)?.expect_err("one below publication peak");
+    assert!(matches!(
+        error.kind,
+        crate::FaultKind::Exhausted {
+            budget: crate::budget::BudgetKind::StagedPayloadBytes,
+            ..
+        }
+    ));
+    Ok(())
+}
+
 /// The admitted scalar parameter sort.
 fn real() -> Sort {
     Sort::Value(AtomicSort::Scalar(Field::Real))

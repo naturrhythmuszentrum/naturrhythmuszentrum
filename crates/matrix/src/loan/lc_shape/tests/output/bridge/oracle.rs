@@ -152,7 +152,7 @@ pub(super) fn graph() -> u64 {
 
 /// New retained ownership excludes the caller's existing physical original union.
 pub(in crate::loan) fn retained(replay: bool) -> u64 {
-    48 + size_of::<nrz_cas::Cas>() as u64
+    56 + size_of::<nrz_cas::Cas>() as u64
         + 384
         + 16
         + graph()
@@ -195,7 +195,7 @@ pub(super) fn staged(replay: bool) -> u64 {
     let candidate_build = 12_864 + 24 + 576 + 984 + if replay { 296 } else { 0 };
     let encoding = 12_864 + 24 + 576 + candidate + 64 + 10_342;
     let checking = 12_864 + 24 + 20_398 + 24 + 576 + candidate + 16;
-    let publication = 576 + 20_398 + 24 + 32 + 2 * 10_342 + if replay { 1020 } else { 1044 };
+    let publication = 576 + 20_398 + 24 + 40 + 2 * 10_342 + if replay { 1020 } else { 1044 };
     // Draft: 24+44*328 +10*144 +150 +44*24 +289 rational payload, plus indices104.
     let draft = 24 + 44 * 328 + 10 * 144 + 150 + 44 * 24 + 289 + 104;
     assert_eq!(draft, 17_495);
@@ -208,7 +208,7 @@ pub(super) fn staged(replay: bool) -> u64 {
         + 10_342
         + if replay { 1146 } else { 1170 }
         + 576
-        + 32
+        + 40
         + size_of::<nrz_cas::Cas>() as u64
         + 32
         + certificate;
@@ -225,7 +225,7 @@ pub(super) fn staged(replay: bool) -> u64 {
         freeze,
     ];
     let maximum = phases.into_iter().max().unwrap_or_default();
-    assert_eq!(maximum, if replay { 77_342 } else { 67_000 });
+    assert_eq!(maximum, if replay { 77_350 } else { 67_008 });
     maximum
 }
 

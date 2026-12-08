@@ -60,9 +60,39 @@ pub struct Receipt {
     pub(crate) judgment: Handle,
     /// Exact graph owner, distinct even for an internal copy sharing logical handle identities.
     owner: Arc<()>,
+    /// Ordered discovery evidence, separate from the graph-owned proof.
+    pub(crate) cache_probes: Option<Arc<crate::exact_cache::ProbeReceipt>>,
 }
 
 impl Receipt {
+    /// Ordered warm and session probes for an indexed preparation.
+    #[must_use]
+    pub fn probe_receipt(&self) -> Option<&crate::exact_cache::ProbeReceipt> {
+        self.cache_probes.as_deref()
+    }
+
+    /// Check the final record and trace peak before another allocation or publication.
+    fn check_probe_receipt(
+        probes: &crate::exact_cache::ProbeReceipt,
+        graph_bytes: u64,
+        staged_other: u64,
+        budget: &Budget,
+    ) -> Result<u64, Fault> {
+        let bytes = probes.allocated_bytes().saturating_add(16);
+        budget.check(
+            BudgetKind::StagedPayloadBytes,
+            crate::exact_cache::storage_sum(&[staged_other, bytes])?,
+            AT,
+        )?;
+        budget.check(
+            BudgetKind::OutputBytes,
+            graph_bytes
+                .saturating_add(size_of::<Self>() as u64)
+                .saturating_add(bytes),
+            AT,
+        )?;
+        Ok(bytes)
+    }
     /// Read the complete original request from the authenticated graph-owned claim.
     /// The mathematical result is the conditional implication in `SCHEMA`, not a ground bound.
     /// # Errors
@@ -96,6 +126,25 @@ impl Receipt {
             copy(cas.lc_root_wire(&self.judgment, budget)?, budget).map(Certificate)
         })
     }
+}
+
+/// Candidate-only graph and active-ceiling query for ordered local discovery.
+fn root_cache_eligible(
+    cas: &Cas,
+    request: &Request,
+    judgment: &Handle,
+    budget: &mut Budget,
+) -> Result<bool, Fault> {
+    let same = cas.lc_root_request(judgment, budget)? == request;
+    if same {
+        budget.check(
+            BudgetKind::OutputBytes,
+            cas.retained_judgment_bytes()
+                .saturating_add(size_of::<Receipt>() as u64),
+            AT,
+        )?;
+    }
+    Ok(same)
 }
 
 impl Cas {
@@ -150,7 +199,10 @@ impl Cas {
     }
 
     /// Shared opt-in route; a missing warm index preserves the session-only tariff.
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the ordered cache phases share one live reservation"
+    )]
     fn construct_lc_root_indexed_inner(
         &mut self,
         session: &mut crate::exact_cache::ExactCacheSession,
@@ -161,39 +213,96 @@ impl Cas {
         if self.state.is_journaled() {
             return Err(Fault::invalid(InvalidCode::Reference, AT));
         }
-        session.prepare(self)?;
+        session.bind_owner(self)?;
         if let Some(index) = warm.as_deref_mut() {
-            index.prepare(self)?;
+            index.bind_owner(self)?;
         }
         {
+            let key_owners = crate::exact_cache::storage_sum(&[
+                crate::exact_cache::unregistered_graph_bytes(self, budget),
+                session.allocated_bytes(),
+                warm.as_ref().map_or(0, |index| index.allocated_bytes()),
+            ])?;
             let statement =
                 budget.with_work_phase("lc-root-index", "key-construction", |budget| {
-                    super::wire::scope(self, request, budget)
+                    budget.with_retained_payload(key_owners, AT, |budget| {
+                        super::wire::scope(self, request, budget)
+                    })
                 })?;
+            session.prepare(self)?;
+            if let Some(index) = warm.as_deref_mut() {
+                index.prepare(self)?;
+            }
             let mut warm_hit = false;
+            let mut first_refusal = None;
+            let mut probe_receipt = crate::exact_cache::ProbeReceipt::default();
             let found = budget.with_work_phase("lc-root-index", "probe", |budget| {
-                if let Some(index) = warm.as_deref_mut()
-                    && let Some(hit) = index.lookup(
-                        self,
+                if let Some(index) = warm.as_deref_mut() {
+                    // The warm probe Vec controls its crowded peak; the graph, session
+                    // backing and statement remain live outside that index owner.
+                    let other = crate::exact_cache::storage_sum(&[
+                        crate::exact_cache::unregistered_graph_bytes(self, budget),
+                        session.allocated_bytes(),
+                        statement.capacity() as u64,
+                    ])?;
+                    let outcome = budget.with_retained_payload(other, AT, |budget| {
+                        index.lookup(
+                            crate::exact_cache::Kind::Root,
+                            &statement,
+                            None,
+                            None,
+                            budget,
+                            |judgment, budget| root_cache_eligible(self, request, judgment, budget),
+                        )
+                    })?;
+                    probe_receipt.warm = Some(outcome.probes);
+                    if let Some(hit) = outcome.selected {
+                        warm_hit = true;
+                        return Ok(Some(hit));
+                    }
+                    first_refusal = outcome.first_refusal;
+                }
+                // Session probe backing can set the next peak while the warm probe
+                // Vec remains live; neither index owns the other's allocation.
+                let other = crate::exact_cache::storage_sum(&[
+                    crate::exact_cache::unregistered_graph_bytes(self, budget),
+                    warm.as_ref().map_or(0, |index| index.allocated_bytes()),
+                    statement.capacity() as u64,
+                    probe_receipt
+                        .allocated_bytes()
+                        .saturating_sub(size_of::<crate::exact_cache::ProbeReceipt>() as u64),
+                ])?;
+                let outcome = budget.with_retained_payload(other, AT, |budget| {
+                    session.lookup(
                         crate::exact_cache::Kind::Root,
                         &statement,
                         None,
                         None,
                         budget,
-                    )?
+                        |judgment, budget| root_cache_eligible(self, request, judgment, budget),
+                    )
+                })?;
+                probe_receipt.session = Some(outcome.probes);
+                if outcome.selected.is_none()
+                    && let Some(refusal) = first_refusal.or(outcome.first_refusal)
                 {
-                    warm_hit = true;
-                    return Ok(Some(hit));
+                    return Err(refusal);
                 }
-                session.lookup(
-                    self,
-                    crate::exact_cache::Kind::Root,
-                    &statement,
-                    None,
-                    None,
-                    budget,
-                )
+                Ok(outcome.selected)
             })?;
+            // Cold publication may dominate this receipt check, but a hit returns
+            // its Arc receipt without publication, after both probe Vecs exist.
+            let probe_bytes = Receipt::check_probe_receipt(
+                &probe_receipt,
+                self.retained_judgment_bytes(),
+                crate::exact_cache::storage_sum(&[
+                    crate::exact_cache::unregistered_graph_bytes(self, budget),
+                    session.allocated_bytes(),
+                    warm.as_ref().map_or(0, |index| index.allocated_bytes()),
+                    statement.capacity() as u64,
+                ])?,
+                budget,
+            )?;
             if let Some(judgment) = found {
                 let matches =
                     budget.with_work_phase("lc-root-index", "authentication", |budget| {
@@ -203,8 +312,29 @@ impl Cas {
                     let warm_proposal = if warm_hit {
                         None
                     } else {
+                        // The incoming warm key and slot set admission's peak;
+                        // session backing and the completed trace remain live.
+                        let trace = probe_receipt.allocated_bytes().saturating_add(16);
+                        let staged_other = crate::exact_cache::storage_sum(&[
+                            crate::exact_cache::unregistered_graph_bytes(self, budget),
+                            session.allocated_bytes(),
+                            statement.capacity() as u64,
+                            trace,
+                        ])?;
+                        let payload_other = crate::exact_cache::storage_sum(&[
+                            self.counts().payload_bytes,
+                            session.allocated_bytes(),
+                            trace,
+                        ])?;
                         warm.as_deref_mut()
-                            .map(|index| index.reserve(&statement, budget))
+                            .map(|index| {
+                                index.reserve_with_context(
+                                    &statement,
+                                    budget,
+                                    staged_other,
+                                    payload_other,
+                                )
+                            })
                             .transpose()?
                     };
                     let proof = if warm_proposal.is_some() {
@@ -216,18 +346,21 @@ impl Cas {
                     } else {
                         None
                     };
-                    let receipt = budget.with_work_phase("lc-root-index", "copy", |budget| {
-                        budget.check(
-                            BudgetKind::OutputBytes,
-                            self.retained_judgment_bytes()
-                                .saturating_add(size_of::<Receipt>() as u64),
-                            AT,
-                        )?;
-                        Ok(Receipt {
-                            judgment,
-                            owner: Arc::clone(&self.memo_owner),
-                        })
-                    })?;
+                    let mut receipt =
+                        budget.with_work_phase("lc-root-index", "copy", |budget| {
+                            budget.check(
+                                BudgetKind::OutputBytes,
+                                self.retained_judgment_bytes()
+                                    .saturating_add(size_of::<Receipt>() as u64),
+                                AT,
+                            )?;
+                            Ok(Receipt {
+                                judgment,
+                                owner: Arc::clone(&self.memo_owner),
+                                cache_probes: None,
+                            })
+                        })?;
+                    receipt.cache_probes = Some(Arc::new(probe_receipt));
                     if let (Some(proposal), Some(proof)) = (warm_proposal, proof) {
                         proposal.admit(
                             crate::exact_cache::Kind::Root,
@@ -239,20 +372,61 @@ impl Cas {
                     return Ok(receipt);
                 }
             }
-            let proposal = session.reserve(&statement, budget)?;
+            // Publication may later dominate, but each proposal allocates its
+            // key and replacement Vec backing while the trace stays live.
+            let trace = probe_receipt.allocated_bytes().saturating_add(16);
+            let session_staged_other = crate::exact_cache::storage_sum(&[
+                crate::exact_cache::unregistered_graph_bytes(self, budget),
+                warm.as_ref().map_or(0, |index| index.allocated_bytes()),
+                statement.capacity() as u64,
+                trace,
+            ])?;
+            let session_payload_other = crate::exact_cache::storage_sum(&[
+                self.counts().payload_bytes,
+                warm.as_ref().map_or(0, |index| index.allocated_bytes()),
+                trace,
+            ])?;
+            let proposal = session.reserve_with_context(
+                &statement,
+                budget,
+                session_staged_other,
+                session_payload_other,
+            )?;
             let warm_proposal = warm
-                .map(|index| index.reserve(&statement, budget))
+                .map(|index| {
+                    let staged_other = crate::exact_cache::storage_sum(&[
+                        crate::exact_cache::unregistered_graph_bytes(self, budget),
+                        session.allocated_bytes(),
+                        statement.capacity() as u64,
+                        statement.len() as u64,
+                        trace,
+                    ])?;
+                    let payload_other = crate::exact_cache::storage_sum(&[
+                        self.counts().payload_bytes,
+                        session.allocated_bytes(),
+                        statement.len() as u64,
+                        trace,
+                    ])?;
+                    index.reserve_with_context(&statement, budget, staged_other, payload_other)
+                })
                 .transpose()?;
             let warm_retained = warm_proposal
                 .as_ref()
                 .map_or(0, crate::exact_cache::WarmProposal::retained_bytes);
-            let warm_staged = warm_proposal
-                .as_ref()
-                .map_or(0, crate::exact_cache::WarmProposal::staged_bytes);
-            let (receipt, proof) = budget.with_retained_payload(
-                proposal.retained_bytes().saturating_add(warm_staged),
-                AT,
-                |budget| {
+            let publication_storage = crate::exact_cache::storage_sum(&[
+                session.allocated_bytes(),
+                proposal.key_capacity(),
+                warm_proposal
+                    .as_ref()
+                    .map_or(0, crate::exact_cache::WarmProposal::index_allocated_bytes),
+                warm_proposal
+                    .as_ref()
+                    .map_or(0, crate::exact_cache::WarmProposal::key_capacity),
+                statement.capacity() as u64,
+                trace,
+            ])?;
+            let (mut receipt, proof) =
+                budget.with_retained_payload(publication_storage, AT, |budget| {
                     run(
                         self,
                         request,
@@ -261,11 +435,12 @@ impl Cas {
                         proposal
                             .retained_bytes()
                             .saturating_add(warm_retained)
-                            .saturating_add(size_of::<Receipt>() as u64),
+                            .saturating_add(size_of::<Receipt>() as u64)
+                            .saturating_add(probe_bytes),
                         budget,
                     )
-                },
-            )?;
+                })?;
+            receipt.cache_probes = Some(Arc::new(probe_receipt));
             session.admit(
                 crate::exact_cache::Kind::Root,
                 proposal,
@@ -321,6 +496,7 @@ fn run(
                                     Receipt {
                                         judgment,
                                         owner: Arc::clone(&cas.memo_owner),
+                                        cache_probes: None,
                                     },
                                     proof,
                                 )
