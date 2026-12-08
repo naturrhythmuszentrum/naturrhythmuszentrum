@@ -190,6 +190,247 @@ fn lc_root_cache_eviction_and_rollback() -> TestResult {
     Ok(())
 }
 
+/// A changed quantified input, even one the conclusion does not use, has a different complete key and needs a new root proof.
+/// ´test:unit:lc-root-cache-dependency-mutation´
+#[test]
+fn lc_root_cache_dependency_mutation() -> TestResult {
+    let mut f = fixture()?;
+    let mut session = crate::exact_cache::ExactCacheSession::new();
+    let mut warm = crate::exact_cache::ExactWarmIndex::new();
+    let first = f.cas.construct_lc_root_indexed_with_warm(
+        &mut session,
+        &mut warm,
+        &f.request,
+        &mut ledger()?,
+    )?;
+    let first_serial = warm.last_serial().ok_or("missing first root")?;
+    let mut changed = f.request.clone();
+    changed.inputs[0] = f.request.inputs[3].clone();
+    let second = f.cas.construct_lc_root_indexed_with_warm(
+        &mut session,
+        &mut warm,
+        &changed,
+        &mut ledger()?,
+    )?;
+    assert_ne!(second.judgment, first.judgment);
+    assert!(
+        second
+            .probe_receipt()
+            .ok_or("missing dependency probes")?
+            .iter()
+            .any(|probe| probe.reason == crate::exact_cache::ProbeReason::Statement)
+    );
+    assert_ne!(warm.last_serial(), Some(first_serial));
+    assert_eq!(first.request(&f.cas, &mut ledger()?)?, &f.request);
+    assert_eq!(second.request(&f.cas, &mut ledger()?)?, &changed);
+    Ok(())
+}
+
+/// A protected victim and a full eviction history refuse without publishing another entry.
+/// ´test:unit:lc-root-cache-eviction-refusals´
+#[test]
+fn lc_root_cache_eviction_refusals() -> TestResult {
+    for pinned in [false, true] {
+        let mut f = fixture()?;
+        let mut session = crate::exact_cache::ExactCacheSession::new();
+        let mut warm = crate::exact_cache::ExactWarmIndex::with_limits(7_000, usize::from(pinned));
+        let first = f.cas.construct_lc_root_indexed_with_warm(
+            &mut session,
+            &mut warm,
+            &f.request,
+            &mut ledger()?,
+        )?;
+        let serial = warm.last_serial().ok_or("missing first root")?;
+        if pinned {
+            assert!(warm.pin(serial));
+        }
+        let mut changed = f.request.clone();
+        changed.positions[0] = 3;
+        let before = f.cas.counts();
+        let session_len = session.len();
+        let warm_len = warm.len();
+        let mut budget = ledger()?;
+        budget.work(7, AT)?;
+        let fault = f
+            .cas
+            .construct_lc_root_indexed_with_warm(&mut session, &mut warm, &changed, &mut budget)
+            .expect_err("eviction refusal");
+        assert!(matches!(
+            fault.kind,
+            crate::FaultKind::Exhausted {
+                reason: crate::Exhaustion::Capacity,
+                budget: crate::budget::BudgetKind::PayloadBytes,
+                ..
+            }
+        ));
+        assert_eq!(f.cas.counts(), before);
+        assert_eq!(session.len(), session_len);
+        assert_eq!(warm.len(), warm_len);
+        assert_eq!(warm.last_serial(), Some(serial));
+        assert_eq!(first.request(&f.cas, &mut ledger()?)?, &f.request);
+        assert_eq!(budget.usage().work, 170_952);
+    }
+    Ok(())
+}
+
+/// Root admission pays the request once while old index backing changes the physical peak.
+/// ´test:unit:lc-root-cache-admission-victim-boundaries´
+#[test]
+fn lc_root_cache_admission_victim_boundaries() -> TestResult {
+    fn attempt(
+        many: bool,
+        work_limit: u64,
+        staged_limit: u64,
+    ) -> TestResult<(Result<(), Fault>, u64, usize)> {
+        let mut f = fixture()?;
+        let mut session = crate::exact_cache::ExactCacheSession::new();
+        let mut warm = crate::exact_cache::ExactWarmIndex::with_limits(9_000, 128);
+        if many {
+            warm.seed_unrelated(&f.cas, &f.header, 32)?;
+        }
+        let mut budget = Budget::new(Limits {
+            work: work_limit,
+            staged_payload_bytes: staged_limit,
+            ..Limits::default()
+        })?;
+        budget.work(7, AT)?;
+        let result = f
+            .cas
+            .construct_lc_root_indexed_with_warm(&mut session, &mut warm, &f.request, &mut budget)
+            .map(|_| ());
+        Ok((result, budget.usage().work, warm.history_len()))
+    }
+
+    for many in [false, true] {
+        let (result, work, victims) = attempt(
+            many,
+            Limits::default().work,
+            Limits::default().staged_payload_bytes,
+        )?;
+        result?;
+        assert_eq!(work, 351_120);
+        if many {
+            assert!(victims > 1);
+        } else {
+            assert_eq!(victims, 0);
+        }
+        let (short, spent, _) = attempt(many, 351_119, Limits::default().staged_payload_bytes)?;
+        let fault = short.expect_err("one below cumulative admission Work");
+        assert!(matches!(
+            fault.kind,
+            crate::FaultKind::Exhausted {
+                budget: crate::budget::BudgetKind::Work,
+                ..
+            }
+        ));
+        assert_eq!(spent, 351_118);
+
+        let mut lower = 0_u64;
+        let mut upper = Limits::default().staged_payload_bytes;
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2;
+            match attempt(many, Limits::default().work, middle)?.0 {
+                Ok(()) => upper = middle,
+                Err(error)
+                    if matches!(
+                        error.kind,
+                        crate::FaultKind::Exhausted {
+                            budget: crate::budget::BudgetKind::StagedPayloadBytes,
+                            ..
+                        }
+                    ) =>
+                {
+                    lower = middle + 1;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        assert_eq!(upper, if many { 74_956 } else { 69_501 });
+        assert!(attempt(many, Limits::default().work, upper)?.0.is_ok());
+        let (short, spent, _) = attempt(many, Limits::default().work, upper - 1)?;
+        let fault = short.expect_err("one below admission backing peak");
+        assert!(matches!(
+            fault.kind,
+            crate::FaultKind::Exhausted {
+                budget: crate::budget::BudgetKind::StagedPayloadBytes,
+                ..
+            }
+        ));
+        assert_eq!(spent, 335_946);
+    }
+    Ok(())
+}
+
+/// A late checked failure retains child spend and leaves admitted consumers graph-owned.
+/// ´test:unit:lc-root-cache-late-refusal-epoch-reset´
+#[test]
+fn lc_root_cache_late_refusal_epoch_reset() -> TestResult {
+    let mut successful = fixture()?;
+    let mut successful_session = crate::exact_cache::ExactCacheSession::new();
+    let mut successful_warm = crate::exact_cache::ExactWarmIndex::with_limits(7_000, 2);
+    successful.cas.construct_lc_root_indexed_with_warm(
+        &mut successful_session,
+        &mut successful_warm,
+        &successful.request,
+        &mut ledger()?,
+    )?;
+    let mut changed = successful.request.clone();
+    changed.positions[0] = 3;
+    let mut full = ledger()?;
+    full.work(7, AT)?;
+    successful.cas.construct_lc_root_indexed_with_warm(
+        &mut successful_session,
+        &mut successful_warm,
+        &changed,
+        &mut full,
+    )?;
+    let exact = full.usage().work;
+    assert_eq!(exact, 351_120);
+
+    let mut f = fixture()?;
+    let mut session = crate::exact_cache::ExactCacheSession::new();
+    let mut warm = crate::exact_cache::ExactWarmIndex::with_limits(7_000, 2);
+    let first = f.cas.construct_lc_root_indexed_with_warm(
+        &mut session,
+        &mut warm,
+        &f.request,
+        &mut ledger()?,
+    )?;
+    let mut changed = f.request.clone();
+    changed.positions[0] = 3;
+    let before = f.cas.counts();
+    let session_len = session.len();
+    let warm_len = warm.len();
+    let mut short = Budget::new(Limits {
+        work: exact - 1,
+        ..Limits::default()
+    })?;
+    short.work(7, AT)?;
+    let fault = f
+        .cas
+        .construct_lc_root_indexed_with_warm(&mut session, &mut warm, &changed, &mut short)
+        .expect_err("one below checked admission Work");
+    assert!(matches!(
+        fault.kind,
+        crate::FaultKind::Exhausted {
+            budget: crate::budget::BudgetKind::Work,
+            ..
+        }
+    ));
+    assert_eq!(short.usage().work, 351_118);
+    assert!(short.usage().arithmetic_steps > 0);
+    assert_eq!(f.cas.counts(), before);
+    assert_eq!(session.len(), session_len);
+    assert_eq!(warm.len(), warm_len);
+    assert_eq!(first.request(&f.cas, &mut ledger()?)?, &f.request);
+    // Epoch advance as by rollback; the real rollback route is covered by lc-root-cache-eviction-and-rollback.
+    f.cas.memo_epoch += 1;
+    warm.prepare(&f.cas)?;
+    assert!(warm.is_empty());
+    assert_eq!(first.request(&f.cas, &mut ledger()?)?, &f.request);
+    Ok(())
+}
+
 /// A matching index key cannot promote an unrelated graph handle to root authority.
 /// ´test:unit:lc-root-cache-skips-ineligible-first-proof´
 #[test]
