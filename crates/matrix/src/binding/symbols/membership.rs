@@ -208,6 +208,12 @@ impl ManagedMembershipRequest {
         }
     }
 
+    /// Return the unchanged checked parts after preparation refuses.
+    #[must_use]
+    pub(crate) fn into_parts(self) -> (Vec<ManagedSymbol>, ManagedInventory) {
+        (self.declared, self.inventory)
+    }
+
     /// Seal original symbols after the binding inventory chooses the heap scope.
     fn prepare(self, scope: u64, account: &mut ExecutionAccount) -> ManagedMembershipOutcome {
         let account_identity = account.identity;
@@ -305,6 +311,17 @@ pub struct ManagedMembership {
 }
 
 impl ManagedMembership {
+    /// Return the original checked parts if later numerical admission refuses.
+    #[must_use]
+    pub(crate) fn into_parts(self) -> (Vec<ManagedSymbol>, ManagedInventory) {
+        let Self {
+            original,
+            inventory,
+            ..
+        } = self;
+        (original, inventory)
+    }
+
     /// Fresh declaration identity adopted by the native general declaration.
     #[must_use]
     pub const fn identity(&self) -> u64 {

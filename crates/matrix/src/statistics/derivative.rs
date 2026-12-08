@@ -4,7 +4,8 @@
 use super::StatisticsError;
 use crate::{CheckedOperation, Elementwise, OperationError, binding::NativeRecipe};
 use nrz_bindings::{
-    CheckedSensitivity, Context, Declaration, Evidence, SensitivityError, SensitivityRecipe,
+    CheckedSensitivity, Context, Declaration, Descriptor, Evidence, SensitivityError,
+    SensitivityRecipe,
 };
 use std::rc::Rc;
 
@@ -110,4 +111,60 @@ pub(crate) fn check(
 /// Retain the complete bindings/CAS cause without requiring its non-cloneable witness to clone.
 fn refusal(cause: SensitivityError) -> OperationError {
     StatisticsError::Sensitivity(Rc::new(cause)).into()
+}
+
+/// Build the host Square pair's checked seed from its checked member operation.
+/// # Errors
+/// Refuses a non-Square operation or an invalid original fixed-coordinate proof.
+pub(crate) fn check_square_pair(
+    operation: &CheckedOperation,
+    coordinate: &Descriptor,
+    identity_seed: bool,
+) -> Result<Rc<CheckedSensitivity>, OperationError> {
+    if !matches!(&operation.recipe, NativeRecipe::Kernel(contract)
+        if matches!(&contract.recipe, crate::kernels::contract::Recipe::Elementwise(Elementwise::Square)))
+    {
+        return Err(StatisticsError::Contract.into());
+    }
+    if identity_seed {
+        return check(operation)?.ok_or_else(|| StatisticsError::Contract.into());
+    }
+    let input = operation
+        .inputs()
+        .first()
+        .ok_or(StatisticsError::Contract)?;
+    let output = operation
+        .outputs()
+        .first()
+        .ok_or(StatisticsError::Contract)?;
+    let mut builder = Context::with_real_symbols(
+        input.shape().declarations().registry().clone(),
+        nrz_bindings::Limits::default(),
+        &["x", "s"],
+    )
+    .map_err(|cause| refusal(SensitivityError::Algebra(cause)))?;
+    for (key, descriptor) in [("x", input.descriptor()), ("s", coordinate)] {
+        builder
+            .declare(
+                key.into(),
+                Declaration::Input {
+                    descriptor: descriptor.clone(),
+                    nonzero: false,
+                    evidence: Evidence::default(),
+                },
+            )
+            .map_err(|cause| refusal(cause.into()))?;
+    }
+    let original = builder
+        .parse("matrix Square pair", "x^2")
+        .map_err(|cause| refusal(cause.into()))?;
+    let proof = builder
+        .check_square_pair(&original, "s", &nrz_bindings::LimitsOverride::default())
+        .map_err(refusal)?;
+    if proof.inputs() != std::slice::from_ref(coordinate)
+        || proof.outputs() != std::slice::from_ref(output.descriptor())
+    {
+        return Err(StatisticsError::Contract.into());
+    }
+    Ok(Rc::new(proof))
 }

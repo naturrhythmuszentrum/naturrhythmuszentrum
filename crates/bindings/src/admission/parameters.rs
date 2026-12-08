@@ -62,6 +62,13 @@ enum Meaning {
         /// Exact logical coordinate within that declaration.
         index: usize,
     },
+    /// Deterministic total radius of a paired parameter reading.
+    Bound {
+        /// Original sensitivity parameter whose family variation is enclosed.
+        parameter: ParameterSymbol,
+        /// Exact logical entry of the sensitivity parameter.
+        index: usize,
+    },
 }
 
 /// A sealed physical parameter entry; equal units never substitute its targets.
@@ -96,16 +103,29 @@ impl ParameterEntry {
     }
     /// Declare an evaluation-radius entry on a complete exact parameter coordinate.
     /// # Errors
-    /// Refuses a missing coordinate or nesting one evaluation-error declaration inside another.
+    /// Refuses a missing coordinate or an error nested on an error or bound declaration.
     pub fn evaluation(parameter: ParameterSymbol, index: usize) -> Result<Self, AdmissionError> {
         let entry = parameter
             .entries()
             .get(index)
             .ok_or(AdmissionError::RegionInventory)?;
-        if matches!(entry.0, Meaning::Evaluation { .. }) {
+        if matches!(entry.0, Meaning::Evaluation { .. } | Meaning::Bound { .. }) {
             return Err(AdmissionError::CompanionMismatch);
         }
         Ok(Self(Meaning::Evaluation { parameter, index }))
+    }
+    /// Declare a deterministic total radius on an original paired parameter.
+    /// # Errors
+    /// Refuses a missing or non-paired parameter entry.
+    pub fn bound(parameter: ParameterSymbol, index: usize) -> Result<Self, AdmissionError> {
+        let entry = parameter
+            .entries()
+            .get(index)
+            .ok_or(AdmissionError::RegionInventory)?;
+        if entry.pairing().is_none() {
+            return Err(AdmissionError::CompanionMismatch);
+        }
+        Ok(Self(Meaning::Bound { parameter, index }))
     }
     /// Value-like physical descriptor, when this entry has an ordinary scalar meaning.
     #[must_use]
@@ -129,7 +149,7 @@ impl ParameterEntry {
         match &self.0 {
             Meaning::Value(target) => Some((target, None)),
             Meaning::Paired { first, other, .. } => Some((first, other.as_ref())),
-            Meaning::Evaluation { .. } => None,
+            Meaning::Evaluation { .. } | Meaning::Bound { .. } => None,
         }
     }
     /// Exact parameter identity and entry targeted by numerical evaluation error.
@@ -137,6 +157,14 @@ impl ParameterEntry {
     pub const fn evaluation_target(&self) -> Option<(&ParameterSymbol, usize)> {
         match &self.0 {
             Meaning::Evaluation { parameter, index } => Some((parameter, *index)),
+            _ => None,
+        }
+    }
+    /// Original parameter reading targeted by a deterministic total radius.
+    #[must_use]
+    pub const fn bound_target(&self) -> Option<(&ParameterSymbol, usize)> {
+        match &self.0 {
+            Meaning::Bound { parameter, index } => Some((parameter, *index)),
             _ => None,
         }
     }
