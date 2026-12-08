@@ -12,11 +12,18 @@ use crate::loan::{
 };
 use nrz_bindings::readings::algebra::{Location, limits::BudgetKind};
 use nrz_bindings::{
-    CheckedSensitivity, ManagedInventory, ManagedSymbol, SensitivityKernel, SensitivityRecipe,
-    SquarePairHeader, SquarePairSymbols,
+    BindingSymbols, CheckedSensitivity, ManagedInventory, ManagedSymbol, QuantitySymbol,
+    SensitivityKernel, SensitivityRecipe, SquarePairHeader, SquarePairSymbols,
 };
 use nrz_scalar::{ArithmeticContext, ArithmeticFailure, Enclosure, Finite};
 use std::rc::Rc;
+
+mod continuation;
+pub use continuation::{
+    OwnedSquarePairContinuation, SquarePairContinuationAdmission,
+    SquarePairContinuationCancellation, SquarePairContinuationEvaluation,
+    SquarePairContinuationPublication, SquarePairContinuationRequest,
+};
 
 /// A checked value request, original coordinate use and sealed derivative association.
 #[derive(Debug)]
@@ -101,6 +108,9 @@ pub enum SquarePairNumericalError {
     /// The host reading did not satisfy its original total/error relation.
     #[error("host numerical error exceeds its total bound")]
     HostReading,
+    /// An authenticated published predecessor had inconsistent numerical companions.
+    #[error("published Square predecessor has inconsistent numerical companions")]
+    PredecessorReading,
 }
 
 /// Preserve the original structural or resource cause without publishing a prefix.
@@ -183,6 +193,14 @@ pub struct SquarePairPublished {
     tile: GeneralPublishedTile,
     /// Original checked symbolic Square partial.
     proof: Rc<CheckedSensitivity>,
+    /// Original seed and immediate checked Square source.
+    symbols: SquarePairHeader,
+    /// Exact six-channel value declaration retained for a checked continuation.
+    result: BindingSymbols,
+    /// Original host operand, retained across every checked unary continuation.
+    original: QuantitySymbol,
+    /// Exponent of the original host operand after repeated Squares.
+    power: i64,
     /// First typed failure, separate from the general owner's qualified completion flags.
     first_failure: Option<(usize, SquarePairCellOutcome)>,
 }
@@ -194,6 +212,14 @@ pub struct SquarePairPin {
     pin: GeneralBundlePin,
     /// Original checked symbolic Square partial.
     proof: Rc<CheckedSensitivity>,
+    /// Original seed and immediate checked Square source.
+    symbols: SquarePairHeader,
+    /// Exact six-channel value declaration.
+    result: BindingSymbols,
+    /// Original host operand across all continuations.
+    original: QuantitySymbol,
+    /// Exact exponent of that original operand.
+    power: i64,
     /// First typed failure, separate from the retained qualified completion flags.
     first_failure: Option<(usize, SquarePairCellOutcome)>,
 }
@@ -228,12 +254,43 @@ impl SquarePairPublished {
         SquarePairPin {
             pin: self.tile.into_pin(),
             proof: self.proof,
+            symbols: self.symbols,
+            result: self.result,
+            original: self.original,
+            power: self.power,
             first_failure: self.first_failure,
         }
     }
 }
 
 impl SquarePairPin {
+    /// Original shared cell axis of the complete paired publication.
+    /// # Errors
+    /// Refuses an incomplete immutable bundle.
+    pub fn axis(&self) -> Result<crate::CellAxis, LoanError> {
+        self.pin
+            .record
+            .bundle
+            .payload
+            .get()
+            .and_then(|bundle| bundle.channels.first().map(|channel| channel.axis))
+            .ok_or(LoanError::WrongLoan)
+    }
+
+    /// Original source layout for a further equal-axis demand.
+    /// # Errors
+    /// Refuses an incomplete or unqualified immutable bundle.
+    pub fn layout(&self) -> Result<crate::CellLayoutVersion, LoanError> {
+        self.pin
+            .record
+            .bundle
+            .payload
+            .get()
+            .and_then(|bundle| bundle.qualified.first().copied().flatten())
+            .map(|qualified| qualified.layout)
+            .ok_or(LoanError::WrongLoan)
+    }
+
     /// Historical selected reads survive destruction of the admitting heap.
     /// # Errors
     /// Refuses a foreign account or incomplete retained owner.
@@ -681,6 +738,10 @@ impl Heap {
                 SquarePairPublication::Published(SquarePairPublished {
                     tile,
                     proof: request.proof,
+                    result: request.value.destination.symbols.clone(),
+                    original: request.symbols.source().clone(),
+                    symbols: request.symbols,
+                    power: 2,
                     first_failure,
                 })
             }

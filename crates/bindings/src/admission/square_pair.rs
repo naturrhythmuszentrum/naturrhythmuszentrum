@@ -25,9 +25,11 @@ pub struct SquarePairHeader {
     /// Original Square operand.
     source: QuantitySymbol,
     /// Original host differentiation coordinate.
-    coordinate: QuantitySymbol,
+    coordinate: BindingSymbols,
     /// Seed one iff both original declarations are the same symbol.
     identity_seed: bool,
+    /// A published paired result, rather than a host leaf, supplies the next local Square.
+    continued: bool,
 }
 
 impl SquarePairSymbols {
@@ -41,6 +43,21 @@ impl SquarePairSymbols {
         source: &BindingSymbols,
         coordinate: &BindingSymbols,
         output: &BindingSymbols,
+        budget: &mut Budget,
+    ) -> Result<Self, AdmissionError> {
+        Self::check_with(source, coordinate, output, None, budget)
+    }
+
+    /// Share the host and published-source target construction without conflating their seeds.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the ordered six-channel inventory is checked as one unit"
+    )]
+    fn check_with(
+        source: &BindingSymbols,
+        coordinate: &BindingSymbols,
+        output: &BindingSymbols,
+        previous: Option<&ParameterSymbol>,
         budget: &mut Budget,
     ) -> Result<Self, AdmissionError> {
         source.check_import()?;
@@ -69,11 +86,22 @@ impl SquarePairSymbols {
             (0..count)
                 .map(|index| {
                     let index = u64::try_from(index).map_err(|_| AdmissionError::ResourceLimit)?;
-                    ParameterEntry::paired(
-                        pairing.clone(),
-                        ParameterTarget::new(output.value().clone(), index)?,
-                        Some(ParameterTarget::new(coordinate.value().clone(), index)?),
-                    )
+                    let first = ParameterTarget::new(output.value().clone(), index)?;
+                    if let Some(previous) = previous {
+                        ParameterEntry::continued(
+                            pairing.clone(),
+                            first,
+                            coordinate.value(),
+                            previous.clone(),
+                            usize::try_from(index).map_err(|_| AdmissionError::ResourceLimit)?,
+                        )
+                    } else {
+                        ParameterEntry::paired(
+                            pairing.clone(),
+                            first,
+                            Some(ParameterTarget::new(coordinate.value().clone(), index)?),
+                        )
+                    }
                 })
                 .collect::<Result<_, _>>()?,
             budget,
@@ -119,7 +147,10 @@ impl SquarePairSymbols {
                     3 => vec![
                         local(0),
                         ManagedTarget::External {
-                            symbol: ManagedSymbol::Quantity(coordinate.value().clone()),
+                            symbol: previous.map_or_else(
+                                || ManagedSymbol::Quantity(coordinate.value().clone()),
+                                |prior| ManagedSymbol::Parameter(prior.clone()),
+                            ),
                             entry,
                         },
                     ],
@@ -134,8 +165,9 @@ impl SquarePairSymbols {
         Ok(Self {
             header: SquarePairHeader {
                 source: source.value().clone(),
-                coordinate: coordinate.value().clone(),
+                coordinate: coordinate.clone(),
                 identity_seed: source.value() == coordinate.value(),
+                continued: previous.is_some(),
             },
             selected,
             inventory,
@@ -154,7 +186,8 @@ impl SquarePairSymbols {
         self.header.coordinate()
     }
 
-    /// Whether the original source itself is the differentiated coordinate.
+    /// Whether this header's immediate source is the differentiated coordinate.
+    /// Continued headers are false even when the first Square had an identity seed.
     #[must_use]
     pub const fn identity_seed(&self) -> bool {
         self.header.identity_seed()
@@ -171,6 +204,29 @@ impl SquarePairSymbols {
     pub fn into_parts(self) -> (SquarePairHeader, Vec<ManagedSymbol>, ManagedInventory) {
         (self.header, self.selected, self.inventory)
     }
+
+    /// Check the next Square's targets against a retained paired source and its original seed.
+    /// The numerical owner must authenticate the published source and its current lineage.
+    /// # Errors
+    /// Refuses a substituted source, coordinate, target or incomplete companion inventory.
+    pub fn check_continuation(
+        prior: &SquarePairHeader,
+        source: &BindingSymbols,
+        previous: &ParameterSymbol,
+        output: &BindingSymbols,
+        budget: &mut Budget,
+    ) -> Result<Self, AdmissionError> {
+        if source.value() == prior.source() {
+            return Err(AdmissionError::ResultMismatch);
+        }
+        Self::check_with(
+            source,
+            prior.coordinate_symbols(),
+            output,
+            Some(previous),
+            budget,
+        )
+    }
 }
 
 impl SquarePairHeader {
@@ -183,13 +239,26 @@ impl SquarePairHeader {
     /// Original differentiated coordinate.
     #[must_use]
     pub const fn coordinate(&self) -> &QuantitySymbol {
+        self.coordinate.value()
+    }
+
+    /// Original coordinate and its complete checked host companion relation.
+    #[must_use]
+    pub const fn coordinate_symbols(&self) -> &BindingSymbols {
         &self.coordinate
     }
 
-    /// Whether the original source is the differentiated coordinate.
+    /// Whether this header's immediate source is the differentiated coordinate.
+    /// Continued headers are false even when the first Square had an identity seed.
     #[must_use]
     pub const fn identity_seed(&self) -> bool {
         self.identity_seed
+    }
+
+    /// Whether this header describes a Square applied to a published pair.
+    #[must_use]
+    pub const fn continued(&self) -> bool {
+        self.continued
     }
 }
 
@@ -197,6 +266,41 @@ impl SquarePairHeader {
 mod tests {
     use super::*;
     use crate::{Descriptor, Limits};
+
+    /// Equal descriptors cannot replace the original differentiation coordinate.
+    /// ´test:unit:square-derivative-continued-coordinate-identity-refusal´
+    #[test]
+    fn square_derivative_continued_coordinate_identity_refusal()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut budget = Budget::new(Limits::default())?;
+        let source =
+            BindingSymbols::declare(&Descriptor::ratio(), [2, 1], [true, true], &mut budget)?;
+        let other_coordinate =
+            BindingSymbols::declare(&Descriptor::ratio(), [2, 1], [true, true], &mut budget)?;
+        let first_output =
+            BindingSymbols::declare(&Descriptor::ratio(), [2, 1], [true, true], &mut budget)?;
+        let next_output =
+            BindingSymbols::declare(&Descriptor::ratio(), [2, 1], [true, true], &mut budget)?;
+        let original = SquarePairSymbols::check(&source, &source, &first_output, &mut budget)?;
+        let (header, _, _) = original.into_parts();
+        let substituted =
+            SquarePairSymbols::check(&source, &other_coordinate, &first_output, &mut budget)?;
+        let (_, selected, _) = substituted.into_parts();
+        let ManagedSymbol::Parameter(derivative) = &selected[3] else {
+            return Err("derivative channel is not a parameter".into());
+        };
+        assert!(matches!(
+            SquarePairSymbols::check_continuation(
+                &header,
+                &first_output,
+                derivative,
+                &next_output,
+                &mut budget,
+            ),
+            Err(AdmissionError::CompanionMismatch)
+        ));
+        Ok(())
+    }
 
     /// Ordered derivative targets cannot be substituted while the six payloads stay the same.
     /// ´test:unit:square-derivative-ordered-target-refusal´

@@ -17,7 +17,7 @@ pub(crate) mod contraction;
 mod cross;
 mod declarations;
 mod derivative;
-pub(crate) use derivative::check_square_pair;
+pub(crate) use derivative::{check_square_pair, check_square_power};
 mod error;
 mod evaluate;
 mod family;
