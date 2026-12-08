@@ -93,7 +93,7 @@ fn setup(fixed: bool) -> TestResult<Setup> {
                 &mut account,
                 coordinate_symbols.clone(),
                 axis,
-                &[[0.0, 0.0, 0.0]; 5],
+                &[[1.0, 0.0, 0.0]; 5],
             )?
             .0,
         )
@@ -181,17 +181,23 @@ fn readings(
 }
 
 /// Six channel records, six target vectors of five entries, and thirty target edges.
+fn square_inventory_backing_bytes() -> usize {
+    let cells = 5;
+    6 * size_of::<ManagedChannel>()
+        + 6 * cells * size_of::<Vec<ManagedTarget>>()
+        + 6 * cells * size_of::<ManagedTarget>()
+}
+
+/// The moved inventory is no longer a second Square-wrapper staged backing.
 fn square_scratch_bytes() -> usize {
     let cells = 5;
     6 * cells * size_of::<bool>()
         + cells * size_of::<crate::loan::ExternalPinSelection>()
         + 6 * size_of::<crate::loan::GeneralChannelGeometry>()
-        + 6 * size_of::<ManagedChannel>()
-        + 6 * cells * size_of::<Vec<ManagedTarget>>()
-        + 6 * cells * size_of::<ManagedTarget>()
 }
 
-/// A five-cell host Square needs 42 common checks and 35 paired root/evaluation visits.
+/// The 77 Work pins `prepare_square_pair` alone: membership and admission have their own pins.
+/// It counts 42 common checks and 35 paired root/evaluation visits for five cells.
 /// ´test:unit:square-derivative-request-work-and-byte-boundaries´
 #[test]
 fn square_derivative_request_work_and_byte_boundaries() -> TestResult {
@@ -204,13 +210,21 @@ fn square_derivative_request_work_and_byte_boundaries() -> TestResult {
             request,
         } = setup(false)?;
         let scratch = square_scratch_bytes();
+        assert_eq!(size_of::<crate::loan::ExternalPinSelection>(), 24);
+        assert_eq!(size_of::<crate::loan::GeneralChannelGeometry>(), 96);
+        assert_eq!(size_of::<ManagedChannel>(), 48);
+        assert_eq!(size_of::<Vec<ManagedTarget>>(), 24);
+        assert_eq!(size_of::<ManagedTarget>(), 24);
+        assert_eq!(scratch, 726);
         assert_eq!(
-            request.symbols.inventory().backing_bytes(),
-            scratch
-                - 6 * 5 * size_of::<bool>()
-                - 5 * size_of::<crate::loan::ExternalPinSelection>()
-                - 6 * size_of::<crate::loan::GeneralChannelGeometry>()
+            request
+                .inventory()
+                .ok_or("missing Square inventory")?
+                .backing_bytes(),
+            square_inventory_backing_bytes()
         );
+        assert_eq!(square_inventory_backing_bytes(), 1728);
+        assert_eq!(scratch + square_inventory_backing_bytes(), 2454);
         let prior = account.usage().work;
         let limits = Limits {
             work: prior + required_work - u64::from(work_short),
@@ -291,18 +305,59 @@ fn square_derivative_late_allocation_prefix() -> TestResult {
     let attempts = crate::loan::fault::Injection::attempts();
     let [acquired, retained, destroyed] = crate::loan::fault::Injection::prefix();
     drop(injection);
-    assert!(matches!(
-        outcome,
+    let returned = match outcome {
         SquarePairAdmission::Refused(
             SquarePairError::Loan(crate::LoanError::AllocationRefused),
-            _
-        )
-    ));
+            returned,
+        ) => returned,
+        other => return Err(format!("late Square admission: {other:?}").into()),
+    };
+    assert_eq!(
+        returned
+            .inventory()
+            .ok_or("missing returned Square inventory")?
+            .backing_bytes(),
+        square_inventory_backing_bytes()
+    );
     assert_eq!(attempts, final_allocation + 1);
     assert!(acquired > 0);
     assert_eq!(acquired, retained + destroyed);
     assert_eq!(heap.loans.elements()?, before);
     assert!(account.usage().work > prior);
+    Ok(())
+}
+
+/// A refused membership preparation returns the moved checked inventory to its caller.
+/// ´test:unit:square-derivative-membership-refusal-returns-inventory´
+#[test]
+fn square_derivative_membership_refusal_returns_inventory() -> TestResult {
+    let Setup {
+        mut heap,
+        mut account,
+        request,
+    } = setup(false)?;
+    let prior = account.usage().work;
+    account.ledger = Budget::new(Limits {
+        work: prior + 77,
+        ..Limits::default()
+    })?;
+    account.ledger.work(prior, crate::loan::AT)?;
+    let returned = match heap.request_square_pair(request, &mut account) {
+        SquarePairAdmission::Refused(
+            SquarePairError::Loan(crate::LoanError::Budget(_)),
+            returned,
+        ) => returned,
+        other => return Err(format!("membership refusal: {other:?}").into()),
+    };
+    assert_eq!(account.usage().work, prior + 77);
+    assert!(returned.symbols().identity_seed());
+    assert_eq!(
+        returned
+            .inventory()
+            .ok_or("missing returned Square inventory")?
+            .backing_bytes(),
+        square_inventory_backing_bytes()
+    );
     Ok(())
 }
 

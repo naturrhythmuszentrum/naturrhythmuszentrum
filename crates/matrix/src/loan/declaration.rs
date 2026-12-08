@@ -234,6 +234,12 @@ impl GeneralTileDeclaration {
         }
     }
 
+    /// Return the original checked symbols when native admission returns its request.
+    #[must_use]
+    pub(crate) fn into_membership_parts(self) -> (Vec<ManagedSymbol>, ManagedInventory) {
+        (*self.membership).into_parts()
+    }
+
     /// Identity shared by the declaration and its owned preparation.
     #[must_use]
     pub const fn identity(&self) -> u64 {

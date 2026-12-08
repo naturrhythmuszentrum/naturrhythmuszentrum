@@ -29,7 +29,7 @@ pub use inventory::{ManagedChannel, ManagedInventory, ManagedRole, ManagedSymbol
 pub use parameters::{ParameterEntry, ParameterSymbol, ParameterTarget};
 pub use recipe::{CopyWitness, HomogeneousRecipe};
 pub use schema::SymbolSchema;
-pub use square_pair::SquarePairSymbols;
+pub use square_pair::{SquarePairHeader, SquarePairSymbols};
 pub use symbols::{BindingSymbols, CompanionKind, QuantitySymbol, SymbolKind};
 
 /// A refused exact symbol relation, independent of any numerical heap.

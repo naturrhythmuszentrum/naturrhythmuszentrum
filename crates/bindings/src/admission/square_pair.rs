@@ -9,18 +9,25 @@ use crate::PairingWitness;
 use nrz_cas::limits::Budget;
 
 /// A checked original host association; numerical values and native storage are absent.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct SquarePairSymbols {
+    /// Checked original source and seed retained by the numerical owner.
+    header: SquarePairHeader,
+    /// Ordered six targets passed to native membership preparation.
+    selected: Vec<ManagedSymbol>,
+    /// Checked roles and edges for every paired channel.
+    inventory: ManagedInventory,
+}
+
+/// Small checked Square association retained after the inventory moves to membership.
+#[derive(Debug)]
+pub struct SquarePairHeader {
     /// Original Square operand.
     source: QuantitySymbol,
     /// Original host differentiation coordinate.
     coordinate: QuantitySymbol,
     /// Seed one iff both original declarations are the same symbol.
     identity_seed: bool,
-    /// Ordered six targets passed to native membership preparation.
-    selected: Vec<ManagedSymbol>,
-    /// Checked roles and edges for every paired channel.
-    inventory: ManagedInventory,
 }
 
 impl SquarePairSymbols {
@@ -125,9 +132,11 @@ impl SquarePairSymbols {
         }
         let inventory = ManagedInventory::check(channels, budget)?;
         Ok(Self {
-            source: source.value().clone(),
-            coordinate: coordinate.value().clone(),
-            identity_seed: source.value() == coordinate.value(),
+            header: SquarePairHeader {
+                source: source.value().clone(),
+                coordinate: coordinate.value().clone(),
+                identity_seed: source.value() == coordinate.value(),
+            },
             selected,
             inventory,
         })
@@ -136,19 +145,19 @@ impl SquarePairSymbols {
     /// Original source whose checked Square is evaluated.
     #[must_use]
     pub const fn source(&self) -> &QuantitySymbol {
-        &self.source
+        self.header.source()
     }
 
     /// Original differentiated coordinate, distinct from a fixed parameter if seed zero.
     #[must_use]
     pub const fn coordinate(&self) -> &QuantitySymbol {
-        &self.coordinate
+        self.header.coordinate()
     }
 
     /// Whether the original source itself is the differentiated coordinate.
     #[must_use]
     pub const fn identity_seed(&self) -> bool {
-        self.identity_seed
+        self.header.identity_seed()
     }
 
     /// Ordered requested output channels and checked target edges.
@@ -159,8 +168,28 @@ impl SquarePairSymbols {
 
     /// Move the checked ordered output meaning into native membership preparation.
     #[must_use]
-    pub fn into_inventory(self) -> (Vec<ManagedSymbol>, ManagedInventory) {
-        (self.selected, self.inventory)
+    pub fn into_parts(self) -> (SquarePairHeader, Vec<ManagedSymbol>, ManagedInventory) {
+        (self.header, self.selected, self.inventory)
+    }
+}
+
+impl SquarePairHeader {
+    /// Original Square operand.
+    #[must_use]
+    pub const fn source(&self) -> &QuantitySymbol {
+        &self.source
+    }
+
+    /// Original differentiated coordinate.
+    #[must_use]
+    pub const fn coordinate(&self) -> &QuantitySymbol {
+        &self.coordinate
+    }
+
+    /// Whether the original source is the differentiated coordinate.
+    #[must_use]
+    pub const fn identity_seed(&self) -> bool {
+        self.identity_seed
     }
 }
 
@@ -186,6 +215,32 @@ mod tests {
         channels[3] = ManagedChannel::new(derivative.symbol().clone(), derivative.role(), targets);
         assert!(matches!(
             ManagedInventory::check(channels, &mut budget),
+            Err(AdmissionError::CompanionMismatch)
+        ));
+        Ok(())
+    }
+
+    /// An evaluation error can target a derivative, but cannot target its bound.
+    /// ´test:unit:square-derivative-bound-is-not-evaluation-target´
+    #[test]
+    fn square_derivative_bound_is_not_evaluation_target() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let mut budget = Budget::new(Limits::default())?;
+        let source =
+            BindingSymbols::declare(&Descriptor::ratio(), [2, 1], [true, true], &mut budget)?;
+        let output =
+            BindingSymbols::declare(&Descriptor::ratio(), [2, 1], [true, true], &mut budget)?;
+        let symbols = SquarePairSymbols::check(&source, &source, &output, &mut budget)?;
+        let channels = symbols.inventory().channels();
+        let ManagedSymbol::Parameter(derivative) = channels[3].symbol() else {
+            return Err("derivative channel is not a parameter".into());
+        };
+        let ManagedSymbol::Parameter(bound) = channels[4].symbol() else {
+            return Err("bound channel is not a parameter".into());
+        };
+        assert!(ParameterEntry::evaluation(derivative.clone(), 0).is_ok());
+        assert!(matches!(
+            ParameterEntry::evaluation(bound.clone(), 0),
             Err(AdmissionError::CompanionMismatch)
         ));
         Ok(())

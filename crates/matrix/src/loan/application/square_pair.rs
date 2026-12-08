@@ -12,7 +12,8 @@ use crate::loan::{
 };
 use nrz_bindings::readings::algebra::{Location, limits::BudgetKind};
 use nrz_bindings::{
-    CheckedSensitivity, ManagedSymbol, SensitivityKernel, SensitivityRecipe, SquarePairSymbols,
+    CheckedSensitivity, ManagedInventory, ManagedSymbol, SensitivityKernel, SensitivityRecipe,
+    SquarePairHeader, SquarePairSymbols,
 };
 use nrz_scalar::{ArithmeticContext, ArithmeticFailure, Enclosure, Finite};
 use std::rc::Rc;
@@ -26,8 +27,10 @@ pub struct SquarePairRequest {
     pub coordinate: Option<BundlePin<f64>>,
     /// Symbolic proof constructed from the checked operation within matrix.
     proof: Rc<CheckedSensitivity>,
-    /// Six checked numerical targets and their original correspondences.
-    pub symbols: SquarePairSymbols,
+    /// Only the source and seed identities, without per-cell backing.
+    symbols: SquarePairHeader,
+    /// Checked per-cell inventory, absent only while the general owner holds it.
+    inventory: Option<(Vec<ManagedSymbol>, ManagedInventory)>,
 }
 
 impl SquarePairRequest {
@@ -45,12 +48,26 @@ impl SquarePairRequest {
             symbols.identity_seed(),
         )
         .map_err(ApplicationError::from)?;
+        let (symbols, selected, inventory) = symbols.into_parts();
         Ok(Self {
             value,
             coordinate,
             proof,
             symbols,
+            inventory: Some((selected, inventory)),
         })
+    }
+
+    /// Checked source, coordinate and seed retained beside the general owner.
+    #[must_use]
+    pub const fn symbols(&self) -> &SquarePairHeader {
+        &self.symbols
+    }
+
+    /// Original per-cell inventory before admission or after a refusal.
+    #[must_use]
+    pub fn inventory(&self) -> Option<&ManagedInventory> {
+        self.inventory.as_ref().map(|(_, inventory)| inventory)
     }
 }
 
@@ -281,30 +298,38 @@ impl Heap {
     /// Admit one paired Square through the general native owner after original checks.
     pub fn request_square_pair(
         &mut self,
-        request: SquarePairRequest,
+        mut request: SquarePairRequest,
         account: &mut ExecutionAccount,
     ) -> SquarePairAdmission {
         match self.prepare_square_pair(&request, account) {
             Ok((roots, source_channels, geometry, selections)) => {
-                let (symbols, inventory) = request.symbols.clone().into_inventory();
+                let Some((selected, inventory)) = request.inventory.take() else {
+                    return SquarePairAdmission::Refused(SquarePairError::Phase, request);
+                };
                 let membership = match self.prepare_managed_membership(
-                    ManagedMembershipRequest::new(symbols.clone(), inventory),
+                    ManagedMembershipRequest::new(selected, inventory),
                     account,
                 ) {
                     ManagedMembershipOutcome::Prepared(membership) => membership,
-                    ManagedMembershipOutcome::Refused(error, _) => {
+                    ManagedMembershipOutcome::Refused(error, returned) => {
+                        request.inventory = Some(returned.into_parts());
                         return SquarePairAdmission::Refused(error.into(), request);
                     }
                 };
+                let symbols = membership.original().to_vec();
                 let source = match self.retain_pin(&request.value.input, account) {
                     Ok(pin) => pin,
-                    Err(error) => return SquarePairAdmission::Refused(error.into(), request),
+                    Err(error) => {
+                        request.inventory = Some((*membership).into_parts());
+                        return SquarePairAdmission::Refused(error.into(), request);
+                    }
                 };
                 let mut external = vec![GeneralInputUse::Fixed64(source)];
                 if let Some(coordinate) = &request.coordinate {
                     let retained = match self.retain_pin(coordinate, account) {
                         Ok(pin) => pin,
                         Err(error) => {
+                            request.inventory = Some((*membership).into_parts());
                             return SquarePairAdmission::Refused(error.into(), request);
                         }
                     };
@@ -328,7 +353,8 @@ impl Heap {
                             evaluated: false,
                         })
                     }
-                    GeneralLoanRequest::Refused(error, _) => {
+                    GeneralLoanRequest::Refused(error, returned) => {
+                        request.inventory = Some(returned.declaration.into_membership_parts());
                         SquarePairAdmission::Refused(error.into(), request)
                     }
                 }
@@ -370,9 +396,10 @@ impl Heap {
             })?;
         authenticate_proof(request)?;
         let source = source_bundle(&request.value.input)?;
+        let inventory = request.inventory().ok_or(SquarePairError::Phase)?;
         if source.declaration.symbols.value() != request.symbols.source()
             || request.value.destination.symbols.value()
-                != match request.symbols.inventory().channels()[0].symbol() {
+                != match inventory.channels()[0].symbol() {
                     ManagedSymbol::Quantity(value) => value,
                     ManagedSymbol::Parameter(_) => return Err(SquarePairError::Authority),
                 }
@@ -405,7 +432,6 @@ impl Heap {
             .and_then(|bytes| {
                 bytes.checked_add(6usize.checked_mul(size_of::<GeneralChannelGeometry>())?)
             })
-            .and_then(|bytes| bytes.checked_add(request.symbols.inventory().backing_bytes()))
             .ok_or(SquarePairError::Resource)?;
         let at = Location::new("Square pair request inventory");
         account
