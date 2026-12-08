@@ -129,7 +129,7 @@ Adopted by (`rule:nrz:diagnostic-observation-no-pins`). Maintain necessary Work 
 
 **Proposal (Test observation integrity without prescribing production counts)** · `proposal:nrz:layout-accounting-observer-tests`
 
-Settled by (`rule:nrz:diagnostic-observation-no-pins`) and the clarified (`req:nrz:tiles-streams-work-trace-layer`). Test availability when enabled, identities and units, coherent interval/transfer joins, explicit loss/incompleteness, bounded storage and unchanged semantic results and admission accounts with observation disabled. Do not assert a production request's visit, allocation, copy or arithmetic vector against fixed expected values. Keep Work and admission-byte controls, separating intertwined assertions by their admission or diagnostic purpose. Migration of existing diagnostic pins waits until LC closing; this design changes no test implementation.
+Settled by (`rule:nrz:diagnostic-observation-no-pins`) and the clarified (`req:nrz:tiles-streams-work-trace-layer`). Test availability when enabled, identities and units, coherent interval/transfer joins, explicit loss/incompleteness, bounded storage and unchanged semantic results and admission accounts with observation disabled. Do not assert a production request's visit, allocation, copy or arithmetic vector against fixed expected values. Keep Work and admission-byte controls, separating intertwined assertions by their admission or diagnostic purpose. Migration of existing diagnostic pins waits until LC closing in (`step:nrz:backlog-diagnostic-observation-migration`); this design changes no test implementation.
 
 **Proposal (Independent checks of the instrument)** · `proposal:nrz:layout-accounting-synthetic-tests`
 
