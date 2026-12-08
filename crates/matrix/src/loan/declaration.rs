@@ -863,17 +863,23 @@ fn loan_general_byte_boundaries() -> Result<(), Box<dyn std::error::Error>> {
 
     for format in [GeneralScalarFormat::Binary32, GeneralScalarFormat::Binary64] {
         for staged in [false, true] {
-            let required = if staged { 19_027 } else { 12_026 };
+            let (required, one_below) = if staged {
+                (19_027, 19_026)
+            } else {
+                (12_026, 12_025)
+            };
+            assert_eq!(required - one_below, 1);
             for short in [false, true] {
+                let selected_limit = if short { one_below } else { required };
                 let mut heap = Heap::new(crate::HeapLimits::default())?;
                 let mut account = ExecutionAccount::new(Budget::new(Limits {
                     output_bytes: if staged {
                         u64::MAX
                     } else {
-                        required - u64::from(short)
+                        selected_limit
                     },
                     staged_payload_bytes: if staged {
-                        required - u64::from(short)
+                        selected_limit
                     } else {
                         u64::MAX
                     },
@@ -899,7 +905,7 @@ fn loan_general_byte_boundaries() -> Result<(), Box<dyn std::error::Error>> {
                     ) if short => {
                         assert_eq!(actual, staged);
                         assert_eq!(used, required);
-                        assert_eq!(limit, required - 1);
+                        assert_eq!(limit, one_below);
                         assert!(heap.loans.groups.is_empty());
                     }
                     other => return Err(format!("unexpected byte boundary: {other:?}").into()),
