@@ -30,6 +30,166 @@ fn ledger() -> Result<Budget, Fault> {
     Budget::new(Limits::default())
 }
 
+/// A selected warm root remains the same authority and exports independently replayable proof.
+/// ´test:unit:lc-root-cache-cold-warm-replay´
+#[test]
+fn lc_root_cache_cold_warm_replay() -> TestResult {
+    let mut source = fixture()?;
+    let mut session = crate::exact_cache::ExactCacheSession::new();
+    let mut warm = crate::exact_cache::ExactWarmIndex::new();
+    let mut cold_budget = ledger()?;
+    let cold = source.cas.construct_lc_root_indexed_with_warm(
+        &mut session,
+        &mut warm,
+        &source.request,
+        &mut cold_budget,
+    )?;
+    assert_eq!(cold_budget.usage().work, 351_113);
+    let before = source.cas.counts();
+
+    let mut fresh_session = crate::exact_cache::ExactCacheSession::new();
+    let mut hit_budget = Budget::new(Limits {
+        work: 164_002,
+        ..Limits::default()
+    })?;
+    hit_budget.work(7, AT)?;
+    let hit = source.cas.construct_lc_root_indexed_with_warm(
+        &mut fresh_session,
+        &mut warm,
+        &source.request,
+        &mut hit_budget,
+    )?;
+    assert_eq!(hit_budget.usage().work, 164_002);
+    assert_eq!(hit.judgment, cold.judgment);
+    assert_eq!(source.cas.counts(), before);
+    assert!(fresh_session.is_empty());
+    assert!(
+        hit.probe_receipt()
+            .ok_or("missing warm selection receipt")?
+            .iter()
+            .any(|probe| probe.reason == crate::exact_cache::ProbeReason::Selected)
+    );
+
+    let mut short = Budget::new(Limits {
+        work: 164_001,
+        ..Limits::default()
+    })?;
+    short.work(7, AT)?;
+    let fault = source
+        .cas
+        .construct_lc_root_indexed_with_warm(
+            &mut fresh_session,
+            &mut warm,
+            &source.request,
+            &mut short,
+        )
+        .expect_err("one below cumulative warm Work");
+    assert!(matches!(
+        fault.kind,
+        crate::FaultKind::Exhausted {
+            budget: crate::budget::BudgetKind::Work,
+            ..
+        }
+    ));
+    assert_eq!(short.usage().work, 157_157);
+    assert_eq!(source.cas.counts(), before);
+
+    let certificate = hit.certificate(&source.cas, &mut ledger()?)?;
+    let mut receiver = fixture()?;
+    let replayed = receiver
+        .cas
+        .check_lc_root(&receiver.request, &certificate, &mut ledger()?)?;
+    assert_eq!(
+        replayed.request(&receiver.cas, &mut ledger()?)?,
+        &receiver.request
+    );
+    assert_eq!(
+        replayed.certificate(&receiver.cas, &mut ledger()?)?,
+        certificate
+    );
+    let mut changed_bytes = certificate.to_bytes(&mut ledger()?)?;
+    let last = changed_bytes.len() - 1;
+    changed_bytes[last] ^= 1;
+    let changed = Certificate::from_bytes(&changed_bytes, &mut ledger()?)?;
+    let mut altered_receiver = fixture()?;
+    let fault = altered_receiver
+        .cas
+        .check_lc_root(&altered_receiver.request, &changed, &mut ledger()?)
+        .expect_err("changed proof must fail independent replay");
+    assert!(matches!(fault.kind, crate::FaultKind::Invalid(_)));
+    Ok(())
+}
+
+/// Eviction loses a finder route while the checked root and rollback authority remain distinct.
+/// ´test:unit:lc-root-cache-eviction-and-rollback´
+#[test]
+fn lc_root_cache_eviction_and_rollback() -> TestResult {
+    let mut f = fixture()?;
+    let mut session = crate::exact_cache::ExactCacheSession::new();
+    let mut warm = crate::exact_cache::ExactWarmIndex::with_limits(7_000, 2);
+    let first = f.cas.construct_lc_root_indexed_with_warm(
+        &mut session,
+        &mut warm,
+        &f.request,
+        &mut ledger()?,
+    )?;
+    let first_serial = warm.last_serial().ok_or("missing root admission")?;
+    let mut changed = f.request.clone();
+    changed.positions[0] = 3;
+    let second = f.cas.construct_lc_root_indexed_with_warm(
+        &mut session,
+        &mut warm,
+        &changed,
+        &mut ledger()?,
+    )?;
+    assert_ne!(second.judgment, first.judgment);
+    assert!(
+        second
+            .probe_receipt()
+            .ok_or("missing probes")?
+            .iter()
+            .any(|probe| probe.reason == crate::exact_cache::ProbeReason::Statement)
+    );
+    assert_eq!(warm.last_evicted_serial(), Some(first_serial));
+    assert_eq!(first.request(&f.cas, &mut ledger()?)?, &f.request);
+
+    let mut foreign = fixture()?;
+    let fault = foreign
+        .cas
+        .construct_lc_root_indexed_with_warm(
+            &mut crate::exact_cache::ExactCacheSession::new(),
+            &mut warm,
+            &foreign.request,
+            &mut ledger()?,
+        )
+        .expect_err("foreign owner cannot inherit warm authority");
+    assert!(matches!(
+        fault.kind,
+        crate::FaultKind::Invalid(crate::InvalidCode::ForeignHandle)
+    ));
+
+    let before_rollback = warm.last_serial().ok_or("missing second admission")?;
+    let fault = f
+        .cas
+        .transaction(&mut ledger()?, |_, _| {
+            Err::<(), _>(Fault::invalid(crate::InvalidCode::Reference, AT))
+        })
+        .expect_err("rolled-back graph suffix");
+    assert!(matches!(fault.kind, crate::FaultKind::Invalid(_)));
+    assert_eq!(first.request(&f.cas, &mut ledger()?)?, &f.request);
+    warm.prepare(&f.cas)?;
+    assert!(warm.is_empty());
+    let readmitted = f.cas.construct_lc_root_indexed_with_warm(
+        &mut crate::exact_cache::ExactCacheSession::new(),
+        &mut warm,
+        &f.request,
+        &mut ledger()?,
+    )?;
+    assert_eq!(readmitted.judgment, first.judgment);
+    assert!(warm.last_serial().ok_or("missing readmission")? > before_rollback);
+    Ok(())
+}
+
 /// A matching index key cannot promote an unrelated graph handle to root authority.
 /// ´test:unit:lc-root-cache-skips-ineligible-first-proof´
 #[test]
