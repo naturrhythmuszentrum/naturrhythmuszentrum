@@ -193,6 +193,8 @@ struct Plan {
     group_capacity: usize,
     /// Planned debit backing capacity.
     debit_capacity: usize,
+    /// Binding cover occupation after the separate root descriptor is skipped.
+    cover_end: usize,
     /// Vacant or appended debit destinations in ascending order.
     debit_slots: Vec<usize>,
     /// Nonwrapping publication/terminal headroom.
@@ -238,6 +240,11 @@ impl Plan {
             .slots
             .planned_len(channels.checked_add(1).ok_or(LoanError::CountOverflow)?)?
             .max(heap.loans.groups.capacity());
+        let cover_end = heap
+            .descriptors
+            .slots
+            .planned_cover_end_after(channels.checked_add(1).ok_or(LoanError::CountOverflow)?, 1)?
+            .max(heap.symbols.cover_capacity());
         let debit_capacity = add(*debit_slots.last().ok_or(LoanError::CountOverflow)?, 1)?
             .max(heap.loans.debits.capacity());
         heap.limits.check_inventory_records(debit_capacity)?;
@@ -245,6 +252,7 @@ impl Plan {
             debit_count,
             group_capacity,
             debit_capacity,
+            cover_end,
             debit_slots,
             revision: heap.loans.admission_revision()?,
             cleanup: CleanupReceipt {
@@ -393,6 +401,8 @@ impl Plan {
             heap.masks.masks.growth_bytes_reserved(channels)?,
             super::growth(&heap.loans.groups, self.group_capacity)?,
             super::growth(&heap.loans.debits, self.debit_capacity)?,
+            heap.symbols
+                .cover_table_growth(self.cover_end, heap.limits.descriptors)?,
         ] {
             retained = add(retained, growth)?;
             overlap = add(overlap, old)?;
@@ -524,6 +534,7 @@ fn prepare(
         identity.declaration,
         &request.selected,
         &descriptor_plan.keys()[1..],
+        plan.cover_end,
         heap.limits.descriptors,
         budget,
     )?;

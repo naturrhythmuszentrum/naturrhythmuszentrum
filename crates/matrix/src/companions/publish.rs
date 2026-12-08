@@ -270,7 +270,7 @@ fn prepare_regions<P: Scalar + 'static>(
         return Err(JointError::LengthMismatch);
     }
     for (&key, declaration) in keys.iter().zip(declarations) {
-        covers.push(heap.symbols.prepare_parameter(
+        covers.push(heap.symbols.prepare_owned_parameter(
             key,
             declaration.clone(),
             heap.limits.descriptors,

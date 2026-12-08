@@ -8,6 +8,17 @@ use crate::heap::identity::Key;
 use crate::{Extent, Handle, Heap, HeapError, PublishedBundle, Value, ValueStamp};
 use nrz_bindings::{BindingSymbols, Budget, Descriptor, Limits, QuantitySymbol};
 use nrz_scalar::Scalar;
+use std::rc::Rc;
+
+use super::live::{Group, OwnerSpot};
+
+/// Shared record allocation without descending into its separately reserved contents.
+fn group_record_bytes() -> Result<usize, HeapError> {
+    std::alloc::Layout::new::<[usize; 2]>()
+        .extend(std::alloc::Layout::new::<Group>())
+        .map(|(layout, _)| layout.pad_to_align().size())
+        .map_err(|_| HeapError::Capacity)
+}
 
 /// A checked declaration covering every numerical entry of its allocation.
 #[derive(Clone, Debug)]
@@ -15,6 +26,13 @@ pub(crate) enum Sponsor {
     /// Closed homogeneous recipe, covering the complete declared rectangle.
     Homogeneous(QuantitySymbol),
     /// Per-entry parameter meanings and their exact mathematical targets.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "caller-supplied parameter cover remains a tested route"
+        )
+    )]
     Parameter(nrz_bindings::ParameterSymbol),
     /// Contribution parameter allocated by this heap's cover preparation.
     OwnedParameter(nrz_bindings::ParameterSymbol),
@@ -49,6 +67,8 @@ pub(crate) struct RegionCover {
 /// One coverage inventory for homogeneous recipes and general physical readings.
 #[derive(Debug, Default)]
 pub(crate) struct Inventory {
+    /// Heap scope that holds transferred Group allocations.
+    scope: u64,
     /// One full cover per occupied numerical allocation.
     entries: Vec<Option<RegionCover>>,
     /// Selected aliases retain the exact reading and all its structural dependencies.
@@ -59,13 +79,6 @@ pub(crate) struct Inventory {
 
 /// Direct resident backing of the binding tables and transferred record allocations.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "complete child residence precedes heap baseline integration"
-    )
-)]
 pub(crate) struct Residence {
     /// Actual capacity backing of the tables and installed cover vectors.
     pub(crate) direct: usize,
@@ -172,14 +185,68 @@ fn binding_contribution_record_residence() -> Result<(), Box<dyn std::error::Err
 }
 
 impl Inventory {
+    /// Install the heap scope without allocating a second owner table.
+    pub(crate) fn new(scope: u64) -> Self {
+        Self {
+            scope,
+            ..Self::default()
+        }
+    }
+
+    /// Name the first remaining in-heap edge of a shared reading allocation.
+    fn spot_for(&self, group: &Rc<Group>) -> Option<OwnerSpot> {
+        for cover in self.entries.iter().flatten() {
+            if let Sponsor::Readings(actual) = &cover.sponsor
+                && Rc::ptr_eq(actual, group)
+            {
+                return Some(OwnerSpot::Sponsor(cover.key));
+            }
+            if let Some(index) = cover
+                .readers
+                .iter()
+                .position(|actual| Rc::ptr_eq(actual, group))
+            {
+                return Some(OwnerSpot::Reader(cover.key, index));
+            }
+        }
+        if let Some(index) = self
+            .observers
+            .iter()
+            .position(|actual| Rc::ptr_eq(actual, group))
+        {
+            return Some(OwnerSpot::Observer(index));
+        }
+        self.selections
+            .iter()
+            .flatten()
+            .find(|selected| Rc::ptr_eq(&selected.reading.group, group))
+            .map(|selected| OwnerSpot::Selection(selected.key))
+    }
+
+    /// A displaced counting edge moves only within this binding owner.
+    fn rehome(&self, group: &Rc<Group>, displaced: OwnerSpot) {
+        if group.scope == self.scope && group.owner_spot.get() == Some(displaced) {
+            group.owner_spot.set(self.spot_for(group));
+        }
+    }
+
+    /// A newly installed edge takes a count only if no earlier heap edge holds it.
+    fn claim(&self, group: &Rc<Group>, spot: OwnerSpot) {
+        if group.scope == self.scope && group.owner_spot.get().is_none() {
+            group.owner_spot.set(Some(spot));
+        }
+    }
+
+    /// Price one transferred Group at its first live binding-owner edge.
+    fn owned_group(&self, group: &Rc<Group>, spot: OwnerSpot) -> Result<usize, HeapError> {
+        if group.scope == self.scope && group.owner_spot.get() == Some(spot) {
+            group_record_bytes()
+        } else {
+            Ok(0)
+        }
+    }
+
     /// Inventory direct binding backing and transferred contribution records.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "complete child residence precedes heap baseline integration"
-        )
-    )]
     pub(crate) fn residence(&self) -> Result<Residence, HeapError> {
         use std::{cell::Cell, mem::size_of, rc::Rc};
 
@@ -220,21 +287,52 @@ impl Inventory {
                     .and_then(|sum| sum.checked_add(readers))
                     .ok_or(HeapError::Capacity)
             })?;
+        let owned =
+            self.entries
+                .iter()
+                .flatten()
+                .try_fold(0_usize, |bytes, cover| {
+                    let sponsor_bytes = match &cover.sponsor {
+                        Sponsor::OwnedParameter(_) => {
+                            nrz_bindings::ParameterSymbol::record_allocation_bytes()
+                                .ok_or(HeapError::Capacity)?
+                        }
+                        Sponsor::Readings(group) => {
+                            self.owned_group(group, OwnerSpot::Sponsor(cover.key))?
+                        }
+                        _ => 0,
+                    };
+                    let reader_bytes = cover.readers.iter().enumerate().try_fold(
+                        0_usize,
+                        |sum, (index, group)| {
+                            sum.checked_add(
+                                self.owned_group(group, OwnerSpot::Reader(cover.key, index))?,
+                            )
+                            .ok_or(HeapError::Capacity)
+                        },
+                    )?;
+                    bytes
+                        .checked_add(sponsor_bytes)
+                        .and_then(|sum| sum.checked_add(reader_bytes))
+                        .ok_or(HeapError::Capacity)
+                })?;
         let owned = self
-            .entries
+            .observers
+            .iter()
+            .enumerate()
+            .try_fold(owned, |sum, (index, group)| {
+                sum.checked_add(self.owned_group(group, OwnerSpot::Observer(index))?)
+                    .ok_or(HeapError::Capacity)
+            })?;
+        let owned = self
+            .selections
             .iter()
             .flatten()
-            .try_fold(0_usize, |bytes, cover| {
-                if matches!(&cover.sponsor, Sponsor::OwnedParameter(_)) {
-                    bytes
-                        .checked_add(
-                            nrz_bindings::ParameterSymbol::record_allocation_bytes()
-                                .ok_or(HeapError::Capacity)?,
-                        )
-                        .ok_or(HeapError::Capacity)
-                } else {
-                    Ok(bytes)
-                }
+            .try_fold(owned, |sum, selected| {
+                sum.checked_add(
+                    self.owned_group(&selected.reading.group, OwnerSpot::Selection(selected.key))?,
+                )
+                .ok_or(HeapError::Capacity)
             })?;
         Ok(Residence { direct, owned })
     }
@@ -242,6 +340,59 @@ impl Inventory {
     #[cfg(test)]
     pub(crate) const fn table_capacities(&self) -> (usize, usize) {
         (self.entries.capacity(), self.selections.capacity())
+    }
+
+    /// Existing backing is part of every admitted cover-table end.
+    pub(crate) const fn cover_capacity(&self) -> usize {
+        self.entries.capacity()
+    }
+
+    /// Exact cover-table replacement bytes and the authenticated old backing.
+    pub(crate) fn cover_table_growth(
+        &self,
+        end: usize,
+        limit: usize,
+    ) -> Result<(usize, usize), HeapError> {
+        if end > limit {
+            return Err(HeapError::Capacity);
+        }
+        let old_capacity = self.entries.capacity();
+        if end <= old_capacity {
+            return Ok((0, 0));
+        }
+        let new_capacity =
+            crate::heap::slots::growth_capacity::<Option<RegionCover>>(old_capacity, end)?;
+        let width = std::mem::size_of::<Option<RegionCover>>();
+        let old = old_capacity.checked_mul(width).ok_or(HeapError::Capacity)?;
+        let new = new_capacity.checked_mul(width).ok_or(HeapError::Capacity)?;
+        Ok((new.checked_sub(old).ok_or(HeapError::Capacity)?, old))
+    }
+
+    /// Acquire the checked replacement before preparing any cover in this import.
+    pub(crate) fn reserve_cover_table(
+        &mut self,
+        end: usize,
+        limit: usize,
+    ) -> Result<(), HeapError> {
+        self.cover_table_growth(end, limit)?;
+        if end > self.entries.capacity() {
+            let capacity = crate::heap::slots::growth_capacity::<Option<RegionCover>>(
+                self.entries.capacity(),
+                end,
+            )?;
+            #[cfg(test)]
+            crate::loan::fault::before().map_err(|_| HeapError::Capacity)?;
+            let mut replacement = Vec::new();
+            replacement
+                .try_reserve_exact(capacity)
+                .map_err(|_| HeapError::Capacity)?;
+            if replacement.capacity() != capacity {
+                return Err(HeapError::Capacity);
+            }
+            replacement.append(&mut self.entries);
+            self.entries = replacement;
+        }
+        Ok(())
     }
 
     /// A selected reading belongs to this inventory and resolves through its allocation sponsor.
@@ -284,12 +435,17 @@ impl Inventory {
         selected: super::live::selected::SelectedReading,
         symbols: BindingSymbols,
     ) {
+        let group = Rc::clone(&selected.group);
         if let Some(slot) = self.selections.get_mut(key.slot) {
-            *slot = Some(Selection {
+            let old = slot.replace(Selection {
                 key,
                 reading: selected,
                 symbols,
             });
+            if let Some(old) = &old {
+                self.rehome(&old.reading.group, OwnerSpot::Selection(old.key));
+            }
+            self.claim(&group, OwnerSpot::Selection(key));
         }
     }
 
@@ -348,7 +504,14 @@ impl Inventory {
         )
     }
 
-    /// Prepare a complete independently declared parameter allocation.
+    /// Prepare a complete caller-owned parameter allocation.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "caller-supplied parameter cover remains a tested route"
+        )
+    )]
     pub(crate) fn prepare_parameter(
         &mut self,
         key: Key,
@@ -363,7 +526,7 @@ impl Inventory {
         self.reserve_cover(key, stamp, Sponsor::Parameter(symbol), count, limit)
     }
 
-    /// Retain the parameter record created by this heap's contribution preparation.
+    /// Retain a parameter record created by this heap's preparation.
     pub(crate) fn prepare_owned_parameter(
         &mut self,
         key: Key,
@@ -433,6 +596,8 @@ impl Inventory {
 
     /// Exact-only declarations have no numerical sponsor slot but retain all proof obligations.
     pub(crate) fn publish_observer(&mut self, group: std::rc::Rc<super::live::Group>) {
+        let index = self.observers.len();
+        self.claim(&group, OwnerSpot::Observer(index));
         self.observers.push(group);
     }
 
@@ -458,7 +623,24 @@ impl Inventory {
     pub(crate) fn publish(&mut self, prepared: Vec<RegionCover>) {
         for entry in prepared {
             if let Some(slot) = self.entries.get_mut(entry.key.slot) {
-                *slot = Some(entry);
+                let key = entry.key;
+                let old = slot.replace(entry);
+                if let Some(old) = &old {
+                    if let Sponsor::Readings(group) = &old.sponsor {
+                        self.rehome(group, OwnerSpot::Sponsor(old.key));
+                    }
+                    for (index, group) in old.readers.iter().enumerate() {
+                        self.rehome(group, OwnerSpot::Reader(old.key, index));
+                    }
+                }
+                if let Some(current) = self.entries.get(key.slot).and_then(Option::as_ref) {
+                    if let Sponsor::Readings(group) = &current.sponsor {
+                        self.claim(group, OwnerSpot::Sponsor(key));
+                    }
+                    for (index, group) in current.readers.iter().enumerate() {
+                        self.claim(group, OwnerSpot::Reader(key, index));
+                    }
+                }
             }
         }
     }
@@ -682,6 +864,45 @@ mod tests {
     use super::*;
     use crate::binding_testing::{TestResult, operation};
     use crate::{Binding, ExecutionLimits, HeapLimits, OperationError};
+
+    /// The cover table's old and new backing coexist at the checked fifth import.
+    /// ´test:unit:binding-cover-table-replacement-both-formats´
+    #[test]
+    fn binding_cover_table_replacement_both_formats() -> TestResult {
+        fn run<P: Scalar + 'static>(value: P) -> TestResult {
+            let mut heap = Heap::new(HeapLimits::default())?;
+            let extent = Extent::new(1, 1)?;
+            for _ in 0..4 {
+                heap.import_represented(extent, &Descriptor::ratio(), &[value])?;
+            }
+            assert_eq!(heap.symbols.table_capacities().0, 4);
+            let end = heap.descriptors.slots.planned_cover_end(1)?;
+            assert_eq!(end, 5);
+            assert_eq!(
+                heap.symbols
+                    .cover_table_growth(end, heap.limits.descriptors)?,
+                (448, 448)
+            );
+            assert_eq!(
+                heap.symbols.cover_table_growth(usize::MAX, usize::MAX),
+                Err(HeapError::Capacity)
+            );
+            let work = heap.resource_work()?;
+            let injection = crate::loan::fault::Injection::after(1);
+            let refused = heap.import_represented(extent, &Descriptor::ratio(), &[value]);
+            assert!(matches!(refused, Err(HeapError::Capacity)), "{refused:?}");
+            drop(injection);
+            assert_eq!(heap.symbols.table_capacities().0, 8);
+            assert_eq!(heap.symbols.entries.len(), 4);
+            assert_eq!(heap.resource_work()?, work);
+            heap.import_represented(extent, &Descriptor::ratio(), &[value])?;
+            assert_eq!(heap.symbols.table_capacities().0, 8);
+            assert_eq!(heap.symbols.entries.len(), 5);
+            Ok(())
+        }
+        run(2.0_f32)?;
+        run(2.0_f64)
+    }
 
     /// A live value cannot enter copy without its complete current binding cover.
     /// ´test:unit:copy-refuses-missing-binding-cover´

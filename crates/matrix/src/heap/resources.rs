@@ -177,14 +177,15 @@ impl Heap {
             .masks
             .inventory_bytes()
             .map_err(|_| HeapError::Capacity)?;
+        let binding = self.symbols.residence()?;
         add(
             add(
                 self.storage.owned_bytes()?,
                 self.descriptors.slots.owned_bytes()?,
             )?,
             add(
-                add(masks, self.loans.owned_bytes()?)?,
-                self.executions.owned_bytes()?,
+                add(add(masks, binding.direct)?, binding.owned)?,
+                add(self.loans.owned_bytes()?, self.executions.owned_bytes()?)?,
             )?,
         )
     }

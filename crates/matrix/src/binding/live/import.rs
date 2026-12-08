@@ -112,11 +112,24 @@ impl Heap {
         }
         super::extent::check_group(mutable, self.limits.group_extent)?;
         let payloads = regions.iter().map(|region| region.values.as_slice());
-        let resources = self.legacy_plan::<P>(payloads.clone().map(<[P]>::len), None, &[], &[])?;
-        let permit = self.preflight_resources(
+        let mut resources =
+            self.legacy_plan::<P>(payloads.clone().map(<[P]>::len), None, &[], &[])?;
+        let cover_end = self.descriptors.slots.planned_cover_end(regions.len())?;
+        let (cover_growth, cover_old) = self
+            .symbols
+            .cover_table_growth(cover_end, self.limits.descriptors)?;
+        resources.retained = crate::heap::resources::add(resources.retained, cover_growth)?;
+        resources.scratch = crate::heap::resources::add(
+            resources.scratch,
+            cover_old.checked_mul(2).ok_or(HeapError::Capacity)?,
+        )?;
+        let permit = self.preflight_resources_scoped(
             resources.bytes_only(),
             crate::heap::resources::ResourcePolicy::compatibility(),
+            Some(cover_old),
         )?;
+        self.symbols
+            .reserve_cover_table(cover_end, self.limits.descriptors)?;
         let plan = self.change_descriptors(regions.len(), None, &[], &permit)?;
         let (schemas, indices) = schemas(self, regions)?;
         mutable.tickets = tickets::<P>(self.scope, plan.keys(), regions, &indices)?;

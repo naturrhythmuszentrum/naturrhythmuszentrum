@@ -52,6 +52,7 @@ impl super::Inventory {
         declaration: u64,
         symbols: &[ManagedSymbol],
         keys: &[Key],
+        cover_end: usize,
         limit: usize,
         budget: &mut Budget,
     ) -> Result<Vec<super::RegionCover>, LoanError> {
@@ -87,12 +88,15 @@ impl super::Inventory {
                 .capacity()
                 .max(max_slot.checked_add(1).ok_or(LoanError::CountOverflow)?)
         };
+        if projected > cover_end {
+            return Err(LoanError::ByteOverflow);
+        }
         let staged = channels
             .checked_mul(size_of::<super::RegionCover>())
             .and_then(|bytes| {
                 bytes.checked_add(entries.checked_mul(size_of::<std::cell::Cell<u64>>())?)
             })
-            .and_then(|bytes| bytes.checked_add(projected.checked_mul(row)?))
+            .and_then(|bytes| bytes.checked_add(cover_end.checked_mul(row)?))
             .and_then(|bytes| bytes.checked_add(self.entries.capacity().checked_mul(row)?))
             .ok_or(LoanError::ByteOverflow)?;
         budget.check(
@@ -100,6 +104,7 @@ impl super::Inventory {
             u64::try_from(staged).map_err(|_| LoanError::ByteOverflow)?,
             COVER_AT,
         )?;
+        self.reserve_cover_table(cover_end, limit)?;
         #[cfg(test)]
         crate::loan::fault::before()?;
         let mut covers = super::super::buffer(channels)?;
@@ -152,6 +157,7 @@ impl super::Inventory {
     /// Remove one authenticated general cover after the last published use retires.
     pub(crate) fn release_general_cover(&mut self, key: Key) {
         if let Some(slot) = self.entries.get_mut(key.slot) {
+            debug_assert!(slot.as_ref().is_none_or(|cover| cover.readers.is_empty()));
             *slot = None;
         }
     }
@@ -183,9 +189,46 @@ fn general_symbol_cover_stamps_distinct() -> Result<(), Box<dyn std::error::Erro
             },
         ],
         2,
+        2,
         &mut budget,
     )?;
     assert_ne!(covers[0].stamp.id, covers[1].stamp.id);
+    Ok(())
+}
+
+/// A root between selected cover slots cannot hide a cover beyond the admitted table end.
+/// ´test:unit:general-symbol-cover-admitted-end´
+#[cfg(test)]
+#[test]
+fn general_symbol_cover_admitted_end() -> Result<(), Box<dyn std::error::Error>> {
+    use nrz_bindings::{BindingSymbols, Descriptor};
+
+    let mut budget = Budget::new(Limits::default())?;
+    let symbols =
+        BindingSymbols::declare(&Descriptor::ratio(), [1, 1], [false, false], &mut budget)?;
+    let selected = [
+        ManagedSymbol::Quantity(symbols.value().clone()),
+        ManagedSymbol::Quantity(symbols.value().clone()),
+    ];
+    // The non-cover root occupies slot 1; the selected channels occupy slots 0 and 2.
+    let keys = [
+        Key {
+            slot: 0,
+            generation: 1,
+        },
+        Key {
+            slot: 2,
+            generation: 1,
+        },
+    ];
+    let mut inventory = super::Inventory::default();
+    assert!(matches!(
+        inventory.prepare_general_covers(7, &selected, &keys, 2, 3, &mut budget),
+        Err(LoanError::ByteOverflow)
+    ));
+    assert!(inventory.entries.is_empty());
+    let covers = inventory.prepare_general_covers(7, &selected, &keys, 3, 3, &mut budget)?;
+    assert_eq!(covers.len(), 2);
     Ok(())
 }
 

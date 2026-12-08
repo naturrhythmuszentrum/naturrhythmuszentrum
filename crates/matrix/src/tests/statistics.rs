@@ -26,16 +26,21 @@ fn statistical_reservations_preserve_the_value_prefix() -> TestResult {
         &[CovarianceBlock::Known],
         limits,
     )?;
+    let parameter_bytes = nrz_bindings::ParameterSymbol::record_allocation_bytes()
+        .ok_or("parameter record width overflow")?;
+    assert_eq!(heap.symbols.residence()?.owned, 0);
     heap.publish_joint(
         CompanionSetDraft::new(model, [target.clone(), target], [vec![0], vec![0]]),
         limits,
     )?;
+    assert_eq!(heap.symbols.residence()?.owned, 2 * parameter_bytes);
     let result = output(&execute(
         &mut heap,
         OperationDraft::add(contract.clone(), contract, ShapeLimits::default())?,
         vec![input.value(); 2],
     )?)?;
     let reference = heap.moment_companion(result.value())?;
+    assert_eq!(heap.symbols.residence()?.owned, 8 * parameter_bytes);
     let record = heap
         .statistics
         .records
@@ -59,6 +64,12 @@ fn statistical_reservations_preserve_the_value_prefix() -> TestResult {
         f64::from(view.covariance().get(0, 0)?),
         f64::from(view.covariance().error(0, 0)?)
     )?);
+    let before_cross = heap.symbols.residence()?.owned;
+    heap.materialize_cross_covariance(result.value(), input.value(), limits)?;
+    assert_eq!(
+        heap.symbols.residence()?.owned,
+        before_cross + 2 * parameter_bytes
+    );
     Ok(())
 }
 
@@ -84,6 +95,9 @@ fn nonlinear_parameter_errors_keep_independent_targets() -> TestResult {
         CompanionSetDraft::new(model, [target.clone(), target], [vec![0], vec![0]]),
         limits,
     )?;
+    let parameter_bytes = nrz_bindings::ParameterSymbol::record_allocation_bytes()
+        .ok_or("parameter record width overflow")?;
+    assert_eq!(heap.symbols.residence()?.owned, 2 * parameter_bytes);
     let result = output(&execute(
         &mut heap,
         OperationDraft::map_elementwise(
@@ -93,6 +107,7 @@ fn nonlinear_parameter_errors_keep_independent_targets() -> TestResult {
         )?,
         vec![input.value()],
     )?)?;
+    assert_eq!(heap.symbols.residence()?.owned, 8 * parameter_bytes);
     let reference = heap.moment_companion(result.value())?;
     let record = heap
         .statistics

@@ -224,6 +224,111 @@ fn imported<P: Scalar + 'static>(policy: DependencyPolicy) -> TestResult<(Heap, 
     Ok((heap, imported))
 }
 
+/// A shared Group is owned once until its last in-heap edge releases it.
+#[test]
+fn shared_group_cover_residence() -> TestResult {
+    shared_group_cover_residence_for::<f32>()?;
+    shared_group_cover_residence_for::<f64>()?;
+    Ok(())
+}
+
+fn shared_group_cover_residence_for<P: Scalar + 'static>() -> TestResult {
+    use crate::heap::identity::Key;
+    let (mut heap, readings) = imported::<P>(DependencyPolicy::WholeBase)?;
+    let retained = Rc::clone(&readings.bindings()[0].group);
+    let stamp = crate::ValueStamp {
+        id: crate::ValueId(1),
+        version: crate::ValueVersion(1),
+    };
+    let first = retained.tickets[0].key;
+    let keys = [
+        first,
+        Key {
+            slot: first.slot + 1,
+            generation: 1,
+        },
+    ];
+    let second = heap
+        .symbols
+        .prepare_readings(keys[1], stamp, &retained, 2, 4)?;
+    heap.symbols.publish(vec![second]);
+    let bytes = heap.symbols.residence()?.owned;
+    assert_eq!(std::mem::size_of::<Group>(), 408);
+    assert_eq!(bytes, 424);
+    let mut budget = Budget::new(Limits::default())?;
+    let symbols = nrz_bindings::BindingSymbols::declare(
+        &nrz_bindings::Descriptor::ratio(),
+        [2, 1],
+        [false, false],
+        &mut budget,
+    )?;
+    let replacement_stamp = crate::ValueStamp {
+        id: crate::ValueId(crate::heap::identity::identity()?),
+        version: crate::ValueVersion(1),
+    };
+    let first_replacement = heap.symbols.prepare(
+        keys[0],
+        replacement_stamp,
+        symbols.value(),
+        heap.limits.descriptors,
+    )?;
+    heap.symbols.publish(vec![first_replacement]);
+    assert_eq!(heap.symbols.residence()?.owned, bytes);
+    let second_replacement = heap.symbols.prepare(
+        keys[1],
+        replacement_stamp,
+        symbols.value(),
+        heap.limits.descriptors,
+    )?;
+    heap.symbols.publish(vec![second_replacement]);
+    assert_eq!(heap.symbols.residence()?.owned, 0);
+    assert!(
+        Rc::strong_count(&retained) > 1,
+        "detached reader's Group remains live"
+    );
+    drop(heap);
+    assert!(Rc::strong_count(&retained) > 0);
+
+    let (mut heap, readings) = imported::<P>(DependencyPolicy::WholeBase)?;
+    let group = Rc::clone(&readings.bindings()[0].group);
+    let key = group.tickets[0].key;
+    let selection_key = Key {
+        slot: key.slot,
+        generation: 1,
+    };
+    heap.symbols
+        .reserve_selection(selection_key, heap.limits.descriptors)?;
+    heap.symbols.publish_selection(
+        selection_key,
+        super::selected::SelectedReading {
+            group: Rc::clone(&group),
+            index: 0,
+        },
+        symbols.clone(),
+    );
+    let replacement = heap.symbols.prepare(
+        key,
+        replacement_stamp,
+        symbols.value(),
+        heap.limits.descriptors,
+    )?;
+    heap.symbols.publish(vec![replacement]);
+    assert_eq!(heap.symbols.residence()?.owned, bytes);
+    heap.symbols.publish_selection(
+        Key {
+            slot: selection_key.slot,
+            generation: 2,
+        },
+        super::selected::SelectedReading {
+            group: Rc::clone(&group),
+            index: 0,
+        },
+        symbols,
+    );
+    assert_eq!(heap.symbols.residence()?.owned, bytes);
+    Ok(())
+}
+
 /// A constructed heap enforces the completed group extent at its exact neighbour.
 #[test]
 fn live_group_extent_exact_and_one_below() -> TestResult {
@@ -302,6 +407,7 @@ fn verify_group_fields(group: &Group) -> TestResult {
         local_extent,
         complete_extent,
         scope,
+        owner_spot,
         precision,
         graph,
         coverage,
@@ -324,6 +430,7 @@ fn verify_group_fields(group: &Group) -> TestResult {
         u64::from(*precision == nrz_scalar::Precision::F64),
     ];
     assert!(identities.iter().all(|value| *value > 0));
+    let _physical_owner = owner_spot.get(); // Byte-owner edge, not logical dependency extent.
     assert!(Rc::strong_count(graph) > 0);
     let mut measured = extent::Measure::new(*extent_limit);
     measured.add(5)?; // owner, scope, precision, authority and installed policy

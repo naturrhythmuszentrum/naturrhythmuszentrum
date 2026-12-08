@@ -159,10 +159,24 @@ impl Heap {
         let count = 1 + usize::from(bounds.is_some()) + usize::from(errors.is_some());
         let payloads = [centers, bounds.unwrap_or(&[]), errors.unwrap_or(&[])];
         let inputs = payloads.get(..count).ok_or(HeapError::LengthMismatch)?;
-        let plan =
+        let mut plan =
             self.legacy_plan::<P>(inputs.iter().map(|values| values.len()), None, &[], &[])?;
-        let permit =
-            self.preflight_resources(plan.bytes_only(), ResourcePolicy::compatibility())?;
+        let cover_end = self.descriptors.slots.planned_cover_end(count)?;
+        let (cover_growth, cover_old) = self
+            .symbols
+            .cover_table_growth(cover_end, self.limits.descriptors)?;
+        plan.retained = crate::heap::resources::add(plan.retained, cover_growth)?;
+        plan.scratch = crate::heap::resources::add(
+            plan.scratch,
+            cover_old.checked_mul(2).ok_or(HeapError::Capacity)?,
+        )?;
+        let permit = self.preflight_resources_scoped(
+            plan.bytes_only(),
+            ResourcePolicy::compatibility(),
+            Some(cover_old),
+        )?;
+        self.symbols
+            .reserve_cover_table(cover_end, self.limits.descriptors)?;
         let descriptors = self.change_descriptors(count, None, &[], &permit)?;
         let stamp = ValueStamp {
             id: ValueId(identity()?),

@@ -8,17 +8,20 @@ use super::super::{
     owner::{Backing, Capacities, Owner},
 };
 use super::fixture::TestResult;
-use crate::LoanError;
+use crate::heap::identity::Key;
+use crate::heap::resources::{ResourcePlan, ResourcePolicy};
 use crate::loan::graph::{
     sink,
     walk::{Error, Kind},
 };
 use crate::loan::lc_shape::tests::output::{Setup, setup};
+use crate::{ExecutionAccount, Extent, Heap, LoanError, ValueId, ValueStamp, ValueVersion};
 use nrz_bindings::{
-    Limits,
+    BindingSymbols, Budget, Descriptor, Limits,
     readings::algebra::{FaultKind, limits::BudgetKind},
 };
 use nrz_scalar::Scalar;
+use std::rc::Rc;
 
 /// The proposed input has one attempt; the vacant pool does not create extra sink records.
 const CAPACITY: Capacities = Capacities {
@@ -49,9 +52,38 @@ pub(super) fn inventory<P: Scalar>() -> (usize, usize) {
 
 /// The native baseline is observed through its pre-existing owning interface, not the adapter planner.
 pub(super) fn run<P: Scalar + 'static>() -> TestResult {
-    let setup = setup::<P>(Limits::default(), [2, 3, 2])?;
-    let native = setup.heap.resource_bytes()?;
-    drop(setup);
+    let mut case = setup::<P>(Limits::default(), [2, 3, 2])?;
+    let work = case.heap.resource_work()?;
+    install_fixed_cover::<P>(&mut case.heap)?;
+    assert_eq!(case.heap.resource_work()?, work);
+    let native = case.heap.resource_bytes()?;
+    assert_eq!(native, 1_848);
+    assert_eq!(case.heap.symbols.residence()?.direct, 456);
+    for short in [false, true] {
+        let ceiling = u64::try_from(native)? - u64::from(short);
+        let account = ExecutionAccount::new(Budget::new(Limits {
+            payload_bytes: ceiling,
+            staged_payload_bytes: ceiling,
+            ..Limits::default()
+        })?)?;
+        let gate = Rc::new(Gate::new(&account));
+        let mut account = account;
+        let result =
+            super::super::gate::run(&gate, (0, 0), &mut case.heap, &mut account, |heap, _| {
+                heap.preflight_resources_scoped(
+                    ResourcePlan::default(),
+                    ResourcePolicy::compatibility(),
+                    Some(0),
+                )
+            });
+        if short {
+            assert_eq!(ceiling, 1_847);
+            assert!(result.is_err());
+        } else {
+            result??;
+        }
+    }
+    drop(case);
     let (owned, temporary) = inventory::<P>();
     let retained = u64::try_from(native + owned)?;
     let staged = u64::try_from(native + owned + temporary)?;
@@ -63,6 +95,164 @@ pub(super) fn run<P: Scalar + 'static>() -> TestResult {
             boundary::<P>(dimension, bound, short, native)?;
         }
     }
+    let mut vacant = setup::<P>(Limits::default(), [2, 3, 2])?;
+    let work = vacant.heap.resource_work()?;
+    let symbols = BindingSymbols::declare(
+        &Descriptor::ratio(),
+        [1, 1],
+        [false, false],
+        &mut Budget::new(Limits::default())?,
+    )?;
+    let cover = vacant.heap.symbols.prepare(
+        Key {
+            slot: 3,
+            generation: 1,
+        },
+        ValueStamp {
+            id: ValueId(1),
+            version: ValueVersion(1),
+        },
+        symbols.value(),
+        4,
+    )?;
+    drop(cover);
+    assert!(vacant.heap.symbols.residence()?.direct > 0);
+    assert_eq!(vacant.heap.resource_work()?, work);
+    cover_replacement_boundary::<P>()?;
+    cover_replacement_with_graph_owner::<P>()?;
+    Ok(())
+}
+
+/// A borrowed adapter owner supplies actual graph evidence beside the old native cover table.
+fn cover_replacement_with_graph_owner<P: Scalar + 'static>() -> TestResult {
+    let Setup {
+        mut heap,
+        mut account,
+        inventory,
+        axes,
+        registry,
+        ..
+    } = setup::<P>(Limits::default(), [2, 3, 2])?;
+    let declaration = inventory
+        .input(0)
+        .ok_or("original source")?
+        .source(&axes, &mut account)?;
+    install_fixed_cover::<P>(&mut heap)?;
+    for _ in 0..16 {
+        let end = heap.descriptors.slots.planned_cover_end(1)?;
+        if heap
+            .symbols
+            .cover_table_growth(end, heap.limits.descriptors)?
+            .0
+            != 0
+        {
+            break;
+        }
+        install_fixed_cover::<P>(&mut heap)?;
+    }
+    let end = heap.descriptors.slots.planned_cover_end(1)?;
+    let (growth, old) = heap
+        .symbols
+        .cover_table_growth(end, heap.limits.descriptors)?;
+    assert!(growth > 0 && old > 0);
+    let proposal = vec![Node::input(declaration)];
+    let owner = Owner::admit(
+        proposal,
+        &[1],
+        CAPACITY,
+        &inventory,
+        &registry,
+        &[],
+        &heap,
+        &mut account,
+    )
+    .map_err(|refusal| refusal.error)?;
+    let graph = owner.graph_bytes(&[], &mut account)?;
+    assert!(graph > 0);
+    let plan = ResourcePlan {
+        retained: growth,
+        scratch: old.checked_mul(2).ok_or(crate::HeapError::Capacity)?,
+        ..ResourcePlan::default()
+    };
+    let result = super::super::gate::run(
+        &owner.backing.gate,
+        (graph, 0),
+        &mut heap,
+        &mut account,
+        |heap, _| heap.preflight_resources_scoped(plan, ResourcePolicy::compatibility(), Some(old)),
+    )?;
+    result?;
+    Ok(())
+}
+
+/// An existing graph row and the old binding table coexist with the replacement.
+fn cover_replacement_boundary<P: Scalar + 'static>() -> TestResult {
+    let mut heap = Heap::new(crate::HeapLimits::default())?;
+    for _ in 0..4 {
+        install_fixed_cover::<P>(&mut heap)?;
+    }
+    let old_work = heap.resource_work()?;
+    let native = heap.resource_bytes()?;
+    let end = heap.descriptors.slots.planned_cover_end(1)?;
+    let (growth, old) = heap
+        .symbols
+        .cover_table_growth(end, heap.limits.descriptors)?;
+    assert_eq!((growth, old), (448, 448));
+    let graph = 16_usize;
+    let retained = native + graph + growth;
+    let staged = retained + old;
+    let plan = ResourcePlan {
+        retained: growth,
+        scratch: 2 * old,
+        ..ResourcePlan::default()
+    };
+    for (staged_fault, exact) in [(false, retained), (true, staged)] {
+        for short in [false, true] {
+            let account = ExecutionAccount::new(Budget::new(Limits {
+                payload_bytes: u64::try_from(if staged_fault { retained } else { exact })?
+                    - u64::from(short && !staged_fault),
+                staged_payload_bytes: u64::try_from(if staged_fault { exact } else { staged })?
+                    - u64::from(short && staged_fault),
+                ..Limits::default()
+            })?)?;
+            let gate = Rc::new(Gate::new(&account));
+            let mut account = account;
+            let result =
+                super::super::gate::run(&gate, (graph, 0), &mut heap, &mut account, |heap, _| {
+                    heap.preflight_resources_scoped(
+                        plan,
+                        ResourcePolicy {
+                            output: u64::MAX,
+                            staged: u64::MAX,
+                        },
+                        Some(old),
+                    )
+                });
+            assert_eq!(result.is_ok_and(|inner| inner.is_ok()), !short);
+            assert_eq!(heap.resource_work()?, old_work);
+        }
+    }
+    let account = ExecutionAccount::new(Budget::new(Limits::default())?)?;
+    let gate = Rc::new(Gate::new(&account));
+    let mut account = account;
+    let missing =
+        super::super::gate::run(&gate, (graph, 0), &mut heap, &mut account, |heap, _| {
+            heap.preflight_resources_scoped(
+                plan,
+                ResourcePolicy {
+                    output: u64::MAX,
+                    staged: u64::MAX,
+                },
+                None,
+            )
+        })?;
+    assert!(matches!(missing, Err(crate::HeapError::Capacity)));
+    assert_eq!(heap.symbols.table_capacities().0, 4);
+    Ok(())
+}
+
+fn install_fixed_cover<P: Scalar + 'static>(heap: &mut Heap) -> TestResult {
+    let _ = heap.import_represented(Extent::new(1, 1)?, &Descriptor::ratio(), &[P::ONE])?;
     Ok(())
 }
 
@@ -80,13 +270,14 @@ fn boundary<P: Scalar + 'static>(
         limits.staged_payload_bytes = bound - u64::from(short);
     }
     let Setup {
-        heap,
+        mut heap,
         mut account,
         inventory,
         axes,
         registry,
         ..
     } = setup::<P>(limits, [2, 3, 2])?;
+    install_fixed_cover::<P>(&mut heap)?;
     let declaration = inventory
         .input(0)
         .ok_or("original source")?

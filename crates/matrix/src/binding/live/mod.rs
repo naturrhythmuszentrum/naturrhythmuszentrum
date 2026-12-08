@@ -299,7 +299,20 @@ pub(crate) enum ResultDefinition {
     Spectral(nrz_bindings::readings::LcSpectralResultDefinition),
 }
 
-/// Shared immutable exact plan, owned by the same inventory as homogeneous covers.
+/// One heap slot that carries the binding owner's shared-record byte count.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum OwnerSpot {
+    /// Original numerical cover sponsor.
+    Sponsor(crate::heap::identity::Key),
+    /// Additional qualified reader attached to a cover.
+    Reader(crate::heap::identity::Key, usize),
+    /// Exact declaration without a numerical cover.
+    Observer(usize),
+    /// Selected alias retaining the original reading.
+    Selection(crate::heap::identity::Key),
+}
+
+/// Shared immutable exact plan, plus one interior-mutable byte-owner position read and written only by the inventory whose scope matches.
 #[derive(Debug)]
 pub(crate) struct Group {
     /// Immutable heap policy used when this group was first sealed.
@@ -310,6 +323,8 @@ pub(crate) struct Group {
     pub(crate) complete_extent: u64,
     /// Owning heap identity, also checked for no-storage readings.
     pub(crate) scope: u64,
+    /// One counting position while this heap still retains the shared allocation.
+    pub(crate) owner_spot: Cell<Option<OwnerSpot>>,
     /// Sealed numerical format.
     pub(crate) precision: Precision,
     /// Exact graph retained for authenticated write-intersection queries.

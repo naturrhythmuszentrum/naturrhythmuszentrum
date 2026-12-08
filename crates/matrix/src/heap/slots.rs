@@ -355,6 +355,43 @@ impl<T> Slots<T> {
     pub(crate) fn planned_len(&self, count: usize) -> Result<usize, HeapError> {
         self.planned_len_retiring(count, &[])
     }
+    /// Highest occupation selected by a fresh change, including reused vacancies.
+    pub(crate) fn planned_cover_end(&self, count: usize) -> Result<usize, HeapError> {
+        self.planned_cover_end_after(count, 0)
+    }
+    /// Highest selected occupation after skipping the non-cover root of a fresh change.
+    pub(crate) fn planned_cover_end_after(
+        &self,
+        count: usize,
+        skip: usize,
+    ) -> Result<usize, HeapError> {
+        self.check_change(count, None, &[])?;
+        if skip > count {
+            return Err(HeapError::Capacity);
+        }
+        let mut selected = 0;
+        let mut end = 0;
+        for (index, slot) in self.entries.iter().enumerate() {
+            if selected == count {
+                break;
+            }
+            if slot.value.is_none() && slot.generation != u64::MAX {
+                if selected >= skip {
+                    end = index.checked_add(1).ok_or(HeapError::Capacity)?;
+                }
+                selected += 1;
+            }
+        }
+        let appended = count.checked_sub(selected).ok_or(HeapError::Capacity)?;
+        if appended == 0 || count == skip {
+            Ok(end)
+        } else {
+            self.entries
+                .len()
+                .checked_add(appended)
+                .ok_or(HeapError::Capacity)
+        }
+    }
 
     /// Authenticated same-call removals are reusable unless their generation is exhausted.
     fn planned_len_retiring(&self, count: usize, retired: &[Key]) -> Result<usize, HeapError> {
@@ -702,6 +739,23 @@ impl<T> Slots<T> {
 #[cfg(test)]
 mod tests {
     use super::{HeapError, Key, Slot, Slots};
+
+    /// The non-cover root does not enlarge the general binding-table request.
+    /// ´test:unit:general-binding-cover-root-skip´
+    #[test]
+    fn planned_cover_end_skips_general_root() -> Result<(), HeapError> {
+        let mut slots = Slots::<u64>::new();
+        let first = slots.prepare(3, 8)?;
+        let root = *first.keys().get(1).ok_or(HeapError::Capacity)?;
+        slots.publish(first.bind(vec![1_u64, 2, 3])?);
+        slots.remove(root)?;
+        assert_eq!(slots.planned_cover_end_after(1, 1)?, 0);
+        assert_eq!(slots.planned_cover_end_after(2, 1)?, 4);
+        let planned = slots.prepare(2, 8)?;
+        assert_eq!(planned.keys().first().map(|key| key.slot), Some(1));
+        assert_eq!(planned.keys().get(1).map(|key| key.slot), Some(3));
+        Ok(())
+    }
 
     /// Retired occupations advance once; a maximum-generation vacancy never revives.
     /// ´test:unit:slot-generations-retire-without-wrap´

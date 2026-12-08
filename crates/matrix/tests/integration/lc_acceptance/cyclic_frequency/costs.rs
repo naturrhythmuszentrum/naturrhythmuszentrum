@@ -14,8 +14,8 @@ use nrz_scalar::{ArithmeticContext, Scalar};
 #[test]
 fn lc_frequency_publication_boundaries() -> TestResult {
     let prepared = prepared()?;
-    boundaries::<f32>(&prepared, 3_792, [918_768, 460_760])?;
-    boundaries::<f64>(&prepared, 3_792, [919_000, 460_960])
+    boundaries::<f32>(&prepared, 3_792, [918_800, 460_792])?;
+    boundaries::<f64>(&prepared, 3_792, [919_032, 460_992])
 }
 
 /// Reused frequency and companion identities debit their twelve proposed nodes once.

@@ -92,9 +92,10 @@ impl Heap {
     /// # Errors
     /// Returns `HeapError::CounterExhausted` if no new process-local scope exists.
     pub fn new(limits: HeapLimits) -> Result<Self, HeapError> {
+        let scope = identity::identity()?;
         Ok(Self {
             graph_gate: None,
-            scope: identity::identity()?,
+            scope,
             limits,
             storage: Storage::new(),
             masks: crate::mask::Store::new(),
@@ -103,7 +104,7 @@ impl Heap {
             schemas: Vec::new(),
             meanings: Vec::new(),
             provenance: crate::provenance::Provenance::new(),
-            symbols: crate::binding::symbols::Inventory::default(),
+            symbols: crate::binding::symbols::Inventory::new(scope),
             joint: crate::companions::JointStore::default(),
             statistics: crate::statistics::Store::default(),
             executions: crate::execution::Registry::new(limits.inventory_records),

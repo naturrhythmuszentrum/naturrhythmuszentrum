@@ -50,7 +50,7 @@ pub(crate) fn append<P: Scalar + 'static, Q: Scalar + 'static>(
         bound
             .reservations
             .covers
-            .push(bound.heap.symbols.prepare_parameter(
+            .push(bound.heap.symbols.prepare_owned_parameter(
                 key,
                 region.declaration.clone(),
                 bound.heap.limits.descriptors,
@@ -138,7 +138,7 @@ pub(crate) fn standalone<P: Scalar + 'static>(
     let plan = heap.change_descriptors(regions.len(), None, &[], permit)?;
     let mut covers = Vec::new();
     for (&key, region) in plan.keys().iter().zip(regions) {
-        covers.push(heap.symbols.prepare_parameter(
+        covers.push(heap.symbols.prepare_owned_parameter(
             key,
             region.declaration.clone(),
             heap.limits.descriptors,

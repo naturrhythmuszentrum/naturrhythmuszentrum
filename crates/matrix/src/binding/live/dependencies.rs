@@ -102,6 +102,7 @@ pub(crate) fn prepare(
         local_extent: 0,
         complete_extent: 0,
         scope: format.0,
+        owner_spot: Cell::new(None),
         precision: format.1,
         graph,
         coverage,

@@ -780,6 +780,53 @@ fn loan_general_nonempty_retirement() -> Result<(), Box<dyn std::error::Error>> 
     Ok(())
 }
 
+/// A general request shares the fixed cover table's old backing through repair and cancellation.
+/// ´test:unit:loan-general-binding-table-replacement-lifecycle´
+#[test]
+fn loan_general_binding_table_replacement_lifecycle() -> Result<(), Box<dyn std::error::Error>> {
+    use nrz_bindings::{Budget, Descriptor, Limits};
+
+    for format in [GeneralScalarFormat::Binary32, GeneralScalarFormat::Binary64] {
+        let mut heap = Heap::new(crate::HeapLimits::default())?;
+        for _ in 0..4 {
+            heap.import_represented(Extent::new(1, 1)?, &Descriptor::ratio(), &[1.0_f64])?;
+        }
+        assert_eq!(heap.symbols.table_capacities().0, 4);
+        let old = heap.symbols.residence()?.direct;
+        let mut account = ExecutionAccount::new(Budget::new(Limits::default())?)?;
+        let mut semantic_budget = Budget::new(Limits::default())?;
+        let request = one_general_channel(&heap, &mut account, &mut semantic_budget, format)?;
+        let mut loan = match heap.request_general_loan(request, &mut account) {
+            super::GeneralLoanRequest::Granted(loan) => loan,
+            super::GeneralLoanRequest::Refused(error, _) => return Err(error.into()),
+        };
+        assert_eq!(heap.symbols.table_capacities().0, 8);
+        assert_eq!(heap.symbols.residence()?.direct, old + 448);
+        match format {
+            GeneralScalarFormat::Binary32 => {
+                loan.write_f32(0, 0, 0, f32::NAN, &mut account)?;
+            }
+            GeneralScalarFormat::Binary64 => {
+                loan.write_f64(0, 0, 0, f64::NAN, &mut account)?;
+            }
+        }
+        let loan = match heap.handback_general_loan(loan, &mut account) {
+            super::GeneralHandbackOutcome::Repair(
+                LoanError::InvalidGeneralPayload { .. },
+                loan,
+            ) => loan,
+            other => return Err(format!("expected repair: {other:?}").into()),
+        };
+        assert_eq!(heap.symbols.residence()?.direct, old + 448);
+        assert!(matches!(
+            heap.cancel_general_loan(loan, &mut account),
+            super::GeneralCancelOutcome::Cancelled(_)
+        ));
+        assert_eq!(heap.symbols.residence()?.direct, old + 448);
+    }
+    Ok(())
+}
+
 /// A present zero-cell channel releases only guarded owners it acquired.
 /// ´test:unit:loan-general-zero-cell-cleanup´
 #[test]
@@ -864,9 +911,9 @@ fn loan_general_byte_boundaries() -> Result<(), Box<dyn std::error::Error>> {
     for format in [GeneralScalarFormat::Binary32, GeneralScalarFormat::Binary64] {
         for staged in [false, true] {
             let (required, one_below) = if staged {
-                (19_027, 19_026)
+                (19_475, 19_474)
             } else {
-                (12_026, 12_025)
+                (12_474, 12_473)
             };
             assert_eq!(required - one_below, 1);
             for short in [false, true] {

@@ -601,7 +601,7 @@ fn loan_reading_import_combined_ceiling() -> TestResult {
             result,
             Err(LiveBindingError::Heap(HeapError::ResourceBytes {
                 staged: false,
-                used: 1_310_784,
+                used: 1_769_536,
                 limit: 1_048_576
             }))
         ),

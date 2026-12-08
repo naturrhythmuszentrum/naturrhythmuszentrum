@@ -96,8 +96,8 @@ fn lc_angular_frequency_freshness_work_is_local() -> TestResult {
 #[test]
 fn lc_angular_frequency_atomic_publication_boundaries() -> TestResult {
     let prepared = prepared()?;
-    publication_boundaries::<f32>(&prepared, [275_765, 132_244])?;
-    publication_boundaries::<f64>(&prepared, [276_037, 132_344])
+    publication_boundaries::<f32>(&prepared, [275_765, 132_276])?;
+    publication_boundaries::<f64>(&prepared, [276_037, 132_376])
 }
 
 fn publication_boundaries<P: Scalar + 'static>(prepared: &Prepared, bytes: [u64; 2]) -> TestResult {

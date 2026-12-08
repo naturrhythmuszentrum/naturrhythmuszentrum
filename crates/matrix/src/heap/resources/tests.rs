@@ -18,7 +18,7 @@ fn full() -> Result<(Heap, Handle<Value, f64>), HeapError> {
     Ok((heap, first))
 }
 
-/// Both isolated table subtotals fit; their sum and the new slabs cross the one output ceiling.
+/// Three table replacements and the new slabs cross the one output ceiling.
 /// ´test:unit:loan-legacy-import-replacement-combined-ceiling´
 #[test]
 fn loan_legacy_import_replacement_combined_ceiling() -> Result<(), HeapError> {
@@ -28,6 +28,9 @@ fn loan_legacy_import_replacement_combined_ceiling() -> Result<(), HeapError> {
     let ceiling = Limits::default().output_bytes;
     let growth = 4096 * (descriptor + arena);
     assert_eq!(growth + 64, 1_310_784);
+    let binding_growth = 4096 * size_of::<Option<crate::binding::symbols::RegionCover>>();
+    assert_eq!(binding_growth, 458_752);
+    assert_eq!(growth + binding_growth + 64, 1_769_536);
     assert!(u64::try_from(4096 * descriptor).map_err(|_| HeapError::Capacity)? <= ceiling);
     assert!(u64::try_from(4096 * arena + 128).map_err(|_| HeapError::Capacity)? < ceiling);
     let before = [
@@ -42,7 +45,7 @@ fn loan_legacy_import_replacement_combined_ceiling() -> Result<(), HeapError> {
         } else {
             heap.import_represented(Extent::new(1, 1)?, &Descriptor::ratio(), &[2.0_f64])
         };
-        let needed = growth + if replace { 128 } else { 64 };
+        let needed = growth + if replace { 128 } else { binding_growth + 64 };
         assert!(
             matches!(result,
                 Err(HeapError::ResourceBytes { staged: false, used, limit })
