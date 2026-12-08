@@ -629,6 +629,150 @@ fn loan_general_four_channel_native_preflight() -> Result<(), Box<dyn std::error
     Ok(())
 }
 
+/// A parameter and its error follow a nonlocal two-component source cell through publication.
+/// ´test:unit:loan-general-nonlocal-parameter-closure-lifecycle´
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one fixture exercises both formats and complete or missing source components"
+)]
+fn loan_general_nonlocal_parameter_closure_lifecycle() -> Result<(), Box<dyn std::error::Error>> {
+    use super::{
+        GeneralHandbackOutcome, GeneralLoanRequest, ManagedMembershipOutcome,
+        ManagedMembershipRequest,
+    };
+    use nrz_bindings::{
+        Budget, Descriptor, Limits, ManagedChannel, ManagedRole, ManagedTarget, ParameterEntry,
+        ParameterSymbol, ParameterTarget,
+    };
+
+    for format in [GeneralScalarFormat::Binary32, GeneralScalarFormat::Binary64] {
+        for (missing_component, missing_error) in [(false, false), (true, false), (false, true)] {
+            let mut heap = Heap::new(crate::HeapLimits::default())?;
+            let mut account = ExecutionAccount::new(Budget::new(Limits::default())?)?;
+            let mut semantic_budget = Budget::new(Limits::default())?;
+            let value = BindingSymbols::declare(
+                &Descriptor::ratio(),
+                [2, 2],
+                [false, false],
+                &mut semantic_budget,
+            )?;
+            let parameter = ParameterSymbol::declare(
+                [1, 1],
+                vec![ParameterEntry::value(ParameterTarget::new(
+                    value.value().clone(),
+                    3,
+                )?)],
+                &mut semantic_budget,
+            )?;
+            let error = ParameterSymbol::declare(
+                [1, 1],
+                vec![ParameterEntry::evaluation(parameter.clone(), 0)?],
+                &mut semantic_budget,
+            )?;
+            let selected = vec![
+                ManagedSymbol::Quantity(value.value().clone()),
+                ManagedSymbol::Parameter(parameter),
+                ManagedSymbol::Parameter(error),
+            ];
+            let inventory = ManagedInventory::check(
+                vec![
+                    ManagedChannel::new(selected[0].clone(), ManagedRole::Value, vec![vec![]; 4]),
+                    ManagedChannel::new(
+                        selected[1].clone(),
+                        ManagedRole::Parameter,
+                        vec![vec![ManagedTarget::Local {
+                            channel: 0,
+                            entry: 3,
+                        }]],
+                    ),
+                    ManagedChannel::new(
+                        selected[2].clone(),
+                        ManagedRole::ParameterError,
+                        vec![vec![ManagedTarget::Local {
+                            channel: 1,
+                            entry: 0,
+                        }]],
+                    ),
+                ],
+                &mut semantic_budget,
+            )?;
+            let membership = match heap.prepare_managed_membership(
+                ManagedMembershipRequest::new(selected.clone(), inventory),
+                &mut account,
+            ) {
+                ManagedMembershipOutcome::Prepared(membership) => membership,
+                ManagedMembershipOutcome::Refused(cause, _) => return Err(cause.into()),
+            };
+            let geometry = vec![
+                GeneralChannelGeometry::new(
+                    heap.create_cell_axis(2, &mut semantic_budget)?,
+                    Layout::contiguous(Extent::new(2, 2)?)?,
+                    format,
+                ),
+                GeneralChannelGeometry::new(
+                    heap.create_cell_axis(1, &mut semantic_budget)?,
+                    Layout::contiguous(Extent::new(1, 1)?)?,
+                    format,
+                ),
+                GeneralChannelGeometry::new(
+                    heap.create_cell_axis(1, &mut semantic_budget)?,
+                    Layout::contiguous(Extent::new(1, 1)?)?,
+                    format,
+                ),
+            ];
+            let request = GeneralNativeRequest::new(
+                GeneralTileDeclaration::from_membership(membership),
+                selected,
+                geometry,
+                vec![false, false, true, false],
+                Vec::new(),
+                Vec::new(),
+            );
+            let mut loan = match heap.request_general_loan(request, &mut account) {
+                GeneralLoanRequest::Granted(loan) => loan,
+                GeneralLoanRequest::Refused(cause, _) => return Err(cause.into()),
+            };
+            match format {
+                GeneralScalarFormat::Binary32 => {
+                    loan.write_f32(0, 1, 0, 3.0, &mut account)?;
+                    if !missing_component {
+                        loan.write_f32(0, 1, 1, 5.0, &mut account)?;
+                    }
+                    loan.write_f32(1, 0, 0, 7.0, &mut account)?;
+                    if !missing_error {
+                        loan.write_f32(2, 0, 0, 0.125, &mut account)?;
+                    }
+                }
+                GeneralScalarFormat::Binary64 => {
+                    loan.write_f64(0, 1, 0, 3.0, &mut account)?;
+                    if !missing_component {
+                        loan.write_f64(0, 1, 1, 5.0, &mut account)?;
+                    }
+                    loan.write_f64(1, 0, 0, 7.0, &mut account)?;
+                    if !missing_error {
+                        loan.write_f64(2, 0, 0, 0.125, &mut account)?;
+                    }
+                }
+            }
+            let published = match heap.handback_general_loan(loan, &mut account) {
+                GeneralHandbackOutcome::Published(tile) => tile,
+                GeneralHandbackOutcome::Repair(cause, _) => return Err(cause.into()),
+            };
+            let reader = published.reader(&heap, &mut account)?;
+            assert!(!reader.contains(0, 0, &mut account)?);
+            for (channel, cell) in [(0, 1), (1, 0), (2, 0)] {
+                assert_eq!(
+                    reader.contains(channel, cell, &mut account)?,
+                    !missing_component && !missing_error,
+                    "channel {channel} cell {cell}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Prepare a fresh original symbol for one native occupation on the supplied heap.
 #[cfg(test)]
 fn one_general_channel(
