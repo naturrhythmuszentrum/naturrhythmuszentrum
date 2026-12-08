@@ -55,6 +55,22 @@ pub(crate) struct Inventory {
     observers: Vec<std::rc::Rc<super::live::Group>>,
 }
 
+/// Direct resident backing with the transitive child inventory stated separately.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "complete child residence precedes heap baseline integration"
+    )
+)]
+pub(crate) struct Residence {
+    /// Actual capacity backing of the tables and installed cover vectors.
+    pub(crate) direct: usize,
+    /// None means retained symbols, selections or shared groups are not decomposed yet.
+    pub(crate) children: Option<usize>,
+}
+
 /// An alias retains the symbols constructed only for its selected companion inventory.
 #[derive(Debug)]
 struct Selection {
@@ -75,7 +91,103 @@ fn general_symbol_cover_layout() {
     assert_eq!(std::mem::size_of::<Option<RegionCover>>(), 112);
 }
 
+/// Direct binding residence prices actual vacant and nested vector capacity.
+/// ´test:unit:binding-direct-residence-capacities´
+#[test]
+fn binding_direct_residence_capacities() -> Result<(), Box<dyn std::error::Error>> {
+    use std::{cell::Cell, mem::size_of, rc::Rc};
+
+    let mut budget = Budget::new(Limits::default())?;
+    let symbols =
+        BindingSymbols::declare(&Descriptor::ratio(), [1, 1], [false, false], &mut budget)?;
+    let mut inventory = Inventory::default();
+    inventory.entries.try_reserve_exact(4)?;
+    inventory.entries.resize_with(4, || None);
+    inventory.selections.try_reserve_exact(2)?;
+    inventory.observers.try_reserve_exact(3)?;
+    let mut versions = Vec::with_capacity(5);
+    versions.push(Cell::new(1));
+    inventory.entries[1] = Some(RegionCover {
+        key: Key {
+            slot: 1,
+            generation: 1,
+        },
+        stamp: ValueStamp {
+            id: crate::ValueId(1),
+            version: crate::ValueVersion(1),
+        },
+        sponsor: Sponsor::Homogeneous(symbols.value().clone()),
+        versions,
+        readers: Vec::with_capacity(3),
+    });
+    let cover = inventory.entries[1].as_ref().ok_or("missing cover")?;
+    let nested = cover.versions.capacity() * size_of::<Cell<u64>>()
+        + cover.readers.capacity() * size_of::<Rc<super::live::Group>>();
+    let expected = inventory.entries.capacity() * size_of::<Option<RegionCover>>()
+        + inventory.selections.capacity() * size_of::<Option<Selection>>()
+        + inventory.observers.capacity() * size_of::<Rc<super::live::Group>>()
+        + nested;
+    assert_eq!(inventory.residence()?.direct, expected);
+    assert_eq!(inventory.residence()?.children, None);
+    inventory.entries[1] = None;
+    assert_eq!(inventory.residence()?.direct, expected - nested);
+    Ok(())
+}
+
 impl Inventory {
+    /// Inventory direct binding backing without treating unknown child owners as zero.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "complete child residence precedes heap baseline integration"
+        )
+    )]
+    pub(crate) fn residence(&self) -> Result<Residence, HeapError> {
+        use std::{cell::Cell, mem::size_of, rc::Rc};
+
+        let rows = self
+            .entries
+            .capacity()
+            .checked_mul(size_of::<Option<RegionCover>>())
+            .and_then(|bytes| {
+                self.selections
+                    .capacity()
+                    .checked_mul(size_of::<Option<Selection>>())
+                    .and_then(|selection| bytes.checked_add(selection))
+            })
+            .and_then(|bytes| {
+                self.observers
+                    .capacity()
+                    .checked_mul(size_of::<Rc<super::live::Group>>())
+                    .and_then(|observers| bytes.checked_add(observers))
+            })
+            .ok_or(HeapError::Capacity)?;
+        let direct = self
+            .entries
+            .iter()
+            .flatten()
+            .try_fold(rows, |bytes, cover| {
+                let versions = cover
+                    .versions
+                    .capacity()
+                    .checked_mul(size_of::<Cell<u64>>())
+                    .ok_or(HeapError::Capacity)?;
+                let readers = cover
+                    .readers
+                    .capacity()
+                    .checked_mul(size_of::<Rc<super::live::Group>>())
+                    .ok_or(HeapError::Capacity)?;
+                bytes
+                    .checked_add(versions)
+                    .and_then(|sum| sum.checked_add(readers))
+                    .ok_or(HeapError::Capacity)
+            })?;
+        Ok(Residence {
+            direct,
+            children: None,
+        })
+    }
     /// Read table backing directly in capacity-refusal tests.
     #[cfg(test)]
     pub(crate) const fn table_capacities(&self) -> (usize, usize) {
