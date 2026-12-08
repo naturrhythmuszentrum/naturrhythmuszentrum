@@ -28,6 +28,14 @@ pub(crate) mod trig_replay;
     reason = "shared test helpers stay crate-visible inside the private harness"
 )]
 pub(crate) mod common;
+
+#[allow(
+    dead_code,
+    clippy::redundant_pub_crate,
+    reason = "the solver fixture uses the shared graph budget"
+)]
+pub(crate) mod budgets;
+
 #[expect(
     clippy::redundant_pub_crate,
     reason = "shared test helpers stay crate-visible inside the private harness"
@@ -40,6 +48,14 @@ pub(crate) mod frontier;
 pub(crate) mod frozen;
 #[expect(clippy::redundant_pub_crate, reason = "shared crate case fixtures")]
 pub(crate) mod native;
+#[path = "solve_elementary_public.rs"]
+#[allow(
+    dead_code,
+    unused_imports,
+    clippy::redundant_pub_crate,
+    reason = "the joint checker reuses one checked public solver theorem fixture"
+)]
+pub(crate) mod solve_elementary_public;
 
 #[expect(
     clippy::redundant_pub_crate,

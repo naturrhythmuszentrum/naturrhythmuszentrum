@@ -2,6 +2,7 @@
 //! Checked anonymous judgments use the graph's canonical index and evidence edges.
 
 mod enclosure;
+mod lc_joint;
 mod lc_root;
 mod lc_source_substitution;
 mod prepared_expm1;
@@ -42,6 +43,8 @@ pub(crate) enum AnonymousLemma {
     PreparedExpm1(prepared_expm1::Expm1Lemma),
     /// Complete conditional LC positive-root family and original dependency inventory.
     LcRoot(lc_root::LcRootLemma),
+    /// One independently checked implication over an exact original LC question.
+    LcJoint(Box<lc_joint::LcJointLemma>),
     /// Checked original-source substitution of a particular published root proof.
     LcSourceSubstitution(Box<lc_source_substitution::LcSourceSubstitutionLemma>),
 }
@@ -56,6 +59,7 @@ impl AnonymousLemma {
             Self::Enclosure(node) => node.inventory.key.len(),
             Self::PreparedExpm1(node) => node.inventory.key.len(),
             Self::LcRoot(node) => node.key.len(),
+            Self::LcJoint(node) => node.key.len(),
             Self::LcSourceSubstitution(node) => node.key.len(),
             Self::Scalar(node) => node.inventory.key.len(),
             Self::Pi(node) => node
@@ -77,6 +81,7 @@ impl AnonymousLemma {
             Self::Enclosure(node) => Ok(node.inventory.bytes),
             Self::PreparedExpm1(node) => Ok(node.inventory.bytes),
             Self::LcRoot(node) => Ok(node.bytes),
+            Self::LcJoint(node) => Ok(node.bytes),
             Self::LcSourceSubstitution(node) => Ok(node.bytes),
         }
     }
@@ -89,6 +94,7 @@ impl AnonymousLemma {
             Self::Enclosure(node) => out.raw(&node.inventory.key[1..]),
             Self::PreparedExpm1(node) => out.raw(&node.inventory.key[1..]),
             Self::LcRoot(node) => out.raw(&node.key[1..]),
+            Self::LcJoint(node) => out.raw(&node.key[1..]),
             Self::LcSourceSubstitution(node) => out.raw(&node.key[1..]),
             Self::Scalar(node) => {
                 out.byte(1)?;

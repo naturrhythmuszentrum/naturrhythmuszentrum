@@ -514,6 +514,136 @@ pub(crate) fn translation(offset: i64) -> TestResult<(Fixture, ApplicationDraft)
     Ok((fixture, step))
 }
 
+/// A checked two-coordinate transport whose reconstruction exchanges binder slots.
+#[allow(
+    dead_code,
+    reason = "joint relation unit controls use this fixture in one test target"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the fixture retains both independent products and maps"
+)]
+pub(crate) fn permutation_transport() -> TestResult<(Fixture, ApplicationDraft)> {
+    use crate::test_api::solving::{
+        CertificateSolutionTransport, SolveCertificate, SolveSchema, SolveStatement,
+        StatementEquivalent,
+    };
+    let mut fixture = Fixture::new()?;
+    let zero = fixture.integer(0, false)?;
+    let one = fixture.integer(1, false)?;
+    let predicate = fixture.equation(&zero, &zero)?;
+    let source_coordinates = coordinate_product(
+        &mut fixture.cas,
+        &fixture.header,
+        &["x", "y"],
+        CoordinateRole::Unknown,
+        &fixture.field,
+    )?;
+    let target_coordinates = coordinate_product(
+        &mut fixture.cas,
+        &fixture.header,
+        &["y", "x"],
+        CoordinateRole::Unknown,
+        &fixture.field,
+    )?;
+    let make_problem = |fixture: &mut Fixture, coordinates: &Handle| -> TestResult<Handle> {
+        let domain = product(&mut fixture.cas, &fixture.header, coordinates, Vec::new())?;
+        admit(
+            &mut fixture.cas,
+            &Draft::Solve(SolveDraft::SolveProblem(SolveProblemData {
+                header: Reference::Existing(fixture.header.clone()),
+                scope: Vec::new(),
+                predicate: Reference::Existing(predicate.clone()),
+                coefficients: Reference::Existing(fixture.coefficients.clone()),
+                unknowns: Reference::Existing(coordinates.clone()),
+                region: Reference::Existing(fixture.region.clone()),
+                domain: Reference::Existing(domain),
+                coefficient_domain: Reference::Existing(fixture.algebra.clone()),
+                ambient: fixture.field.clone(),
+                denominators: vec![Reference::Existing(one.clone())],
+            })),
+        )
+    };
+    let source = make_problem(&mut fixture, &source_coordinates)?;
+    let target = make_problem(&mut fixture, &target_coordinates)?;
+    let family = coordinate_product(
+        &mut fixture.cas,
+        &fixture.header,
+        &["t", "a"],
+        CoordinateRole::Family,
+        &fixture.field,
+    )?;
+    let scope = vec![vec![
+        AtomicSort::Scalar(fixture.field.clone()),
+        AtomicSort::Scalar(fixture.field.clone()),
+    ]];
+    let region = product(&mut fixture.cas, &fixture.header, &family, scope.clone())?;
+    let bound = |fixture: &mut Fixture, slot| -> TestResult<Handle> {
+        admit(
+            &mut fixture.cas,
+            &Draft::Expression(ExpressionDraft {
+                header: Reference::Existing(fixture.header.clone()),
+                scope: scope.clone(),
+                operator: Operator::Bound { depth: 0, slot },
+                sort: Sort::Value(AtomicSort::Scalar(fixture.field.clone())),
+                operands: Vec::new(),
+                space: None,
+                binding: None,
+            }),
+        )
+    };
+    let first = bound(&mut fixture, 1)?;
+    let second = bound(&mut fixture, 0)?;
+    let make_map = |fixture: &mut Fixture, coordinates: &Handle| -> TestResult<Handle> {
+        let body = admit(
+            &mut fixture.cas,
+            &Draft::Solve(SolveDraft::Tuple(TupleData {
+                header: Reference::Existing(fixture.header.clone()),
+                scope: scope.clone(),
+                coordinates: Reference::Existing(coordinates.clone()),
+                entries: vec![
+                    Reference::Existing(first.clone()),
+                    Reference::Existing(second.clone()),
+                ],
+            })),
+        )?;
+        admit(
+            &mut fixture.cas,
+            &Draft::Solve(SolveDraft::FamilyMap(FamilyMapData {
+                header: Reference::Existing(fixture.header.clone()),
+                scope: Vec::new(),
+                coefficients: Reference::Existing(fixture.coefficients.clone()),
+                family: Reference::Existing(family.clone()),
+                region: Reference::Existing(region.clone()),
+                target: Reference::Existing(coordinates.clone()),
+                body: Reference::Existing(body),
+            })),
+        )
+    };
+    let forward = make_map(&mut fixture, &target_coordinates)?;
+    let backward = make_map(&mut fixture, &source_coordinates)?;
+    let conclusion = SolveStatement::Equivalent(StatementEquivalent {
+        source: source.clone(),
+        target: target.clone(),
+        forward: forward.clone(),
+        backward: backward.clone(),
+        region: fixture.region.clone(),
+    });
+    let certificate = SolveCertificate::SolutionTransport(CertificateSolutionTransport {
+        source,
+        target,
+        forward,
+        backward,
+        region: fixture.region.clone(),
+        definedness: Vec::new(),
+        equations: Vec::new(),
+        forward_inverse: Vec::new(),
+        backward_inverse: Vec::new(),
+    });
+    let step = fixture.step(SolveSchema::SolutionTransport, conclusion, certificate);
+    Ok((fixture, step))
+}
+
 impl Fixture {
     /// Ground graph coefficients are distinct from scalar expression literals.
     pub(crate) fn coefficient(&mut self, integer: i64) -> TestResult<Handle> {

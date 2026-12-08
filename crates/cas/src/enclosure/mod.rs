@@ -43,6 +43,11 @@ mod exp;
 mod interval;
 pub mod lc_affine_fibre;
 pub mod lc_future_ray;
+#[allow(
+    dead_code,
+    reason = "no production consumer until the LC relation owner cites the receipt"
+)]
+pub(crate) mod lc_joint;
 pub mod lc_root;
 pub mod lc_source_substitution;
 mod log;

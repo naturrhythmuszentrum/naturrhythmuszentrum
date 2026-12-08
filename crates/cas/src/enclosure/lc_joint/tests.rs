@@ -1,0 +1,2093 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Original-index composition controls; graph authentication belongs to the enclosing receipt.
+
+use super::{
+    Authority, Direction, FamilyDomain, Form, Guard, Leaf, Recipe, check, checked_leaves, original,
+    replay, replay_relation, replay_relation_with_root, wire,
+};
+use crate::budget::{Budget, BudgetKind, Limits};
+use crate::domain_model::{AmbientDomain, ContextDraft, HeaderDraft, RegionDraft, RegionExpr};
+use crate::enclosure::{lc_root, lc_source_substitution};
+use crate::graph::{Draft, ExpressionDraft};
+use crate::model::{AtomicSort, Branch, Declaration, Environment, Field, Operator, Sort};
+use crate::{Cas, Handle, Reference};
+use crate::{Fault, FaultKind, InvalidCode, Rational};
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn budget() -> Result<Budget, Fault> {
+    Budget::new(Limits::default())
+}
+
+fn leaf(authority: u32, variables: &[u32], constraints: &[u32], direction: Direction) -> Form {
+    Form::Leaf {
+        authority,
+        recipe: Recipe::SourceSubstitution,
+        premise: b"checked-source-closure".to_vec(),
+        variables: variables.to_vec(),
+        constraints: constraints.to_vec(),
+        direction,
+    }
+}
+
+fn authority(variables: &[u32], constraints: &[u32], direction: Direction) -> Leaf {
+    Leaf {
+        recipe: Recipe::SourceSubstitution,
+        premise: b"checked-source-closure".to_vec(),
+        variables: variables.to_vec(),
+        parameter_map: variables.to_vec(),
+        constraints: constraints.to_vec(),
+        direction,
+        domains: Vec::new(),
+        values: Vec::new(),
+        permutation: None,
+    }
+}
+
+fn refusal(
+    forms: &[Form],
+    leaves: &[Leaf],
+    variables: u32,
+    constraints: u32,
+    predicates: u32,
+) -> TestResult {
+    let fault = replay(
+        variables,
+        constraints,
+        predicates,
+        leaves,
+        forms,
+        16,
+        &mut budget()?,
+    )
+    .expect_err("incomplete original relation must refuse");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-restriction-and-coordinate-directions´
+#[test]
+fn restriction_and_coordinates() -> TestResult {
+    let leaves = [authority(&[0, 1], &[0], Direction::OriginalToCover)];
+    let forms = [
+        leaf(0, &[0, 1], &[0], Direction::OriginalToCover),
+        Form::Restriction {
+            child: 0,
+            guard: Guard {
+                predicate: 1,
+                positive: true,
+            },
+            original_constraint: true,
+            direction: Direction::OriginalToCover,
+        },
+        Form::ChangeOfCoordinates {
+            child: 1,
+            forward: vec![1, 0],
+            reverse: vec![1, 0],
+            theorem: None,
+            direction: Direction::OriginalToCover,
+        },
+    ];
+    assert_eq!(
+        replay(2, 2, 2, &leaves, &forms, 16, &mut budget()?)?,
+        Direction::OriginalToCover
+    );
+    let mut broken = forms.to_vec();
+    broken[2] = Form::ChangeOfCoordinates {
+        child: 1,
+        forward: vec![1, 0],
+        reverse: vec![0, 1],
+        theorem: None,
+        direction: Direction::OriginalToCover,
+    };
+    refusal(&broken, &leaves, 2, 2, 2)?;
+    refusal(&forms[..1], &leaves, 2, 2, 2)
+}
+
+/// ´test:unit:lc-joint-covered-union-faces´
+#[test]
+fn covered_union_faces() -> TestResult {
+    let leaves = [authority(&[0], &[0], Direction::OriginalToCover)];
+    let mut forms = vec![leaf(0, &[0], &[0], Direction::OriginalToCover)];
+    for positive in [false, true] {
+        forms.push(Form::Restriction {
+            child: 0,
+            guard: Guard {
+                predicate: 1,
+                positive,
+            },
+            original_constraint: false,
+            direction: Direction::OriginalToCover,
+        });
+    }
+    forms.push(Form::CoveredUnion {
+        children: vec![1, 2],
+        coverage: None,
+        direction: Direction::OriginalToCover,
+    });
+    assert_eq!(
+        replay(1, 1, 2, &leaves, &forms, 16, &mut budget()?)?,
+        Direction::OriginalToCover
+    );
+    let mut missing_face = forms.clone();
+    missing_face[3] = Form::CoveredUnion {
+        children: vec![1],
+        coverage: None,
+        direction: Direction::OriginalToCover,
+    };
+    refusal(&missing_face, &leaves, 1, 1, 2)?;
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-covered-union-direction-refusals´
+#[test]
+fn covered_union_direction_refusals() -> TestResult {
+    for direction in [
+        Direction::Structural,
+        Direction::Existence,
+        Direction::Exclusion,
+    ] {
+        let leaves = [authority(&[0], &[], direction)];
+        let forms = [
+            leaf(0, &[0], &[], direction),
+            Form::CoveredUnion {
+                children: vec![0],
+                coverage: None,
+                direction,
+            },
+        ];
+        refusal(&forms, &leaves, 1, 0, 0)?;
+    }
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-unresolved-original-face´
+#[test]
+fn unresolved_original_face_refuses() -> TestResult {
+    let leaves = [authority(&[0], &[0], Direction::OriginalToCover)];
+    let forms = [
+        leaf(0, &[0], &[0], Direction::OriginalToCover),
+        Form::Restriction {
+            child: 0,
+            guard: Guard {
+                predicate: 1,
+                positive: true,
+            },
+            original_constraint: false,
+            direction: Direction::OriginalToCover,
+        },
+    ];
+    refusal(&forms, &leaves, 1, 1, 2)
+}
+
+/// ´test:unit:lc-joint-omitted-root-and-outer-strength´
+#[test]
+fn omitted_root_and_outer_strength() -> TestResult {
+    let leaves = [
+        authority(&[0], &[0], Direction::OriginalToCover),
+        authority(&[1], &[], Direction::OriginalToCover),
+    ];
+    let mut forms = vec![
+        leaf(0, &[0], &[0], Direction::OriginalToCover),
+        leaf(1, &[1], &[], Direction::OriginalToCover),
+        Form::Join {
+            left: 0,
+            right: 1,
+            omitted: vec![2],
+            residuals: vec![1],
+            shared: Vec::new(),
+            direction: Direction::OriginalToCover,
+        },
+    ];
+    assert_eq!(
+        replay(3, 2, 2, &leaves, &forms, 16, &mut budget()?)?,
+        Direction::OriginalToCover
+    );
+    let joined = replay_relation(3, 2, 2, &leaves, &forms, 16, &mut budget()?)?;
+    assert_eq!(joined.parameter_map, [0, 1, 2]);
+    assert_eq!(
+        joined.guards,
+        [Guard {
+            predicate: 1,
+            positive: true,
+        }]
+    );
+    let mut missing = forms.clone();
+    missing[2] = Form::Join {
+        left: 0,
+        right: 1,
+        omitted: vec![],
+        residuals: vec![1],
+        shared: Vec::new(),
+        direction: Direction::OriginalToCover,
+    };
+    refusal(&missing, &leaves, 3, 2, 2)?;
+    forms[2] = Form::Join {
+        left: 0,
+        right: 1,
+        omitted: vec![2],
+        residuals: vec![1],
+        shared: Vec::new(),
+        direction: Direction::ParameterToOriginal,
+    };
+    refusal(&forms, &leaves, 3, 2, 2)?;
+    Ok(())
+}
+
+fn original_fixture() -> Result<(Cas, original::Question), Box<dyn std::error::Error>> {
+    let mut environment = Environment::default();
+    for (name, sort) in [
+        ("x", Sort::Value(AtomicSort::Scalar(Field::Real))),
+        ("p", Sort::Value(AtomicSort::Boolean)),
+    ] {
+        environment.declarations.push(Declaration {
+            key: name.into(),
+            display_name: name.into(),
+            sort,
+        });
+    }
+    let mut cas = Cas::new(Limits::default())?;
+    let [header, region]: [Handle; 2] = cas
+        .admit(
+            &[
+                Draft::Header(HeaderDraft::Core(environment)),
+                Draft::Region(RegionDraft {
+                    header: Reference::Local(0),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression: RegionExpr::Ambient,
+                }),
+            ],
+            &mut budget()?,
+        )?
+        .try_into()
+        .map_err(|_| "original header")?;
+    let [context]: [Handle; 1] = cas
+        .admit(
+            &[Draft::Context(ContextDraft::Root {
+                header: Reference::Existing(header.clone()),
+                admissible: Reference::Existing(region),
+                assumptions: Vec::new(),
+            })],
+            &mut budget()?,
+        )?
+        .try_into()
+        .map_err(|_| "original context")?;
+    let mut terms = Vec::new();
+    for (name, sort) in [
+        ("x", Sort::Value(AtomicSort::Scalar(Field::Real))),
+        ("p", Sort::Value(AtomicSort::Boolean)),
+    ] {
+        let [term]: [Handle; 1] = cas
+            .admit(
+                &[Draft::Expression(ExpressionDraft {
+                    space: None,
+                    operator: Operator::Free(name.into()),
+                    sort,
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    binding: None,
+                    operands: Vec::new(),
+                })],
+                &mut budget()?,
+            )?
+            .try_into()
+            .map_err(|_| "original term")?;
+        terms.push(term);
+    }
+    Ok((
+        cas,
+        original::Question {
+            context,
+            variables: vec![terms[0].clone()],
+            constraints: vec![terms[1].clone()],
+            predicates: vec![terms[1].clone()],
+            denominators: Vec::new(),
+            queries: vec![terms[0].clone()],
+            solve_problem: None,
+            solve_domain: None,
+        },
+    ))
+}
+
+/// ´test:unit:lc-joint-checked-converse-permutation´
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the fixture authenticates the map and its independent root"
+)]
+fn checked_converse_permutation() -> TestResult {
+    use crate::graph::Vertex;
+    use crate::proof_model::Statement;
+    use crate::solving::SolveStatement;
+    let (mut fixture, step) = crate::testing::solve_elementary_public::permutation_transport()?;
+    let Statement::Solve(statement) = &step.conclusion else {
+        return Err("expected solve theorem".into());
+    };
+    let SolveStatement::Equivalent(equivalence) = statement.as_ref() else {
+        return Err("expected transport theorem".into());
+    };
+    let problem = crate::solving::elementary::proof::problem(
+        &fixture.cas,
+        &equivalence.source,
+        &mut budget()?,
+    )?;
+    let domain = problem.domain.clone();
+    let denominators = problem.denominators.clone();
+    let Vertex::Condition(condition) = fixture.cas.state.node(
+        fixture.cas.checked(&problem.predicate, &mut budget()?)?,
+        &mut budget()?,
+    )?
+    else {
+        return Err("expected original condition".into());
+    };
+    let operands: Vec<_> = condition
+        .arguments
+        .iter()
+        .map(|id| Reference::Existing(fixture.cas.handle(*id)))
+        .collect();
+    let predicate_kind = condition.kind.clone();
+    let [predicate]: [Handle; 1] = fixture
+        .cas
+        .admit(
+            &[Draft::Expression(ExpressionDraft {
+                space: None,
+                operator: Operator::Predicate(predicate_kind),
+                sort: Sort::Value(AtomicSort::Boolean),
+                header: Reference::Existing(fixture.header.clone()),
+                scope: Vec::new(),
+                binding: None,
+                operands,
+            })],
+            &mut budget()?,
+        )?
+        .try_into()
+        .map_err(|_| "expected Boolean predicate")?;
+    let x = fixture.free("x")?;
+    let y = fixture.free("y")?;
+    let one = fixture.integer(1, false)?;
+    let derived = fixture.expression(Operator::Div, &[x.clone(), one], false)?;
+    let question = original::Question {
+        context: fixture.context.clone(),
+        variables: vec![x, y.clone()],
+        constraints: vec![predicate.clone()],
+        predicates: vec![predicate],
+        denominators,
+        queries: vec![derived, y],
+        solve_problem: Some(equivalence.source.clone()),
+        solve_domain: Some(domain),
+    };
+    let witness = fixture.cas.check_proof(
+        &fixture.context,
+        &[step],
+        &mut Budget::new(Limits::blind_cubic())?,
+    )?;
+    let authorities = [
+        Authority::SolveTransport {
+            witness: &witness,
+            direction: Direction::OriginalToCover,
+        },
+        Authority::SolveTransport {
+            witness: &witness,
+            direction: Direction::ParameterToOriginal,
+        },
+    ];
+    let leaves = checked_leaves(&fixture.cas, &question, &authorities, &mut budget()?)?;
+    assert_eq!(leaves[1].permutation, Some(vec![1, 0]));
+    let nodes = [
+        Form::Leaf {
+            authority: 0,
+            recipe: Recipe::SolveTransport,
+            premise: witness.bytes.clone(),
+            variables: vec![0, 1],
+            constraints: vec![0],
+            direction: Direction::OriginalToCover,
+        },
+        Form::ChangeOfCoordinates {
+            child: 0,
+            forward: vec![1, 0],
+            reverse: vec![1, 0],
+            theorem: Some(1),
+            direction: Direction::ParameterToOriginal,
+        },
+    ];
+    assert_eq!(
+        check(
+            &fixture.cas,
+            &question,
+            &authorities,
+            &nodes,
+            4,
+            &mut budget()?
+        )?,
+        Direction::ParameterToOriginal
+    );
+    let distinct_branches = [
+        nodes[0].clone(),
+        Form::Leaf {
+            authority: 1,
+            recipe: Recipe::SolveTransport,
+            premise: witness.bytes.clone(),
+            variables: vec![0, 1],
+            constraints: vec![0],
+            direction: Direction::ParameterToOriginal,
+        },
+        nodes[1].clone(),
+        Form::CoveredUnion {
+            children: vec![1, 2],
+            coverage: None,
+            direction: Direction::ParameterToOriginal,
+        },
+    ];
+    let retained = replay_relation_with_root(
+        2,
+        1,
+        1,
+        None,
+        &leaves,
+        &distinct_branches,
+        4,
+        &mut budget()?,
+    )?;
+    assert_eq!(retained.alternatives.len(), 2);
+    assert_eq!(retained.alternatives[0].parameter_map, vec![0, 1]);
+    assert_eq!(retained.alternatives[1].parameter_map, vec![1, 0]);
+    assert_eq!(
+        check(
+            &fixture.cas,
+            &question,
+            &authorities,
+            &distinct_branches,
+            4,
+            &mut budget()?
+        )?,
+        Direction::ParameterToOriginal
+    );
+    let mut missing_denominator = question.clone();
+    missing_denominator.denominators.clear();
+    missing_denominator.queries = missing_denominator.variables.clone();
+    let fault = check(
+        &fixture.cas,
+        &missing_denominator,
+        &authorities,
+        &nodes,
+        4,
+        &mut budget()?,
+    )
+    .expect_err("omitted original nonzero obligation cannot embed the solver relation");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    let mut alien_query = question.clone();
+    alien_query.queries[0] = fixture.free("a")?;
+    let fault = check(
+        &fixture.cas,
+        &alien_query,
+        &authorities,
+        &nodes,
+        4,
+        &mut budget()?,
+    )
+    .expect_err("derived query cannot introduce an absent root coordinate");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    let unguarded = fixture.expression(
+        Operator::Div,
+        &[question.variables[0].clone(), question.variables[1].clone()],
+        false,
+    )?;
+    let mut unguarded_query = question.clone();
+    unguarded_query.queries[0] = unguarded;
+    let fault = check(
+        &fixture.cas,
+        &unguarded_query,
+        &authorities,
+        &nodes,
+        4,
+        &mut budget()?,
+    )
+    .expect_err("derived quotient needs its original nonzero obligation");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    let mut wrong_reverse = nodes;
+    if let Form::ChangeOfCoordinates { reverse, .. } = &mut wrong_reverse[1] {
+        *reverse = vec![0, 1];
+    }
+    let fault = check(
+        &fixture.cas,
+        &question,
+        &authorities,
+        &wrong_reverse,
+        4,
+        &mut budget()?,
+    )
+    .expect_err("inverse index claim must agree with the checked reconstruction map");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-checked-family-coverage´
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the fixture binds a real theorem, two implications and three independent refusals"
+)]
+fn checked_family_coverage() -> TestResult {
+    use crate::graph::Vertex;
+    use crate::proof_model::Statement;
+    use crate::solving::SolveStatement;
+    use crate::test_api::solving::{
+        CertificateParameterImageCoverage, SolveCertificate, SolveSchema, StatementFamilyCoverage,
+        StatementFamilyMembership,
+    };
+    let (mut fixture, steps) = crate::testing::solve_elementary_public::identity_family(0)?;
+    let Statement::Solve(statement) = &steps[1].conclusion else {
+        return Err("expected family theorem".into());
+    };
+    let SolveStatement::FamilyCoverage(coverage) = statement.as_ref() else {
+        return Err("expected checked family coverage".into());
+    };
+    let problem = crate::solving::elementary::proof::problem(
+        &fixture.cas,
+        &coverage.problem,
+        &mut budget()?,
+    )?;
+    let domain = problem.domain.clone();
+    let Vertex::Condition(condition) = fixture.cas.state.node(
+        fixture.cas.checked(&problem.predicate, &mut budget()?)?,
+        &mut budget()?,
+    )?
+    else {
+        return Err("expected original condition".into());
+    };
+    let operands: Vec<_> = condition
+        .arguments
+        .iter()
+        .map(|id| Reference::Existing(fixture.cas.handle(*id)))
+        .collect();
+    let predicate_kind = condition.kind.clone();
+    let [predicate]: [Handle; 1] = fixture
+        .cas
+        .admit(
+            &[Draft::Expression(ExpressionDraft {
+                space: None,
+                operator: Operator::Predicate(predicate_kind),
+                sort: Sort::Value(AtomicSort::Boolean),
+                header: Reference::Existing(fixture.header.clone()),
+                scope: Vec::new(),
+                binding: None,
+                operands,
+            })],
+            &mut budget()?,
+        )?
+        .try_into()
+        .map_err(|_| "expected predicate")?;
+    let x = fixture.free("x")?;
+    let question = original::Question {
+        context: fixture.context.clone(),
+        variables: vec![x.clone()],
+        constraints: vec![predicate.clone()],
+        predicates: vec![predicate],
+        denominators: Vec::new(),
+        queries: vec![x],
+        solve_problem: Some(coverage.problem.clone()),
+        solve_domain: Some(domain),
+    };
+    let witness = fixture.cas.check_proof(
+        &fixture.context,
+        &steps[..2],
+        &mut Budget::new(Limits::blind_cubic())?,
+    )?;
+    let authorities = [
+        Authority::FamilyCoverage {
+            witness: &witness,
+            direction: Direction::ParameterToOriginal,
+        },
+        Authority::FamilyCoverage {
+            witness: &witness,
+            direction: Direction::ReverseRecovery,
+        },
+    ];
+    let leaves = checked_leaves(&fixture.cas, &question, &authorities, &mut budget()?)?;
+    let map =
+        crate::solving::elementary::proof::family(&fixture.cas, &coverage.family, &mut budget()?)?;
+    let FamilyDomain::Checked { region, .. } = &leaves[0].domains[0] else {
+        return Err("expected checked family domain".into());
+    };
+    assert_eq!(region, &map.region);
+    assert_ne!(region, &coverage.region);
+    let nodes = [
+        Form::Leaf {
+            authority: 0,
+            recipe: Recipe::FamilyCoverage,
+            premise: witness.bytes.clone(),
+            variables: vec![0],
+            constraints: vec![0],
+            direction: Direction::ParameterToOriginal,
+        },
+        Form::CoveredUnion {
+            children: vec![0],
+            coverage: Some(1),
+            direction: Direction::ReverseRecovery,
+        },
+    ];
+    assert_eq!(
+        check(
+            &fixture.cas,
+            &question,
+            &authorities,
+            &nodes,
+            4,
+            &mut budget()?
+        )?,
+        Direction::ReverseRecovery
+    );
+    let mut missing = nodes.to_vec();
+    missing[1] = Form::CoveredUnion {
+        children: vec![0],
+        coverage: Some(0),
+        direction: Direction::ReverseRecovery,
+    };
+    refusal(&missing, &leaves, 1, 1, 1)?;
+    let restricted = [
+        nodes[0].clone(),
+        Form::Restriction {
+            child: 0,
+            guard: Guard {
+                predicate: 0,
+                positive: true,
+            },
+            original_constraint: false,
+            direction: Direction::ParameterToOriginal,
+        },
+        Form::CoveredUnion {
+            children: vec![1],
+            coverage: Some(1),
+            direction: Direction::ReverseRecovery,
+        },
+    ];
+    refusal(&restricted, &leaves, 1, 1, 1)?;
+    let other_family = fixture.affine_named(&coverage.problem, 0, "a")?;
+    let other_recovery = fixture.recovery(&other_family, 0)?;
+    let other_certificate = CertificateParameterImageCoverage {
+        problem: coverage.problem.clone(),
+        family: other_family.clone(),
+        recovery: None,
+        region: fixture.region.clone(),
+        membership: Vec::new(),
+        recovery_proofs: Vec::new(),
+        domain: Vec::new(),
+        scope: Vec::new(),
+    };
+    let other_member = fixture.step(
+        SolveSchema::ParameterImageCoverage,
+        SolveStatement::FamilyMembership(StatementFamilyMembership {
+            problem: coverage.problem.clone(),
+            family: other_family.clone(),
+            region: fixture.region.clone(),
+        }),
+        SolveCertificate::ParameterImageCoverage(other_certificate.clone()),
+    );
+    let mut other_covered = fixture.step(
+        SolveSchema::ParameterImageCoverage,
+        SolveStatement::FamilyCoverage(StatementFamilyCoverage {
+            problem: coverage.problem.clone(),
+            family: other_family,
+            recovery: other_recovery.clone(),
+            region: fixture.region.clone(),
+        }),
+        SolveCertificate::ParameterImageCoverage(CertificateParameterImageCoverage {
+            recovery: Some(other_recovery),
+            membership: vec![0],
+            ..other_certificate
+        }),
+    );
+    other_covered.premises = vec![0];
+    let other_witness = fixture.cas.check_proof(
+        &fixture.context,
+        &[other_member, other_covered],
+        &mut Budget::new(Limits::blind_cubic())?,
+    )?;
+    let joined_authorities = [
+        Authority::FamilyCoverage {
+            witness: &witness,
+            direction: Direction::ParameterToOriginal,
+        },
+        Authority::FamilyCoverage {
+            witness: &other_witness,
+            direction: Direction::ParameterToOriginal,
+        },
+    ];
+    let joined_nodes = [
+        nodes[0].clone(),
+        Form::Leaf {
+            authority: 1,
+            recipe: Recipe::FamilyCoverage,
+            premise: other_witness.bytes.clone(),
+            variables: vec![0],
+            constraints: vec![0],
+            direction: Direction::ParameterToOriginal,
+        },
+        Form::Join {
+            left: 0,
+            right: 1,
+            omitted: Vec::new(),
+            residuals: vec![0],
+            shared: vec![[0, 0]],
+            direction: Direction::ParameterToOriginal,
+        },
+    ];
+    let joined_leaves =
+        checked_leaves(&fixture.cas, &question, &joined_authorities, &mut budget()?)?;
+    let joined = replay_relation_with_root(
+        1,
+        1,
+        1,
+        None,
+        &joined_leaves,
+        &joined_nodes,
+        4,
+        &mut budget()?,
+    )?;
+    assert_eq!(joined.domains.len(), 2);
+    assert_ne!(joined.domains[0], joined.domains[1]);
+    assert_eq!(joined.equalities.len(), 1);
+    assert_eq!(
+        joined.guards,
+        vec![Guard {
+            predicate: 0,
+            positive: true
+        }]
+    );
+    assert_eq!(
+        check(
+            &fixture.cas,
+            &question,
+            &joined_authorities,
+            &joined_nodes,
+            4,
+            &mut budget()?,
+        )?,
+        Direction::ParameterToOriginal
+    );
+    let one = fixture.integer(1, false)?;
+    let quotient = fixture.expression(
+        Operator::Div,
+        &[question.variables[0].clone(), one.clone()],
+        false,
+    )?;
+    let [guard]: [Handle; 1] = fixture
+        .cas
+        .admit(
+            &[Draft::Expression(ExpressionDraft {
+                space: None,
+                operator: Operator::Predicate(crate::model::PredicateKind::Equal),
+                sort: Sort::Value(AtomicSort::Boolean),
+                header: Reference::Existing(fixture.header.clone()),
+                scope: Vec::new(),
+                binding: None,
+                operands: vec![Reference::Existing(quotient), Reference::Existing(one)],
+            })],
+            &mut budget()?,
+        )?
+        .try_into()
+        .map_err(|_| "expected guard")?;
+    let mut undefined = question;
+    undefined.predicates.push(guard);
+    let unproved_guard = [
+        nodes[0].clone(),
+        Form::Restriction {
+            child: 0,
+            guard: Guard {
+                predicate: 1,
+                positive: true,
+            },
+            original_constraint: false,
+            direction: Direction::ParameterToOriginal,
+        },
+    ];
+    let fault = check(
+        &fixture.cas,
+        &undefined,
+        &authorities,
+        &unproved_guard,
+        4,
+        &mut budget()?,
+    )
+    .expect_err("guard division needs an original nonzero obligation");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-solve-transport-expected-embedding´
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one checked theorem exercises each direction and the expected-root refusals"
+)]
+fn solve_transport_expected_embedding() -> TestResult {
+    use crate::graph::Vertex;
+    use crate::proof_model::Statement;
+    use crate::solving::SolveStatement;
+    let (mut fixture, step) = crate::testing::solve_elementary_public::translation(-1)?;
+    let Statement::Solve(statement) = &step.conclusion else {
+        return Err("expected solve theorem".into());
+    };
+    let SolveStatement::Equivalent(equivalence) = statement.as_ref() else {
+        return Err("expected transport theorem".into());
+    };
+    let source = equivalence.source.clone();
+    let target = equivalence.target.clone();
+    let backward = equivalence.backward.clone();
+    let problem =
+        crate::solving::elementary::proof::problem(&fixture.cas, &source, &mut budget()?)?;
+    let domain = problem.domain.clone();
+    let Vertex::Condition(condition) = fixture.cas.state.node(
+        fixture.cas.checked(&problem.predicate, &mut budget()?)?,
+        &mut budget()?,
+    )?
+    else {
+        return Err("expected original condition".into());
+    };
+    let arguments: Vec<_> = condition
+        .arguments
+        .iter()
+        .map(|id| fixture.cas.handle(*id))
+        .collect();
+    let kind = condition.kind.clone();
+    let [predicate]: [Handle; 1] = fixture
+        .cas
+        .admit(
+            &[Draft::Expression(ExpressionDraft {
+                space: None,
+                operator: Operator::Predicate(kind),
+                sort: Sort::Value(AtomicSort::Boolean),
+                header: Reference::Existing(fixture.header.clone()),
+                scope: Vec::new(),
+                binding: None,
+                operands: arguments.into_iter().map(Reference::Existing).collect(),
+            })],
+            &mut budget()?,
+        )?
+        .try_into()
+        .map_err(|_| "expected Boolean predicate")?;
+    let variable = fixture.free("x")?;
+    let other_variable = fixture.free("y")?;
+    let question = original::Question {
+        context: fixture.context.clone(),
+        variables: vec![variable.clone()],
+        constraints: vec![predicate.clone()],
+        predicates: vec![predicate],
+        denominators: Vec::new(),
+        queries: vec![variable],
+        solve_problem: Some(source),
+        solve_domain: Some(domain),
+    };
+    let witness = fixture.cas.check_proof(
+        &fixture.context,
+        &[step],
+        &mut Budget::new(Limits::blind_cubic())?,
+    )?;
+    let nodes = [Form::Leaf {
+        authority: 0,
+        recipe: Recipe::SolveTransport,
+        premise: witness.bytes.clone(),
+        variables: vec![0],
+        constraints: vec![0],
+        direction: Direction::ParameterToOriginal,
+    }];
+    let checked = super::checked_leaves(
+        &fixture.cas,
+        &question,
+        &[Authority::SolveTransport {
+            witness: &witness,
+            direction: Direction::ParameterToOriginal,
+        }],
+        &mut Budget::new(Limits::blind_cubic())?,
+    )?;
+    let retained = replay_relation(
+        1,
+        1,
+        1,
+        &checked,
+        &nodes,
+        4,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )?;
+    assert_eq!(retained.values.len(), 1);
+    assert_eq!(retained.values[0].original, 0);
+    assert_eq!(retained.domains.len(), 1);
+    let FamilyDomain::Checked {
+        problem: parameter_problem,
+        family,
+        ..
+    } = &retained.domains[0]
+    else {
+        return Err("expected checked family binder".into());
+    };
+    assert_eq!(parameter_problem, &target);
+    let target_problem =
+        crate::solving::elementary::proof::problem(&fixture.cas, &target, &mut budget()?)?;
+    let Vertex::Condition(target_condition) = fixture.cas.state.node(
+        fixture
+            .cas
+            .checked(&target_problem.predicate, &mut budget()?)?,
+        &mut budget()?,
+    )?
+    else {
+        return Err("expected parameter-side condition".into());
+    };
+    assert_ne!(target_condition.arguments[0], target_condition.arguments[1]);
+    let reconstruction =
+        crate::solving::elementary::proof::family(&fixture.cas, &backward, &mut budget()?)?;
+    assert_eq!(family, &reconstruction.family);
+    let mut second_leaf = nodes[0].clone();
+    if let Form::Leaf { authority, .. } = &mut second_leaf {
+        *authority = 1;
+    }
+    let joined_nodes = [
+        nodes[0].clone(),
+        second_leaf,
+        Form::Join {
+            left: 0,
+            right: 1,
+            omitted: Vec::new(),
+            residuals: Vec::new(),
+            shared: vec![[0, 0]],
+            direction: Direction::ParameterToOriginal,
+        },
+    ];
+    let joined_authorities = [
+        Authority::SolveTransport {
+            witness: &witness,
+            direction: Direction::ParameterToOriginal,
+        },
+        Authority::SolveTransport {
+            witness: &witness,
+            direction: Direction::ParameterToOriginal,
+        },
+    ];
+    let mut joined_leaves =
+        checked_leaves(&fixture.cas, &question, &joined_authorities, &mut budget()?)?;
+    let joined = replay_relation_with_root(
+        1,
+        1,
+        1,
+        None,
+        &joined_leaves,
+        &joined_nodes,
+        4,
+        &mut budget()?,
+    )?;
+    assert_eq!(joined.domains.len(), 2);
+    assert_eq!(joined.values.len(), 2);
+    assert_eq!(joined.equalities.len(), 1);
+    assert_eq!(joined.equalities[0][0].family, 0);
+    assert_eq!(joined.equalities[0][1].family, 1);
+    assert_eq!(
+        joined.equalities[0][0].expression,
+        joined.equalities[0][1].expression
+    );
+    assert_eq!(
+        check(
+            &fixture.cas,
+            &question,
+            &joined_authorities,
+            &joined_nodes,
+            4,
+            &mut budget()?
+        )?,
+        Direction::ParameterToOriginal
+    );
+    joined_leaves[1].values[0].family = 2;
+    let fault = replay_relation_with_root(
+        1,
+        1,
+        1,
+        None,
+        &joined_leaves,
+        &joined_nodes,
+        4,
+        &mut budget()?,
+    )
+    .expect_err("shared reconstruction must stay within its checked binder");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    let reverse_authorities = [
+        Authority::SolveTransport {
+            witness: &witness,
+            direction: Direction::ReverseRecovery,
+        },
+        Authority::SolveTransport {
+            witness: &witness,
+            direction: Direction::ReverseRecovery,
+        },
+    ];
+    let mut reverse_nodes = joined_nodes;
+    for form in &mut reverse_nodes {
+        match form {
+            Form::Leaf { direction, .. } | Form::Join { direction, .. } => {
+                *direction = Direction::ReverseRecovery;
+            }
+            _ => return Err("unexpected reverse form".into()),
+        }
+    }
+    assert_eq!(
+        check(
+            &fixture.cas,
+            &question,
+            &reverse_authorities,
+            &reverse_nodes,
+            4,
+            &mut budget()?
+        )?,
+        Direction::ReverseRecovery
+    );
+    let mut conditional_question = question.clone();
+    conditional_question
+        .predicates
+        .push(question.predicates[0].clone());
+    let conditional_nodes = [
+        nodes[0].clone(),
+        Form::Restriction {
+            child: 0,
+            guard: Guard {
+                predicate: 1,
+                positive: true,
+            },
+            original_constraint: false,
+            direction: Direction::ParameterToOriginal,
+        },
+    ];
+    let conditional_authority = [Authority::SolveTransport {
+        witness: &witness,
+        direction: Direction::ParameterToOriginal,
+    }];
+    assert_eq!(
+        check(
+            &fixture.cas,
+            &conditional_question,
+            &conditional_authority,
+            &conditional_nodes,
+            4,
+            &mut budget()?,
+        )?,
+        Direction::ParameterToOriginal
+    );
+    let conditional_leaves = checked_leaves(
+        &fixture.cas,
+        &conditional_question,
+        &conditional_authority,
+        &mut budget()?,
+    )?;
+    let conditional = replay_relation(
+        1,
+        1,
+        2,
+        &conditional_leaves,
+        &conditional_nodes,
+        4,
+        &mut budget()?,
+    )?;
+    assert_eq!(
+        conditional.guards,
+        vec![Guard {
+            predicate: 1,
+            positive: true
+        }]
+    );
+    assert_eq!(
+        conditional.values[0].expression,
+        retained.values[0].expression
+    );
+    let [alien_predicate]: [Handle; 1] = fixture
+        .cas
+        .admit(
+            &[Draft::Expression(ExpressionDraft {
+                space: None,
+                operator: Operator::Predicate(crate::model::PredicateKind::Equal),
+                sort: Sort::Value(AtomicSort::Boolean),
+                header: Reference::Existing(fixture.header.clone()),
+                scope: Vec::new(),
+                binding: None,
+                operands: vec![
+                    Reference::Existing(other_variable.clone()),
+                    Reference::Existing(other_variable.clone()),
+                ],
+            })],
+            &mut budget()?,
+        )?
+        .try_into()
+        .map_err(|_| "expected Boolean predicate")?;
+    let mut alien_question = conditional_question.clone();
+    alien_question.predicates[1] = alien_predicate;
+    let fault = check(
+        &fixture.cas,
+        &alien_question,
+        &conditional_authority,
+        &conditional_nodes,
+        4,
+        &mut budget()?,
+    )
+    .expect_err("predicate on an absent original coordinate has no pullback");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    let mut reverse_leaf = nodes[0].clone();
+    if let Form::Leaf { direction, .. } = &mut reverse_leaf {
+        *direction = Direction::ReverseRecovery;
+    }
+    let reverse_optional = [
+        reverse_leaf,
+        Form::Restriction {
+            child: 0,
+            guard: Guard {
+                predicate: 1,
+                positive: true,
+            },
+            original_constraint: false,
+            direction: Direction::ReverseRecovery,
+        },
+    ];
+    let fault = check(
+        &fixture.cas,
+        &conditional_question,
+        &[Authority::SolveTransport {
+            witness: &witness,
+            direction: Direction::ReverseRecovery,
+        }],
+        &reverse_optional,
+        4,
+        &mut budget()?,
+    )
+    .expect_err("conditional guard cannot establish reverse coverage of the whole root");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    assert_eq!(
+        check(
+            &fixture.cas,
+            &question,
+            &[Authority::SolveTransport {
+                witness: &witness,
+                direction: Direction::ParameterToOriginal,
+            }],
+            &nodes,
+            4,
+            &mut Budget::new(Limits::blind_cubic())?,
+        )?,
+        Direction::ParameterToOriginal
+    );
+    let general = [
+        Form::Leaf {
+            authority: 0,
+            recipe: Recipe::SolveTransport,
+            premise: witness.bytes.clone(),
+            variables: vec![0],
+            constraints: vec![0],
+            direction: Direction::OriginalToCover,
+        },
+        Form::ChangeOfCoordinates {
+            child: 0,
+            forward: Vec::new(),
+            reverse: Vec::new(),
+            theorem: Some(1),
+            direction: Direction::ParameterToOriginal,
+        },
+    ];
+    let directions = [
+        Authority::SolveTransport {
+            witness: &witness,
+            direction: Direction::OriginalToCover,
+        },
+        Authority::SolveTransport {
+            witness: &witness,
+            direction: Direction::ParameterToOriginal,
+        },
+    ];
+    assert_eq!(
+        check(
+            &fixture.cas,
+            &question,
+            &directions,
+            &general,
+            4,
+            &mut Budget::new(Limits::blind_cubic())?,
+        )?,
+        Direction::ParameterToOriginal
+    );
+    let mut forward_only = general.clone();
+    if let Form::ChangeOfCoordinates { theorem, .. } = &mut forward_only[1] {
+        *theorem = Some(0);
+    }
+    let fault = check(
+        &fixture.cas,
+        &question,
+        &directions,
+        &forward_only,
+        4,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )
+    .expect_err("forward-only theorem slot cannot prove reconstruction");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    let guarded_change = [
+        general[0].clone(),
+        Form::Restriction {
+            child: 0,
+            guard: Guard {
+                predicate: 0,
+                positive: true,
+            },
+            original_constraint: true,
+            direction: Direction::OriginalToCover,
+        },
+        Form::ChangeOfCoordinates {
+            child: 1,
+            forward: Vec::new(),
+            reverse: Vec::new(),
+            theorem: Some(1),
+            direction: Direction::ParameterToOriginal,
+        },
+    ];
+    let fault = check(
+        &fixture.cas,
+        &question,
+        &directions,
+        &guarded_change,
+        4,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )
+    .expect_err("unproved branch transport cannot inherit a whole-root converse");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    let restricted = [
+        nodes[0].clone(),
+        Form::Restriction {
+            child: 0,
+            guard: Guard {
+                predicate: 0,
+                positive: true,
+            },
+            original_constraint: true,
+            direction: Direction::ParameterToOriginal,
+        },
+    ];
+    assert_eq!(
+        check(
+            &fixture.cas,
+            &question,
+            &[Authority::SolveTransport {
+                witness: &witness,
+                direction: Direction::ParameterToOriginal,
+            }],
+            &restricted,
+            4,
+            &mut Budget::new(Limits::blind_cubic())?,
+        )?,
+        Direction::ParameterToOriginal
+    );
+    let coordinates = [
+        nodes[0].clone(),
+        Form::ChangeOfCoordinates {
+            child: 0,
+            forward: vec![0],
+            reverse: vec![0],
+            theorem: None,
+            direction: Direction::ParameterToOriginal,
+        },
+    ];
+    assert_eq!(
+        check(
+            &fixture.cas,
+            &question,
+            &[Authority::SolveTransport {
+                witness: &witness,
+                direction: Direction::ParameterToOriginal,
+            }],
+            &coordinates,
+            4,
+            &mut Budget::new(Limits::blind_cubic())?,
+        )?,
+        Direction::ParameterToOriginal
+    );
+    let union = [
+        nodes[0].clone(),
+        Form::CoveredUnion {
+            children: vec![0],
+            coverage: None,
+            direction: Direction::ParameterToOriginal,
+        },
+    ];
+    assert_eq!(
+        check(
+            &fixture.cas,
+            &question,
+            &[Authority::SolveTransport {
+                witness: &witness,
+                direction: Direction::ParameterToOriginal,
+            }],
+            &union,
+            4,
+            &mut Budget::new(Limits::blind_cubic())?,
+        )?,
+        Direction::ParameterToOriginal
+    );
+    let mut reverse = nodes.clone();
+    let Form::Leaf { direction, .. } = &mut reverse[0] else {
+        return Err("expected checked leaf".into());
+    };
+    *direction = Direction::ReverseRecovery;
+    assert_eq!(
+        check(
+            &fixture.cas,
+            &question,
+            &[Authority::SolveTransport {
+                witness: &witness,
+                direction: Direction::ReverseRecovery,
+            }],
+            &reverse,
+            4,
+            &mut Budget::new(Limits::blind_cubic())?,
+        )?,
+        Direction::ReverseRecovery
+    );
+    let mut wrong = question.clone();
+    wrong.solve_domain = Some(target);
+    let fault = check(
+        &fixture.cas,
+        &wrong,
+        &[Authority::SolveTransport {
+            witness: &witness,
+            direction: Direction::ParameterToOriginal,
+        }],
+        &nodes,
+        4,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )
+    .expect_err("wrong expected domain cannot inherit the theorem");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    let mut wrong_query = wrong;
+    wrong_query.solve_domain = question.solve_domain;
+    wrong_query.queries = vec![other_variable];
+    let fault = check(
+        &fixture.cas,
+        &wrong_query,
+        &[Authority::SolveTransport {
+            witness: &witness,
+            direction: Direction::ParameterToOriginal,
+        }],
+        &nodes,
+        4,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )
+    .expect_err("unrelated original query cannot inherit the theorem");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-original-scope-and-wire´
+#[test]
+fn original_scope_and_wire() -> TestResult {
+    let (cas, question) = original_fixture()?;
+    original::authenticate(&cas, &question, &mut budget()?)?;
+    let scope = wire::scope(&cas, &question, &mut budget()?)?;
+    let forms = [leaf(0, &[0], &[0], Direction::OriginalToCover)];
+    let encoded = wire::encode(&scope, &forms, &mut budget()?)?;
+    assert_eq!(wire::decode(&encoded, &scope, &mut budget()?)?, forms);
+    let mut wrong = question;
+    wrong.variables[0] = wrong.constraints[0].clone();
+    let fault = original::authenticate(&cas, &wrong, &mut budget()?)
+        .expect_err("Boolean cannot be an original coordinate");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    let mut bytes = encoded;
+    bytes[0] ^= 1;
+    let fault = wire::decode(&bytes, &scope, &mut budget()?).expect_err("wrong wire category");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-leaf-direction-authority´
+#[test]
+fn self_asserted_leaf_direction_refuses() -> TestResult {
+    let leaves = [authority(&[0], &[0], Direction::OriginalToCover)];
+    let claimed = [leaf(0, &[0], &[0], Direction::ParameterToOriginal)];
+    refusal(&claimed, &leaves, 1, 1, 1)
+}
+
+/// ´test:unit:lc-joint-leaf-premise-closure´
+#[test]
+fn altered_child_premise_refuses() -> TestResult {
+    let leaves = [authority(&[0], &[0], Direction::OriginalToCover)];
+    let mut claimed = [leaf(0, &[0], &[0], Direction::OriginalToCover)];
+    let Form::Leaf { premise, .. } = &mut claimed[0] else {
+        return Err("leaf fixture".into());
+    };
+    premise[0] ^= 1;
+    refusal(&claimed, &leaves, 1, 1, 1)
+}
+
+/// ´test:unit:lc-joint-reverse-recovery-authority´
+#[test]
+fn missing_reverse_recovery_refuses() -> TestResult {
+    let leaves = [authority(&[0], &[0], Direction::OriginalToCover)];
+    let forms = [
+        leaf(0, &[0], &[0], Direction::OriginalToCover),
+        Form::ChangeOfCoordinates {
+            child: 0,
+            forward: vec![0],
+            reverse: vec![0],
+            theorem: None,
+            direction: Direction::ReverseRecovery,
+        },
+    ];
+    refusal(&forms, &leaves, 1, 1, 1)
+}
+
+/// ´test:unit:lc-joint-expected-root-scope´
+#[test]
+fn producer_root_mismatch_refuses() -> TestResult {
+    let (cas, question) = original_fixture()?;
+    let expected = wire::scope(&cas, &question, &mut budget()?)?;
+    let forms = [leaf(0, &[0], &[0], Direction::OriginalToCover)];
+    let proposal = wire::encode(&expected, &forms, &mut budget()?)?;
+    let mut different = question;
+    different.queries[0] = different.constraints[0].clone();
+    let rebuilt = wire::scope(&cas, &different, &mut budget()?)?;
+    let fault = wire::decode(&proposal, &rebuilt, &mut budget()?)
+        .expect_err("producer root scope cannot replace expected original");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-outer-join-converse´
+#[test]
+fn outer_join_cannot_claim_exact() -> TestResult {
+    let leaves = [
+        authority(&[0], &[0], Direction::OriginalToCover),
+        authority(&[1], &[], Direction::OriginalToCover),
+    ];
+    let forms = [
+        leaf(0, &[0], &[0], Direction::OriginalToCover),
+        leaf(1, &[1], &[], Direction::OriginalToCover),
+        Form::Join {
+            left: 0,
+            right: 1,
+            omitted: Vec::new(),
+            residuals: Vec::new(),
+            shared: Vec::new(),
+            direction: Direction::ParameterToOriginal,
+        },
+    ];
+    refusal(&forms, &leaves, 2, 1, 1)
+}
+
+/// ´test:unit:lc-joint-shared-coordinate-agreement´
+#[test]
+fn join_shared_coordinate_agreement() -> TestResult {
+    let leaves = [
+        authority(&[0, 1], &[0], Direction::OriginalToCover),
+        authority(&[1, 2], &[1], Direction::OriginalToCover),
+    ];
+    let mut forms = vec![
+        leaf(0, &[0, 1], &[0], Direction::OriginalToCover),
+        Form::ChangeOfCoordinates {
+            child: 0,
+            forward: vec![1, 0],
+            reverse: vec![1, 0],
+            theorem: None,
+            direction: Direction::OriginalToCover,
+        },
+        leaf(1, &[1, 2], &[1], Direction::OriginalToCover),
+        Form::Join {
+            left: 1,
+            right: 2,
+            omitted: Vec::new(),
+            residuals: Vec::new(),
+            shared: vec![[0, 0]],
+            direction: Direction::OriginalToCover,
+        },
+    ];
+    assert_eq!(
+        replay(3, 2, 2, &leaves, &forms, 16, &mut budget()?)?,
+        Direction::OriginalToCover
+    );
+    let joined = replay_relation(3, 2, 2, &leaves, &forms, 16, &mut budget()?)?;
+    assert_eq!(joined.parameter_map, [1, 0, 1, 2]);
+    assert_eq!(joined.agreements, [[0, 2]]);
+    forms[3] = Form::Join {
+        left: 1,
+        right: 2,
+        omitted: Vec::new(),
+        residuals: Vec::new(),
+        shared: Vec::new(),
+        direction: Direction::OriginalToCover,
+    };
+    refusal(&forms, &leaves, 3, 2, 2)?;
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-agreement-coordinate-transport´
+#[test]
+fn join_agreement_survives_coordinates() -> TestResult {
+    let leaves = [
+        authority(&[0, 1], &[0], Direction::OriginalToCover),
+        authority(&[1, 2], &[1], Direction::OriginalToCover),
+    ];
+    let forms = [
+        leaf(0, &[0, 1], &[0], Direction::OriginalToCover),
+        leaf(1, &[1, 2], &[1], Direction::OriginalToCover),
+        Form::Join {
+            left: 0,
+            right: 1,
+            omitted: Vec::new(),
+            residuals: Vec::new(),
+            shared: vec![[1, 0]],
+            direction: Direction::OriginalToCover,
+        },
+        Form::ChangeOfCoordinates {
+            child: 2,
+            forward: vec![0, 1, 3, 2],
+            reverse: vec![0, 1, 3, 2],
+            theorem: None,
+            direction: Direction::OriginalToCover,
+        },
+    ];
+    let relation = replay_relation(3, 2, 2, &leaves, &forms, 16, &mut budget()?)?;
+    assert_eq!(relation.parameter_map, [0, 1, 2, 1]);
+    assert_eq!(relation.agreements, [[1, 3]]);
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-reused-child-tuple-limit´
+#[test]
+fn reused_child_tuple_limit_refuses() -> TestResult {
+    let leaves = [authority(&[0], &[], Direction::OriginalToCover)];
+    let mut forms = vec![leaf(0, &[0], &[], Direction::OriginalToCover)];
+    for left in 0..4 {
+        forms.push(Form::Join {
+            left,
+            right: 0,
+            omitted: Vec::new(),
+            residuals: Vec::new(),
+            shared: vec![[0, 0]],
+            direction: Direction::OriginalToCover,
+        });
+    }
+    let limits = Limits {
+        matrix_entries: 4,
+        ..Limits::default()
+    };
+    let fault = replay(1, 0, 0, &leaves, &forms, 16, &mut Budget::new(limits)?)
+        .expect_err("the fifth retained parameter must refuse before replay");
+    assert!(matches!(
+        fault.kind,
+        FaultKind::Exhausted {
+            budget: BudgetKind::MatrixEntries,
+            needed: 5,
+            ..
+        }
+    ));
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-marginal-existence-refusal´
+#[test]
+fn marginal_existence_cannot_join() -> TestResult {
+    let leaves = [
+        authority(&[0, 1], &[0], Direction::Existence),
+        authority(&[1, 2], &[1], Direction::Existence),
+    ];
+    let forms = [
+        leaf(0, &[0, 1], &[0], Direction::Existence),
+        leaf(1, &[1, 2], &[1], Direction::Existence),
+        Form::Join {
+            left: 0,
+            right: 1,
+            omitted: Vec::new(),
+            residuals: Vec::new(),
+            shared: vec![[1, 0]],
+            direction: Direction::Existence,
+        },
+    ];
+    refusal(&forms, &leaves, 3, 2, 2)
+}
+
+/// Synthetic authority records are used only to test refusal before publication.
+/// ´test:unit:lc-joint-unproved-converse-forms-refuse´
+#[test]
+fn unproved_converse_forms_refuse() -> TestResult {
+    let converse = Direction::ParameterToOriginal;
+    let leaves = [authority(&[0], &[], converse)];
+    let restricted = [
+        leaf(0, &[0], &[], converse),
+        Form::Restriction {
+            child: 0,
+            guard: Guard {
+                predicate: 0,
+                positive: true,
+            },
+            original_constraint: false,
+            direction: converse,
+        },
+        Form::Restriction {
+            child: 0,
+            guard: Guard {
+                predicate: 0,
+                positive: false,
+            },
+            original_constraint: false,
+            direction: converse,
+        },
+        Form::CoveredUnion {
+            children: vec![1, 2],
+            coverage: None,
+            direction: converse,
+        },
+    ];
+    refusal(&restricted, &leaves, 1, 0, 1)?;
+
+    let coordinate_leaves = [authority(&[0, 1], &[], converse)];
+    let permuted = [
+        leaf(0, &[0, 1], &[], converse),
+        Form::ChangeOfCoordinates {
+            child: 0,
+            forward: vec![1, 0],
+            reverse: vec![1, 0],
+            theorem: None,
+            direction: converse,
+        },
+    ];
+    refusal(&permuted, &coordinate_leaves, 2, 0, 0)?;
+
+    let joined = [
+        leaf(0, &[0], &[], converse),
+        Form::Join {
+            left: 0,
+            right: 0,
+            omitted: Vec::new(),
+            residuals: Vec::new(),
+            shared: vec![[0, 0]],
+            direction: converse,
+        },
+    ];
+    refusal(&joined, &leaves, 1, 0, 0)
+}
+
+/// Admit one source theorem with its original root and no substituted marginal authority.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the fixture constructs one complete original graph and both checked receipts"
+)]
+fn checked_source_fixture()
+-> Result<(Cas, original::Question, lc_source_substitution::Receipt), Box<dyn std::error::Error>> {
+    fn term(
+        cas: &mut Cas,
+        header: &Handle,
+        operator: Operator,
+        operands: &[Handle],
+    ) -> Result<Handle, Box<dyn std::error::Error>> {
+        let [term]: [Handle; 1] = cas
+            .admit(
+                &[Draft::Expression(ExpressionDraft {
+                    space: None,
+                    operator,
+                    sort: Sort::Value(AtomicSort::Scalar(Field::Real)),
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    binding: None,
+                    operands: operands.iter().cloned().map(Reference::Existing).collect(),
+                })],
+                &mut budget()?,
+            )?
+            .try_into()
+            .map_err(|_| "one original term")?;
+        Ok(term)
+    }
+    let names = ["l", "c", "pl", "pu", "tl", "tu", "al", "au"];
+    let mut environment = Environment::default();
+    for name in names {
+        environment.declarations.push(Declaration {
+            key: name.into(),
+            display_name: name.into(),
+            sort: Sort::Value(AtomicSort::Scalar(Field::Real)),
+        });
+    }
+    let mut cas = Cas::new(Limits::default())?;
+    let [header, region]: [Handle; 2] = cas
+        .admit(
+            &[
+                Draft::Header(HeaderDraft::Core(environment)),
+                Draft::Region(RegionDraft {
+                    header: Reference::Local(0),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression: RegionExpr::Ambient,
+                }),
+            ],
+            &mut budget()?,
+        )?
+        .try_into()
+        .map_err(|_| "root header")?;
+    let [context]: [Handle; 1] = cas
+        .admit(
+            &[Draft::Context(ContextDraft::Root {
+                header: Reference::Existing(header.clone()),
+                admissible: Reference::Existing(region),
+                assumptions: Vec::new(),
+            })],
+            &mut budget()?,
+        )?
+        .try_into()
+        .map_err(|_| "root context")?;
+    let mut values = Vec::new();
+    for name in names {
+        values.push(term(&mut cas, &header, Operator::Free(name.into()), &[])?);
+    }
+    let variables = values[..2].to_vec();
+    let endpoints: [Handle; 6] = values[2..].to_vec().try_into().map_err(|_| "endpoints")?;
+    let product = term(&mut cas, &header, Operator::Mul, &variables)?;
+    let half = term(
+        &mut cas,
+        &header,
+        Operator::Rational(Rational::from_ratio(1, 2, &mut budget()?)?),
+        &[],
+    )?;
+    let root = term(
+        &mut cas,
+        &header,
+        Operator::GeneralPower(Branch::StrictReal),
+        &[product.clone(), half],
+    )?;
+    let one = term(&mut cas, &header, Operator::Rational(Rational::one()), &[])?;
+    let reciprocal = term(&mut cas, &header, Operator::Div, &[one, root.clone()])?;
+    let square = term(
+        &mut cas,
+        &header,
+        Operator::Mul,
+        &[root.clone(), root.clone()],
+    )?;
+    let reverse = term(&mut cas, &header, Operator::Sub, &[square, product.clone()])?;
+    let targets = [product, root, reciprocal, reverse];
+    let root_request = lc_root::Request {
+        context: context.clone(),
+        inputs: variables.clone(),
+        constraints: Vec::new(),
+        positions: [0, 1],
+        endpoints,
+        targets: targets.clone(),
+        arithmetic: 1,
+    };
+    let root_receipt = cas.construct_lc_root(&root_request, &mut budget()?)?;
+    let source_request = lc_source_substitution::Request {
+        root: root_request,
+        context: context.clone(),
+        sources: variables.clone(),
+        constraints: Vec::new(),
+        substitution: variables.clone(),
+        targets: targets.clone(),
+        tag: lc_source_substitution::Tag::Box,
+        revision: 1,
+    };
+    let source_receipt =
+        cas.construct_lc_source_substitution(&source_request, &root_receipt, &mut budget()?)?;
+    Ok((
+        cas,
+        original::Question {
+            context,
+            variables,
+            constraints: Vec::new(),
+            predicates: Vec::new(),
+            denominators: Vec::new(),
+            queries: targets.to_vec(),
+            solve_problem: None,
+            solve_domain: None,
+        },
+        source_receipt,
+    ))
+}
+
+/// ´test:unit:lc-joint-checked-source-authority´
+#[test]
+fn checked_source_only_supplies_forward_coverage() -> TestResult {
+    let (cas, question, receipt) = checked_source_fixture()?;
+    let premise = receipt
+        .certificate(&cas, &mut budget()?)?
+        .to_bytes(&mut budget()?)?;
+    let mut forms = [Form::Leaf {
+        authority: 0,
+        recipe: Recipe::SourceSubstitution,
+        premise,
+        variables: vec![0, 1],
+        constraints: Vec::new(),
+        direction: Direction::OriginalToCover,
+    }];
+    let authorities = [Authority::SourceSubstitution(&receipt)];
+    assert_eq!(
+        check(&cas, &question, &authorities, &forms, 16, &mut budget()?)?,
+        Direction::OriginalToCover
+    );
+    if let Form::Leaf { direction, .. } = &mut forms[0] {
+        *direction = Direction::ParameterToOriginal;
+    }
+    let fault = check(&cas, &question, &authorities, &forms, 16, &mut budget()?)
+        .expect_err("source forward theorem has no converse");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    if let Form::Leaf { direction, .. } = &mut forms[0] {
+        *direction = Direction::OriginalToCover;
+    }
+    let mut changed = question;
+    changed.queries.swap(0, 1);
+    let fault = check(&cas, &changed, &authorities, &forms, 16, &mut budget()?)
+        .expect_err("checked child targets must match the expected query tuple");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-checked-source-subquestions´
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "two live receipts establish different original hypotheses before their join"
+)]
+fn checked_source_subquestions_join() -> TestResult {
+    let (mut cas, mut question, receipt) = checked_source_fixture()?;
+    let context = cas.state.context(
+        cas.checked(&question.context, &mut budget()?)?,
+        &mut budget()?,
+    )?;
+    let header = cas.handle(context.header_id);
+    let pairs = [[0, 0], [1, 1], [0, 1]];
+    let mut predicates = Vec::new();
+    for pair in pairs {
+        let [predicate]: [Handle; 1] = cas
+            .admit(
+                &[Draft::Expression(ExpressionDraft {
+                    space: None,
+                    operator: Operator::Predicate(crate::model::PredicateKind::Equal),
+                    sort: Sort::Value(AtomicSort::Boolean),
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    binding: None,
+                    operands: pair
+                        .into_iter()
+                        .map(|index| Reference::Existing(question.variables[index].clone()))
+                        .collect(),
+                })],
+                &mut budget()?,
+            )?
+            .try_into()
+            .map_err(|_| "one original predicate")?;
+        predicates.push(predicate);
+    }
+    question.constraints = predicates.clone();
+    question.predicates = predicates.clone();
+    let original_request = receipt.request(&cas, &mut budget()?)?.clone();
+    let root = &receipt.root;
+    let left_request = lc_source_substitution::Request {
+        constraints: vec![predicates[0].clone()],
+        ..original_request.clone()
+    };
+    let right_request = lc_source_substitution::Request {
+        sources: vec![question.variables[1].clone(), question.variables[0].clone()],
+        constraints: vec![predicates[1].clone()],
+        ..original_request
+    };
+    let left = cas.construct_lc_source_substitution(&left_request, root, &mut budget()?)?;
+    let right = cas.construct_lc_source_substitution(&right_request, root, &mut budget()?)?;
+    let left_premise = left
+        .certificate(&cas, &mut budget()?)?
+        .to_bytes(&mut budget()?)?;
+    let right_premise = right
+        .certificate(&cas, &mut budget()?)?
+        .to_bytes(&mut budget()?)?;
+    let authorities = [
+        Authority::SourceSubstitution(&left),
+        Authority::SourceSubstitution(&right),
+    ];
+    let leaves = checked_leaves(&cas, &question, &authorities, &mut budget()?)?;
+    assert_eq!(leaves[0].constraints, vec![0]);
+    assert_eq!(leaves[1].constraints, vec![1]);
+    assert_eq!(leaves[1].parameter_map, vec![1, 0]);
+    let nodes = [
+        Form::Leaf {
+            authority: 0,
+            recipe: Recipe::SourceSubstitution,
+            premise: left_premise,
+            variables: vec![0, 1],
+            constraints: vec![0],
+            direction: Direction::OriginalToCover,
+        },
+        Form::Leaf {
+            authority: 1,
+            recipe: Recipe::SourceSubstitution,
+            premise: right_premise,
+            variables: vec![0, 1],
+            constraints: vec![1],
+            direction: Direction::OriginalToCover,
+        },
+        Form::Join {
+            left: 0,
+            right: 1,
+            omitted: Vec::new(),
+            residuals: vec![2],
+            shared: vec![[0, 1], [1, 0]],
+            direction: Direction::OriginalToCover,
+        },
+    ];
+    let checked = check(&cas, &question, &authorities, &nodes, 4, &mut budget()?)
+        .expect("checked reordered child slots must agree on original coordinates");
+    assert_eq!(checked, Direction::OriginalToCover);
+    let joined = replay_relation(2, 3, 3, &leaves, &nodes, 4, &mut budget()?)?;
+    assert_eq!(joined.constraints, vec![0, 1, 2]);
+    assert_eq!(
+        joined.guards,
+        vec![Guard {
+            predicate: 2,
+            positive: true
+        }]
+    );
+    let receipt = cas.check_lc_joint(&question, &authorities, &nodes, 4, &mut budget()?)?;
+    let (retained_root, retained_direction, retained_relation) =
+        receipt.claim(&cas, &mut budget()?)?;
+    assert_eq!(retained_root, &question);
+    assert_eq!(retained_direction, Direction::OriginalToCover);
+    assert_eq!(retained_relation, &joined);
+    let (cited_root, cited_direction, cited_relation) =
+        cas.lc_joint_claim(receipt.judgment(), &mut budget()?)?;
+    assert_eq!(cited_root, &question);
+    assert_eq!(cited_direction, Direction::OriginalToCover);
+    assert_eq!(cited_relation, &joined);
+    let certificate = receipt.certificate(&cas, &mut budget()?)?;
+    let replayed =
+        cas.check_lc_joint_certificate(&question, &authorities, &certificate, 4, &mut budget()?)?;
+    assert_eq!(
+        replayed.claim(&cas, &mut budget()?)?.1,
+        Direction::OriginalToCover
+    );
+    let mut changed_scope = question.clone();
+    changed_scope.predicates.push(predicates[0].clone());
+    assert_eq!(
+        check(
+            &cas,
+            &changed_scope,
+            &authorities,
+            &nodes,
+            4,
+            &mut budget()?
+        )?,
+        Direction::OriginalToCover
+    );
+    let fault = cas
+        .check_lc_joint_certificate(
+            &changed_scope,
+            &authorities,
+            &certificate,
+            4,
+            &mut budget()?,
+        )
+        .expect_err("portable relation scope must bind even unused original predicates");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    let reversed_request = lc_source_substitution::Request {
+        constraints: vec![predicates[1].clone(), predicates[0].clone()],
+        ..left_request
+    };
+    let reversed = cas.construct_lc_source_substitution(&reversed_request, root, &mut budget()?)?;
+    let reversed_authority = [Authority::SourceSubstitution(&reversed)];
+    let refused = checked_leaves(&cas, &question, &reversed_authority, &mut budget()?);
+    assert!(
+        refused.is_err(),
+        "child constraint occurrences must keep root order"
+    );
+    let mut wrong = question;
+    wrong.constraints[1] = predicates[2].clone();
+    wrong.predicates[1] = predicates[2].clone();
+    let refused = checked_leaves(&cas, &wrong, &authorities, &mut budget()?);
+    assert!(
+        refused.is_err(),
+        "child hypothesis must occur in the expected original question"
+    );
+    let fault = refused
+        .err()
+        .ok_or("child hypothesis must occur in the expected original question")?;
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    let fault = cas
+        .check_lc_joint_certificate(&wrong, &authorities, &certificate, 4, &mut budget()?)
+        .expect_err("a portable relation cannot change its independently expected root");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    let citation = cas
+        .state
+        .graph
+        .node_weights()
+        .find_map(|vertex| {
+            let crate::graph::Vertex::AnonymousLemma(node) = vertex else {
+                return None;
+            };
+            let crate::graph::AnonymousLemma::LcJoint(node) = node.as_ref() else {
+                return None;
+            };
+            Some(node.citation)
+        })
+        .ok_or("checked joint citation")?;
+    *cas.state
+        .graph
+        .edge_weight_mut(citation)
+        .ok_or("joint citation edge")? = crate::graph::Edge::Coordinates;
+    let fault = receipt
+        .claim(&cas, &mut budget()?)
+        .expect_err("a non-evidence graph edge cannot authenticate a relation");
+    assert_eq!(fault.kind, FaultKind::Invalid(InvalidCode::Reference));
+    Ok(())
+}
