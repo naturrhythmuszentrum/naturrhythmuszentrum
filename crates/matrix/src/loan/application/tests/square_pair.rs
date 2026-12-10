@@ -53,6 +53,20 @@ fn host(
 }
 
 fn setup(fixed: bool) -> TestResult<Setup> {
+    setup_with_error(fixed, 0.25)
+}
+
+fn square_source_values(error: f64) -> [[f64; 3]; 5] {
+    [
+        [0.5, 1.5, error],
+        [0.0, 0.0, 0.0],
+        [f64::MAX, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [3.0, 0.0, 0.0],
+    ]
+}
+
+fn setup_with_error(fixed: bool, error: f64) -> TestResult<Setup> {
     let mut heap = Heap::new(HeapLimits::default())?;
     let mut symbolic = Budget::new(Limits::default())?;
     let source_symbols =
@@ -74,13 +88,7 @@ fn setup(fixed: bool) -> TestResult<Setup> {
     // displacements from y=1/4 and d=1 are at least 5/16 and 1/2.
     // The affine derivative's endpoint monotonicity gives these rational extrema
     // independently of the CAS constructor and of the candidate's interval routine.
-    let source_values = [
-        [0.5, 1.5, 0.25],
-        [0.0, 0.0, 0.0],
-        [f64::MAX, 0.0, 0.0],
-        [1.0, 0.0, 0.0],
-        [3.0, 0.0, 0.0],
-    ];
+    let source_values = square_source_values(error);
     let (input, demand) = host(
         &mut heap,
         &mut account,
@@ -180,6 +188,11 @@ fn readings(
         *value = reader.read_f64(ordinal, cell, 0, account)?;
     }
     Ok(values)
+}
+
+/// Render retained derivative channels as their exact binary64 bit spellings.
+fn derivative_bits(values: [f64; 6]) -> [String; 3] {
+    [values[3], values[4], values[5]].map(|value| format!("0x{:016x}", value.to_bits()))
 }
 
 /// Six channel records, six target vectors of five entries, and thirty target edges.
@@ -426,6 +439,117 @@ fn square_derivative_fixed_parameter_exact_zero() -> TestResult {
             SquarePairCellOutcome::Refused(SquarePairNumericalError::Value(_))
         ))
     ));
+    Ok(())
+}
+
+/// The admitted corpus retains the exact bits of the paired native derivative readings.
+/// # Panics
+/// Panics only if a published reading, refusal channel or admitted row changes.
+/// ´test:unit:square-derivative-corpus-native-readings´
+#[test]
+fn square_derivative_corpus_native_readings() -> TestResult {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../data/golden/scalar-derivatives.json");
+    let payload = nrz_docgen::golden::read(
+        std::fs::File::open(path)?,
+        nrz_docgen::golden::Limits::default(),
+        &mut Budget::new(Limits {
+            work: 2_000_000_000,
+            literal_bytes: 4096,
+            integer_exponent: 1074,
+            ..Limits::default()
+        })?,
+    )?;
+    assert_eq!(
+        payload.format(),
+        nrz_docgen::golden::PayloadFormat::ScalarDerivatives
+    );
+    let rows = payload.value()["entries"].as_array().ok_or("corpus rows")?;
+    assert_eq!(rows.len(), 6);
+
+    let (coordinate_heap, mut coordinate_account, coordinate) = complete(setup(false)?)?;
+    let coordinate_reader = coordinate.reader(&coordinate_heap, &mut coordinate_account)?;
+    let broad = readings(&coordinate_reader, 0, &mut coordinate_account)?;
+    let zero = readings(&coordinate_reader, 1, &mut coordinate_account)?;
+    assert!(matches!(
+        coordinate.first_failure(),
+        Some((
+            2,
+            SquarePairCellOutcome::Refused(SquarePairNumericalError::Value(_))
+        ))
+    ));
+    assert!(!coordinate_reader.contains(3, 2, &mut coordinate_account)?);
+
+    let (point_heap, mut point_account, point) = complete(setup_with_error(false, 0.0)?)?;
+    let point_reader = point.reader(&point_heap, &mut point_account)?;
+    let point_values = readings(&point_reader, 0, &mut point_account)?;
+
+    let (fixed_heap, mut fixed_account, fixed) = complete(setup(true)?)?;
+    let fixed_reader = fixed.reader(&fixed_heap, &mut fixed_account)?;
+    let fixed_values = readings(&fixed_reader, 0, &mut fixed_account)?;
+    assert!(matches!(
+        fixed.first_failure(),
+        Some((
+            2,
+            SquarePairCellOutcome::Refused(SquarePairNumericalError::Value(_))
+        ))
+    ));
+    assert!(!fixed_reader.contains(3, 2, &mut fixed_account)?);
+
+    for row in rows {
+        let id = row["id"].as_str().ok_or("corpus id")?;
+        let (cell, error, fixed_role) = match id {
+            "square-coordinate-family" => (0, 0.25, false),
+            "square-coordinate-point" => (0, 0.0, false),
+            "square-coordinate-zero" => (1, 0.25, false),
+            "square-fixed-family" => (0, 0.25, true),
+            "square-coordinate-overflow" => (2, 0.25, false),
+            "square-fixed-overflow" => (2, 0.25, true),
+            _ => return Err(format!("unexpected corpus row {id}").into()),
+        };
+        for (field, value) in ["center", "total", "error"]
+            .into_iter()
+            .zip(square_source_values(error)[cell])
+        {
+            assert_eq!(
+                row["original"]["input"][field],
+                format!("0x{:016x}", value.to_bits()),
+                "{id} original input {field}"
+            );
+        }
+        assert_eq!(
+            row["original"]["operand"]["role"],
+            if fixed_role {
+                "fixed-parameter"
+            } else {
+                "coordinate"
+            },
+            "{id} operand role"
+        );
+        let values = match id {
+            "square-coordinate-family" => Some(broad),
+            "square-coordinate-point" => Some(point_values),
+            "square-coordinate-zero" => Some(zero),
+            "square-fixed-family" => Some(fixed_values),
+            "square-coordinate-overflow" | "square-fixed-overflow" => {
+                assert_eq!(row["outcome"]["kind"], "refusal");
+                assert_eq!(row["outcome"]["channel"], "value");
+                assert!(row["outcome"].get("native").is_none());
+                None
+            }
+            _ => return Err(format!("unexpected corpus row {id}").into()),
+        };
+        if let Some(values) = values {
+            let actual = derivative_bits(values);
+            let expected = ["center", "total", "error"].map(|field| {
+                row["outcome"]["native"][field]
+                    .as_str()
+                    .unwrap_or("missing native bit field")
+                    .to_owned()
+            });
+            assert_eq!(actual, expected, "{id} derivative bits");
+        }
+    }
     Ok(())
 }
 

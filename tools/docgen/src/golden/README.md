@@ -2,7 +2,7 @@
 
 # Golden checker evidence · `guide:docgen:golden-evidence`
 
-The public bounded reader dispatches two closed payload formats and tags each admitted payload with its format, so prepared consumers can identify their existing rows before interpreting the JSON. It preserves typed exact-arithmetic resource faults. Derivative admission uses synthetic records here; the authored Square corpus remains separate. Its checker tests consume the seven-row CC0 fixture `tools/docgen/tests/support/prepared-binary64-golden-seven.json`, while documentation checking admits the forty-five-row dataset `data/golden/prepared-binary64.json`. The compact sigmoid and tanh coverage also reads that dataset structurally. The 24 operation rows in `data/golden/dyadic-power.json` retain dyadic-power coverage with the existing format. The two expression-constant rows in `data/golden/exact-constant.json` retain both routes and their golden intersection.
+The public bounded reader dispatches two closed payload formats and tags each admitted payload with its format, so prepared consumers can identify their existing rows before interpreting the JSON. It preserves typed exact-arithmetic resource faults. Derivative admission includes the six-row authored Square corpus in `data/golden/scalar-derivatives.json`, while synthetic records continue to isolate checker refusals. Its checker tests consume the seven-row CC0 fixture `tools/docgen/tests/support/prepared-binary64-golden-seven.json`, while documentation checking admits the forty-five-row dataset `data/golden/prepared-binary64.json`. The compact sigmoid and tanh coverage also reads that dataset structurally. The 24 operation rows in `data/golden/dyadic-power.json` retain dyadic-power coverage with the existing format. The two expression-constant rows in `data/golden/exact-constant.json` retain both routes and their golden intersection.
 
 **Table (Golden controls)** · `tab:docgen:golden-controls`
 
@@ -17,6 +17,8 @@ The public bounded reader dispatches two closed payload formats and tags each ad
 |(`test:unit:derivative-golden-mixed-directory`)|Prepared and derivative files coexist under ordered directory admission.|
 |(`test:unit:derivative-golden-preflight`)|Nested rational and bit spellings refuse before tree allocation.|
 |(`test:unit:derivative-golden-bit-exponent-boundary`)|The minimum subnormal's exact exponent meets its finite capacity.|
+|(`test:integration:derivative-golden-corpus-admission`)|The six authored Square rows pass the bounded public reader.|
+|(`test:integration:derivative-golden-cas-route`)|Original integer-power derivatives produce the stored intervals and replay their certificates in fresh stores; value refusals retain no enclosure.|
 |(`test:unit:golden-admits-sample-evidence`)|All five kinds and the original route intersections are admitted.|
 |(`test:unit:golden-refuses-evidence-mutations`)|Disagreement, changed publication, missing, duplicate, stray and swapped evidence, and unknown routes are refused.|
 |(`test:unit:golden-refuses-malformed-forms`)|Envelope, operation, target, refusal, rational and ordering failures retain typed causes.|
