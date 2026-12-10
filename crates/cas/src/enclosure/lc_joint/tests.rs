@@ -13,6 +13,335 @@ use crate::model::{AtomicSort, Branch, Declaration, Environment, Field, Operator
 use crate::{Cas, Handle, Reference};
 use crate::{Fault, FaultKind, InvalidCode, Rational};
 
+fn member_question(
+    fixture: &mut crate::testing::solve_elementary_public::Fixture,
+    variable: Handle,
+    equation: &Handle,
+    problem: &Handle,
+) -> Result<original::Question, Box<dyn std::error::Error>> {
+    use crate::graph::Vertex;
+
+    let checked_problem =
+        crate::solving::elementary::proof::problem(&fixture.cas, problem, &mut budget()?)?;
+    let domain = checked_problem.domain.clone();
+    let Vertex::Condition(condition) = fixture.cas.state.node(
+        fixture.cas.checked(equation, &mut budget()?)?,
+        &mut budget()?,
+    )?
+    else {
+        return Err("expected original condition".into());
+    };
+    let arguments: Vec<_> = condition
+        .arguments
+        .iter()
+        .map(|id| fixture.cas.handle(*id))
+        .collect();
+    let predicate = fixture
+        .cas
+        .admit(
+            &[Draft::Expression(ExpressionDraft {
+                space: None,
+                operator: Operator::Predicate(condition.kind.clone()),
+                sort: Sort::Value(AtomicSort::Boolean),
+                header: Reference::Existing(fixture.header.clone()),
+                scope: Vec::new(),
+                binding: None,
+                operands: arguments.into_iter().map(Reference::Existing).collect(),
+            })],
+            &mut budget()?,
+        )?
+        .pop()
+        .ok_or("expected original predicate")?;
+    Ok(original::Question {
+        context: fixture.context.clone(),
+        variables: vec![variable.clone()],
+        constraints: vec![predicate.clone()],
+        predicates: vec![predicate],
+        denominators: Vec::new(),
+        queries: vec![variable],
+        solve_problem: Some(problem.clone()),
+        solve_domain: Some(domain),
+    })
+}
+
+/// ´test:unit:lc-joint-closed-membership-common-tuple´
+#[test]
+fn closed_membership_common_tuple() -> TestResult {
+    use crate::proof_model::Statement;
+    use crate::solving::SolveStatement;
+
+    let mut fixture = crate::testing::solve_elementary_public::Fixture::new()?;
+    let x = fixture.free("x")?;
+    let one = fixture.integer(1, false)?;
+    let equation = fixture.equation(&x, &one)?;
+    let problem = fixture.problem("x", &equation, &[])?;
+    let question = member_question(&mut fixture, x, &equation, &problem)?;
+    let step = fixture.member(&problem, &one)?;
+    let Statement::Solve(statement) = &step.conclusion else {
+        return Err("expected membership theorem".into());
+    };
+    let SolveStatement::Member(member) = statement.as_ref() else {
+        return Err("expected member".into());
+    };
+    let member_tuple = member.tuple.clone();
+    let witness = fixture.cas.check_proof(
+        &fixture.context,
+        &[step],
+        &mut Budget::new(Limits::blind_cubic())?,
+    )?;
+    let forms = [Form::Leaf {
+        authority: 0,
+        recipe: Recipe::SolveMembership,
+        premise: witness.bytes.clone(),
+        variables: vec![0],
+        constraints: vec![0],
+        direction: Direction::Existence,
+    }];
+    let receipt = fixture.cas.check_lc_joint(
+        &question,
+        &[Authority::SolveMembership {
+            witness: &witness,
+            direction: Direction::Existence,
+        }],
+        &forms,
+        1,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )?;
+    let (root, direction, relation) = receipt.claim(&fixture.cas, &mut budget()?)?;
+    assert_eq!(root, &question);
+    assert_eq!(direction, Direction::Existence);
+    assert_eq!(relation.values[0].expression, one);
+    assert!(
+        matches!(&relation.domains[0], FamilyDomain::Member { problem: p, tuple: t, region: r }
+        if p == &problem && t == &member_tuple && r == &fixture.region)
+    );
+    let family_forms = [Form::Leaf {
+        authority: 0,
+        recipe: Recipe::SolveMembership,
+        premise: witness.bytes.clone(),
+        variables: vec![0],
+        constraints: vec![0],
+        direction: Direction::ParameterToOriginal,
+    }];
+    let family = fixture.cas.check_lc_joint(
+        &question,
+        &[Authority::SolveMembership {
+            witness: &witness,
+            direction: Direction::ParameterToOriginal,
+        }],
+        &family_forms,
+        1,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )?;
+    let (_, family_direction, family_relation) = family.claim(&fixture.cas, &mut budget()?)?;
+    assert_eq!(family_direction, Direction::ParameterToOriginal);
+    assert_eq!(family_relation.values[0].expression, one);
+    let mut extra = question.clone();
+    extra.constraints.push(question.constraints[0].clone());
+    extra.predicates.push(question.predicates[0].clone());
+    let extra_forms = [Form::Leaf {
+        authority: 0,
+        recipe: Recipe::SolveMembership,
+        premise: witness.bytes.clone(),
+        variables: vec![0],
+        constraints: vec![0, 1],
+        direction: Direction::Existence,
+    }];
+    let fault = super::check(
+        &fixture.cas,
+        &extra,
+        &[Authority::SolveMembership {
+            witness: &witness,
+            direction: Direction::Existence,
+        }],
+        &extra_forms,
+        1,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )
+    .expect_err("membership cannot omit an original constraint occurrence");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum MemberEntry {
+    One,
+    Unknown,
+    Coefficient,
+}
+
+fn member_refusal(
+    mut fixture: crate::testing::solve_elementary_public::Fixture,
+    directions: &[Direction],
+    entry: MemberEntry,
+    accepted: Option<Direction>,
+) -> TestResult {
+    let x = fixture.free("x")?;
+    let entry = match entry {
+        MemberEntry::One => fixture.integer(1, false)?,
+        MemberEntry::Unknown => x.clone(),
+        MemberEntry::Coefficient => fixture.free("a")?,
+    };
+    let equation = fixture.equation(&x, &entry)?;
+    let problem = fixture.problem("x", &equation, &[])?;
+    let question = member_question(&mut fixture, x, &equation, &problem)?;
+    let step = fixture.member(&problem, &entry)?;
+    let witness = fixture.cas.check_proof(
+        &fixture.context,
+        &[step],
+        &mut Budget::new(Limits::blind_cubic())?,
+    )?;
+    if let Some(direction) = accepted {
+        let forms = [Form::Leaf {
+            authority: 0,
+            recipe: Recipe::SolveMembership,
+            premise: witness.bytes.clone(),
+            variables: vec![0],
+            constraints: vec![0],
+            direction,
+        }];
+        let receipt = fixture.cas.check_lc_joint(
+            &question,
+            &[Authority::SolveMembership {
+                witness: &witness,
+                direction,
+            }],
+            &forms,
+            1,
+            &mut Budget::new(Limits::blind_cubic())?,
+        )?;
+        let (_, checked_direction, relation) = receipt.claim(&fixture.cas, &mut budget()?)?;
+        assert_eq!(checked_direction, direction);
+        assert_eq!(relation.values[0].expression, entry);
+    }
+    for direction in directions {
+        let forms = [Form::Leaf {
+            authority: 0,
+            recipe: Recipe::SolveMembership,
+            premise: witness.bytes.clone(),
+            variables: vec![0],
+            constraints: vec![0],
+            direction: *direction,
+        }];
+        let fault = super::check(
+            &fixture.cas,
+            &question,
+            &[Authority::SolveMembership {
+                witness: &witness,
+                direction: *direction,
+            }],
+            &forms,
+            1,
+            &mut Budget::new(Limits::blind_cubic())?,
+        )
+        .expect_err("uninhabited or conditional member cannot claim the direction");
+        assert_eq!(
+            fault.kind,
+            FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+        );
+    }
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-member-named-field-existence-refuses´
+#[test]
+fn member_named_field_existence_refuses() -> TestResult {
+    let fixture = crate::testing::solve_elementary_public::Fixture::in_field(
+        &crate::model::Field::Named("K".into()),
+    )?;
+    member_refusal(
+        fixture,
+        &[Direction::Existence],
+        MemberEntry::Coefficient,
+        Some(Direction::ParameterToOriginal),
+    )
+}
+
+/// ´test:unit:lc-joint-member-noncoefficient-reconstruction-refuses´
+#[test]
+fn member_noncoefficient_reconstruction_refuses() -> TestResult {
+    let fixture = crate::testing::solve_elementary_public::Fixture::new()?;
+    member_refusal(
+        fixture,
+        &[Direction::ParameterToOriginal],
+        MemberEntry::Unknown,
+        None,
+    )
+}
+
+/// ´test:unit:lc-joint-member-guarded-region-refuses´
+#[test]
+fn member_guarded_region_refuses() -> TestResult {
+    let mut fixture = crate::testing::solve_elementary_public::Fixture::new()?;
+    let c = fixture.free("c")?;
+    let zero = fixture.integer(0, false)?;
+    let condition = fixture.equation(&c, &zero)?;
+    fixture.region = fixture
+        .cas
+        .admit(
+            &[Draft::Region(RegionDraft {
+                header: Reference::Existing(fixture.header.clone()),
+                scope: Vec::new(),
+                ambient: AmbientDomain::Product {
+                    coordinates: fixture.coefficients.clone(),
+                },
+                expression: RegionExpr::GuardTrue {
+                    base: Reference::Existing(fixture.region.clone()),
+                    predicate: Reference::Existing(condition),
+                },
+            })],
+            &mut budget()?,
+        )?
+        .pop()
+        .ok_or("expected guarded region")?;
+    fixture.context = fixture
+        .cas
+        .admit(
+            &[Draft::Context(ContextDraft::Root {
+                header: Reference::Existing(fixture.header.clone()),
+                admissible: Reference::Existing(fixture.region.clone()),
+                assumptions: Vec::new(),
+            })],
+            &mut budget()?,
+        )?
+        .pop()
+        .ok_or("expected guarded context")?;
+    member_refusal(
+        fixture,
+        &[Direction::ParameterToOriginal, Direction::Existence],
+        MemberEntry::One,
+        None,
+    )
+}
+
+/// ´test:unit:lc-joint-member-context-assumption-refuses´
+#[test]
+fn member_context_assumption_refuses() -> TestResult {
+    let mut fixture = crate::testing::solve_elementary_public::Fixture::new()?;
+    let c = fixture.free("c")?;
+    let zero = fixture.integer(0, false)?;
+    let condition = fixture.equation(&c, &zero)?;
+    fixture.context = fixture
+        .cas
+        .admit(
+            &[Draft::Context(ContextDraft::Root {
+                header: Reference::Existing(fixture.header.clone()),
+                admissible: Reference::Existing(fixture.region.clone()),
+                assumptions: vec![crate::graph::AssumptionDraft {
+                    key: "given".into(),
+                    condition: Reference::Existing(condition),
+                }],
+            })],
+            &mut budget()?,
+        )?
+        .pop()
+        .ok_or("expected assumed context")?;
+    member_refusal(fixture, &[Direction::Existence], MemberEntry::One, None)
+}
+
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn budget() -> Result<Budget, Fault> {

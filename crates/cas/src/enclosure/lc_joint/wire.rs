@@ -97,6 +97,10 @@ fn read_direction(reader: &mut Reader<'_, '_>) -> Result<Direction, Fault> {
 }
 
 /// Encode all untrusted proposal forms after their complete original scope.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the closed form inventory is encoded in one match"
+)]
 pub(super) fn encode(scope: &[u8], forms: &[Form], budget: &mut Budget) -> Result<Vec<u8>, Fault> {
     budget.check(BudgetKind::ProofNodes, forms.len() as u64, AT)?;
     let mut out = Encoder::witness(budget, AT);
@@ -120,6 +124,7 @@ pub(super) fn encode(scope: &[u8], forms: &[Form], budget: &mut Budget) -> Resul
                     Recipe::SourceSubstitution => 0,
                     Recipe::SolveTransport => 1,
                     Recipe::FamilyCoverage => 2,
+                    Recipe::SolveMembership => 3,
                 })?;
                 out.count(premise.len())?;
                 out.raw(premise)?;
@@ -242,6 +247,7 @@ pub(super) fn decode(bytes: &[u8], scope: &[u8], budget: &mut Budget) -> Result<
                     0 => Recipe::SourceSubstitution,
                     1 => Recipe::SolveTransport,
                     2 => Recipe::FamilyCoverage,
+                    3 => Recipe::SolveMembership,
                     _ => return Err(invalid()),
                 };
                 let length = reader.index()? as usize;

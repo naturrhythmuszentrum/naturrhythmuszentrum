@@ -6,11 +6,11 @@
 )]
 
 use crate::budget::{Budget, BudgetKind};
-use crate::model::{AtomicSort, Operator, Sort};
+use crate::model::{AtomicSort, Field, Operator, Sort};
 use crate::proof_model::{Statement, VerifiedWitness};
 use crate::rule::Primitive;
 use crate::solving::{SolveSchema, SolveStatement};
-use crate::{Cas, Fault, Handle, InvalidCode, Location};
+use crate::{Cas, Fault, FaultKind, Handle, InvalidCode, Location};
 
 mod original;
 mod service;
@@ -36,6 +36,13 @@ pub(crate) enum Authority<'a> {
         /// One independently requested implication of the two-way family theorem.
         direction: Direction,
     },
+    /// Checked membership of one complete original tuple over an inhabited ambient product.
+    SolveMembership {
+        /// Checked universal membership theorem and its closed graph-owned proof.
+        witness: &'a VerifiedWitness,
+        /// Independent point-existence or parameter-to-original implication.
+        direction: Direction,
+    },
 }
 
 /// Closed identity of the checked child theorem cited by a leaf.
@@ -47,6 +54,8 @@ pub(crate) enum Recipe {
     SolveTransport,
     /// Universal checked family image with explicit original recovery.
     FamilyCoverage,
+    /// Closed solver membership over a nonempty assumption-free ambient product.
+    SolveMembership,
 }
 
 /// One implication admitted by a checked child theorem.
@@ -74,6 +83,17 @@ struct Leaf {
 /// One independent binder factor in a joined parameter family.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum FamilyDomain {
+    /// Universal checked member; the ambient coefficient product has a point.
+    Member {
+        /// Independently expected original problem.
+        problem: Handle,
+        /// Checked original tuple whose values are expressions in the problem's
+        /// free coefficients, not separate binder slots. Joined member factors
+        /// share those coefficients.
+        tuple: Handle,
+        /// Inhabited ambient coefficient region.
+        region: Handle,
+    },
     /// Checked problem, map domain and inverse recovery of one theorem.
     Checked {
         /// Parameter-side target problem for solver transport; the original
@@ -1538,6 +1558,161 @@ fn checked_leaves(
                     direction: Direction::OriginalToCover,
                     domains: Vec::new(),
                     values: Vec::new(),
+                    permutation: None,
+                });
+                live = next_live;
+            }
+            Authority::SolveMembership { witness, direction } => {
+                if !matches!(
+                    direction,
+                    Direction::Existence | Direction::ParameterToOriginal
+                ) || !witness.is_unconditional()
+                    || witness.judgment().context != question.context
+                {
+                    return Err(invalid());
+                }
+                let context = cas
+                    .state
+                    .context(cas.checked(&question.context, budget)?, budget)?;
+                if context.introduction.is_some()
+                    || context.parent.is_some()
+                    || context.restriction.is_some()
+                    || !context.frame.is_empty()
+                    || !context.assumptions.is_empty()
+                {
+                    return Err(invalid());
+                }
+                let application = crate::proof_view::application(
+                    cas,
+                    cas.checked(witness.proof(), budget)?,
+                    budget,
+                )?;
+                if application.rule != Primitive::Solve(SolveSchema::Membership)
+                    || application.judgment != *witness.judgment()
+                {
+                    return Err(invalid());
+                }
+                let Statement::Solve(statement) = &application.judgment.statement else {
+                    return Err(invalid());
+                };
+                let SolveStatement::Member(member) = statement.as_ref() else {
+                    return Err(invalid());
+                };
+                original::solve_embedding(cas, question, &member.problem, budget)?;
+                let problem =
+                    crate::solving::elementary::proof::problem(cas, &member.problem, budget)?;
+                let tuple = crate::solving::elementary::proof::tuple(cas, &member.tuple, budget)?;
+                let region = cas
+                    .state
+                    .region(cas.checked(&member.region, budget)?, budget)?;
+                let ambient_product = matches!(
+                    &region.ambient,
+                    crate::domain_model::AmbientDomain::Product { coordinates }
+                        if coordinates == &problem.coefficients
+                );
+                if member.region != problem.region
+                    || !region.scope.is_empty()
+                    || !matches!(region.expression, crate::domain_model::RegionExpr::Ambient)
+                    || !ambient_product
+                    || tuple.coordinates != problem.unknowns
+                    || !tuple.scope.is_empty()
+                    || tuple.entries.len() != question.variables.len()
+                {
+                    return Err(invalid());
+                }
+                let coefficients = crate::solving::elementary::proof::coordinates(
+                    cas,
+                    &problem.coefficients,
+                    budget,
+                )?;
+                let coefficient_count = coefficients.coordinates.len() as u64;
+                budget.check(
+                    BudgetKind::StagedPayloadBytes,
+                    live.saturating_add(coefficient_count.saturating_mul(384)),
+                    AT,
+                )?;
+                budget.work(coefficient_count.saturating_mul(2).saturating_add(1), AT)?;
+                let mut allowed = std::collections::BTreeSet::new();
+                for coordinate in &coefficients.coordinates {
+                    visit(budget)?;
+                    if *direction == Direction::Existence
+                        && !matches!(
+                            coordinate.field,
+                            Field::Rational | Field::Real | Field::Complex
+                        )
+                    {
+                        return Err(invalid());
+                    }
+                    allowed.insert(coordinate.key.as_str());
+                }
+                for expression in &tuple.entries {
+                    visit(budget)?;
+                    crate::solving::graph::free_keys(
+                        &cas.state, expression, &allowed, true, budget,
+                    )
+                    .map_err(|fault| match fault.kind {
+                        FaultKind::Invalid(_) => invalid(),
+                        FaultKind::Exhausted { .. } => fault,
+                    })?;
+                }
+                drop(allowed);
+                let next_live =
+                    live.saturating_add(witness.bytes.len() as u64)
+                        .saturating_add((question.variables.len() as u64).saturating_mul(
+                            (size_of::<u32>() * 2 + size_of::<ScopedValue>()) as u64,
+                        ))
+                        .saturating_add(
+                            (question.constraints.len() as u64)
+                                .saturating_mul(size_of::<u32>() as u64),
+                        )
+                        .saturating_add(size_of::<FamilyDomain>() as u64);
+                budget.check(BudgetKind::StagedPayloadBytes, next_live, AT)?;
+                budget.work(8, AT)?;
+                let premise = copy_items(&witness.bytes, budget)?;
+                let mut variables = Vec::new();
+                let mut constraints = Vec::new();
+                let mut values = Vec::new();
+                let mut domains = Vec::new();
+                variables
+                    .try_reserve_exact(question.variables.len())
+                    .map_err(|_| Fault::allocation(AT))?;
+                constraints
+                    .try_reserve_exact(question.constraints.len())
+                    .map_err(|_| Fault::allocation(AT))?;
+                values
+                    .try_reserve_exact(tuple.entries.len())
+                    .map_err(|_| Fault::allocation(AT))?;
+                domains
+                    .try_reserve_exact(1)
+                    .map_err(|_| Fault::allocation(AT))?;
+                for (index, expression) in tuple.entries.iter().enumerate() {
+                    visit(budget)?;
+                    let original = u32::try_from(index).map_err(|_| invalid())?;
+                    variables.push(original);
+                    values.push(ScopedValue {
+                        family: 0,
+                        original,
+                        expression: expression.clone(),
+                    });
+                }
+                for index in 0..question.constraints.len() {
+                    visit(budget)?;
+                    constraints.push(u32::try_from(index).map_err(|_| invalid())?);
+                }
+                domains.push(FamilyDomain::Member {
+                    problem: member.problem.clone(),
+                    tuple: member.tuple.clone(),
+                    region: member.region.clone(),
+                });
+                leaves.push(Leaf {
+                    recipe: Recipe::SolveMembership,
+                    premise,
+                    parameter_map: copy_items(&variables, budget)?,
+                    variables,
+                    constraints,
+                    direction: *direction,
+                    domains,
+                    values,
                     permutation: None,
                 });
                 live = next_live;

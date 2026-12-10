@@ -89,7 +89,8 @@ impl Cas {
             dependencies.push(match authority {
                 Authority::SourceSubstitution(receipt) => receipt.root.judgment.clone(),
                 Authority::SolveTransport { witness, .. }
-                | Authority::FamilyCoverage { witness, .. } => witness.proof().clone(),
+                | Authority::FamilyCoverage { witness, .. }
+                | Authority::SolveMembership { witness, .. } => witness.proof().clone(),
             });
         }
         let judgment = self.retain_lc_joint(
