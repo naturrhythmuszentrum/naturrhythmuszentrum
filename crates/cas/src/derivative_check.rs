@@ -139,6 +139,19 @@ fn formula(
                         == operand(1)?,
             )
         }
+        (Primitive::ChainStep, Operator::Div) => {
+            if !literal(state, operand(0)?, 1, budget)?
+                || !literal(state, derivative(0)?, 0, budget)?
+            {
+                return Ok(false);
+            }
+            let (local, incoming) = binary(state, right, &Operator::Mul, budget)?;
+            if incoming != derivative(1)? {
+                return Ok(false);
+            }
+            let square = unary(state, local, &Operator::Neg, budget)?;
+            Ok(unary(state, square, &Operator::IntegerPower(2), budget)? == left)
+        }
         (Primitive::DifferentiatePower, Operator::IntegerPower(exponent)) => {
             power(state, operand(0)?, derivative(0)?, right, *exponent, budget)
         }

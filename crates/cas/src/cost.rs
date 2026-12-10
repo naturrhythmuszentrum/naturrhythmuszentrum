@@ -84,7 +84,7 @@ impl Default for CostPolicy {
     fn default() -> Self {
         Self {
             key: "logical".into(),
-            version: 25,
+            version: 26,
             owner: None,
         }
     }
@@ -116,7 +116,7 @@ impl CostPolicy {
     pub(crate) fn validate(&self, budget: &mut Budget) -> Result<(), Fault> {
         budget.check(BudgetKind::NameBytes, size(self.key.len(), AT)?, AT)?;
         budget.work(size(self.key.len(), AT)?.saturating_add(1), AT)?;
-        let is_default = self.key == "logical" && self.version == 25 && self.owner.is_none();
+        let is_default = self.key == "logical" && self.version == 26 && self.owner.is_none();
         let is_custom = self.key != "logical" && self.version != 0 && self.owner.is_some();
         if self.key.is_empty() || !(is_default || is_custom) {
             return Err(Fault::invalid(InvalidCode::Policy, AT));
@@ -246,7 +246,7 @@ impl Cas {
         budget: &mut Budget,
     ) -> Result<CostPolicy, Fault> {
         budget.work(1, AT)?;
-        if key == "logical" && version == 25 {
+        if key == "logical" && version == 26 {
             return Ok(CostPolicy::default());
         }
         let owner = self

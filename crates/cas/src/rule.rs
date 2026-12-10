@@ -172,6 +172,8 @@ pub enum Primitive {
     DifferentiateQuotient,
     /// Strict fixed-integer power rule with a child derivative premise.
     DifferentiatePower,
+    /// One local chain identity with ordered selected derivative cells.
+    ChainStep,
     /// Transport a derivative result along an equality premise.
     DerivativeTransport,
     /// Simultaneously substitute an equality and all its domain requirements.
@@ -263,6 +265,8 @@ pub enum PremiseShape {
 /// The sole auxiliary schema admitted by one primitive.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CertificateSchema {
+    /// One row and column for each ordered derivative premise.
+    ChainCells,
     /// Finite Integer affine mode and its arithmetic evidence.
     IntegerAffine,
     /// Complete finite series arithmetic rows.
@@ -478,6 +482,7 @@ impl Primitive {
             Self::DifferentiateProduct => ("diff.product", 2),
             Self::DifferentiateQuotient => ("diff.quotient", 2),
             Self::DifferentiatePower => ("diff.integer-power", 2),
+            Self::ChainStep => ("diff.chain-step", 2),
             Self::DerivativeTransport => ("diff.transport", 1),
             Self::Substitute => ("eq.substitute", 1),
             Self::Jacobian => ("diff.jacobian", 2),
@@ -564,6 +569,7 @@ impl Primitive {
             | Self::DifferentiateProduct
             | Self::DifferentiateQuotient
             | Self::DifferentiatePower
+            | Self::ChainStep
             | Self::DerivativeTransport
             | Self::CaseInterior => ConclusionKind::Derivative,
             _ => ConclusionKind::Equality,
@@ -607,6 +613,7 @@ impl Primitive {
             | Self::CaseCongruence
             | Self::CaseEliminate => PremiseShape::CaseEvidence,
             Self::RegionDecide => PremiseShape::AtLeast(0),
+            Self::ChainStep => PremiseShape::AtLeast(1),
             Self::ContextClose => PremiseShape::AtLeast(2),
             Self::Jacobian => PremiseShape::JacobianCells,
             Self::Transitivity
@@ -646,6 +653,7 @@ impl Primitive {
     /// Certificate meaning is independent of a statement's wire representation.
     const fn certificate_schema(self) -> CertificateSchema {
         match self {
+            Self::ChainStep => CertificateSchema::ChainCells,
             Self::IntegerAffine => CertificateSchema::IntegerAffine,
             Self::SeriesTruncate
             | Self::SeriesAdd
@@ -691,7 +699,7 @@ impl Primitive {
 }
 
 /// Every registered primitive, in ASCII key order; availability is separate metadata.
-pub const PRIMITIVES: [Primitive; 113] = [
+pub const PRIMITIVES: [Primitive; 114] = [
     Primitive::CaseCongruence,
     Primitive::CaseDomain,
     Primitive::CaseEliminate,
@@ -707,6 +715,7 @@ pub const PRIMITIVES: [Primitive; 113] = [
     Primitive::DifferentiateAdd,
     Primitive::CaseBoundary,
     Primitive::CaseInterior,
+    Primitive::ChainStep,
     Primitive::DifferentiateConstant,
     Primitive::DifferentiatePower,
     Primitive::Jacobian,

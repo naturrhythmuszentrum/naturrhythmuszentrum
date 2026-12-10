@@ -13,6 +13,7 @@
 //!
 //! The closed-recipe conformance profile explicitly allows 16,000,000 construction/generation work units and 16,000,000 replay work units, with all other CAS ceilings unchanged. The square and reciprocal fixture costs reported in the seed README at `51105aeb4927f5e2d0bb76a607d87aae1d40c00b`, inspected on 2026-10-22, were respectively 1,002,411 / 4,517,336 and 762,132 / 4,317,129 generation/replay units. Tests measure each recipe afresh, require at least twofold profile headroom, succeed at the exact observed replay limit and refuse one unit below it. This profile is an explicit client choice for the closed fixtures, not a promise that arbitrary larger schedules fit; size or work exhaustion remains a typed refusal.
 
+mod chain;
 mod evidence;
 mod graph;
 mod implicit;
@@ -28,6 +29,7 @@ use nrz_cas::{Fault, request::Outcome};
 
 use crate::{Diagnostic, PairingError, UnitError};
 
+pub use chain::CheckedSymbolicChain;
 pub use evidence::{
     CheckedSensitivity, JacobianEntry, JacobianEvidence, SensitivityEntry, SensitivityWork,
 };

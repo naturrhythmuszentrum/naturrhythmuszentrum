@@ -298,6 +298,15 @@ pub(crate) fn certificate(
     mut write: impl FnMut(&Handle, &mut Encoder<'_>) -> Result<(), Fault>,
 ) -> Result<(), Fault> {
     match value {
+        Certificate::ChainCells(cells) => {
+            out.byte(22)?;
+            out.count(cells.len())?;
+            for cell in cells {
+                out.unsigned(u64::from(cell.row))?;
+                out.unsigned(u64::from(cell.column))?;
+            }
+            Ok(())
+        }
         Certificate::IntegerAffine(value) => crate::integer_wire::encode_affine(value, out),
         Certificate::Series(value) => {
             out.byte(20)?;

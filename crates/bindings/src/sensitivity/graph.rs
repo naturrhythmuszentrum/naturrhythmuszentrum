@@ -55,10 +55,40 @@ impl<'a> Graph<'a> {
         builder: &'a Context,
         limits: &LimitsOverride,
     ) -> Result<Self, SensitivityError> {
+        Self::open(builder, limits, None)
+    }
+
+    /// Return construction Work to the caller if opening the graph refuses.
+    pub(crate) fn new_charged(
+        builder: &'a Context,
+        limits: &LimitsOverride,
+        caller: &mut Budget,
+    ) -> Result<Self, SensitivityError> {
+        Self::open(builder, limits, Some(caller))
+    }
+
+    /// Open one graph with the same child policy on both entry paths.
+    fn open(
+        builder: &'a Context,
+        limits: &LimitsOverride,
+        caller: Option<&mut Budget>,
+    ) -> Result<Self, SensitivityError> {
         let cas = builder.engine()?;
         let mut construction_budget = Budget::new(builder.cas_limits.resolve(limits)?)?;
-        let header = cas.context_header(&builder.semantic, &mut construction_budget)?;
-        let domain = cas.admissible_region(&builder.semantic, &mut construction_budget)?;
+        let opened = (|| {
+            let header = cas.context_header(&builder.semantic, &mut construction_budget)?;
+            let domain = cas.admissible_region(&builder.semantic, &mut construction_budget)?;
+            Ok::<_, SensitivityError>((header, domain))
+        })();
+        if opened.is_err()
+            && let Some(caller) = caller
+        {
+            caller.work(
+                construction_budget.usage().work,
+                Location::new("bindings derivative chain"),
+            )?;
+        }
+        let (header, domain) = opened?;
         Ok(Self {
             header,
             domain,

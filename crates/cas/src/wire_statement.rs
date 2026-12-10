@@ -264,6 +264,20 @@ pub(crate) fn certificate(
     records: &[Decoded],
 ) -> Result<Certificate, Fault> {
     Ok(match reader.byte()? {
+        22 => {
+            let count = reader.count(BudgetKind::ProofNodes, 16, 8)?;
+            let mut cells = Vec::new();
+            cells
+                .try_reserve_exact(count)
+                .map_err(|_| Fault::allocation(AT))?;
+            for _ in 0..count {
+                cells.push(crate::proof_model::ChainCell {
+                    row: reader.small()?,
+                    column: reader.small()?,
+                });
+            }
+            Certificate::ChainCells(cells)
+        }
         21 => Certificate::IntegerAffine(Box::new(crate::integer_wire::decode_affine(reader)?)),
         19 => Certificate::HalfPiWitness {
             u: object(reader, records)?,
@@ -352,4 +366,52 @@ fn case_certificate(
         frames,
         cells,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Reader, certificate};
+    use crate::FaultKind;
+    use crate::budget::{Budget, BudgetKind};
+    use crate::proof_model::Certificate;
+    use crate::testing::common::TestResult;
+
+    /// One complete cell field cannot stand for a two-field certificate cell.
+    /// ´test:unit:chain-cells-truncated-column-refuses´
+    #[test]
+    fn chain_cells_truncated_column_refuses() -> TestResult {
+        let mut bytes = vec![22, 1, 0, 0, 0];
+        bytes.extend_from_slice(&0_u64.to_le_bytes());
+        let mut budget = crate::testing::budgets::derivation_budget()?;
+        let mut reader = Reader::new(&bytes, &mut budget)?;
+        assert!(certificate(&mut reader, &[]).is_err());
+        Ok(())
+    }
+
+    /// Two cells reserve eight staged bytes each after five bytes already reserved.
+    /// ´test:unit:chain-cells-reservation-boundaries´
+    #[test]
+    fn chain_cells_reservation_boundaries() -> TestResult {
+        const PRIOR: u64 = 5;
+        const CELLS: u64 = 2;
+        const STAGED: u64 = PRIOR + CELLS * 8;
+        let mut bytes = vec![22, 2, 0, 0, 0];
+        for value in [0_u64, 0, 0, 0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        let ordinary = crate::testing::budgets::derivation_budget()?;
+        let run = |limit| {
+            let mut limits = ordinary.limits().clone();
+            limits.staged_payload_bytes = limit;
+            let mut budget = Budget::new(limits)?;
+            let mut reader = Reader::new(&bytes, &mut budget)?;
+            reader.allocation(PRIOR)?;
+            certificate(&mut reader, &[])
+        };
+        assert!(matches!(run(STAGED)?, Certificate::ChainCells(cells) if cells.len() == 2));
+        assert!(
+            matches!(run(STAGED - 1), Err(fault) if matches!(fault.kind, FaultKind::Exhausted { budget: BudgetKind::StagedPayloadBytes, .. }))
+        );
+        Ok(())
+    }
 }
