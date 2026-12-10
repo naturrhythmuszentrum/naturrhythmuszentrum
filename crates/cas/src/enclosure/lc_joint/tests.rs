@@ -615,6 +615,28 @@ fn member_named_field_existence_refuses() -> TestResult {
     )
 }
 
+/// ´test:unit:lc-joint-member-fraction-algebra-existence-refuses´
+#[test]
+fn member_fraction_algebra_existence_refuses() -> TestResult {
+    let mut fixture = crate::testing::solve_elementary_public::Fixture::new()?;
+    let base = fixture.algebra.clone();
+    fixture.algebra = crate::testing::solve_elementary_public::admit(
+        &mut fixture.cas,
+        &Draft::Solve(crate::solving::SolveDraft::CoefficientDomain(
+            crate::solving::CoefficientDomainData::Fraction {
+                base: Reference::Existing(base),
+                coordinates: Reference::Existing(fixture.coefficients.clone()),
+            },
+        )),
+    )?;
+    member_refusal(
+        fixture,
+        &[Direction::Existence],
+        MemberEntry::Coefficient,
+        Some(Direction::ParameterToOriginal),
+    )
+}
+
 /// ´test:unit:lc-joint-member-noncoefficient-reconstruction-refuses´
 #[test]
 fn member_noncoefficient_reconstruction_refuses() -> TestResult {

@@ -517,6 +517,29 @@ fn visit(budget: &mut Budget) -> Result<(), Fault> {
     budget.work(1, AT)
 }
 
+/// A declared fraction or quotient algebra need not specialize at every ambient point.
+fn executed_coefficient_algebra(
+    cas: &Cas,
+    handle: &Handle,
+    budget: &mut Budget,
+) -> Result<(), Fault> {
+    visit(budget)?;
+    let crate::solving::SolveDraft::CoefficientDomain(algebra) =
+        crate::solving::graph::object(&cas.state, cas.checked(handle, budget)?, budget)?
+    else {
+        return Err(invalid());
+    };
+    if matches!(
+        algebra,
+        crate::solving::CoefficientDomainData::Rational
+            | crate::solving::CoefficientDomainData::Gaussian
+    ) {
+        Ok(())
+    } else {
+        Err(invalid())
+    }
+}
+
 /// Prepay temporary backing and each copied record before fallible acquisition.
 fn copy_items<T: Copy>(source: &[T], budget: &mut Budget) -> Result<Vec<T>, Fault> {
     budget.work((source.len() as u64).saturating_add(2), AT)?;
@@ -1674,6 +1697,9 @@ fn checked_leaves(
                 original::solve_embedding(cas, question, &member.problem, budget)?;
                 let problem =
                     crate::solving::elementary::proof::problem(cas, &member.problem, budget)?;
+                if *direction == Direction::Existence {
+                    executed_coefficient_algebra(cas, &problem.coefficient_domain, budget)?;
+                }
                 let tuple = crate::solving::elementary::proof::tuple(cas, &member.tuple, budget)?;
                 let region = cas
                     .state
@@ -1972,25 +1998,7 @@ fn checked_leaves(
                     {
                         return Err(invalid());
                     }
-                    visit(budget)?;
-                    let crate::solving::SolveDraft::CoefficientDomain(algebra) =
-                        crate::solving::graph::object(
-                            &cas.state,
-                            cas.checked(&problem.coefficient_domain, budget)?,
-                            budget,
-                        )?
-                    else {
-                        return Err(invalid());
-                    };
-                    // A declared fraction or quotient algebra need not specialize
-                    // at every point of the ambient coefficient product.
-                    if !matches!(
-                        algebra,
-                        crate::solving::CoefficientDomainData::Rational
-                            | crate::solving::CoefficientDomainData::Gaussian
-                    ) {
-                        return Err(invalid());
-                    }
+                    executed_coefficient_algebra(cas, &problem.coefficient_domain, budget)?;
                     // Ambient products of executed fields are inhabited. A guarded
                     // coefficient or parameter region needs separate nonemptiness
                     // evidence before this universal family proves existence. The
