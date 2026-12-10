@@ -32,7 +32,7 @@
       "id": "integer",
       "kind": "directed-rational-interval",
       "tool": "python3 tools/docgen/tests/support/derivative_integer.py",
-      "revision": "integer-square-1",
+      "revision": "454d20923381e2ca48ec92dcf64a78e9ed2e9f21",
       "precision": {
         "kind": "exact"
       },

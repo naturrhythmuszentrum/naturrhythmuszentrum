@@ -3,7 +3,6 @@
 //!
 //! | Test | Area | Claim |
 //! |------|------|-------|
-//! | [`derivative_golden_corpus_admission`] | docgen | Six authored rows pass bounded admission without a checker allowance change. |
 //! | [`derivative_golden_cas_route`] | docgen | Original checked Square derivatives and fresh replay match each retained CAS interval. |
 
 use nrz_cas::domain::{AmbientDomain, ContextDraft, HeaderDraft, RegionDraft, RegionExpr};
@@ -17,7 +16,7 @@ use nrz_cas::syntax::{
     AtomicSort, Declaration, Draft, Environment, ExpressionDraft, Field, Operator, Sort,
 };
 use nrz_cas::{Cas, Handle, Rational, Reference};
-use nrz_docgen::golden::{self, PayloadFormat};
+use nrz_docgen::golden;
 use serde_json::{Value, json};
 
 /// Errors remain visible to the test runner rather than becoming fixture success.
@@ -181,28 +180,6 @@ fn reproduced(fixed: bool, bounds: Option<[&str; 2]>) -> TestResult<Value> {
         checked.interval().lower().exact_string(&mut ledger()?)?,
         checked.interval().upper().exact_string(&mut ledger()?)?,
     ]))
-}
-
-/// Six authored rows pass bounded admission without a checker allowance change.
-/// # Panics
-/// Panics only if the authored file has a different identity or row count.
-/// ´claim:docgen:derivative-golden-corpus-admission´
-/// ´test:integration:derivative-golden-corpus-admission´
-#[test]
-fn derivative_golden_corpus_admission() -> TestResult {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    // The public document check admits authored rows on fresh per-entry profiles.
-    assert_eq!(nrz_docgen::check(&root)?, Vec::new());
-    let payload = corpus()?;
-    assert_eq!(payload.format(), PayloadFormat::ScalarDerivatives);
-    assert_eq!(
-        payload.value()["entries"]
-            .as_array()
-            .ok_or("entries")?
-            .len(),
-        6
-    );
-    Ok(())
 }
 
 /// Original checked Square derivatives and fresh replay match each retained CAS interval.

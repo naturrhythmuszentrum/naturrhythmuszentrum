@@ -21,6 +21,8 @@ struct Setup {
     request: SquarePairRequest,
 }
 
+const FIXED_COORDINATE_CENTER: f64 = 1.0;
+
 fn host(
     heap: &mut Heap,
     account: &mut ExecutionAccount,
@@ -103,7 +105,7 @@ fn setup_with_error(fixed: bool, error: f64) -> TestResult<Setup> {
                 &mut account,
                 coordinate_symbols.clone(),
                 axis,
-                &[[1.0, 0.0, 0.0]; 5],
+                &[[FIXED_COORDINATE_CENTER, 0.0, 0.0]; 5],
             )?
             .0,
         )
@@ -447,6 +449,10 @@ fn square_derivative_fixed_parameter_exact_zero() -> TestResult {
 /// Panics only if a published reading, refusal channel or admitted row changes.
 /// ´test:unit:square-derivative-corpus-native-readings´
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the six corpus rows share one native setup and exact reading control"
+)]
 fn square_derivative_corpus_native_readings() -> TestResult {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../data/golden/scalar-derivatives.json");
@@ -526,6 +532,26 @@ fn square_derivative_corpus_native_readings() -> TestResult {
             },
             "{id} operand role"
         );
+        if fixed_role {
+            let represented = crate::kernel_oracle::Rational::binary(FIXED_COORDINATE_CENTER)?;
+            let center = if represented.denominator == 1 {
+                represented.numerator.to_string()
+            } else {
+                format!("{}/{}", represented.numerator, represented.denominator)
+            };
+            for scope in ["total", "nominal"] {
+                assert_eq!(
+                    row["original"]["coordinate"][scope][0].as_str(),
+                    Some(center.as_str()),
+                    "{id} fixed coordinate {scope} lower"
+                );
+                assert_eq!(
+                    row["original"]["coordinate"][scope][1].as_str(),
+                    Some(center.as_str()),
+                    "{id} fixed coordinate {scope} upper"
+                );
+            }
+        }
         let values = match id {
             "square-coordinate-family" => Some(broad),
             "square-coordinate-point" => Some(point_values),

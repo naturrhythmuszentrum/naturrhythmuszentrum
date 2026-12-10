@@ -24,7 +24,7 @@ const MAX: u64 = 0x7fef_ffff_ffff_ffff;
 /// Twice the largest measured Square enclosure row Work, including non-dyadic free fields.
 fn checker_limits() -> CasLimits {
     CasLimits {
-        work: 462_365_414,
+        work: 508_454_970,
         literal_bytes: 958,
         integer_exponent: 1074,
         ..CasLimits::default()

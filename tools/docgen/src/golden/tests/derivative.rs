@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Synthetic derivative records exercise admission without adding an authored corpus.
+//! Synthetic derivative records and the authored corpus exercise admission.
 
 use nrz_cas::limits::{Budget, Limits as CasLimits};
 use serde_json::{Value, json};
@@ -511,6 +511,33 @@ fn derivative_golden_resource_boundaries() {
             Err(Error::Arithmetic(_))
         ));
     }
+    for (fixed, expected_work) in [(false, 221_156_065), (true, 254_227_485)] {
+        let row = combined_wide_enclosure(fixed);
+        let bytes = serde_json::to_vec(&row).expect("combined encoding");
+        let mut ledger = budget(2_000_000_000);
+        let result = read(bytes.as_slice(), Limits::default(), &mut ledger);
+        assert!(result.is_ok(), "{:?}", result.as_ref().err());
+        assert_eq!(ledger.usage().work, expected_work);
+        assert!(super::super::derivative::validate_profiled(&row, Limits::default()).is_ok());
+        let profile = |work| CasLimits {
+            work,
+            literal_bytes: 958,
+            integer_exponent: 1074,
+            ..CasLimits::default()
+        };
+        assert!(
+            super::super::derivative::validate_profiled_with(&row, Limits::default(), |_| profile(
+                expected_work
+            ))
+            .is_ok()
+        );
+        assert!(matches!(
+            super::super::derivative::validate_profiled_with(&row, Limits::default(), |_| {
+                profile(expected_work - 1)
+            }),
+            Err(Error::Arithmetic(_))
+        ));
+    }
     assert_eq!(
         extreme["entries"][0]["original"]["operand"]["total"][0]
             .as_str()
@@ -706,6 +733,32 @@ fn derivative_golden_mixed_directory() {
     )
     .expect("derivative file");
     assert!(super::super::check_inputs(root.path()).is_ok());
+}
+
+/// Six authored rows pass the same per-entry profile as document admission.
+/// # Panics
+/// Panics only if the authored file, its identity or its row count changes.
+/// ´claim:docgen:derivative-golden-corpus-admission´
+/// ´test:unit:derivative-golden-corpus-admission´
+#[test]
+fn derivative_golden_corpus_admission() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    super::super::check_inputs(&root).expect("authored-data profile");
+    let file = std::fs::File::open(root.join("data/golden/scalar-derivatives.json"))
+        .expect("authored corpus");
+    let payload =
+        read(file, Limits::default(), &mut budget(2_000_000_000)).expect("bounded public reader");
+    assert_eq!(
+        payload.format(),
+        super::super::PayloadFormat::ScalarDerivatives
+    );
+    assert_eq!(
+        payload.value()["entries"]
+            .as_array()
+            .expect("entries")
+            .len(),
+        6
+    );
 }
 
 /// The preflight counts nested rational and bit spellings before constructing a JSON tree.
@@ -1046,6 +1099,162 @@ fn non_dyadic_literals(full_positive: bool) -> (String, String, String, String) 
     assert_eq!(inner_upper.len(), if full_positive { 958 } else { 957 });
 
     (far_lower, far_upper, inner_lower, inner_upper)
+}
+
+/// Combine the wide represented input with high-step, coprime non-dyadic route evidence.
+/// # Panics
+/// Panics only if the fixed arithmetic construction or closed row shape changes.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the two route intersections and their distinct witnesses form one synthetic row"
+)]
+fn combined_wide_enclosure(fixed: bool) -> Value {
+    let mut budget = budget(50_000_000_000);
+    let witness_scale = nrz_cas::Rational::parse(&format!("1{}", "0".repeat(324)), &mut budget)
+        .expect("witness scale");
+    let mut previous = nrz_cas::Rational::zero();
+    let mut current = nrz_cas::Rational::one();
+    for _ in 0..360 {
+        let next = previous.add(&current, &mut budget).expect("Fibonacci sum");
+        previous = current;
+        current = next;
+    }
+    let offsets: [_; 8] = std::array::from_fn(|_| {
+        let denominator = witness_scale
+            .mul(&current, &mut budget)
+            .expect("scaled Fibonacci")
+            .add(&previous, &mut budget)
+            .expect("coprime denominator");
+        let offset = current
+            .div(&denominator, &mut budget)
+            .expect("small offset");
+        let next = previous.add(&current, &mut budget).expect("next Fibonacci");
+        previous = current.clone();
+        current = next;
+        offset
+    });
+    for _ in 368..1920 {
+        let next = previous
+            .add(&current, &mut budget)
+            .expect("wide Fibonacci sum");
+        previous = current;
+        current = next;
+    }
+    let wide_offset = current
+        .div(&previous, &mut budget)
+        .expect("coprime wide offset");
+    let left = nrz_cas::Rational::parse(&format!("1{}", "0".repeat(154)), &mut budget)
+        .expect("left magnitude");
+    let right = nrz_cas::Rational::parse(&format!("9{}", "0".repeat(154)), &mut budget)
+        .expect("right magnitude");
+    let far_lower = left
+        .negated(&mut budget)
+        .expect("negative magnitude")
+        .sub(&wide_offset, &mut budget)
+        .expect("outer lower")
+        .exact_string(&mut budget)
+        .expect("outer lower spelling");
+    let far_upper = right
+        .add(&wide_offset, &mut budget)
+        .expect("outer upper")
+        .exact_string(&mut budget)
+        .expect("outer upper spelling");
+    assert_eq!(far_lower.len(), 958);
+    assert_eq!(far_upper.len(), 958);
+    let center =
+        super::super::derivative::bits("0x5fefffffffffffff", false, &mut budget, "$center")
+            .expect("wide center");
+    let witnesses = std::array::from_fn::<_, 8, _>(|index| {
+        let offset = &offsets[index];
+        center
+            .add(offset, &mut budget)
+            .expect("witness")
+            .exact_string(&mut budget)
+            .expect("witness spelling")
+    });
+    for witness in &witnesses {
+        assert!(witness.len() <= 958, "witness length {}", witness.len());
+    }
+    let two = nrz_cas::Rational::from_ratio(2, 1, &mut budget).expect("two");
+    let derivative_at = |witness: &str, budget: &mut Budget| {
+        two.mul(
+            &nrz_cas::Rational::parse(witness, budget).expect("witness rational"),
+            budget,
+        )
+        .expect("witness derivative")
+        .exact_string(budget)
+        .expect("derivative spelling")
+    };
+    let mut value = wide_enclosure(false, fixed, false);
+    let range = &value["entries"][0]["outcome"]["range"]["golden"];
+    let lower = range["infimum"][0]
+        .as_str()
+        .expect("lower golden")
+        .to_owned();
+    let upper = range["supremum"][0]
+        .as_str()
+        .expect("upper golden")
+        .to_owned();
+    let nominal = &value["entries"][0]["outcome"]["nominal"]["golden"];
+    let nominal_lower = nominal[0].as_str().expect("nominal lower").to_owned();
+    let nominal_upper = nominal[1].as_str().expect("nominal upper").to_owned();
+    let input = &value["entries"][0]["original"]["operand"]["total"];
+    let input_lower = input[0].as_str().expect("input lower").to_owned();
+    let input_upper = input[1].as_str().expect("input upper").to_owned();
+    if fixed {
+        value["entries"][0]["original"]["coordinate"]["total"] = json!([far_lower, far_upper]);
+        value["entries"][0]["original"]["coordinate"]["nominal"] = json!([far_lower, far_upper]);
+    }
+    for (index, route) in value["entries"][0]["outcome"]["range"]["routes"]
+        .as_array_mut()
+        .expect("range routes")
+        .iter_mut()
+        .enumerate()
+    {
+        route["enclosure"] = json!([far_lower, far_upper]);
+        if fixed {
+            if index == 0 {
+                route["infimum"] = json!([far_lower, lower]);
+            } else {
+                route["supremum"] = json!([upper, far_upper]);
+            }
+            route["family"]["coordinate"] = json!([far_lower, far_upper]);
+            route["attainment"]["lower"]["coordinate"] = json!(witnesses[index * 4]);
+            route["attainment"]["lower"]["operand"] = json!(witnesses[index * 4 + 1]);
+            route["attainment"]["upper"]["coordinate"] = json!(witnesses[index * 4 + 2]);
+            route["attainment"]["upper"]["operand"] = json!(witnesses[index * 4 + 3]);
+        } else if index == 0 {
+            route["infimum"] = json!([lower, lower]);
+            route["supremum"] = json!([derivative_at(&witnesses[4], &mut budget), far_upper]);
+            route["attainment"]["lower"]["coordinate"] = json!(input_lower);
+            route["attainment"]["lower"]["operand"] = json!(input_lower);
+            route["attainment"]["upper"]["coordinate"] = json!(witnesses[4]);
+            route["attainment"]["upper"]["operand"] = json!(witnesses[4]);
+        } else {
+            route["infimum"] = json!([far_lower, derivative_at(&witnesses[3], &mut budget)]);
+            route["supremum"] = json!([upper, upper]);
+            route["attainment"]["lower"]["coordinate"] = json!(witnesses[3]);
+            route["attainment"]["lower"]["operand"] = json!(witnesses[3]);
+            route["attainment"]["upper"]["coordinate"] = json!(input_upper);
+            route["attainment"]["upper"]["operand"] = json!(input_upper);
+        }
+    }
+    for (index, route) in value["entries"][0]["outcome"]["nominal"]["routes"]
+        .as_array_mut()
+        .expect("nominal routes")
+        .iter_mut()
+        .enumerate()
+    {
+        route["interval"] = if index == 0 {
+            json!([far_lower, nominal_upper])
+        } else {
+            json!([nominal_lower, far_upper])
+        };
+        if fixed {
+            route["family"]["coordinate"] = json!([far_lower, far_upper]);
+        }
+    }
+    value
 }
 
 /// Keep route witnesses consistent with the independently constructed intervals.

@@ -15,7 +15,6 @@
 |(`test:integration:compute-source-attachments-bind-reviewed-repository-bytes`)|docgen|Source attachments bind exact repository patch bytes and refuse changed content.|
 |(`test:integration:compute-open-policy-refuses-data-activation`)|docgen|Open or unimplemented design policy, or missing index policy, refuses data activation.|
 |(`test:integration:shared-compute-summary-corpus`)|docgen|The independent summary decoder accepts and rejects the shared current-schema fixtures.|
-|(`test:integration:derivative-golden-corpus-admission`)|docgen|Six authored rows pass bounded admission without a checker allowance change.|
 |(`test:integration:derivative-golden-cas-route`)|docgen|Original checked Square derivatives and fresh replay match each retained CAS interval.|
 |(`test:integration:constant-golden-cas-route`)|docgen|Refined originals replay independently and match the retained judgment and route.|
 |(`test:integration:constant-golden-spacing`)|docgen|Integer-decoded adjacent endpoints prove the stored success and spacing refusal expectations.|
