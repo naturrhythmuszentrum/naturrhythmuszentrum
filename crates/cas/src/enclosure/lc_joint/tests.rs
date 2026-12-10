@@ -19,11 +19,27 @@ fn member_question(
     equation: &Handle,
     problem: &Handle,
 ) -> Result<original::Question, Box<dyn std::error::Error>> {
-    use crate::graph::Vertex;
-
+    let predicate = condition_predicate(fixture, equation)?;
     let checked_problem =
         crate::solving::elementary::proof::problem(&fixture.cas, problem, &mut budget()?)?;
-    let domain = checked_problem.domain.clone();
+    Ok(original::Question {
+        context: fixture.context.clone(),
+        variables: vec![variable.clone()],
+        constraints: vec![predicate.clone()],
+        predicates: vec![predicate],
+        denominators: Vec::new(),
+        queries: vec![variable],
+        solve_problem: Some(problem.clone()),
+        solve_domain: Some(checked_problem.domain.clone()),
+    })
+}
+
+fn condition_predicate(
+    fixture: &mut crate::testing::solve_elementary_public::Fixture,
+    equation: &Handle,
+) -> Result<Handle, Box<dyn std::error::Error>> {
+    use crate::graph::Vertex;
+
     let Vertex::Condition(condition) = fixture.cas.state.node(
         fixture.cas.checked(equation, &mut budget()?)?,
         &mut budget()?,
@@ -36,7 +52,7 @@ fn member_question(
         .iter()
         .map(|id| fixture.cas.handle(*id))
         .collect();
-    let predicate = fixture
+    fixture
         .cas
         .admit(
             &[Draft::Expression(ExpressionDraft {
@@ -51,17 +67,356 @@ fn member_question(
             &mut budget()?,
         )?
         .pop()
-        .ok_or("expected original predicate")?;
-    Ok(original::Question {
-        context: fixture.context.clone(),
-        variables: vec![variable.clone()],
-        constraints: vec![predicate.clone()],
-        predicates: vec![predicate],
-        denominators: Vec::new(),
-        queries: vec![variable],
-        solve_problem: Some(problem.clone()),
-        solve_domain: Some(domain),
-    })
+        .ok_or_else(|| "expected original predicate".into())
+}
+
+/// ´test:unit:lc-joint-checked-empty-coverage-excludes-root´
+#[test]
+fn checked_empty_coverage_excludes_root() -> TestResult {
+    use crate::proof_model::Statement;
+    use crate::solving::SolveStatement;
+
+    let (mut fixture, steps) = crate::testing::solve_elementary_public::constant_cover()?;
+    let Statement::Solve(statement) = &steps.last().ok_or("coverage step")?.conclusion else {
+        return Err("expected solve coverage".into());
+    };
+    let SolveStatement::Coverage(coverage) = statement.as_ref() else {
+        return Err("expected complete coverage".into());
+    };
+    let problem = coverage.problem.clone();
+    let predicate =
+        crate::solving::elementary::proof::problem(&fixture.cas, &problem, &mut budget()?)?
+            .predicate
+            .clone();
+    let variable = fixture.free("x")?;
+    let question = member_question(&mut fixture, variable, &predicate, &problem)?;
+    let witness = fixture.cas.check_proof(
+        &fixture.context,
+        &steps,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )?;
+    let forms = [Form::Leaf {
+        authority: 0,
+        recipe: Recipe::EmptyCoverage,
+        premise: witness.bytes.clone(),
+        variables: vec![0],
+        constraints: vec![0],
+        direction: Direction::Exclusion,
+    }];
+    let receipt = fixture.cas.check_lc_joint(
+        &question,
+        &[Authority::EmptyCoverage(&witness)],
+        &forms,
+        1,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )?;
+    let (root, direction, relation) = receipt.claim(&fixture.cas, &mut budget()?)?;
+    assert_eq!(root, &question);
+    assert_eq!(direction, Direction::Exclusion);
+    assert_eq!(relation.guards.len(), 0);
+    assert_eq!(relation.variables, vec![0]);
+    assert_eq!(relation.constraints, vec![0]);
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-nonempty-coverage-cannot-exclude´
+#[test]
+fn nonempty_coverage_cannot_exclude() -> TestResult {
+    use crate::proof_model::Statement;
+    use crate::solving::SolveStatement;
+
+    let (mut fixture, steps) = crate::testing::solve_elementary_public::identity_family(0)?;
+    let Statement::Solve(statement) = &steps.last().ok_or("coverage step")?.conclusion else {
+        return Err("expected solve coverage".into());
+    };
+    let SolveStatement::Coverage(coverage) = statement.as_ref() else {
+        return Err("expected complete coverage".into());
+    };
+    let problem = coverage.problem.clone();
+    let predicate =
+        crate::solving::elementary::proof::problem(&fixture.cas, &problem, &mut budget()?)?
+            .predicate
+            .clone();
+    let variable = fixture.free("x")?;
+    let question = member_question(&mut fixture, variable, &predicate, &problem)?;
+    let witness = fixture.cas.check_proof(
+        &fixture.context,
+        &steps,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )?;
+    let forms = [Form::Leaf {
+        authority: 0,
+        recipe: Recipe::EmptyCoverage,
+        premise: witness.bytes.clone(),
+        variables: vec![0],
+        constraints: vec![0],
+        direction: Direction::Exclusion,
+    }];
+    let fault = super::check(
+        &fixture.cas,
+        &question,
+        &[Authority::EmptyCoverage(&witness)],
+        &forms,
+        1,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )
+    .expect_err("a complete image cannot be cited as empty coverage");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    Ok(())
+}
+
+fn constant_empty_face(
+    fixture: &mut crate::testing::solve_elementary_public::Fixture,
+    problem: &Handle,
+    scalar: &Handle,
+    region: Handle,
+) -> Result<crate::proof_model::VerifiedWitness, Box<dyn std::error::Error>> {
+    use crate::solving::{
+        CertificateProductCompleteness, SolveCertificate, SolveSchema, SolveStatement,
+        StatementCoverage,
+    };
+
+    fixture.enter_region(region)?;
+    let set = fixture.finite(problem, &[])?;
+    let algebra = fixture.algebra.clone();
+    let map = fixture.scalar_map(&algebra, &[])?;
+    let identity = fixture.identity(scalar, scalar, &map);
+    let mut coverage = fixture.step(
+        SolveSchema::ProductCompleteness,
+        SolveStatement::Coverage(StatementCoverage {
+            problem: problem.clone(),
+            set: set.clone(),
+            region: fixture.region.clone(),
+        }),
+        SolveCertificate::ProductCompleteness(CertificateProductCompleteness {
+            problem: problem.clone(),
+            set,
+            scalar: scalar.clone(),
+            factors: Vec::new(),
+            product: 0,
+            existence: Vec::new(),
+            region: fixture.region.clone(),
+        }),
+    );
+    coverage.premises = vec![0];
+    Ok(fixture.cas.check_proof(
+        &fixture.context,
+        &[identity, coverage],
+        &mut Budget::new(Limits::blind_cubic())?,
+    )?)
+}
+
+/// ´test:unit:lc-joint-checked-excluded-faces-cover-root´
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the two checked face proofs and their refusals share one original fixture"
+)]
+fn checked_excluded_faces_cover_root() -> TestResult {
+    let mut fixture = crate::testing::solve_elementary_public::Fixture::new()?;
+    let scalar = fixture.integer(3, false)?;
+    let zero = fixture.integer(0, false)?;
+    let equation = fixture.equation(&scalar, &zero)?;
+    let problem = fixture.problem("x", &equation, &[])?;
+    let variable = fixture.free("x")?;
+    let mut question = member_question(&mut fixture, variable, &equation, &problem)?;
+    let coefficient = fixture.free("a")?;
+    let guard_equation = fixture.equation(&coefficient, &zero)?;
+    let predicate = condition_predicate(&mut fixture, &guard_equation)?;
+    question.predicates.push(predicate.clone());
+    let root_region = fixture.region.clone();
+    let mut witnesses = Vec::new();
+    for positive in [false, true] {
+        let base = Reference::Existing(root_region.clone());
+        let predicate = Reference::Existing(predicate.clone());
+        let expression = if positive {
+            RegionExpr::GuardTrue { base, predicate }
+        } else {
+            RegionExpr::GuardFalse { base, predicate }
+        };
+        let region = crate::testing::solve_elementary_public::admit(
+            &mut fixture.cas,
+            &Draft::Region(RegionDraft {
+                header: Reference::Existing(fixture.header.clone()),
+                scope: Vec::new(),
+                ambient: AmbientDomain::Product {
+                    coordinates: fixture.coefficients.clone(),
+                },
+                expression,
+            }),
+        )?;
+        witnesses.push(constant_empty_face(
+            &mut fixture,
+            &problem,
+            &scalar,
+            region,
+        )?);
+    }
+    let forms = [
+        Form::Leaf {
+            authority: 0,
+            recipe: Recipe::EmptyCoverage,
+            premise: witnesses[0].bytes.clone(),
+            variables: vec![0],
+            constraints: vec![0],
+            direction: Direction::Exclusion,
+        },
+        Form::Leaf {
+            authority: 1,
+            recipe: Recipe::EmptyCoverage,
+            premise: witnesses[1].bytes.clone(),
+            variables: vec![0],
+            constraints: vec![0],
+            direction: Direction::Exclusion,
+        },
+        Form::CoveredUnion {
+            children: vec![0, 1],
+            coverage: None,
+            direction: Direction::Exclusion,
+        },
+    ];
+    let authorities = [
+        Authority::EmptyCoverage(&witnesses[0]),
+        Authority::EmptyCoverage(&witnesses[1]),
+    ];
+    let receipt = fixture.cas.check_lc_joint(
+        &question,
+        &authorities,
+        &forms,
+        4,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )?;
+    let (_, direction, relation) = receipt.claim(&fixture.cas, &mut budget()?)?;
+    assert_eq!(direction, Direction::Exclusion);
+    assert_eq!(relation.alternatives.len(), 2);
+    assert!(!relation.alternatives[0].guards[0].positive);
+    assert!(relation.alternatives[1].guards[0].positive);
+    let mut unlisted = question.clone();
+    unlisted.predicates.pop();
+    let fault = super::check(
+        &fixture.cas,
+        &unlisted,
+        &authorities,
+        &forms,
+        4,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )
+    .expect_err("a theorem face absent from the expected root cannot be cited");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    let missing = [
+        forms[0].clone(),
+        Form::CoveredUnion {
+            children: vec![0],
+            coverage: None,
+            direction: Direction::Exclusion,
+        },
+    ];
+    let fault = super::check(
+        &fixture.cas,
+        &question,
+        &authorities,
+        &missing,
+        4,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )
+    .expect_err("one excluded face cannot exclude the complete original domain");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-undefined-guard-face-refuses´
+#[test]
+fn undefined_guard_face_refuses() -> TestResult {
+    let mut fixture = crate::testing::solve_elementary_public::Fixture::new()?;
+    let scalar = fixture.integer(3, false)?;
+    let zero = fixture.integer(0, false)?;
+    let equation = fixture.equation(&scalar, &zero)?;
+    let problem = fixture.problem("x", &equation, &[])?;
+    let variable = fixture.free("x")?;
+    let mut question = member_question(&mut fixture, variable, &equation, &problem)?;
+    let coefficient = fixture.free("a")?;
+    let one = fixture.integer(1, false)?;
+    let quotient = fixture.expression(Operator::Div, &[one, coefficient], false)?;
+    let guard_equation = fixture.equation(&quotient, &zero)?;
+    let predicate = condition_predicate(&mut fixture, &guard_equation)?;
+    question.predicates.push(predicate.clone());
+    let root_region = fixture.region.clone();
+    let mut witnesses = Vec::new();
+    for positive in [false, true] {
+        let base = Reference::Existing(root_region.clone());
+        let predicate = Reference::Existing(predicate.clone());
+        let expression = if positive {
+            RegionExpr::GuardTrue { base, predicate }
+        } else {
+            RegionExpr::GuardFalse { base, predicate }
+        };
+        let region = crate::testing::solve_elementary_public::admit(
+            &mut fixture.cas,
+            &Draft::Region(RegionDraft {
+                header: Reference::Existing(fixture.header.clone()),
+                scope: Vec::new(),
+                ambient: AmbientDomain::Product {
+                    coordinates: fixture.coefficients.clone(),
+                },
+                expression,
+            }),
+        )?;
+        witnesses.push(constant_empty_face(
+            &mut fixture,
+            &problem,
+            &scalar,
+            region,
+        )?);
+    }
+    let forms = [
+        Form::Leaf {
+            authority: 0,
+            recipe: Recipe::EmptyCoverage,
+            premise: witnesses[0].bytes.clone(),
+            variables: vec![0],
+            constraints: vec![0],
+            direction: Direction::Exclusion,
+        },
+        Form::Leaf {
+            authority: 1,
+            recipe: Recipe::EmptyCoverage,
+            premise: witnesses[1].bytes.clone(),
+            variables: vec![0],
+            constraints: vec![0],
+            direction: Direction::Exclusion,
+        },
+        Form::CoveredUnion {
+            children: vec![0, 1],
+            coverage: None,
+            direction: Direction::Exclusion,
+        },
+    ];
+    let fault = super::check(
+        &fixture.cas,
+        &question,
+        &[
+            Authority::EmptyCoverage(&witnesses[0]),
+            Authority::EmptyCoverage(&witnesses[1]),
+        ],
+        &forms,
+        4,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )
+    .expect_err("undefined coefficient points are in neither Boolean face");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    Ok(())
 }
 
 /// ´test:unit:lc-joint-closed-membership-common-tuple´
@@ -366,6 +721,7 @@ fn authority(variables: &[u32], constraints: &[u32], direction: Direction) -> Le
         variables: variables.to_vec(),
         parameter_map: variables.to_vec(),
         constraints: constraints.to_vec(),
+        guards: Vec::new(),
         direction,
         domains: Vec::new(),
         values: Vec::new(),
@@ -474,11 +830,7 @@ fn covered_union_faces() -> TestResult {
 /// ´test:unit:lc-joint-covered-union-direction-refusals´
 #[test]
 fn covered_union_direction_refusals() -> TestResult {
-    for direction in [
-        Direction::Structural,
-        Direction::Existence,
-        Direction::Exclusion,
-    ] {
+    for direction in [Direction::Structural, Direction::Existence] {
         let leaves = [authority(&[0], &[], direction)];
         let forms = [
             leaf(0, &[0], &[], direction),
@@ -490,6 +842,46 @@ fn covered_union_direction_refusals() -> TestResult {
         ];
         refusal(&forms, &leaves, 1, 0, 0)?;
     }
+    Ok(())
+}
+
+/// Synthetic checked leaves isolate the finite exclusion-face combiner.
+/// ´test:unit:lc-joint-exclusion-union-covers-every-face´
+#[test]
+fn exclusion_union_covers_every_face() -> TestResult {
+    let mut positive = authority(&[0], &[0], Direction::Exclusion);
+    positive.guards.push(Guard {
+        predicate: 1,
+        positive: true,
+    });
+    let mut negative = authority(&[0], &[0], Direction::Exclusion);
+    negative.guards.push(Guard {
+        predicate: 1,
+        positive: false,
+    });
+    let leaves = [positive, negative];
+    let forms = [
+        leaf(0, &[0], &[0], Direction::Exclusion),
+        leaf(1, &[0], &[0], Direction::Exclusion),
+        Form::CoveredUnion {
+            children: vec![0, 1],
+            coverage: None,
+            direction: Direction::Exclusion,
+        },
+    ];
+    let relation = replay_relation(1, 1, 2, &leaves, &forms, 4, &mut budget()?)?;
+    assert_eq!(relation.direction, Direction::Exclusion);
+    assert_eq!(relation.alternatives[0].guards, leaves[0].guards);
+    assert_eq!(relation.alternatives[1].guards, leaves[1].guards);
+    let missing = [
+        forms[0].clone(),
+        Form::CoveredUnion {
+            children: vec![0],
+            coverage: None,
+            direction: Direction::Exclusion,
+        },
+    ];
+    refusal(&missing, &leaves, 1, 1, 2)?;
     Ok(())
 }
 

@@ -6,6 +6,7 @@
 )]
 
 use crate::budget::{Budget, BudgetKind};
+use crate::domain_model::RegionExpr;
 use crate::model::{AtomicSort, Field, Operator, Sort};
 use crate::proof_model::{Statement, VerifiedWitness};
 use crate::rule::Primitive;
@@ -43,6 +44,8 @@ pub(crate) enum Authority<'a> {
         /// Independent point-existence or parameter-to-original implication.
         direction: Direction,
     },
+    /// Checked coverage whose every solution branch is empty on an exact original face.
+    EmptyCoverage(&'a VerifiedWitness),
 }
 
 /// Closed identity of the checked child theorem cited by a leaf.
@@ -56,6 +59,8 @@ pub(crate) enum Recipe {
     FamilyCoverage,
     /// Closed solver membership over a nonempty assumption-free ambient product.
     SolveMembership,
+    /// Checked empty solution coverage of an original face.
+    EmptyCoverage,
 }
 
 /// One implication admitted by a checked child theorem.
@@ -70,6 +75,8 @@ struct Leaf {
     parameter_map: Vec<u32>,
     /// Ordered original constraint occurrences reached by the child.
     constraints: Vec<u32>,
+    /// Exact original faces on which this child theorem holds.
+    guards: Vec<Guard>,
     /// The one implication the child theorem actually proves.
     direction: Direction,
     /// Checked parameter domains of this theorem's reconstruction.
@@ -479,7 +486,10 @@ fn preflight(
         authority = authority
             .saturating_add(leaf.premise.capacity() as u64)
             .saturating_add((leaf.variables.capacity() as u64).saturating_mul(4))
-            .saturating_add((leaf.constraints.capacity() as u64).saturating_mul(4));
+            .saturating_add((leaf.constraints.capacity() as u64).saturating_mul(4))
+            .saturating_add(
+                (leaf.guards.capacity() as u64).saturating_mul(size_of::<Guard>() as u64),
+            );
         authority = authority
             .saturating_add(
                 (leaf.domains.capacity() as u64).saturating_mul(size_of::<FamilyDomain>() as u64),
@@ -619,6 +629,67 @@ fn checked_permutation(
     Ok(Some(positions))
 }
 
+/// Read only exact original Boolean faces between a checked theorem region and root.
+fn original_faces(
+    cas: &Cas,
+    question: &original::Question,
+    region: &Handle,
+    live: u64,
+    budget: &mut Budget,
+) -> Result<Vec<Guard>, Fault> {
+    budget.check(
+        BudgetKind::StagedPayloadBytes,
+        live.saturating_add(
+            (question.predicates.len() as u64).saturating_mul(size_of::<Guard>() as u64),
+        ),
+        AT,
+    )?;
+    budget.work(2, AT)?;
+    let mut guards = Vec::new();
+    guards
+        .try_reserve_exact(question.predicates.len())
+        .map_err(|_| Fault::allocation(AT))?;
+    let root = cas
+        .state
+        .context(cas.checked(&question.context, budget)?, budget)?
+        .admissible;
+    let mut current = cas.checked(region, budget)?;
+    for _ in 0..=question.predicates.len() {
+        visit(budget)?;
+        if current == root {
+            return Ok(guards);
+        }
+        let face = cas.state.region(current, budget)?;
+        let (base, predicate, positive) = match &face.expression {
+            RegionExpr::GuardTrue { base, predicate } => (*base, *predicate, true),
+            RegionExpr::GuardFalse { base, predicate } => (*base, *predicate, false),
+            _ => return Err(invalid()),
+        };
+        budget.work(question.predicates.len() as u64, AT)?;
+        let index = question
+            .predicates
+            .iter()
+            .position(|candidate| candidate.logical_id() == predicate)
+            .ok_or_else(invalid)?;
+        original::predicate_support(
+            cas,
+            question,
+            u32::try_from(index).map_err(|_| invalid())?,
+            budget,
+        )?;
+        add_guard(
+            &mut guards,
+            Guard {
+                predicate: u32::try_from(index).map_err(|_| invalid())?,
+                positive,
+            },
+            budget,
+        )?;
+        current = base;
+    }
+    Err(invalid())
+}
+
 /// Copy a flat branch list with prepaid records and retaining edges.
 fn copy_alternatives(source: &[Relation], budget: &mut Budget) -> Result<Vec<Relation>, Fault> {
     budget.check(BudgetKind::MatrixEntries, source.len() as u64, AT)?;
@@ -733,11 +804,12 @@ fn covered_union(
     max_expansion: u64,
     budget: &mut Budget,
 ) -> Result<Relation, Fault> {
-    // An exhaustive union of excluded faces is a design-admitted form; it stays
-    // refused until an authority produces face-guarded exclusion.
     if !matches!(
         direction,
-        Direction::OriginalToCover | Direction::ParameterToOriginal | Direction::ReverseRecovery
+        Direction::OriginalToCover
+            | Direction::ParameterToOriginal
+            | Direction::ReverseRecovery
+            | Direction::Exclusion
     ) {
         return Err(invalid());
     }
@@ -955,7 +1027,7 @@ fn replay_relation_with_root(
                     values: clone_items(&leaf.values, budget)?,
                     equalities: Vec::new(),
                     constraints: copy_items(conditions, budget)?,
-                    guards: Vec::new(),
+                    guards: copy_items(&leaf.guards, budget)?,
                     alternatives: Vec::new(),
                     direction: *direction,
                 }
@@ -1555,6 +1627,7 @@ fn checked_leaves(
                     variables,
                     parameter_map,
                     constraints,
+                    guards: Vec::new(),
                     direction: Direction::OriginalToCover,
                     domains: Vec::new(),
                     values: Vec::new(),
@@ -1710,6 +1783,7 @@ fn checked_leaves(
                     parameter_map: copy_items(&variables, budget)?,
                     variables,
                     constraints,
+                    guards: Vec::new(),
                     direction: *direction,
                     domains,
                     values,
@@ -1839,6 +1913,7 @@ fn checked_leaves(
                     parameter_map: copy_items(&variables, budget)?,
                     variables,
                     constraints,
+                    guards: Vec::new(),
                     direction: *direction,
                     domains,
                     values,
@@ -1939,10 +2014,118 @@ fn checked_leaves(
                     parameter_map: copy_items(&variables, budget)?,
                     variables,
                     constraints,
+                    guards: Vec::new(),
                     direction: *direction,
                     domains,
                     values,
                     permutation,
+                });
+                live = next_live;
+            }
+            Authority::EmptyCoverage(witness) => {
+                if !witness.is_unconditional() {
+                    return Err(invalid());
+                }
+                let application = crate::proof_view::application(
+                    cas,
+                    cas.checked(witness.proof(), budget)?,
+                    budget,
+                )?;
+                let complete_schema = matches!(
+                    application.rule,
+                    Primitive::Solve(
+                        SolveSchema::ProductCompleteness | SolveSchema::TotalPredicateSplit
+                    )
+                );
+                if application.judgment != *witness.judgment() || !complete_schema {
+                    return Err(invalid());
+                }
+                // Both accepted schemas conclude complete regional Coverage; the split
+                // meaning is (´thm:cas:primitive-solve-split´). `is_unconditional`
+                // refuses used context hypotheses and root assumptions, while
+                // `proof::region` binds the admissible region. The branch-domain check
+                // below is defence in depth for split elimination, which can retain
+                // branches from child coverage without inspecting their domains.
+                let Statement::Solve(statement) = &application.judgment.statement else {
+                    return Err(invalid());
+                };
+                let SolveStatement::Coverage(coverage) = statement.as_ref() else {
+                    return Err(invalid());
+                };
+                original::solve_embedding(cas, question, &coverage.problem, budget)?;
+                let guards = original_faces(cas, question, &coverage.region, live, budget)?;
+                let crate::solving::SolveDraft::SolutionSet(set) = crate::solving::graph::object(
+                    &cas.state,
+                    cas.checked(&coverage.set, budget)?,
+                    budget,
+                )?
+                else {
+                    return Err(invalid());
+                };
+                if set.problem != coverage.problem || set.branches.is_empty() {
+                    return Err(invalid());
+                }
+                for branch in &set.branches {
+                    visit(budget)?;
+                    let crate::solving::SolveDraft::SolutionBranch(branch) =
+                        crate::solving::graph::object(
+                            &cas.state,
+                            cas.checked(branch, budget)?,
+                            budget,
+                        )?
+                    else {
+                        return Err(invalid());
+                    };
+                    if branch.problem != coverage.problem
+                        || Some(&branch.domain) != question.solve_domain.as_ref()
+                        || !matches!(branch.kind, crate::solving::SolutionBranchKind::Empty)
+                    {
+                        return Err(invalid());
+                    }
+                }
+                let next_live = live
+                    .saturating_add(witness.bytes.len() as u64)
+                    .saturating_add(
+                        (question
+                            .variables
+                            .len()
+                            .saturating_add(question.constraints.len())
+                            as u64)
+                            .saturating_mul(size_of::<u32>() as u64),
+                    )
+                    .saturating_add(
+                        (guards.capacity() as u64).saturating_mul(size_of::<Guard>() as u64),
+                    );
+                budget.check(BudgetKind::StagedPayloadBytes, next_live, AT)?;
+                budget.work(4, AT)?;
+                let premise = copy_items(&witness.bytes, budget)?;
+                let mut variables = Vec::new();
+                let mut constraints = Vec::new();
+                variables
+                    .try_reserve_exact(question.variables.len())
+                    .map_err(|_| Fault::allocation(AT))?;
+                constraints
+                    .try_reserve_exact(question.constraints.len())
+                    .map_err(|_| Fault::allocation(AT))?;
+                for index in 0..question.variables.len() {
+                    visit(budget)?;
+                    variables.push(u32::try_from(index).map_err(|_| invalid())?);
+                }
+                for index in 0..question.constraints.len() {
+                    visit(budget)?;
+                    constraints.push(u32::try_from(index).map_err(|_| invalid())?);
+                }
+                leaves.push(Leaf {
+                    recipe: Recipe::EmptyCoverage,
+                    premise,
+                    variables,
+                    parameter_map: Vec::new(),
+                    constraints,
+                    guards,
+                    direction: Direction::Exclusion,
+                    domains: Vec::new(),
+                    values: Vec::new(),
+                    permutation: None,
                 });
                 live = next_live;
             }

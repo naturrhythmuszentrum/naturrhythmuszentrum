@@ -134,10 +134,15 @@ pub(super) fn authenticate(
 }
 
 /// A conditional expression is defined on the expected tuple and its retained nonzero guards.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the original support walk checks coordinate keys and every conditional operator"
+)]
 fn expression_support(
     cas: &Cas,
     question: &Question,
     root: &Handle,
+    allow_coefficients: bool,
     budget: &mut Budget,
 ) -> Result<(), Fault> {
     visit(budget)?;
@@ -158,11 +163,30 @@ fn expression_support(
         }
         if matches!(expression.operator, Operator::Free(_)) {
             budget.work(question.variables.len() as u64, AT)?;
-            if !question
+            let original_variable = question
                 .variables
                 .iter()
-                .any(|variable| variable.logical_id() == node)
-            {
+                .any(|variable| variable.logical_id() == node);
+            if !original_variable && allow_coefficients {
+                let source = question.solve_problem.as_ref().ok_or_else(invalid)?;
+                let problem = crate::solving::elementary::proof::problem(cas, source, budget)?;
+                let coefficients = crate::solving::elementary::proof::coordinates(
+                    cas,
+                    &problem.coefficients,
+                    budget,
+                )?;
+                budget.work(coefficients.coordinates.len() as u64, AT)?;
+                let Operator::Free(key) = &expression.operator else {
+                    return Err(invalid());
+                };
+                if !coefficients.coordinates.iter().any(|coordinate| {
+                    coordinate.key == *key
+                        && expression.sort
+                            == Sort::Value(AtomicSort::Scalar(coordinate.field.clone()))
+                }) {
+                    return Err(invalid());
+                }
+            } else if !original_variable {
                 return Err(invalid());
             }
         }
@@ -237,7 +261,7 @@ pub(super) fn predicate_support(
         .predicates
         .get(index as usize)
         .ok_or_else(invalid)?;
-    expression_support(cas, question, predicate, budget)
+    expression_support(cas, question, predicate, true, budget)
 }
 
 /// Embed a checked solver relation into the independently expected closed LC root.
@@ -269,10 +293,10 @@ pub(super) fn solve_embedding(
         return Err(invalid());
     }
     for denominator in &question.denominators {
-        expression_support(cas, question, denominator, budget)?;
+        expression_support(cas, question, denominator, false, budget)?;
     }
     for query in &question.queries {
-        expression_support(cas, question, query, budget)?;
+        expression_support(cas, question, query, false, budget)?;
     }
     let coordinates =
         crate::solving::elementary::proof::coordinates(cas, &problem.unknowns, budget)?;

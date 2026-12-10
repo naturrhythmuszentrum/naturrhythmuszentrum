@@ -90,7 +90,8 @@ impl Cas {
                 Authority::SourceSubstitution(receipt) => receipt.root.judgment.clone(),
                 Authority::SolveTransport { witness, .. }
                 | Authority::FamilyCoverage { witness, .. }
-                | Authority::SolveMembership { witness, .. } => witness.proof().clone(),
+                | Authority::SolveMembership { witness, .. }
+                | Authority::EmptyCoverage(witness) => witness.proof().clone(),
             });
         }
         let judgment = self.retain_lc_joint(
