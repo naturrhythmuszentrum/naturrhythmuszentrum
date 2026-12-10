@@ -1554,6 +1554,608 @@ fn checked_family_coverage() -> TestResult {
     Ok(())
 }
 
+/// ´test:unit:lc-joint-ambient-family-existence´
+#[test]
+fn ambient_family_existence() -> TestResult {
+    use crate::proof_model::Statement;
+    use crate::solving::SolveStatement;
+
+    let (mut fixture, steps) = crate::testing::solve_elementary_public::identity_family(0)?;
+    let Statement::Solve(statement) = &steps[1].conclusion else {
+        return Err("expected family theorem".into());
+    };
+    let SolveStatement::FamilyCoverage(coverage) = statement.as_ref() else {
+        return Err("expected family coverage".into());
+    };
+    let problem = crate::solving::elementary::proof::problem(
+        &fixture.cas,
+        &coverage.problem,
+        &mut budget()?,
+    )?;
+    let predicate = problem.predicate.clone();
+    let x = fixture.free("x")?;
+    let question = member_question(&mut fixture, x, &predicate, &coverage.problem)?;
+    let witness = fixture.cas.check_proof(
+        &fixture.context,
+        &steps[..2],
+        &mut Budget::new(Limits::blind_cubic())?,
+    )?;
+    let forms = [Form::Leaf {
+        authority: 0,
+        recipe: Recipe::FamilyCoverage,
+        premise: witness.bytes.clone(),
+        variables: vec![0],
+        constraints: vec![0],
+        direction: Direction::Existence,
+    }];
+    let receipt = fixture.cas.check_lc_joint(
+        &question,
+        &[Authority::FamilyCoverage {
+            witness: &witness,
+            direction: Direction::Existence,
+        }],
+        &forms,
+        1,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )?;
+    let (root, direction, relation) = receipt.claim(&fixture.cas, &mut budget()?)?;
+    assert_eq!(root, &question);
+    assert_eq!(direction, Direction::Existence);
+    assert_eq!(relation.values.len(), 1);
+    assert_eq!(relation.domains.len(), 1);
+    Ok(())
+}
+
+fn checked_identity_family(
+    mut fixture: crate::testing::solve_elementary_public::Fixture,
+) -> Result<
+    (
+        crate::testing::solve_elementary_public::Fixture,
+        Handle,
+        Handle,
+        crate::proof_model::VerifiedWitness,
+    ),
+    Box<dyn std::error::Error>,
+> {
+    use crate::solving::{
+        CertificateParameterImageCoverage, SolveCertificate, SolveSchema, SolveStatement,
+        StatementFamilyCoverage, StatementFamilyMembership,
+    };
+
+    let zero = fixture.integer(0, false)?;
+    let equation = fixture.equation(&zero, &zero)?;
+    let problem = fixture.problem("x", &equation, &[])?;
+    let family = fixture.affine(&problem, 0)?;
+    let recovery = fixture.recovery(&family, 0)?;
+    let certificate = CertificateParameterImageCoverage {
+        problem: problem.clone(),
+        family: family.clone(),
+        recovery: None,
+        region: fixture.region.clone(),
+        membership: Vec::new(),
+        recovery_proofs: Vec::new(),
+        domain: Vec::new(),
+        scope: Vec::new(),
+    };
+    let member = fixture.step(
+        SolveSchema::ParameterImageCoverage,
+        SolveStatement::FamilyMembership(StatementFamilyMembership {
+            problem: problem.clone(),
+            family: family.clone(),
+            region: fixture.region.clone(),
+        }),
+        SolveCertificate::ParameterImageCoverage(certificate.clone()),
+    );
+    let mut complete = certificate;
+    complete.recovery = Some(recovery.clone());
+    complete.membership = vec![0];
+    let mut covered = fixture.step(
+        SolveSchema::ParameterImageCoverage,
+        SolveStatement::FamilyCoverage(StatementFamilyCoverage {
+            problem: problem.clone(),
+            family,
+            recovery,
+            region: fixture.region.clone(),
+        }),
+        SolveCertificate::ParameterImageCoverage(complete),
+    );
+    covered.premises = vec![0];
+    let witness = fixture.cas.check_proof(
+        &fixture.context,
+        &[member, covered],
+        &mut Budget::new(Limits::blind_cubic())?,
+    )?;
+    Ok((fixture, problem, equation, witness))
+}
+
+/// ´test:unit:lc-joint-guarded-family-existence-refuses´
+#[test]
+fn guarded_family_existence_refuses() -> TestResult {
+    let mut fixture = crate::testing::solve_elementary_public::Fixture::new()?;
+    let coefficient = fixture.free("a")?;
+    let zero = fixture.integer(0, false)?;
+    let guard = fixture.equation(&coefficient, &zero)?;
+    let predicate = condition_predicate(&mut fixture, &guard)?;
+    let region = crate::testing::solve_elementary_public::admit(
+        &mut fixture.cas,
+        &Draft::Region(RegionDraft {
+            header: Reference::Existing(fixture.header.clone()),
+            scope: Vec::new(),
+            ambient: AmbientDomain::Product {
+                coordinates: fixture.coefficients.clone(),
+            },
+            expression: RegionExpr::GuardFalse {
+                base: Reference::Existing(fixture.region.clone()),
+                predicate: Reference::Existing(predicate),
+            },
+        }),
+    )?;
+    fixture.enter_region(region)?;
+    let (mut fixture, problem, equation, witness) = checked_identity_family(fixture)?;
+    let x = fixture.free("x")?;
+    let question = member_question(&mut fixture, x, &equation, &problem)?;
+    let form = |direction| Form::Leaf {
+        authority: 0,
+        recipe: Recipe::FamilyCoverage,
+        premise: witness.bytes.clone(),
+        variables: vec![0],
+        constraints: vec![0],
+        direction,
+    };
+    let forward = fixture.cas.check_lc_joint(
+        &question,
+        &[Authority::FamilyCoverage {
+            witness: &witness,
+            direction: Direction::ParameterToOriginal,
+        }],
+        &[form(Direction::ParameterToOriginal)],
+        1,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )?;
+    assert_eq!(
+        forward.claim(&fixture.cas, &mut budget()?)?.1,
+        Direction::ParameterToOriginal
+    );
+    let fault = super::check(
+        &fixture.cas,
+        &question,
+        &[Authority::FamilyCoverage {
+            witness: &witness,
+            direction: Direction::Existence,
+        }],
+        &[form(Direction::Existence)],
+        1,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )
+    .expect_err("guarded coefficient regions require a separate nonemptiness proof");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-fraction-algebra-family-existence-refuses´
+#[test]
+fn fraction_algebra_family_existence_refuses() -> TestResult {
+    let mut fixture = crate::testing::solve_elementary_public::Fixture::new()?;
+    fixture.algebra = crate::testing::solve_elementary_public::admit(
+        &mut fixture.cas,
+        &Draft::Solve(crate::solving::SolveDraft::CoefficientDomain(
+            crate::solving::CoefficientDomainData::Fraction {
+                base: Reference::Existing(fixture.algebra.clone()),
+                coordinates: Reference::Existing(fixture.coefficients.clone()),
+            },
+        )),
+    )?;
+    let (mut fixture, problem, equation, witness) = checked_identity_family(fixture)?;
+    let x = fixture.free("x")?;
+    let question = member_question(&mut fixture, x, &equation, &problem)?;
+    let form = |direction| Form::Leaf {
+        authority: 0,
+        recipe: Recipe::FamilyCoverage,
+        premise: witness.bytes.clone(),
+        variables: vec![0],
+        constraints: vec![0],
+        direction,
+    };
+    let forward = fixture.cas.check_lc_joint(
+        &question,
+        &[Authority::FamilyCoverage {
+            witness: &witness,
+            direction: Direction::ParameterToOriginal,
+        }],
+        &[form(Direction::ParameterToOriginal)],
+        1,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )?;
+    assert_eq!(
+        forward.claim(&fixture.cas, &mut budget()?)?.1,
+        Direction::ParameterToOriginal
+    );
+    let fault = super::check(
+        &fixture.cas,
+        &question,
+        &[Authority::FamilyCoverage {
+            witness: &witness,
+            direction: Direction::Existence,
+        }],
+        &[form(Direction::Existence)],
+        1,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )
+    .expect_err("a fraction algebra has no total ambient specialization theorem");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    Ok(())
+}
+
+type CheckedLiteralFreeFamily = (
+    crate::testing::solve_elementary_public::Fixture,
+    Handle,
+    Handle,
+    Handle,
+    crate::proof_model::VerifiedWitness,
+);
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the literal-free checked family makes field and parameter-region refusals independent of fixture sorts"
+)]
+fn checked_literal_free_family(
+    field: Field,
+    guard_family: bool,
+    executed_coefficients: bool,
+) -> Result<CheckedLiteralFreeFamily, Box<dyn std::error::Error>> {
+    use crate::solving::{
+        CertificateParameterImageCoverage, Coordinate, CoordinateRole, CoordinateSpaceData,
+        FamilyMapData, SolveCertificate, SolveDraft, SolveSchema, SolveStatement,
+        StatementFamilyCoverage, StatementFamilyMembership, TupleData,
+    };
+
+    let mut fixture = crate::testing::solve_elementary_public::Fixture::in_field(&field)?;
+    if executed_coefficients {
+        let declarations = ["a", "b", "c", "t", "x", "y"]
+            .into_iter()
+            .map(|key| Declaration {
+                key: key.into(),
+                display_name: key.into(),
+                sort: Sort::Value(AtomicSort::Scalar(if ["a", "b", "c"].contains(&key) {
+                    Field::Real
+                } else {
+                    field.clone()
+                })),
+            })
+            .collect();
+        fixture.header = crate::testing::solve_elementary_public::admit(
+            &mut fixture.cas,
+            &Draft::Header(HeaderDraft::Core(Environment {
+                field: field.clone(),
+                branch: Branch::StrictReal,
+                declarations,
+            })),
+        )?;
+        fixture.coefficients = crate::testing::solve_elementary_public::admit(
+            &mut fixture.cas,
+            &Draft::Solve(SolveDraft::CoordinateSpace(CoordinateSpaceData {
+                scalar_spaces: Vec::new(),
+                header: Reference::Existing(fixture.header.clone()),
+                coordinates: ["a", "b", "c"]
+                    .into_iter()
+                    .map(|key| Coordinate {
+                        key: key.into(),
+                        field: Field::Real,
+                        role: CoordinateRole::Coefficient,
+                    })
+                    .collect(),
+            })),
+        )?;
+        fixture.region = crate::testing::solve_elementary_public::admit(
+            &mut fixture.cas,
+            &Draft::Region(RegionDraft {
+                header: Reference::Existing(fixture.header.clone()),
+                scope: Vec::new(),
+                ambient: AmbientDomain::Product {
+                    coordinates: fixture.coefficients.clone(),
+                },
+                expression: RegionExpr::Ambient,
+            }),
+        )?;
+        fixture.context = crate::testing::solve_elementary_public::admit(
+            &mut fixture.cas,
+            &Draft::Context(ContextDraft::Root {
+                header: Reference::Existing(fixture.header.clone()),
+                admissible: Reference::Existing(fixture.region.clone()),
+                assumptions: Vec::new(),
+            }),
+        )?;
+    }
+    let x = fixture.free("x")?;
+    let equation = fixture.equation(&x, &x)?;
+    let problem = fixture.problem("x", &equation, &[])?;
+    let original =
+        crate::solving::elementary::proof::problem(&fixture.cas, &problem, &mut budget()?)?;
+    let unknowns = original.unknowns.clone();
+    let parameters = crate::testing::solve_elementary_public::admit(
+        &mut fixture.cas,
+        &Draft::Solve(SolveDraft::CoordinateSpace(CoordinateSpaceData {
+            scalar_spaces: Vec::new(),
+            header: Reference::Existing(fixture.header.clone()),
+            coordinates: vec![Coordinate {
+                key: "t".into(),
+                field: field.clone(),
+                role: CoordinateRole::Family,
+            }],
+        })),
+    )?;
+    let scope = vec![vec![AtomicSort::Scalar(field)]];
+    let ambient_parameter_region = crate::testing::solve_elementary_public::admit(
+        &mut fixture.cas,
+        &Draft::Region(RegionDraft {
+            header: Reference::Existing(fixture.header.clone()),
+            scope: scope.clone(),
+            ambient: AmbientDomain::Product {
+                coordinates: parameters.clone(),
+            },
+            expression: RegionExpr::Ambient,
+        }),
+    )?;
+    let parameter_region = if guard_family {
+        let t = fixture.expression(Operator::Bound { depth: 0, slot: 0 }, &[], true)?;
+        let predicate = crate::testing::solve_elementary_public::admit(
+            &mut fixture.cas,
+            &Draft::Expression(ExpressionDraft {
+                header: Reference::Existing(fixture.header.clone()),
+                scope: scope.clone(),
+                operator: Operator::Predicate(crate::model::PredicateKind::Equal),
+                sort: Sort::Value(AtomicSort::Boolean),
+                operands: vec![Reference::Existing(t.clone()), Reference::Existing(t)],
+                space: None,
+                binding: None,
+            }),
+        )?;
+        crate::testing::solve_elementary_public::admit(
+            &mut fixture.cas,
+            &Draft::Region(RegionDraft {
+                header: Reference::Existing(fixture.header.clone()),
+                scope: scope.clone(),
+                ambient: AmbientDomain::Product {
+                    coordinates: parameters.clone(),
+                },
+                expression: RegionExpr::GuardTrue {
+                    base: Reference::Existing(ambient_parameter_region),
+                    predicate: Reference::Existing(predicate),
+                },
+            }),
+        )?
+    } else {
+        ambient_parameter_region
+    };
+    let original_region = crate::testing::solve_elementary_public::admit(
+        &mut fixture.cas,
+        &Draft::Region(RegionDraft {
+            header: Reference::Existing(fixture.header.clone()),
+            scope: scope.clone(),
+            ambient: AmbientDomain::Product {
+                coordinates: unknowns.clone(),
+            },
+            expression: RegionExpr::Ambient,
+        }),
+    )?;
+    let bound = fixture.expression(Operator::Bound { depth: 0, slot: 0 }, &[], true)?;
+    let tuple = |fixture: &mut crate::testing::solve_elementary_public::Fixture,
+                 coordinates: &Handle|
+     -> Result<Handle, Box<dyn std::error::Error>> {
+        crate::testing::solve_elementary_public::admit(
+            &mut fixture.cas,
+            &Draft::Solve(SolveDraft::Tuple(TupleData {
+                header: Reference::Existing(fixture.header.clone()),
+                scope: scope.clone(),
+                coordinates: Reference::Existing(coordinates.clone()),
+                entries: vec![Reference::Existing(bound.clone())],
+            })),
+        )
+    };
+    let forward_body = tuple(&mut fixture, &unknowns)?;
+    let recovery_body = tuple(&mut fixture, &parameters)?;
+    let map = |fixture: &mut crate::testing::solve_elementary_public::Fixture,
+               family: &Handle,
+               region: &Handle,
+               target: &Handle,
+               body: &Handle|
+     -> Result<Handle, Box<dyn std::error::Error>> {
+        crate::testing::solve_elementary_public::admit(
+            &mut fixture.cas,
+            &Draft::Solve(SolveDraft::FamilyMap(FamilyMapData {
+                header: Reference::Existing(fixture.header.clone()),
+                scope: Vec::new(),
+                coefficients: Reference::Existing(fixture.coefficients.clone()),
+                family: Reference::Existing(family.clone()),
+                region: Reference::Existing(region.clone()),
+                target: Reference::Existing(target.clone()),
+                body: Reference::Existing(body.clone()),
+            })),
+        )
+    };
+    let family = map(
+        &mut fixture,
+        &parameters,
+        &parameter_region,
+        &unknowns,
+        &forward_body,
+    )?;
+    let recovery = map(
+        &mut fixture,
+        &unknowns,
+        &original_region,
+        &parameters,
+        &recovery_body,
+    )?;
+    let certificate = CertificateParameterImageCoverage {
+        problem: problem.clone(),
+        family: family.clone(),
+        recovery: None,
+        region: fixture.region.clone(),
+        membership: Vec::new(),
+        recovery_proofs: Vec::new(),
+        domain: Vec::new(),
+        scope: Vec::new(),
+    };
+    let member = fixture.step(
+        SolveSchema::ParameterImageCoverage,
+        SolveStatement::FamilyMembership(StatementFamilyMembership {
+            problem: problem.clone(),
+            family: family.clone(),
+            region: fixture.region.clone(),
+        }),
+        SolveCertificate::ParameterImageCoverage(certificate.clone()),
+    );
+    let mut complete = certificate;
+    complete.recovery = Some(recovery.clone());
+    complete.membership = vec![0];
+    let mut covered = fixture.step(
+        SolveSchema::ParameterImageCoverage,
+        SolveStatement::FamilyCoverage(StatementFamilyCoverage {
+            problem: problem.clone(),
+            family,
+            recovery,
+            region: fixture.region.clone(),
+        }),
+        SolveCertificate::ParameterImageCoverage(complete),
+    );
+    covered.premises = vec![0];
+    let witness = fixture.cas.check_proof(
+        &fixture.context,
+        &[member, covered],
+        &mut Budget::new(Limits::blind_cubic())?,
+    )?;
+    Ok((fixture, problem, equation, x, witness))
+}
+
+fn checked_family_existence_refusal(
+    field: Field,
+    guard_family: bool,
+    executed_coefficients: bool,
+) -> TestResult {
+    let (mut fixture, problem, equation, x, witness) =
+        checked_literal_free_family(field, guard_family, executed_coefficients)?;
+    let question = member_question(&mut fixture, x, &equation, &problem)?;
+    let form = |direction| Form::Leaf {
+        authority: 0,
+        recipe: Recipe::FamilyCoverage,
+        premise: witness.bytes.clone(),
+        variables: vec![0],
+        constraints: vec![0],
+        direction,
+    };
+    let forward = fixture.cas.check_lc_joint(
+        &question,
+        &[Authority::FamilyCoverage {
+            witness: &witness,
+            direction: Direction::ParameterToOriginal,
+        }],
+        &[form(Direction::ParameterToOriginal)],
+        1,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )?;
+    assert_eq!(
+        forward.claim(&fixture.cas, &mut budget()?)?.1,
+        Direction::ParameterToOriginal
+    );
+    let fault = super::check(
+        &fixture.cas,
+        &question,
+        &[Authority::FamilyCoverage {
+            witness: &witness,
+            direction: Direction::Existence,
+        }],
+        &[form(Direction::Existence)],
+        1,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )
+    .expect_err("a guarded or non-executed family product needs an inhabitation theorem");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-named-coefficient-family-existence-refuses´
+#[test]
+fn named_coefficient_family_existence_refuses() -> TestResult {
+    checked_family_existence_refusal(Field::Named("K".into()), false, false)
+}
+
+/// ´test:unit:lc-joint-named-family-only-existence-refuses´
+#[test]
+fn named_family_only_existence_refuses() -> TestResult {
+    // Real coefficients and a Named family/unknown pair admit the checked
+    // identity theorem; only the family's product lacks an inhabitation theorem.
+    checked_family_existence_refusal(Field::Named("K".into()), false, true)
+}
+
+/// ´test:unit:lc-joint-positive-characteristic-family-existence-refuses´
+#[test]
+fn positive_characteristic_family_existence_refuses() -> TestResult {
+    checked_family_existence_refusal(Field::PositiveCharacteristic(5), false, true)
+}
+
+/// ´test:unit:lc-joint-guarded-parameter-family-existence-refuses´
+#[test]
+fn guarded_parameter_family_existence_refuses() -> TestResult {
+    checked_family_existence_refusal(Field::Real, true, false)
+}
+
+/// ´test:unit:lc-joint-assumed-family-existence-refuses´
+#[test]
+fn assumed_family_existence_refuses() -> TestResult {
+    let mut fixture = crate::testing::solve_elementary_public::Fixture::new()?;
+    let a = fixture.free("a")?;
+    let zero = fixture.integer(0, false)?;
+    let condition = fixture.equation(&a, &zero)?;
+    fixture.context = crate::testing::solve_elementary_public::admit(
+        &mut fixture.cas,
+        &Draft::Context(ContextDraft::Root {
+            header: Reference::Existing(fixture.header.clone()),
+            admissible: Reference::Existing(fixture.region.clone()),
+            assumptions: vec![crate::graph::AssumptionDraft {
+                key: "given".into(),
+                condition: Reference::Existing(condition),
+            }],
+        }),
+    )?;
+    let (mut fixture, problem, equation, witness) = checked_identity_family(fixture)?;
+    let x = fixture.free("x")?;
+    let question = member_question(&mut fixture, x, &equation, &problem)?;
+    let fault = super::check(
+        &fixture.cas,
+        &question,
+        &[Authority::FamilyCoverage {
+            witness: &witness,
+            direction: Direction::Existence,
+        }],
+        &[Form::Leaf {
+            authority: 0,
+            recipe: Recipe::FamilyCoverage,
+            premise: witness.bytes.clone(),
+            variables: vec![0],
+            constraints: vec![0],
+            direction: Direction::Existence,
+        }],
+        1,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )
+    .expect_err("an assumed root does not supply an unconditional point");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    Ok(())
+}
+
 /// ´test:unit:lc-joint-solve-transport-expected-embedding´
 #[test]
 #[expect(

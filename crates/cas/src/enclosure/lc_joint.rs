@@ -1924,7 +1924,9 @@ fn checked_leaves(
             Authority::FamilyCoverage { witness, direction } => {
                 if !matches!(
                     direction,
-                    Direction::ParameterToOriginal | Direction::ReverseRecovery
+                    Direction::ParameterToOriginal
+                        | Direction::ReverseRecovery
+                        | Direction::Existence
                 ) || !witness.is_unconditional()
                     || witness.judgment().context != question.context
                 {
@@ -1957,6 +1959,75 @@ fn checked_leaves(
                     || body.entries.len() != question.variables.len()
                 {
                     return Err(invalid());
+                }
+                if *direction == Direction::Existence {
+                    let context = cas
+                        .state
+                        .context(cas.checked(&question.context, budget)?, budget)?;
+                    if context.introduction.is_some()
+                        || context.parent.is_some()
+                        || context.restriction.is_some()
+                        || !context.frame.is_empty()
+                        || !context.assumptions.is_empty()
+                    {
+                        return Err(invalid());
+                    }
+                    visit(budget)?;
+                    let crate::solving::SolveDraft::CoefficientDomain(algebra) =
+                        crate::solving::graph::object(
+                            &cas.state,
+                            cas.checked(&problem.coefficient_domain, budget)?,
+                            budget,
+                        )?
+                    else {
+                        return Err(invalid());
+                    };
+                    // A declared fraction or quotient algebra need not specialize
+                    // at every point of the ambient coefficient product.
+                    if !matches!(
+                        algebra,
+                        crate::solving::CoefficientDomainData::Rational
+                            | crate::solving::CoefficientDomainData::Gaussian
+                    ) {
+                        return Err(invalid());
+                    }
+                    // Ambient products of executed fields are inhabited. A guarded
+                    // coefficient or parameter region needs separate nonemptiness
+                    // evidence before this universal family proves existence. The
+                    // scope and coordinate-owner checks restate `product_region`
+                    // admission for checked problems and family maps; no checked
+                    // witness can reach a mismatched scope or product here.
+                    for (handle, coordinates, scope) in [
+                        (&problem.region, &problem.coefficients, &[][..]),
+                        (&family.region, &family.family, body.scope.as_slice()),
+                    ] {
+                        visit(budget)?;
+                        let region = cas.state.region(cas.checked(handle, budget)?, budget)?;
+                        if region.scope != scope
+                            || !matches!(region.expression, RegionExpr::Ambient)
+                            || !matches!(
+                                &region.ambient,
+                                crate::domain_model::AmbientDomain::Product { coordinates: found }
+                                    if found == coordinates
+                            )
+                        {
+                            return Err(invalid());
+                        }
+                        let product = crate::solving::elementary::proof::coordinates(
+                            cas,
+                            coordinates,
+                            budget,
+                        )?;
+                        for coordinate in &product.coordinates {
+                            visit(budget)?;
+                            if !matches!(
+                                coordinate.field,
+                                Field::Rational | Field::Real | Field::Complex
+                            ) {
+                                return Err(invalid());
+                            }
+                        }
+                    }
                 }
                 let count = question.variables.len() as u64;
                 let next_live = live
