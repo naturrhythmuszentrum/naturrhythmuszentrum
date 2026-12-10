@@ -14,14 +14,14 @@ use crate::{FaultKind, InvalidCode, Location};
 #[test]
 fn half_pi_policy_version() -> TestResult {
     let policy = crate::cost::CostPolicy::default();
-    assert_eq!(policy.version, 25);
-    assert_eq!(policy.rules().len(), 113);
+    assert_eq!(policy.version, 26);
+    assert_eq!(policy.rules().len(), 114);
     assert_eq!(
         crate::rule::PRIMITIVES
             .iter()
             .filter(|primitive| !matches!(primitive, crate::rule::Primitive::Solve(_)))
             .count(),
-        92
+        93
     );
     policy.validate(&mut default_budget()?)?;
     let mut old = policy;

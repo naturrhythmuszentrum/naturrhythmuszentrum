@@ -182,6 +182,11 @@ fn rule_conditions(
 ) -> Result<(ScopedConditions, Option<crate::scalar_model::CheckedStep>), Fault> {
     let mut scalar_view = None;
     let conditions = match draft.rule {
+        Primitive::ChainStep => {
+            let (conditions, checked) = crate::chain_step::check(cas, draft, premises, budget)?;
+            scalar_view = Some(checked);
+            conditions
+        }
         Primitive::IntegerEuclideanDivision => {
             crate::integer_check::division(cas, draft, premises, budget)?
         }

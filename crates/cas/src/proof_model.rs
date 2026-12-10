@@ -274,9 +274,20 @@ pub struct Judgment {
     pub residuals: Vec<GuardedObligation>,
 }
 
+/// A checked cell selection, interpreted against a cited derivative judgment.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ChainCell {
+    /// Zero-based row of the cited derivative judgment.
+    pub row: u32,
+    /// Zero-based column of the cited derivative judgment.
+    pub column: u32,
+}
+
 /// Independently checked evidence tied to a closed primitive schema.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Certificate {
+    /// One selected derivative cell for each ordered local operand premise.
+    ChainCells(Vec<ChainCell>),
     /// Untrusted finite Integer affine mode and arithmetic weights.
     IntegerAffine(Box<crate::integer::AffineMode>),
     /// Complete finite object arithmetic rows.

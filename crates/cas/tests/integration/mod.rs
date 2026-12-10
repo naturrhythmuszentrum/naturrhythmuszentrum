@@ -10,6 +10,7 @@ mod search;
 mod square_free;
 
 mod cases;
+mod chain_step;
 mod contexts;
 mod endpoint_hypotheses;
 mod scalar_transport;
