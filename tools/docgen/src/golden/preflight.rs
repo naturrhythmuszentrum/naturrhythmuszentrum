@@ -37,8 +37,40 @@ enum Role {
     Route,
     /// One rational spelling.
     Number,
+    /// One finite binary64 spelling in the derivative format.
+    Bit,
     /// A pair of rational spellings.
     Numbers,
+    /// Derivative row's original request and input.
+    DerivativeOriginal,
+    /// One source's total and nominal boxes.
+    DerivativeSource,
+    /// Centered binary64 input fields.
+    DerivativeInput,
+    /// An enclosure or numerical refusal.
+    DerivativeOutcome,
+    /// Complete derivative range evidence.
+    DerivativeRange,
+    /// Two ordered range routes.
+    DerivativeRangeRoutes,
+    /// One range route's association and extrema.
+    DerivativeRangeRoute,
+    /// Separate original nominal evidence.
+    DerivativeNominal,
+    /// Two ordered nominal routes.
+    DerivativeNominalRoutes,
+    /// One nominal route's scope and interval.
+    DerivativeNominalRoute,
+    /// Repeated coordinate and operand boxes.
+    DerivativeFamily,
+    /// Lower and upper extremum witnesses.
+    DerivativeAttainment,
+    /// One exact witness point.
+    DerivativeWitness,
+    /// Published exact extrema.
+    DerivativeGolden,
+    /// Three represented native readings.
+    DerivativeNative,
     /// Nonmathematical metadata or a malformed schema position.
     Other,
 }
@@ -49,15 +81,39 @@ impl Role {
         match (self, key) {
             (Self::Root, b"entries") => Self::Entries,
             (Self::Row, b"input") => Self::Input,
+            (Self::Row, b"original") => Self::DerivativeOriginal,
+            (Self::Row, b"outcome") => Self::DerivativeOutcome,
+            (Self::DerivativeOriginal, b"coordinate" | b"operand") => Self::DerivativeSource,
+            (Self::DerivativeOriginal, b"input") => Self::DerivativeInput,
+            (Self::DerivativeInput | Self::DerivativeNative, b"center" | b"total" | b"error") => {
+                Self::Bit
+            }
+            (Self::DerivativeOutcome, b"range") => Self::DerivativeRange,
+            (Self::DerivativeOutcome, b"nominal") => Self::DerivativeNominal,
+            (Self::DerivativeOutcome, b"native") => Self::DerivativeNative,
+            (Self::DerivativeRange, b"routes") => Self::DerivativeRangeRoutes,
+            (Self::DerivativeRange, b"golden") => Self::DerivativeGolden,
+            (Self::DerivativeNominal, b"routes") => Self::DerivativeNominalRoutes,
+            (Self::DerivativeRangeRoute | Self::DerivativeNominalRoute, b"family") => {
+                Self::DerivativeFamily
+            }
+            (Self::DerivativeSource, b"total" | b"nominal")
+            | (Self::DerivativeNominal, b"golden")
+            | (Self::DerivativeRangeRoute, b"enclosure" | b"infimum" | b"supremum")
+            | (Self::DerivativeNominalRoute | Self::Route | Self::Judgment, b"interval")
+            | (Self::DerivativeGolden, b"infimum" | b"supremum")
+            | (Self::DerivativeFamily, b"coordinate" | b"operand")
+            | (Self::Input, b"box")
+            | (Self::Golden, b"point" | b"lower_endpoint" | b"upper_endpoint") => Self::Numbers,
+            (Self::DerivativeRangeRoute, b"attainment") => Self::DerivativeAttainment,
+            (Self::DerivativeAttainment, b"lower" | b"upper") => Self::DerivativeWitness,
+            (Self::DerivativeWitness, b"coordinate" | b"operand") => Self::Number,
             (Self::Row, b"golden") => Self::Golden,
             (Self::Row, b"evidence") => Self::Evidence,
             (Self::Row, b"judgment") => Self::Judgment,
             (Self::Row, b"exponent") | (Self::Input, b"point") | (Self::Endpoint, b"input") => {
                 Self::Number
             }
-            (Self::Input, b"box")
-            | (Self::Golden, b"point" | b"lower_endpoint" | b"upper_endpoint")
-            | (Self::Route | Self::Judgment, b"interval") => Self::Numbers,
             (Self::Endpoint, b"routes") => Self::Routes,
             _ => Self::Other,
         }
@@ -69,6 +125,8 @@ impl Role {
             Self::Entries => Self::Row,
             Self::Evidence => Self::Endpoint,
             Self::Routes => Self::Route,
+            Self::DerivativeRangeRoutes => Self::DerivativeRangeRoute,
+            Self::DerivativeNominalRoutes => Self::DerivativeNominalRoute,
             Self::Numbers => Self::Number,
             _ => Self::Other,
         }
@@ -129,7 +187,7 @@ impl Scan<'_> {
         match self.bytes.get(self.cursor) {
             Some(b'{') => self.object(role),
             Some(b'[') => self.array(role),
-            Some(b'"') => self.string(matches!(role, Role::Number)).map(|_| ()),
+            Some(b'"') => self.string(role).map(|_| ()),
             Some(_) => {
                 let start = self.cursor;
                 while self.bytes.get(self.cursor).is_some_and(|b| {
@@ -176,7 +234,7 @@ impl Scan<'_> {
             return Ok(());
         }
         loop {
-            let (key, length) = self.string(false)?;
+            let (key, length) = self.string(Role::Other)?;
             self.take(b':')?;
             let child = if length <= key.len() {
                 role.member(&key[..length])
@@ -194,7 +252,7 @@ impl Scan<'_> {
     }
 
     /// Count decoded bytes before allocation, including JSON escapes and surrogate pairs.
-    fn string(&mut self, rational: bool) -> Result<([u8; 32], usize), Error> {
+    fn string(&mut self, role: Role) -> Result<([u8; 32], usize), Error> {
         self.take(b'"')?;
         let mut key = [0; 32];
         let mut length = 0;
@@ -217,15 +275,27 @@ impl Scan<'_> {
                 key[length] = ascii;
             }
             length += size;
-            if rational {
+            if matches!(role, Role::Number | Role::Bit) {
                 ensure(
-                    length <= self.limits.literal_bytes,
-                    Cause::Literal,
-                    "rational spelling",
+                    length
+                        <= if matches!(role, Role::Bit) {
+                            18
+                        } else {
+                            self.limits.literal_bytes
+                        },
+                    if matches!(role, Role::Bit) {
+                        Cause::Bits
+                    } else {
+                        Cause::Literal
+                    },
+                    "numeric spelling",
                 )?;
             }
         }
-        if rational {
+        if matches!(role, Role::Bit) {
+            ensure(length == 18, Cause::Bits, "binary64 spelling")?;
+        }
+        if matches!(role, Role::Number | Role::Bit) {
             self.inventory.largest_literal = self.inventory.largest_literal.max(length);
             self.inventory.literal_bytes += length;
         }

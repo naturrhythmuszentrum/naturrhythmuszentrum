@@ -1,0 +1,1039 @@
+{
+  "namespace": "org.naturrhythmuszentrum.test.golden.scalar-derivatives",
+  "version": [
+    1,
+    0,
+    0
+  ],
+  "owner": "NRZ",
+  "license": "CC0-1.0",
+  "sources": [
+    "docs/design/scalar-derivative-golden-values-schema.md"
+  ],
+  "labels": [
+    "proposal:nrz:derivative-golden-routes"
+  ],
+  "routes": [
+    {
+      "id": "cas",
+      "kind": "nrz-cas-enclosure",
+      "tool": "nrz-cas source_jacobian and enclosure",
+      "revision": "04829cc095d5e46c6d7f9449b704c044967e1908",
+      "precision": {
+        "kind": "bits",
+        "bits": 4
+      },
+      "argument": {
+        "source": "docs/design/scalar-derivative-golden-values-schema.md",
+        "label": "proposal:nrz:derivative-golden-routes"
+      }
+    },
+    {
+      "id": "integer",
+      "kind": "directed-rational-interval",
+      "tool": "python3 tools/docgen/tests/support/derivative_integer.py",
+      "revision": "454d20923381e2ca48ec92dcf64a78e9ed2e9f21",
+      "precision": {
+        "kind": "exact"
+      },
+      "argument": {
+        "source": "docs/design/scalar-derivative-golden-values-schema.md",
+        "label": "proposal:nrz:derivative-golden-routes"
+      }
+    }
+  ],
+  "entries": [
+    {
+      "id": "square-coordinate-family",
+      "original": {
+        "expression": {
+          "id": "coordinate-square",
+          "operation": "square",
+          "operand": "s"
+        },
+        "context": {
+          "id": "coordinate-context",
+          "domain": "real"
+        },
+        "coordinate": {
+          "id": "s",
+          "total": [
+            "-1",
+            "2"
+          ],
+          "nominal": [
+            "1/4",
+            "3/4"
+          ]
+        },
+        "operand": {
+          "id": "s",
+          "role": "coordinate",
+          "total": [
+            "-1",
+            "2"
+          ],
+          "nominal": [
+            "1/4",
+            "3/4"
+          ]
+        },
+        "input": {
+          "center": "0x3fe0000000000000",
+          "total": "0x3ff8000000000000",
+          "error": "0x3fd0000000000000"
+        },
+        "profile": "square-host-centered-binary64",
+        "law_revision": "e9cfa983f647a627bf360184b30b13ec52e63478",
+        "schedule_revision": "e9cfa983f647a627bf360184b30b13ec52e63478",
+        "regularity": "c1",
+        "assurance": "represented-inputs"
+      },
+      "routes": [
+        "cas",
+        "integer"
+      ],
+      "outcome": {
+        "kind": "enclosure",
+        "range": {
+          "routes": [
+            {
+              "route": "cas",
+              "expression": "coordinate-square",
+              "context": "coordinate-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "-1",
+                  "2"
+                ],
+                "operand": [
+                  "-1",
+                  "2"
+                ]
+              },
+              "enclosure": [
+                "-2",
+                "4"
+              ],
+              "infimum": [
+                "-2",
+                "-2"
+              ],
+              "supremum": [
+                "4",
+                "4"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "proposal:nrz:derivative-golden-routes"
+              },
+              "attainment": {
+                "lower": {
+                  "coordinate": "-1",
+                  "operand": "-1"
+                },
+                "upper": {
+                  "coordinate": "2",
+                  "operand": "2"
+                }
+              }
+            },
+            {
+              "route": "integer",
+              "expression": "coordinate-square",
+              "context": "coordinate-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "-1",
+                  "2"
+                ],
+                "operand": [
+                  "-1",
+                  "2"
+                ]
+              },
+              "enclosure": [
+                "-2",
+                "4"
+              ],
+              "infimum": [
+                "-2",
+                "-2"
+              ],
+              "supremum": [
+                "4",
+                "4"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "proposal:nrz:derivative-golden-routes"
+              },
+              "attainment": {
+                "lower": {
+                  "coordinate": "-1",
+                  "operand": "-1"
+                },
+                "upper": {
+                  "coordinate": "2",
+                  "operand": "2"
+                }
+              }
+            }
+          ],
+          "golden": {
+            "infimum": [
+              "-2",
+              "-2"
+            ],
+            "supremum": [
+              "4",
+              "4"
+            ]
+          }
+        },
+        "nominal": {
+          "kind": "family",
+          "routes": [
+            {
+              "route": "cas",
+              "expression": "coordinate-square",
+              "context": "coordinate-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "1/4",
+                  "3/4"
+                ],
+                "operand": [
+                  "1/4",
+                  "3/4"
+                ]
+              },
+              "interval": [
+                "1/2",
+                "3/2"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "proposal:nrz:derivative-golden-routes"
+              }
+            },
+            {
+              "route": "integer",
+              "expression": "coordinate-square",
+              "context": "coordinate-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "1/4",
+                  "3/4"
+                ],
+                "operand": [
+                  "1/4",
+                  "3/4"
+                ]
+              },
+              "interval": [
+                "1/2",
+                "3/2"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "proposal:nrz:derivative-golden-routes"
+              }
+            }
+          ],
+          "golden": [
+            "1/2",
+            "3/2"
+          ]
+        },
+        "native": {
+          "center": "0x3ff0000000000000",
+          "total": "0x4008000000000005",
+          "error": "0x3fe0000000000005"
+        }
+      }
+    },
+    {
+      "id": "square-coordinate-point",
+      "original": {
+        "expression": {
+          "id": "coordinate-square",
+          "operation": "square",
+          "operand": "s"
+        },
+        "context": {
+          "id": "coordinate-context",
+          "domain": "real"
+        },
+        "coordinate": {
+          "id": "s",
+          "total": [
+            "-1",
+            "2"
+          ],
+          "nominal": [
+            "1/2",
+            "1/2"
+          ]
+        },
+        "operand": {
+          "id": "s",
+          "role": "coordinate",
+          "total": [
+            "-1",
+            "2"
+          ],
+          "nominal": [
+            "1/2",
+            "1/2"
+          ]
+        },
+        "input": {
+          "center": "0x3fe0000000000000",
+          "total": "0x3ff8000000000000",
+          "error": "0x0000000000000000"
+        },
+        "profile": "square-host-centered-binary64",
+        "law_revision": "e9cfa983f647a627bf360184b30b13ec52e63478",
+        "schedule_revision": "e9cfa983f647a627bf360184b30b13ec52e63478",
+        "regularity": "c1",
+        "assurance": "represented-inputs"
+      },
+      "routes": [
+        "cas",
+        "integer"
+      ],
+      "outcome": {
+        "kind": "enclosure",
+        "range": {
+          "routes": [
+            {
+              "route": "cas",
+              "expression": "coordinate-square",
+              "context": "coordinate-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "-1",
+                  "2"
+                ],
+                "operand": [
+                  "-1",
+                  "2"
+                ]
+              },
+              "enclosure": [
+                "-2",
+                "4"
+              ],
+              "infimum": [
+                "-2",
+                "-2"
+              ],
+              "supremum": [
+                "4",
+                "4"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "proposal:nrz:derivative-golden-routes"
+              },
+              "attainment": {
+                "lower": {
+                  "coordinate": "-1",
+                  "operand": "-1"
+                },
+                "upper": {
+                  "coordinate": "2",
+                  "operand": "2"
+                }
+              }
+            },
+            {
+              "route": "integer",
+              "expression": "coordinate-square",
+              "context": "coordinate-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "-1",
+                  "2"
+                ],
+                "operand": [
+                  "-1",
+                  "2"
+                ]
+              },
+              "enclosure": [
+                "-2",
+                "4"
+              ],
+              "infimum": [
+                "-2",
+                "-2"
+              ],
+              "supremum": [
+                "4",
+                "4"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "proposal:nrz:derivative-golden-routes"
+              },
+              "attainment": {
+                "lower": {
+                  "coordinate": "-1",
+                  "operand": "-1"
+                },
+                "upper": {
+                  "coordinate": "2",
+                  "operand": "2"
+                }
+              }
+            }
+          ],
+          "golden": {
+            "infimum": [
+              "-2",
+              "-2"
+            ],
+            "supremum": [
+              "4",
+              "4"
+            ]
+          }
+        },
+        "nominal": {
+          "kind": "point",
+          "routes": [
+            {
+              "route": "cas",
+              "expression": "coordinate-square",
+              "context": "coordinate-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "1/2",
+                  "1/2"
+                ],
+                "operand": [
+                  "1/2",
+                  "1/2"
+                ]
+              },
+              "interval": [
+                "1",
+                "1"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "proposal:nrz:derivative-golden-routes"
+              }
+            },
+            {
+              "route": "integer",
+              "expression": "coordinate-square",
+              "context": "coordinate-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "1/2",
+                  "1/2"
+                ],
+                "operand": [
+                  "1/2",
+                  "1/2"
+                ]
+              },
+              "interval": [
+                "1",
+                "1"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "proposal:nrz:derivative-golden-routes"
+              }
+            }
+          ],
+          "golden": [
+            "1",
+            "1"
+          ]
+        },
+        "native": {
+          "center": "0x3ff0000000000000",
+          "total": "0x4008000000000005",
+          "error": "0x3cb0000000000001"
+        }
+      }
+    },
+    {
+      "id": "square-coordinate-zero",
+      "original": {
+        "expression": {
+          "id": "coordinate-square",
+          "operation": "square",
+          "operand": "s"
+        },
+        "context": {
+          "id": "coordinate-context",
+          "domain": "real"
+        },
+        "coordinate": {
+          "id": "s",
+          "total": [
+            "0",
+            "0"
+          ],
+          "nominal": [
+            "0",
+            "0"
+          ]
+        },
+        "operand": {
+          "id": "s",
+          "role": "coordinate",
+          "total": [
+            "0",
+            "0"
+          ],
+          "nominal": [
+            "0",
+            "0"
+          ]
+        },
+        "input": {
+          "center": "0x0000000000000000",
+          "total": "0x0000000000000000",
+          "error": "0x0000000000000000"
+        },
+        "profile": "square-host-centered-binary64",
+        "law_revision": "e9cfa983f647a627bf360184b30b13ec52e63478",
+        "schedule_revision": "e9cfa983f647a627bf360184b30b13ec52e63478",
+        "regularity": "c1",
+        "assurance": "represented-inputs"
+      },
+      "routes": [
+        "cas",
+        "integer"
+      ],
+      "outcome": {
+        "kind": "enclosure",
+        "range": {
+          "routes": [
+            {
+              "route": "cas",
+              "expression": "coordinate-square",
+              "context": "coordinate-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "0",
+                  "0"
+                ],
+                "operand": [
+                  "0",
+                  "0"
+                ]
+              },
+              "enclosure": [
+                "0",
+                "0"
+              ],
+              "infimum": [
+                "0",
+                "0"
+              ],
+              "supremum": [
+                "0",
+                "0"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "proposal:nrz:derivative-golden-routes"
+              },
+              "attainment": {
+                "lower": {
+                  "coordinate": "0",
+                  "operand": "0"
+                },
+                "upper": {
+                  "coordinate": "0",
+                  "operand": "0"
+                }
+              }
+            },
+            {
+              "route": "integer",
+              "expression": "coordinate-square",
+              "context": "coordinate-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "0",
+                  "0"
+                ],
+                "operand": [
+                  "0",
+                  "0"
+                ]
+              },
+              "enclosure": [
+                "0",
+                "0"
+              ],
+              "infimum": [
+                "0",
+                "0"
+              ],
+              "supremum": [
+                "0",
+                "0"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "proposal:nrz:derivative-golden-routes"
+              },
+              "attainment": {
+                "lower": {
+                  "coordinate": "0",
+                  "operand": "0"
+                },
+                "upper": {
+                  "coordinate": "0",
+                  "operand": "0"
+                }
+              }
+            }
+          ],
+          "golden": {
+            "infimum": [
+              "0",
+              "0"
+            ],
+            "supremum": [
+              "0",
+              "0"
+            ]
+          }
+        },
+        "nominal": {
+          "kind": "point",
+          "routes": [
+            {
+              "route": "cas",
+              "expression": "coordinate-square",
+              "context": "coordinate-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "0",
+                  "0"
+                ],
+                "operand": [
+                  "0",
+                  "0"
+                ]
+              },
+              "interval": [
+                "0",
+                "0"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "proposal:nrz:derivative-golden-routes"
+              }
+            },
+            {
+              "route": "integer",
+              "expression": "coordinate-square",
+              "context": "coordinate-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "0",
+                  "0"
+                ],
+                "operand": [
+                  "0",
+                  "0"
+                ]
+              },
+              "interval": [
+                "0",
+                "0"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "proposal:nrz:derivative-golden-routes"
+              }
+            }
+          ],
+          "golden": [
+            "0",
+            "0"
+          ]
+        },
+        "native": {
+          "center": "0x0000000000000000",
+          "total": "0x0000000000000000",
+          "error": "0x0000000000000000"
+        }
+      }
+    },
+    {
+      "id": "square-fixed-family",
+      "original": {
+        "expression": {
+          "id": "fixed-square",
+          "operation": "square",
+          "operand": "p"
+        },
+        "context": {
+          "id": "fixed-context",
+          "domain": "real"
+        },
+        "coordinate": {
+          "id": "s",
+          "total": [
+            "1",
+            "1"
+          ],
+          "nominal": [
+            "1",
+            "1"
+          ]
+        },
+        "operand": {
+          "id": "p",
+          "role": "fixed-parameter",
+          "total": [
+            "-1",
+            "2"
+          ],
+          "nominal": [
+            "1/4",
+            "3/4"
+          ]
+        },
+        "input": {
+          "center": "0x3fe0000000000000",
+          "total": "0x3ff8000000000000",
+          "error": "0x3fd0000000000000"
+        },
+        "profile": "square-host-centered-binary64",
+        "law_revision": "e9cfa983f647a627bf360184b30b13ec52e63478",
+        "schedule_revision": "e9cfa983f647a627bf360184b30b13ec52e63478",
+        "regularity": "c1",
+        "assurance": "represented-inputs"
+      },
+      "routes": [
+        "cas",
+        "integer"
+      ],
+      "outcome": {
+        "kind": "enclosure",
+        "range": {
+          "routes": [
+            {
+              "route": "cas",
+              "expression": "fixed-square",
+              "context": "fixed-context",
+              "coordinate": "s",
+              "operand": "p",
+              "family": {
+                "coordinate": [
+                  "1",
+                  "1"
+                ],
+                "operand": [
+                  "-1",
+                  "2"
+                ]
+              },
+              "enclosure": [
+                "0",
+                "0"
+              ],
+              "infimum": [
+                "0",
+                "0"
+              ],
+              "supremum": [
+                "0",
+                "0"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "proposal:nrz:derivative-golden-routes"
+              },
+              "attainment": {
+                "lower": {
+                  "coordinate": "1",
+                  "operand": "-1"
+                },
+                "upper": {
+                  "coordinate": "1",
+                  "operand": "2"
+                }
+              }
+            },
+            {
+              "route": "integer",
+              "expression": "fixed-square",
+              "context": "fixed-context",
+              "coordinate": "s",
+              "operand": "p",
+              "family": {
+                "coordinate": [
+                  "1",
+                  "1"
+                ],
+                "operand": [
+                  "-1",
+                  "2"
+                ]
+              },
+              "enclosure": [
+                "0",
+                "0"
+              ],
+              "infimum": [
+                "0",
+                "0"
+              ],
+              "supremum": [
+                "0",
+                "0"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "proposal:nrz:derivative-golden-routes"
+              },
+              "attainment": {
+                "lower": {
+                  "coordinate": "1",
+                  "operand": "-1"
+                },
+                "upper": {
+                  "coordinate": "1",
+                  "operand": "2"
+                }
+              }
+            }
+          ],
+          "golden": {
+            "infimum": [
+              "0",
+              "0"
+            ],
+            "supremum": [
+              "0",
+              "0"
+            ]
+          }
+        },
+        "nominal": {
+          "kind": "family",
+          "routes": [
+            {
+              "route": "cas",
+              "expression": "fixed-square",
+              "context": "fixed-context",
+              "coordinate": "s",
+              "operand": "p",
+              "family": {
+                "coordinate": [
+                  "1",
+                  "1"
+                ],
+                "operand": [
+                  "1/4",
+                  "3/4"
+                ]
+              },
+              "interval": [
+                "0",
+                "0"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "proposal:nrz:derivative-golden-routes"
+              }
+            },
+            {
+              "route": "integer",
+              "expression": "fixed-square",
+              "context": "fixed-context",
+              "coordinate": "s",
+              "operand": "p",
+              "family": {
+                "coordinate": [
+                  "1",
+                  "1"
+                ],
+                "operand": [
+                  "1/4",
+                  "3/4"
+                ]
+              },
+              "interval": [
+                "0",
+                "0"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "proposal:nrz:derivative-golden-routes"
+              }
+            }
+          ],
+          "golden": [
+            "0",
+            "0"
+          ]
+        },
+        "native": {
+          "center": "0x0000000000000000",
+          "total": "0x0000000000000000",
+          "error": "0x0000000000000000"
+        }
+      }
+    },
+    {
+      "id": "square-coordinate-overflow",
+      "original": {
+        "expression": {
+          "id": "coordinate-square",
+          "operation": "square",
+          "operand": "s"
+        },
+        "context": {
+          "id": "coordinate-context",
+          "domain": "real"
+        },
+        "coordinate": {
+          "id": "s",
+          "total": [
+            "179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368",
+            "179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368"
+          ],
+          "nominal": [
+            "179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368",
+            "179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368"
+          ]
+        },
+        "operand": {
+          "id": "s",
+          "role": "coordinate",
+          "total": [
+            "179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368",
+            "179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368"
+          ],
+          "nominal": [
+            "179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368",
+            "179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368"
+          ]
+        },
+        "input": {
+          "center": "0x7fefffffffffffff",
+          "total": "0x0000000000000000",
+          "error": "0x0000000000000000"
+        },
+        "profile": "square-host-centered-binary64",
+        "law_revision": "e9cfa983f647a627bf360184b30b13ec52e63478",
+        "schedule_revision": "e9cfa983f647a627bf360184b30b13ec52e63478",
+        "regularity": "c1",
+        "assurance": "represented-inputs"
+      },
+      "routes": [
+        "cas",
+        "integer"
+      ],
+      "outcome": {
+        "kind": "refusal",
+        "reason": "finite-representation",
+        "channel": "value",
+        "argument": {
+          "source": "docs/design/scalar-derivative-golden-values-schema.md",
+          "label": "proposal:nrz:derivative-golden-routes"
+        }
+      }
+    },
+    {
+      "id": "square-fixed-overflow",
+      "original": {
+        "expression": {
+          "id": "fixed-square",
+          "operation": "square",
+          "operand": "p"
+        },
+        "context": {
+          "id": "fixed-context",
+          "domain": "real"
+        },
+        "coordinate": {
+          "id": "s",
+          "total": [
+            "1",
+            "1"
+          ],
+          "nominal": [
+            "1",
+            "1"
+          ]
+        },
+        "operand": {
+          "id": "p",
+          "role": "fixed-parameter",
+          "total": [
+            "179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368",
+            "179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368"
+          ],
+          "nominal": [
+            "179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368",
+            "179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368"
+          ]
+        },
+        "input": {
+          "center": "0x7fefffffffffffff",
+          "total": "0x0000000000000000",
+          "error": "0x0000000000000000"
+        },
+        "profile": "square-host-centered-binary64",
+        "law_revision": "e9cfa983f647a627bf360184b30b13ec52e63478",
+        "schedule_revision": "e9cfa983f647a627bf360184b30b13ec52e63478",
+        "regularity": "c1",
+        "assurance": "represented-inputs"
+      },
+      "routes": [
+        "cas",
+        "integer"
+      ],
+      "outcome": {
+        "kind": "refusal",
+        "reason": "finite-representation",
+        "channel": "value",
+        "argument": {
+          "source": "docs/design/scalar-derivative-golden-values-schema.md",
+          "label": "proposal:nrz:derivative-golden-routes"
+        }
+      }
+    }
+  ]
+}

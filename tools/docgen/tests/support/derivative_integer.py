@@ -1,0 +1,102 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Independent integer and rational reproduction of Square derivative goldens."""
+
+from fractions import Fraction
+import json
+import sys
+
+SIGN = 1 << 63
+MAX_BITS = 0x7FEFFFFFFFFFFFFF
+
+
+def finite(bits):
+    raw = int(bits, 16)
+    exponent = (raw >> 52) & 2047
+    significand = raw & ((1 << 52) - 1)
+    assert exponent != 2047, "finite binary64 input"
+    if exponent:
+        significand += 1 << 52
+        scale = exponent - 1075
+    else:
+        scale = -1074
+    numerator = significand * (1 if scale < 0 else 1 << scale)
+    denominator = 1 << -scale if scale < 0 else 1
+    return Fraction(-numerator if raw & SIGN else numerator, denominator)
+
+
+def spelling(value):
+    return str(value.numerator) if value.denominator == 1 else f"{value.numerator}/{value.denominator}"
+
+
+def pair(values):
+    return [Fraction(item) for item in values]
+
+
+def check_row(row):
+    original = row["original"]
+    c, radius, error = (finite(original["input"][key]) for key in ("center", "total", "error"))
+    assert 0 <= error <= radius, (row["id"], "input bounds")
+    total = [c - radius, c + radius]
+    nominal = [c - error, c + error]
+    assert pair(original["operand"]["total"]) == total, (row["id"], "total input")
+    assert pair(original["operand"]["nominal"]) == nominal, (row["id"], "nominal input")
+    fixed = original["operand"]["role"] == "fixed-parameter"
+    if not fixed:
+        assert original["coordinate"]["id"] == original["operand"]["id"]
+        assert pair(original["coordinate"]["total"]) == total
+        assert pair(original["coordinate"]["nominal"]) == nominal
+    else:
+        assert original["coordinate"]["id"] != original["operand"]["id"]
+    maximum = finite(f"0x{MAX_BITS:016x}")
+    overflow = max(abs(total[0]), abs(total[1])) ** 2 > maximum
+    outcome = row["outcome"]
+    if overflow:
+        assert outcome == {"kind": "refusal", "reason": "finite-representation",
+                           "channel": "value", "argument": {"source": "docs/design/scalar-derivative-golden-values-schema.md",
+                                                        "label": "proposal:nrz:derivative-golden-routes"}}, (row["id"], "value refusal")
+        return
+    assert outcome["kind"] == "enclosure", (row["id"], "enclosure")
+    extrema = [Fraction(0), Fraction(0)] if fixed else [2 * total[0], 2 * total[1]]
+    nominal_image = [Fraction(0), Fraction(0)] if fixed else [2 * nominal[0], 2 * nominal[1]]
+    range_record = outcome["range"]
+    nominal_record = outcome["nominal"]
+    assert pair(range_record["golden"]["infimum"]) == [extrema[0]] * 2
+    assert pair(range_record["golden"]["supremum"]) == [extrema[1]] * 2
+    assert pair(nominal_record["golden"]) == nominal_image
+    assert nominal_record["kind"] == ("point" if nominal[0] == nominal[1] else "family")
+    directed_range = range_record["routes"][1]
+    directed_nominal = nominal_record["routes"][1]
+    assert directed_range["route"] == directed_nominal["route"] == "integer"
+    assert pair(directed_range["enclosure"]) == extrema
+    assert pair(directed_range["infimum"]) == [extrema[0]] * 2
+    assert pair(directed_range["supremum"]) == [extrema[1]] * 2
+    assert pair(directed_nominal["interval"]) == nominal_image
+    for end, expected in (("lower", total[0]), ("upper", total[1])):
+        witness = directed_range["attainment"][end]
+        assert Fraction(witness["operand"]) == expected
+        if not fixed:
+            assert Fraction(witness["coordinate"]) == expected
+        else:
+            coordinate = pair(original["coordinate"]["total"])
+            assert coordinate[0] <= Fraction(witness["coordinate"]) <= coordinate[1]
+    assert pair(directed_range["family"]["operand"]) == total
+    assert pair(directed_nominal["family"]["operand"]) == nominal
+    # The affine derivative 2s is increasing on every interval; for a fixed
+    # parameter its derivative with respect to the distinct coordinate is zero.
+    assert [spelling(item) for item in extrema] == directed_range["enclosure"]
+    assert [spelling(item) for item in nominal_image] == directed_nominal["interval"]
+
+
+def main(path):
+    with open(path, encoding="utf-8") as source:
+        corpus = json.load(source)
+    assert corpus["namespace"] == "org.naturrhythmuszentrum.test.golden.scalar-derivatives"
+    assert corpus["version"] == [1, 0, 0]
+    for row in corpus["entries"]:
+        check_row(row)
+    assert len(corpus["entries"]) == 6
+    print("integer Square derivative golden rows", len(corpus["entries"]))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])
