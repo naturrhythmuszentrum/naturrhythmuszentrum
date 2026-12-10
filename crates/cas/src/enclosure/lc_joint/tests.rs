@@ -2131,6 +2131,205 @@ fn guarded_parameter_family_existence_refuses() -> TestResult {
     checked_family_existence_refusal(Field::Real, true, false)
 }
 
+/// ´test:unit:lc-joint-guarded-family-witnessed-existence´
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the same checked witnesses exercise the accepted combination and each refusal"
+)]
+fn guarded_family_witnessed_existence() -> TestResult {
+    let (mut fixture, problem, equation, x, family_witness) =
+        checked_literal_free_family(Field::Real, true, false)?;
+    let a = fixture.free("a")?;
+    let member = fixture.member(&problem, &a)?;
+    let member_witness = fixture.cas.check_proof(
+        &fixture.context,
+        &[member],
+        &mut Budget::new(Limits::blind_cubic())?,
+    )?;
+    let question = member_question(&mut fixture, x, &equation, &problem)?;
+    let leaves = |family_direction| {
+        [
+            Form::Leaf {
+                authority: 0,
+                recipe: Recipe::SolveMembership,
+                premise: member_witness.bytes.clone(),
+                variables: vec![0],
+                constraints: vec![0],
+                direction: Direction::Existence,
+            },
+            Form::Leaf {
+                authority: 1,
+                recipe: Recipe::FamilyCoverage,
+                premise: family_witness.bytes.clone(),
+                variables: vec![0],
+                constraints: vec![0],
+                direction: family_direction,
+            },
+        ]
+    };
+    let authorities = |family_direction| {
+        [
+            Authority::SolveMembership {
+                witness: &member_witness,
+                direction: Direction::Existence,
+            },
+            Authority::FamilyCoverage {
+                witness: &family_witness,
+                direction: family_direction,
+            },
+        ]
+    };
+    let join = |omitted, residuals, shared| Form::Join {
+        left: 0,
+        right: 1,
+        omitted,
+        residuals,
+        shared,
+        direction: Direction::Existence,
+    };
+    let mut forms = leaves(Direction::ReverseRecovery).to_vec();
+    forms.push(join(Vec::new(), Vec::new(), Vec::new()));
+    let receipt = fixture.cas.check_lc_joint(
+        &question,
+        &authorities(Direction::ReverseRecovery),
+        &forms,
+        1,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )?;
+    let (root, direction, relation) = receipt.claim(&fixture.cas, &mut budget()?)?;
+    assert_eq!(root, &question);
+    assert_eq!(direction, Direction::Existence);
+    assert_eq!(relation.domains.len(), 1);
+    assert_eq!(relation.values.len(), 1);
+    let FamilyDomain::Checked { region, .. } = &relation.domains[0] else {
+        return Err("expected checked family domain".into());
+    };
+    let retained = fixture
+        .cas
+        .state
+        .region(fixture.cas.checked(region, &mut budget()?)?, &mut budget()?)?;
+    assert!(matches!(retained.expression, RegionExpr::GuardTrue { .. }));
+
+    let forward = leaves(Direction::ParameterToOriginal);
+    assert_eq!(
+        super::check(
+            &fixture.cas,
+            &question,
+            &authorities(Direction::ParameterToOriginal),
+            &forward[1..],
+            1,
+            &mut Budget::new(Limits::blind_cubic())?,
+        )?,
+        Direction::ParameterToOriginal
+    );
+    let mut member_forward = leaves(Direction::ReverseRecovery).to_vec();
+    member_forward[0] = Form::Leaf {
+        authority: 0,
+        recipe: Recipe::SolveMembership,
+        premise: member_witness.bytes.clone(),
+        variables: vec![0],
+        constraints: vec![0],
+        direction: Direction::ParameterToOriginal,
+    };
+    let member_forward_authorities = [
+        Authority::SolveMembership {
+            witness: &member_witness,
+            direction: Direction::ParameterToOriginal,
+        },
+        Authority::FamilyCoverage {
+            witness: &family_witness,
+            direction: Direction::ReverseRecovery,
+        },
+    ];
+    assert_eq!(
+        super::check(
+            &fixture.cas,
+            &question,
+            &member_forward_authorities,
+            &member_forward[..1],
+            1,
+            &mut Budget::new(Limits::blind_cubic())?,
+        )?,
+        Direction::ParameterToOriginal
+    );
+    member_forward.push(join(Vec::new(), Vec::new(), Vec::new()));
+    let fault = super::check(
+        &fixture.cas,
+        &question,
+        &member_forward_authorities,
+        &member_forward,
+        1,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )
+    .expect_err("member reconstruction alone cannot inhabit the coefficient product");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    let mut forward_only = forward.to_vec();
+    forward_only.push(join(Vec::new(), Vec::new(), Vec::new()));
+    let fault = super::check(
+        &fixture.cas,
+        &question,
+        &authorities(Direction::ParameterToOriginal),
+        &forward_only,
+        1,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )
+    .expect_err("forward family membership cannot inhabit its guarded domain");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    let mut unproved_residual = leaves(Direction::ReverseRecovery).to_vec();
+    unproved_residual.push(join(Vec::new(), vec![0], Vec::new()));
+    let fault = super::check(
+        &fixture.cas,
+        &question,
+        &authorities(Direction::ReverseRecovery),
+        &unproved_residual,
+        1,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )
+    .expect_err("a new residual needs its own original proof");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    let mut duplicated_original = leaves(Direction::ReverseRecovery).to_vec();
+    duplicated_original.push(join(vec![0], Vec::new(), Vec::new()));
+    let fault = super::check(
+        &fixture.cas,
+        &question,
+        &authorities(Direction::ReverseRecovery),
+        &duplicated_original,
+        1,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )
+    .expect_err("a complete root leaves no omitted original coordinate");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    let mut unproved_agreement = leaves(Direction::ReverseRecovery).to_vec();
+    unproved_agreement.push(join(Vec::new(), Vec::new(), vec![[0, 0]]));
+    let fault = super::check(
+        &fixture.cas,
+        &question,
+        &authorities(Direction::ReverseRecovery),
+        &unproved_agreement,
+        1,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )
+    .expect_err("recovery of one original tuple needs no invented agreement");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    Ok(())
+}
+
 /// ´test:unit:lc-joint-assumed-family-existence-refuses´
 #[test]
 fn assumed_family_existence_refuses() -> TestResult {

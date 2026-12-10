@@ -1241,10 +1241,61 @@ fn replay_relation_with_root(
                 shared,
                 direction,
             } => {
+                let left_node = nodes.get(*left as usize).ok_or_else(invalid)?;
+                let right_node = nodes.get(*right as usize).ok_or_else(invalid)?;
                 let left = checked.get(*left as usize).ok_or_else(invalid)?;
                 let right = checked.get(*right as usize).ok_or_else(invalid)?;
                 if !left.alternatives.is_empty() || !right.alternatives.is_empty() {
                     return Err(invalid());
+                }
+                if *direction == Direction::Existence {
+                    // The member theorem gives one original tuple for every
+                    // admitted coefficient point. Complete reverse recovery of
+                    // that same tuple places a parameter in the guarded family.
+                    // Both leaf embeddings were checked against this root.
+                    visit(budget)?;
+                    let member = matches!(
+                        left_node,
+                        Form::Leaf {
+                            recipe: Recipe::SolveMembership,
+                            direction: Direction::Existence,
+                            ..
+                        }
+                    );
+                    let recovery = matches!(
+                        right_node,
+                        Form::Leaf {
+                            recipe: Recipe::FamilyCoverage,
+                            direction: Direction::ReverseRecovery,
+                            ..
+                        }
+                    );
+                    budget.work(
+                        (left.variables.len() as u64).saturating_add(left.constraints.len() as u64),
+                        AT,
+                    )?;
+                    let same_root = left.variables == right.variables
+                        && left.constraints == right.constraints
+                        && left.variables.len() == variables as usize
+                        && left.constraints.len() == constraints as usize;
+                    // Direct authenticated leaves have complete original indices
+                    // and no face guards; these checks also reject malformed
+                    // producer metadata before assigning the stronger direction.
+                    let exact_children =
+                        matches!(left.domains.as_slice(), [FamilyDomain::Member { .. }])
+                            && matches!(right.domains.as_slice(), [FamilyDomain::Checked { .. }]);
+                    let plain_join = omitted.is_empty()
+                        && residuals.is_empty()
+                        && shared.is_empty()
+                        && left.guards.is_empty()
+                        && right.guards.is_empty();
+                    if !member || !recovery || !same_root || !exact_children || !plain_join {
+                        return Err(invalid());
+                    }
+                    let mut relation = copy_relation(right, budget)?;
+                    relation.direction = Direction::Existence;
+                    checked.push(relation);
+                    continue;
                 }
                 if left.direction != *direction || right.direction != *direction {
                     return Err(invalid());
