@@ -854,7 +854,7 @@ source = "measurement on the host; same base commit and instrumentation patch; b
 
 [[source_versions]]
 path = "tools/docgen/src/golden.rs"
-fingerprint = "24f3f1ff020fcb34"
+fingerprint = "358d170117395355"
 
 [[refusals]]
 owner = "DOCGEN"
@@ -909,7 +909,39 @@ owner = "DOCGEN"
 type_name = "golden::Cause"
 variant = "Namespace"
 category = "failure"
-meaning = "The namespace is not the prepared-binary64 namespace."
+meaning = "The namespace is neither admitted golden format."
+source = "tools/docgen/src/golden.rs"
+
+[[refusals]]
+owner = "DOCGEN"
+type_name = "golden::Cause"
+variant = "Bits"
+category = "failure"
+meaning = "A binary64 bit spelling is malformed, nonfinite or invalid as a bound."
+source = "tools/docgen/src/golden.rs"
+
+[[refusals]]
+owner = "DOCGEN"
+type_name = "golden::Cause"
+variant = "Original"
+category = "failure"
+meaning = "An original derivative source, role, family, witness or nominal scope differs."
+source = "tools/docgen/src/golden.rs"
+
+[[refusals]]
+owner = "DOCGEN"
+type_name = "golden::Cause"
+variant = "Derivative"
+category = "failure"
+meaning = "The closed derivative profile or its recomputed mathematical golden differs."
+source = "tools/docgen/src/golden.rs"
+
+[[refusals]]
+owner = "DOCGEN"
+type_name = "golden::Cause"
+variant = "Containment"
+category = "failure"
+meaning = "A decoded derivative native reading fails whole-golden containment."
 source = "tools/docgen/src/golden.rs"
 
 [[refusals]]

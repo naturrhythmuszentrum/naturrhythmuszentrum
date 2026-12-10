@@ -12,6 +12,7 @@ use serde_json::{Map, Value};
 use thiserror::Error;
 
 mod constant;
+mod derivative;
 mod json;
 mod preflight;
 #[cfg(test)]
@@ -68,6 +69,14 @@ pub enum Cause {
     TargetBits,
     /// JSON nesting exceeds the declared ceiling or the hard maximum.
     Depth,
+    /// A finite binary64 spelling is malformed or has an invalid sign or magnitude.
+    Bits,
+    /// An original source, role, family, witness or nominal scope differs.
+    Original,
+    /// The closed derivative profile or its mathematical golden differs.
+    Derivative,
+    /// A decoded native reading fails whole-golden containment.
+    Containment,
 }
 
 /// Golden admission never relabels arithmetic exhaustion as malformed data.
@@ -116,15 +125,35 @@ impl Default for Limits {
     }
 }
 
+/// A checked golden format, separate from a payload's JSON shape.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PayloadFormat {
+    /// Existing prepared-binary64 enclosure rows.
+    PreparedBinary64,
+    /// Closed first scalar-derivative format.
+    ScalarDerivatives,
+}
+
 /// An admitted payload; no mutable access bypasses the checker.
 #[derive(Debug)]
-pub struct Payload(Value);
+pub struct Payload {
+    /// Validated bounded JSON body.
+    value: Value,
+    /// Closed family admitted by the bounded reader.
+    format: PayloadFormat,
+}
 
 impl Payload {
     /// Borrow the checked JSON, retaining source and entry order.
     #[must_use]
     pub const fn value(&self) -> &Value {
-        &self.0
+        &self.value
+    }
+
+    /// Identify the validator that admitted these rows before interpreting their shape.
+    #[must_use]
+    pub const fn format(&self) -> PayloadFormat {
+        self.format
     }
 }
 
@@ -137,10 +166,42 @@ impl Payload {
 /// Returns a typed structural refusal, I/O failure or the unchanged CAS fault.
 pub fn read(input: impl Read, limits: Limits, budget: &mut Budget) -> Result<Payload, Error> {
     let value = decode(input, limits)?;
-    validate(&value, limits, &mut |row, ids| {
-        entry(row, ids, limits, budget)
-    })?;
-    Ok(Payload(value))
+    let format = format(&value)?;
+    match format {
+        PayloadFormat::PreparedBinary64 => validate(&value, limits, &mut |row, ids| {
+            entry(row, ids, limits, budget)
+        })?,
+        PayloadFormat::ScalarDerivatives => {
+            budget.with_work_phase("scalar-derivative-golden", "nrz.prepare", |budget| {
+                derivative::validate(&value, limits, budget)
+            })?;
+        }
+    }
+    Ok(Payload { value, format })
+}
+
+/// Select by the two explicit envelope fields after bounded parsing.
+fn format(value: &Value) -> Result<PayloadFormat, Error> {
+    let root = Record::new(value, "$")?;
+    match root.text("namespace")? {
+        "org.naturrhythmuszentrum.test.golden.prepared-binary64" => {
+            ensure(
+                root.get("version")? == &serde_json::json!([1, 1, 0]),
+                Cause::Version,
+                "$.version",
+            )?;
+            Ok(PayloadFormat::PreparedBinary64)
+        }
+        "org.naturrhythmuszentrum.test.golden.scalar-derivatives" => {
+            ensure(
+                root.get("version")? == &serde_json::json!([1, 0, 0]),
+                Cause::Version,
+                "$.version",
+            )?;
+            Ok(PayloadFormat::ScalarDerivatives)
+        }
+        _ => Err(invalid(Cause::Namespace, "$.namespace")),
+    }
 }
 
 /// Read a bounded tree before choosing the arithmetic ledger for each entry.
@@ -252,6 +313,9 @@ fn validate_profiled(
     limits: Limits,
     mut profile: impl FnMut(usize) -> nrz_cas::limits::Limits,
 ) -> Result<(), Error> {
+    if matches!(format(value)?, PayloadFormat::ScalarDerivatives) {
+        return derivative::validate_profiled(value, limits);
+    }
     let count = Record::new(value, "$")?.array("entries")?.len();
     ensure(count <= limits.entries, Cause::Entries, "$.entries")?;
     let mut total_limits = checker_limits();
