@@ -1052,6 +1052,12 @@ The rows in this section were reviewed after `d22b2b41cd2448406e25b03259f01788ee
 |---------------|-------------------|----------------------|
 |`cas/src/trig/taylor.rs::check_sincos_taylor` (`[CAS-thm:cas:enclosure-sincos-taylor]`)|One Work at entry plus one for every exact factorial factor visit: 4m+5 visits for supplied degree m. Existing rational construction, multiplication, division and comparisons retain their separate request-derived charges. The caller's cumulative ledger keeps all spend on success and refusal, with no global population read. Standing: conforming under (`rule:nrz:work-independent-of-global-state`), (`rule:nrz:work-bounded-effort`).|The configured PolynomialDegree limit bounds m; the checker performs two finite factor loops, at most 4m+5 visits, and uses the caller's finite Work, ArithmeticSteps and rational bit ceilings. It owns no retry, separate ledger, heap index or retained copy; the checked claim transfers the supplied rational payload by value. At degree one and rho=1/2, exact success spends 12,714 Work and the one-below limit retains a refused prefix of 12,682 (`[CAS-test:unit:trig-taylor-remainder-boundaries]`).|
 
+**Table (Conditional guarded-phase analytic checks)** · `tab:nrz:lc-work-phase-analytic-route`
+
+|Route and owner|Charge and standing|Finite effort envelope|
+|---------------|-------------------|----------------------|
+|`scalar/src/prepared_phase.rs::PhaseChartProgram::new` half-Pi import|The direct half-Pi import charges 22+97-shift(n) for each of its two rational numerators n, where shift(n)=max(bit_width(n)-digits,0) for the selected binary format; it transfers a failed import prefix to the caller ledger. Standing: conditional finite chart preparation under (`rule:nrz:work-independent-of-global-state`), (`rule:nrz:work-bounded-effort`).|One bounded rational endpoint pair is imported once per candidate, under the finite candidate and spelling ceilings; no hidden retry or global table is charged.|
+
 **Table (Conditional sine/cosine exact allocation replay)** · `tab:nrz:lc-work-sincos-allocation-replay-route`
 
 |Route and owner|Charge and standing|Finite effort envelope|

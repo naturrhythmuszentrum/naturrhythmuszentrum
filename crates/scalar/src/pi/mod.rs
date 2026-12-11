@@ -161,6 +161,19 @@ impl<P: Scalar> PiEnclosure<P> {
         self.enclosure
     }
 
+    /// Import half pi directly from this theorem's rational numerators.
+    ///
+    /// The extra denominator bit is included in the caller's pi Work ledger;
+    /// no rounded native pi-to-half-pi conversion is treated as exact.
+    /// # Errors
+    /// Refuses exhausted import Work or unavailable finite endpoints.
+    pub fn half_enclosure(self, budget: &mut PiBudget) -> Result<Enclosure<P>, PiError> {
+        let storage = budget.storage(0, size_of::<Enclosure<P>>())?;
+        let half = binary::enclose_half(self.rational, budget)?;
+        budget.publish(storage);
+        Ok(half)
+    }
+
     /// Candidate chosen from the lower binary endpoint; no correct-rounding claim.
     #[must_use]
     pub const fn center(self) -> Finite<P> {
