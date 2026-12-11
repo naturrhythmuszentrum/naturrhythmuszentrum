@@ -80,6 +80,7 @@ const fn direction(value: Direction) -> u8 {
         Direction::Exclusion => 3,
         Direction::Structural => 4,
         Direction::Existence => 5,
+        Direction::Projection => 6,
     }
 }
 
@@ -92,6 +93,7 @@ fn read_direction(reader: &mut Reader<'_, '_>) -> Result<Direction, Fault> {
         3 => Ok(Direction::Exclusion),
         4 => Ok(Direction::Structural),
         5 => Ok(Direction::Existence),
+        6 => Ok(Direction::Projection),
         _ => Err(invalid()),
     }
 }
@@ -126,6 +128,7 @@ pub(super) fn encode(scope: &[u8], forms: &[Form], budget: &mut Budget) -> Resul
                     Recipe::FamilyCoverage => 2,
                     Recipe::SolveMembership => 3,
                     Recipe::EmptyCoverage => 4,
+                    Recipe::ScaleBand => 5,
                 })?;
                 out.count(premise.len())?;
                 out.raw(premise)?;
@@ -250,6 +253,7 @@ pub(super) fn decode(bytes: &[u8], scope: &[u8], budget: &mut Budget) -> Result<
                     2 => Recipe::FamilyCoverage,
                     3 => Recipe::SolveMembership,
                     4 => Recipe::EmptyCoverage,
+                    5 => Recipe::ScaleBand,
                     _ => return Err(invalid()),
                 };
                 let length = reader.index()? as usize;
