@@ -11,7 +11,7 @@ use crate::{
     SquarePairEvaluation, SquarePairNumericalError, SquarePairPublication, SquarePairRequest,
 };
 use nrz_bindings::{
-    BindingSymbols, Budget, Descriptor, Limits, ManagedChannel, ManagedTarget, SquarePairSymbols,
+    BindingSymbols, Budget, Descriptor, Limits, ManagedChannel, ManagedTarget, UnaryPairSymbols,
 };
 use std::mem::size_of;
 
@@ -129,7 +129,7 @@ fn setup_with_error(fixed: bool, error: f64) -> TestResult<Setup> {
         crate::Elementwise::Square,
     )?
     .check(ExecutionLimits::default())?;
-    let symbols = SquarePairSymbols::check(
+    let symbols = UnaryPairSymbols::check(
         &source_symbols,
         &coordinate_symbols,
         &output_symbols,

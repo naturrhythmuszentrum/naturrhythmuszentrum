@@ -17,8 +17,7 @@ use crate::{
 };
 use nrz_bindings::readings::algebra::{Location, limits::BudgetKind};
 use nrz_bindings::{
-    Budget, CheckedSensitivity, ManagedInventory, ManagedSymbol, SquarePairHeader,
-    SquarePairSymbols,
+    Budget, CheckedSensitivity, ManagedInventory, ManagedSymbol, UnaryPairHeader, UnaryPairSymbols,
 };
 use nrz_scalar::{ArithmeticContext, Enclosure, Finite};
 use std::{mem::size_of, rc::Rc};
@@ -39,7 +38,7 @@ pub struct SquarePairContinuationRequest {
     /// Complete original-coordinate derivative graph proof.
     proof: Rc<CheckedSensitivity>,
     /// Source and original coordinate identities.
-    symbols: SquarePairHeader,
+    symbols: UnaryPairHeader,
     /// Checked six-channel inventory, moved to membership during admission.
     inventory: Option<(Vec<ManagedSymbol>, ManagedInventory)>,
     /// Exact original host power represented by this continuation.
@@ -87,7 +86,7 @@ impl SquarePairContinuationRequest {
                 .power
                 .checked_mul(2)
                 .ok_or(SquarePairError::Resource)?;
-            let symbols = SquarePairSymbols::check_continuation(
+            let symbols = UnaryPairSymbols::check_continuation(
                 &input.symbols,
                 &input.result,
                 previous,

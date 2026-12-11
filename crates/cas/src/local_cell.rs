@@ -382,6 +382,33 @@ impl LocalMemberBuilder<'_> {
 }
 
 impl LocalChain {
+    /// Authenticate the three live cells of a sealed member result and their conclusion.
+    ///
+    /// # Errors
+    /// Refuses a foreign or retired cell, a wrong kind, or changed endpoints.
+    pub fn authenticate_member_step(
+        &self,
+        step: &LocalMemberStep,
+        budget: &mut Budget,
+    ) -> Result<(), Fault> {
+        budget.work(3, AT)?;
+        let value = self.checked(&step.value, CellKind::Expression)?;
+        let derivative = self.checked(&step.derivative, CellKind::Expression)?;
+        let judgment = self.checked(&step.judgment, CellKind::Derivative)?;
+        let CellContent::Derivative {
+            function,
+            derivative: concluded,
+            ..
+        } = &judgment.content
+        else {
+            return Err(Fault::invalid(InvalidCode::Reference, AT));
+        };
+        if function.id != value.id || concluded.id != derivative.id {
+            return Err(Fault::invalid(InvalidCode::EndpointMismatch, AT));
+        }
+        Ok(())
+    }
+
     /// Check and publish a complete member layer in one CAS transaction.
     ///
     /// The builder can append expressions only. Its result is checked as one
@@ -1691,7 +1718,7 @@ pub(crate) fn copy_graph_cells(
 
 #[cfg(test)]
 mod tests {
-    use super::{CellKind, LocalHandle};
+    use super::{CellKind, LocalHandle, LocalMemberStep};
     use crate::domain::{AmbientDomain, ContextDraft, HeaderDraft, RegionDraft, RegionExpr};
     use crate::error::{Fault, InvalidCode, Location};
     use crate::graph::{Cas, Reference};
@@ -1835,6 +1862,30 @@ mod tests {
         assert!(chain.checked(&step, CellKind::Derivative).is_ok());
         let escaped = escaped.ok_or("missing escaped handle")?;
         assert!(chain.checked(&escaped, CellKind::Expression).is_err());
+        let retired_step = LocalMemberStep {
+            value: escaped.clone(),
+            derivative: derivative.clone(),
+            judgment: step.clone(),
+        };
+        assert!(matches!(
+            chain.authenticate_member_step(&retired_step, &mut budget()?),
+            Err(Fault {
+                kind: crate::error::FaultKind::Invalid(InvalidCode::Reference),
+                ..
+            })
+        ));
+        let swapped_step = LocalMemberStep {
+            value: derivative.clone(),
+            derivative: square.clone(),
+            judgment: step.clone(),
+        };
+        assert!(matches!(
+            chain.authenticate_member_step(&swapped_step, &mut budget()?),
+            Err(Fault {
+                kind: crate::error::FaultKind::Invalid(InvalidCode::EndpointMismatch),
+                ..
+            })
+        ));
         let replacement =
             chain.append_expression(&mut cas, Operator::Free("x".into()), &[], &mut budget()?)?;
         assert_ne!(escaped.id, replacement.id);

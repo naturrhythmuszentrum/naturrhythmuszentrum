@@ -13,7 +13,7 @@ use crate::loan::{
 use nrz_bindings::readings::algebra::{Location, limits::BudgetKind};
 use nrz_bindings::{
     BindingSymbols, CheckedSensitivity, ManagedInventory, ManagedSymbol, QuantitySymbol,
-    SensitivityKernel, SensitivityRecipe, SquarePairHeader, SquarePairSymbols,
+    SensitivityKernel, SensitivityRecipe, UnaryPairHeader, UnaryPairSymbols,
 };
 use nrz_scalar::{ArithmeticContext, ArithmeticFailure, Enclosure, Finite};
 use std::rc::Rc;
@@ -35,7 +35,7 @@ pub struct SquarePairRequest {
     /// Symbolic proof constructed from the checked operation within matrix.
     proof: Rc<CheckedSensitivity>,
     /// Only the source and seed identities, without per-cell backing.
-    symbols: SquarePairHeader,
+    symbols: UnaryPairHeader,
     /// Checked per-cell inventory, absent only while the general owner holds it.
     inventory: Option<(Vec<ManagedSymbol>, ManagedInventory)>,
 }
@@ -47,7 +47,7 @@ impl SquarePairRequest {
     pub fn check(
         value: PointwiseRequest<f64>,
         coordinate: Option<BundlePin<f64>>,
-        symbols: SquarePairSymbols,
+        symbols: UnaryPairSymbols,
     ) -> Result<Self, SquarePairError> {
         let proof = crate::statistics::check_square_pair(
             &value.operation,
@@ -67,7 +67,7 @@ impl SquarePairRequest {
 
     /// Checked source, coordinate and seed retained beside the general owner.
     #[must_use]
-    pub const fn symbols(&self) -> &SquarePairHeader {
+    pub const fn symbols(&self) -> &UnaryPairHeader {
         &self.symbols
     }
 
@@ -194,7 +194,7 @@ pub struct SquarePairPublished {
     /// Original checked symbolic Square partial.
     proof: Rc<CheckedSensitivity>,
     /// Original seed and immediate checked Square source.
-    symbols: SquarePairHeader,
+    symbols: UnaryPairHeader,
     /// Exact six-channel value declaration retained for a checked continuation.
     result: BindingSymbols,
     /// Original host operand, retained across every checked unary continuation.
@@ -213,7 +213,7 @@ pub struct SquarePairPin {
     /// Original checked symbolic Square partial.
     proof: Rc<CheckedSensitivity>,
     /// Original seed and immediate checked Square source.
-    symbols: SquarePairHeader,
+    symbols: UnaryPairHeader,
     /// Exact six-channel value declaration.
     result: BindingSymbols,
     /// Original host operand across all continuations.

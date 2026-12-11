@@ -35,7 +35,7 @@ pub use named_point::{NamedPointRole, NamedPointSupport, NamedPointTarget};
 pub use parameters::{ParameterEntry, ParameterSymbol, ParameterTarget};
 pub use recipe::{CopyWitness, HomogeneousRecipe};
 pub use schema::SymbolSchema;
-pub use square_pair::{SquarePairHeader, SquarePairSymbols};
+pub use square_pair::{UnaryPairHeader, UnaryPairSymbols};
 pub use symbols::{BindingSymbols, CompanionKind, QuantitySymbol, SymbolKind};
 
 /// A refused exact symbol relation, independent of any numerical heap.
