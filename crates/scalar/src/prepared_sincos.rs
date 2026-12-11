@@ -73,6 +73,21 @@ pub struct SincosOutput<P: Scalar> {
     pub alternatives: [Option<SincosAlternative<P>>; 2],
 }
 
+/// Frozen native Taylor coefficients for one checked sine/cosine schedule.
+#[derive(Clone, Copy, Debug)]
+pub struct SincosCoefficients<P: Scalar> {
+    /// Outward sine coefficient intervals from the admitted native divisions.
+    sine: [Enclosure<P>; 13],
+    /// Outward cosine coefficient intervals from the same division schedule.
+    cosine: [Enclosure<P>; 13],
+    /// Inclusive Taylor degree paired with these arrays.
+    degree: usize,
+    /// Frozen schedule identity for the coefficient construction.
+    schedule_revision: u32,
+    /// Arithmetic environment revision used for every outward division.
+    arithmetic_revision: u32,
+}
+
 /// Fixed native schedule; a later owner proves its original correspondence.
 #[derive(Clone, Copy, Debug)]
 pub struct SincosProgram<P: Scalar> {
@@ -621,6 +636,80 @@ impl<P: Scalar> SincosProgram<P> {
         argument: Enclosure<P>,
         context: &ArithmeticContext,
     ) -> Result<SincosOutput<P>, SincosFailure> {
+        self.evaluate_with_coefficients(stratum_index, argument, None, context)
+    }
+
+    /// Freeze the native coefficient divisions once in the admitted environment.
+    /// # Errors
+    /// Refuses a foreign schedule, arithmetic revision or nonfinite division.
+    pub fn prepared_coefficients(
+        &self,
+        context: &ArithmeticContext,
+    ) -> Result<SincosCoefficients<P>, SincosFailure> {
+        if self.schedule_revision != 2 || self.revision != context.revision() || self.degree > 12 {
+            return Err(SincosFailure::ScheduleLimit);
+        }
+        self.build_coefficients(context)
+    }
+
+    /// Execute the fixed coefficient divisions for either conditional schedule.
+    fn build_coefficients(
+        &self,
+        context: &ArithmeticContext,
+    ) -> Result<SincosCoefficients<P>, SincosFailure> {
+        let one = Self::exact(P::ONE)?;
+        let mut sine = [one; 13];
+        let mut cosine = [one; 13];
+        for j in 1..=self.degree {
+            let two_j = u8::try_from(2 * j).map_err(|_| SincosFailure::ScheduleLimit)?;
+            let odd = P::from_u8(two_j - 1);
+            let even = P::from_u8(two_j);
+            let next_odd = P::from_u8(two_j + 1);
+            sine[j] = sine[j - 1]
+                .div(Self::exact(even)?, context)?
+                .div(Self::exact(next_odd)?, context)?
+                .negated();
+            cosine[j] = cosine[j - 1]
+                .div(Self::exact(odd)?, context)?
+                .div(Self::exact(even)?, context)?
+                .negated();
+        }
+        Ok(SincosCoefficients {
+            sine,
+            cosine,
+            degree: self.degree,
+            schedule_revision: self.schedule_revision,
+            arithmetic_revision: self.revision,
+        })
+    }
+
+    /// Evaluate only the frozen schedule and its identical prepared coefficient bits.
+    /// # Errors
+    /// Refuses altered coefficient identity, input guards, reduction, arithmetic or target.
+    pub fn evaluate_stratum_prepared(
+        &self,
+        stratum_index: usize,
+        argument: Enclosure<P>,
+        coefficients: &SincosCoefficients<P>,
+        context: &ArithmeticContext,
+    ) -> Result<SincosOutput<P>, SincosFailure> {
+        let same_degree = coefficients.degree == self.degree;
+        let same_schedule = coefficients.schedule_revision == self.schedule_revision;
+        let same_arithmetic = coefficients.arithmetic_revision == self.revision;
+        if !(same_degree && same_schedule && same_arithmetic) {
+            return Err(SincosFailure::ScheduleLimit);
+        }
+        self.evaluate_with_coefficients(stratum_index, argument, Some(coefficients), context)
+    }
+
+    /// Run one guarded point schedule with prepared or locally constructed coefficients.
+    fn evaluate_with_coefficients(
+        &self,
+        stratum_index: usize,
+        argument: Enclosure<P>,
+        coefficients: Option<&SincosCoefficients<P>>,
+        context: &ArithmeticContext,
+    ) -> Result<SincosOutput<P>, SincosFailure> {
         let _span =
             tracing::trace_span!("nrz.kernel", family = "prepared-sincos", revision = 1_u64)
                 .entered();
@@ -675,7 +764,7 @@ impl<P: Scalar> SincosProgram<P> {
             if count == alternatives.len() {
                 return Err(SincosFailure::UnresolvedReduction);
             }
-            let (sine, cosine) = self.polynomials(residual, context)?;
+            let (sine, cosine) = self.polynomials(residual, coefficients, context)?;
             let (sine, cosine) = match quadrant.rem_euclid(4) {
                 0 => (sine, cosine),
                 1 => (cosine, sine.negated()),
@@ -768,6 +857,7 @@ impl<P: Scalar> SincosProgram<P> {
     fn polynomials(
         &self,
         residual: Enclosure<P>,
+        prepared: Option<&SincosCoefficients<P>>,
         context: &ArithmeticContext,
     ) -> Result<(Enclosure<P>, Enclosure<P>), SincosFailure> {
         let rho = residual.abs().upper().get();
@@ -775,29 +865,19 @@ impl<P: Scalar> SincosProgram<P> {
         if outside_radius {
             return Err(SincosFailure::UnresolvedReduction);
         }
-        let one = Self::exact(P::ONE)?;
         let z = residual.square(context)?;
-        let mut sin_coefficients = [one; 13];
-        let mut cos_coefficients = [one; 13];
-        for j in 1..=self.degree {
-            let two_j = u8::try_from(2 * j).map_err(|_| SincosFailure::ScheduleLimit)?;
-            let odd = P::from_u8(two_j - 1);
-            let even = P::from_u8(two_j);
-            let next_odd = P::from_u8(two_j + 1);
-            sin_coefficients[j] = sin_coefficients[j - 1]
-                .div(Self::exact(even)?, context)?
-                .div(Self::exact(next_odd)?, context)?
-                .negated();
-            cos_coefficients[j] = cos_coefficients[j - 1]
-                .div(Self::exact(odd)?, context)?
-                .div(Self::exact(even)?, context)?
-                .negated();
-        }
-        let mut sine = sin_coefficients[self.degree];
-        let mut cosine = cos_coefficients[self.degree];
+        let owned;
+        let coefficients = if let Some(prepared) = prepared {
+            prepared
+        } else {
+            owned = self.build_coefficients(context)?;
+            &owned
+        };
+        let mut sine = coefficients.sine[self.degree];
+        let mut cosine = coefficients.cosine[self.degree];
         for j in (0..self.degree).rev() {
-            sine = sine.mul_add(z, sin_coefficients[j], context)?;
-            cosine = cosine.mul_add(z, cos_coefficients[j], context)?;
+            sine = sine.mul_add(z, coefficients.sine[j], context)?;
+            cosine = cosine.mul_add(z, coefficients.cosine[j], context)?;
         }
         sine = sine.mul(residual, context)?;
         let (sin_tail, cos_tail) = self.frozen.map_or_else(
@@ -914,9 +994,28 @@ mod tests {
             )?;
             assert_eq!(program.schedule_revision, 2);
             assert!(program.frozen.is_some());
+            let coefficients = program.prepared_coefficients(&context)?;
             for value in [P::ZERO, P::ZERO.next_up(), P::from_u8(1), P::from_u8(16)] {
-                program.evaluate(value, &context)?;
+                let ordinary = program.evaluate(value, &context)?;
+                let prepared = program.evaluate_stratum_prepared(
+                    0,
+                    Enclosure::singleton(Finite::new(value)?),
+                    &coefficients,
+                    &context,
+                )?;
+                assert_eq!(prepared, ordinary);
             }
+            let mut changed = coefficients;
+            changed.sine[0] = Enclosure::singleton(Finite::new(P::from_u8(2))?);
+            assert_ne!(
+                program.evaluate_stratum_prepared(
+                    0,
+                    Enclosure::singleton(Finite::new(P::ONE)?),
+                    &changed,
+                    &context,
+                ),
+                Ok(program.evaluate(P::ONE, &context)?)
+            );
             let total_work = budget.usage().work;
             let preflight = 1
                 + (4 + 1)
