@@ -30,9 +30,11 @@ const CHART_AT: Location = Location::new("guarded phase chart signs");
 const DOMAIN_AT: Location = Location::new("guarded phase original domain");
 /// Resource and invalid-claim location for positive original normalization.
 const NORMAL_AT: Location = Location::new("guarded phase positive normalization");
+/// Resource and invalid-claim location for an original disjoint chart cover.
+const COVER_AT: Location = Location::new("guarded phase original chart cover");
 
 /// The six disjoint sign charts of one nonzero original Real pair.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum PhaseChart {
     /// Strictly positive real component; the imaginary component may have either sign.
     PositiveReal,
@@ -48,8 +50,429 @@ pub enum PhaseChart {
     NegativeImaginaryAxis,
 }
 
+/// Checked finite cover of one original source domain by distinct chart regions.
+///
+/// Every member has the exact sign proof of its named chart; the original
+/// Cover and pairwise Disjoint theorem roots are retained in chart-key order.
+/// This record is a retained component of the original `CheckedPhaseArgument`
+/// statement family. It supplies chart partition authority to that family;
+/// it does not stand for the statement, its principal inverse and range law,
+/// consumer correspondence, or native numerical error authority.
+#[derive(Clone, Debug)]
+pub struct CheckedPhaseCover {
+    /// Original source shared by every member.
+    source: PhaseSource,
+    /// Context of the global cover and disjoint theorems.
+    context: Handle,
+    /// Exact covered region.
+    domain: Handle,
+    /// Original sign proof roots in chart-key order.
+    charts: Vec<PhaseCoveredChart>,
+    /// Admissible region of each chart context.
+    regions: Vec<Handle>,
+    /// Complete-cover theorem root.
+    cover_proof: Handle,
+    /// Member-to-domain Subset theorem roots.
+    subset_proofs: Vec<Handle>,
+    /// Pairwise disjoint theorem roots.
+    disjoint_proofs: Vec<Handle>,
+}
+
+/// Retained roots of one already checked original chart, without proof-byte copies.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PhaseCoveredChart {
+    /// Original chart key.
+    chart: PhaseChart,
+    /// Exact context whose admissible region is this cover member.
+    context: Handle,
+    /// Checked first-coordinate sign proof if this chart needs one.
+    a_proof: Option<Handle>,
+    /// Checked second-coordinate sign proof if this chart needs one.
+    b_proof: Option<Handle>,
+}
+
+impl PhaseCoveredChart {
+    /// Original chart key.
+    #[must_use]
+    pub const fn chart(&self) -> PhaseChart {
+        self.chart
+    }
+
+    /// Exact chart context.
+    #[must_use]
+    pub const fn context(&self) -> &Handle {
+        &self.context
+    }
+
+    /// Original sign proof roots in first, second order.
+    #[must_use]
+    pub const fn proof_roots(&self) -> (Option<&Handle>, Option<&Handle>) {
+        (self.a_proof.as_ref(), self.b_proof.as_ref())
+    }
+}
+
+/// Move only the already checked chart identities and proof roots into a cover.
+fn covered_chart_root(chart: &CheckedPhaseChart) -> PhaseCoveredChart {
+    PhaseCoveredChart {
+        chart: chart.chart,
+        context: chart.context.clone(),
+        a_proof: chart.a_sign.as_ref().map(|witness| witness.proof().clone()),
+        b_proof: chart.b_sign.as_ref().map(|witness| witness.proof().clone()),
+    }
+}
+
+/// Existing checked facts for one original chart partition.
+#[derive(Clone, Copy, Debug)]
+pub struct PhaseCoverEvidence<'a> {
+    /// Distinct chart sign checks in chart-key order.
+    pub charts: &'a [CheckedPhaseChart],
+    /// Complete Cover theorem for the original domain.
+    pub cover: &'a VerifiedWitness,
+    /// One member-to-domain Subset theorem per chart, in chart-key order.
+    pub subsets: &'a [VerifiedWitness],
+    /// Pairwise Disjoint theorems in ascending chart-pair order.
+    pub disjoint: &'a [VerifiedWitness],
+}
+
+/// Verify every checked chart member lies inside the complete original domain.
+fn checked_phase_subsets(
+    cas: &Cas,
+    context: &Handle,
+    domain: &Handle,
+    regions: &[Handle],
+    subsets: &[VerifiedWitness],
+    budget: &mut Budget,
+) -> Result<Vec<Handle>, Fault> {
+    let mut proofs = Vec::new();
+    proofs
+        .try_reserve_exact(subsets.len())
+        .map_err(|_| Fault::allocation(COVER_AT))?;
+    for (region, witness) in regions.iter().zip(subsets) {
+        cas.checked(witness.proof(), budget)?;
+        let expected = matches!(&witness.judgment().statement,
+            Statement::Subset { subset, superset } if subset == region && superset == domain);
+        if witness.judgment().context != *context || !expected {
+            return Err(Fault::invalid(InvalidCode::PhaseChartMismatch, COVER_AT));
+        }
+        proofs.push(witness.proof().clone());
+    }
+    Ok(proofs)
+}
+
+/// Fixed copied payload of the retained root and exact proof-handle arrays.
+fn phase_cover_bytes(charts: usize, regions: usize, subsets: usize, pairs: usize) -> u64 {
+    let bytes = size_of::<CheckedPhaseCover>()
+        .saturating_add(charts.saturating_mul(size_of::<PhaseCoveredChart>()))
+        .saturating_add(regions.saturating_mul(size_of::<Handle>()))
+        .saturating_add(subsets.saturating_mul(size_of::<Handle>()))
+        .saturating_add(pairs.saturating_mul(size_of::<Handle>()));
+    u64::try_from(bytes).unwrap_or(u64::MAX)
+}
+
+impl CheckedPhaseCover {
+    /// Original source named by every checked chart.
+    #[must_use]
+    pub const fn source(&self) -> &PhaseSource {
+        &self.source
+    }
+
+    /// Complete original covered region.
+    #[must_use]
+    pub const fn domain(&self) -> &Handle {
+        &self.domain
+    }
+
+    /// Chart-key-ordered retained members.
+    #[must_use]
+    pub fn charts(&self) -> &[PhaseCoveredChart] {
+        &self.charts
+    }
+
+    /// Exact member regions in the same chart-key order.
+    #[must_use]
+    pub fn regions(&self) -> &[Handle] {
+        &self.regions
+    }
+
+    /// Original complete-cover theorem root.
+    #[must_use]
+    pub const fn cover_proof(&self) -> &Handle {
+        &self.cover_proof
+    }
+
+    /// Checked exact member-to-domain inclusion roots in chart-key order.
+    #[must_use]
+    pub fn subset_proofs(&self) -> &[Handle] {
+        &self.subset_proofs
+    }
+
+    /// Pairwise Disjoint theorem roots in ascending chart-pair order.
+    #[must_use]
+    pub fn disjoint_proofs(&self) -> &[Handle] {
+        &self.disjoint_proofs
+    }
+
+    /// Join this cover to positive original normalization on the identical source.
+    /// # Errors
+    /// Refuses a changed original context, domain or pair.
+    pub fn check_nonzero(
+        &self,
+        nonzero: &CheckedPhaseNonzero,
+        budget: &mut Budget,
+    ) -> Result<(), Fault> {
+        budget.work(1, COVER_AT)?;
+        if self.source != nonzero.domain.source
+            || self.context != nonzero.domain.context
+            || self.domain != nonzero.domain.domain
+        {
+            return Err(Fault::invalid(InvalidCode::PhaseChartMismatch, COVER_AT));
+        }
+        Ok(())
+    }
+}
+
+/// Check a complete ordered chart partition and its exact set theorems.
+///
+/// A restricted original domain may need fewer than six nonempty chart members:
+/// the checked Cover theorem, not an omitted case or a float sign, establishes
+/// completeness. Every chart context must name its exact member as admissible.
+/// Each supplied theorem is checked in the same store and original context.
+/// # Errors
+/// Refuses missing, repeated, unordered, foreign or mismatched chart evidence.
+pub fn check_phase_chart_cover(
+    cas: &Cas,
+    source: &CheckedPhaseSource,
+    context: &Handle,
+    domain: &Handle,
+    evidence: PhaseCoverEvidence<'_>,
+    budget: &mut Budget,
+) -> Result<CheckedPhaseCover, Fault> {
+    let PhaseCoverEvidence {
+        charts,
+        cover,
+        subsets,
+        disjoint,
+    } = evidence;
+    budget.work(1, COVER_AT)?;
+    let pairs = charts.len().saturating_mul(charts.len().saturating_sub(1)) / 2;
+    if charts.is_empty()
+        || charts.len() > 6
+        || subsets.len() != charts.len()
+        || disjoint.len() != pairs
+    {
+        return Err(Fault::invalid(InvalidCode::PhaseChartMismatch, COVER_AT));
+    }
+    let header = cas.context_header(context, budget)?;
+    if cas.admissible_region(context, budget)? != *domain {
+        return Err(Fault::invalid(InvalidCode::PhaseChartMismatch, COVER_AT));
+    }
+    let mut regions = Vec::new();
+    regions
+        .try_reserve_exact(charts.len())
+        .map_err(|_| Fault::allocation(COVER_AT))?;
+    let mut chart_roots = Vec::new();
+    chart_roots
+        .try_reserve_exact(charts.len())
+        .map_err(|_| Fault::allocation(COVER_AT))?;
+    let mut previous = None;
+    for chart in charts {
+        if previous.is_some_and(|last| chart.chart <= last)
+            || chart.source != *source.source()
+            || cas.context_header(&chart.context, budget)? != header
+        {
+            return Err(Fault::invalid(InvalidCode::PhaseChartMismatch, COVER_AT));
+        }
+        chart.check_expected(cas, source, &chart.context, chart.chart, budget)?;
+        chart_hypotheses_in_cover(cas, chart, context, budget)?;
+        regions.push(cas.admissible_region(&chart.context, budget)?);
+        chart_roots.push(covered_chart_root(chart));
+        previous = Some(chart.chart);
+    }
+    cas.checked(cover.proof(), budget)?;
+    let Statement::Cover {
+        domain: proved,
+        members,
+    } = &cover.judgment().statement
+    else {
+        return Err(Fault::invalid(InvalidCode::PhaseChartMismatch, COVER_AT));
+    };
+    if cover.judgment().context != *context
+        || proved != domain
+        || members.len() != regions.len()
+        || !members.iter().all(|member| regions.contains(member))
+        || !regions.iter().all(|region| members.contains(region))
+    {
+        return Err(Fault::invalid(InvalidCode::PhaseChartMismatch, COVER_AT));
+    }
+    let subset_proofs = checked_phase_subsets(cas, context, domain, &regions, subsets, budget)?;
+    let mut proofs = Vec::new();
+    proofs
+        .try_reserve_exact(pairs)
+        .map_err(|_| Fault::allocation(COVER_AT))?;
+    let mut witnesses = disjoint.iter();
+    for (index, left) in regions.iter().enumerate() {
+        for right in regions.iter().skip(index + 1) {
+            let witness = witnesses
+                .next()
+                .ok_or_else(|| Fault::invalid(InvalidCode::PhaseChartMismatch, COVER_AT))?;
+            cas.checked(witness.proof(), budget)?;
+            let expected = matches!(&witness.judgment().statement,
+                Statement::Disjoint { left: proved_left, right: proved_right }
+                if proved_left == left && proved_right == right);
+            if witness.judgment().context != *context || !expected {
+                return Err(Fault::invalid(InvalidCode::PhaseChartMismatch, COVER_AT));
+            }
+            proofs.push(witness.proof().clone());
+        }
+    }
+    let bytes = phase_cover_bytes(
+        chart_roots.len(),
+        regions.len(),
+        subset_proofs.len(),
+        proofs.len(),
+    );
+    budget.work(
+        bytes.saturating_add(2 * (2 * charts.len() + pairs + 3) as u64),
+        COVER_AT,
+    )?;
+    budget.check(BudgetKind::OutputBytes, bytes, COVER_AT)?;
+    Ok(CheckedPhaseCover {
+        source: source.source().clone(),
+        context: context.clone(),
+        domain: domain.clone(),
+        charts: chart_roots,
+        regions,
+        cover_proof: cover.proof().clone(),
+        subset_proofs,
+        disjoint_proofs: proofs,
+    })
+}
+
+/// A checked chart cannot import assumptions outside its receiving cover frame.
+fn chart_hypotheses_in_cover(
+    cas: &Cas,
+    chart: &CheckedPhaseChart,
+    context: &Handle,
+    budget: &mut Budget,
+) -> Result<(), Fault> {
+    for sign in [&chart.a_sign, &chart.b_sign].into_iter().flatten() {
+        for hypothesis in sign.hypotheses() {
+            if !crate::context_check::ancestor(
+                cas,
+                cas.checked(&hypothesis.context, budget)?,
+                cas.checked(context, budget)?,
+                budget,
+            )? {
+                return Err(Fault::invalid(InvalidCode::PhaseChartMismatch, COVER_AT));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Extra original sign needed by a selected numerical row recipe.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PhaseRowPremise {
+    /// The positive real axis returns exact zero only for a proved zero b.
+    PositiveRealAxis,
+    /// A b-denominator recipe has a strictly positive denominator.
+    PositiveBDenominator,
+    /// A b-denominator recipe has a strictly negative denominator.
+    NegativeBDenominator,
+}
+
+/// Same-store checked original chart signs, retained with their proof roots.
+///
+/// This is one chart premise. It does not assert a complete disjoint cover or
+/// an inverse phase law.
+#[derive(Clone, Debug)]
+pub struct CheckedPhaseChart {
+    /// Original source identity named by the checked sign theorems.
+    source: PhaseSource,
+    /// Mathematical context whose admissible region was checked.
+    context: Handle,
+    /// One of the six closed chart sign patterns.
+    chart: PhaseChart,
+    /// Checked exact first-component sign when this chart requires one.
+    a_sign: Option<VerifiedWitness>,
+    /// Checked exact second-component sign when this chart requires one.
+    b_sign: Option<VerifiedWitness>,
+}
+
+impl CheckedPhaseChart {
+    /// Original source bound to this chart premise.
+    #[must_use]
+    pub const fn source(&self) -> &PhaseSource {
+        &self.source
+    }
+
+    /// Checked chart sign pattern.
+    #[must_use]
+    pub const fn chart(&self) -> PhaseChart {
+        self.chart
+    }
+
+    /// Check the additional original sign selected by an axis or b-denominator recipe.
+    /// # Errors
+    /// Refuses a foreign source, context, chart or sign theorem.
+    pub fn check_row_premise(
+        &self,
+        cas: &Cas,
+        source: &CheckedPhaseSource,
+        context: &Handle,
+        premise: PhaseRowPremise,
+        b_sign: &VerifiedWitness,
+        budget: &mut Budget,
+    ) -> Result<(), Fault> {
+        budget.work(1, CHART_AT)?;
+        if self.source != *source.source()
+            || self.context != *context
+            || self.chart != PhaseChart::PositiveReal
+        {
+            return Err(Fault::invalid(InvalidCode::PhaseChartMismatch, CHART_AT));
+        }
+        let b = match source.source() {
+            PhaseSource::RealPair { b, .. } | PhaseSource::ComplexTarget { b, .. } => b,
+        };
+        let expected = match premise {
+            PhaseRowPremise::PositiveRealAxis => RealSignConclusion::Zero,
+            PhaseRowPremise::PositiveBDenominator => RealSignConclusion::Positive,
+            PhaseRowPremise::NegativeBDenominator => RealSignConclusion::Negative,
+        };
+        let region = cas.admissible_region(context, budget)?;
+        chart_sign(cas, b_sign, context, &region, b, expected, budget)
+    }
+
+    /// Recheck the retained proofs against one expected original chart.
+    /// # Errors
+    /// Refuses a changed source, context, chart, proof store or sign pattern.
+    pub fn check_expected(
+        &self,
+        cas: &Cas,
+        expected: &CheckedPhaseSource,
+        context: &Handle,
+        chart: PhaseChart,
+        budget: &mut Budget,
+    ) -> Result<(), Fault> {
+        budget.work(1, CHART_AT)?;
+        if self.source != *expected.source() || self.context != *context || self.chart != chart {
+            return Err(Fault::invalid(InvalidCode::PhaseChartMismatch, CHART_AT));
+        }
+        check_phase_chart_signs(
+            cas,
+            expected,
+            context,
+            chart,
+            self.a_sign.as_ref(),
+            self.b_sign.as_ref(),
+            budget,
+        )?;
+        Ok(())
+    }
+}
+
 /// Checked original definedness witnesses in source-component order.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub enum PhaseSourceGuards<'a> {
     /// Both Real components have their own exact Defined premise.
     RealPair {
@@ -67,6 +490,88 @@ pub enum PhaseSourceGuards<'a> {
         /// Definedness of its `ImagPart` projection.
         b: &'a VerifiedWitness,
     },
+}
+
+/// Same-store definedness of every original phase source component.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CheckedPhaseDomain {
+    /// Original Real pair or Complex target with exact projections.
+    source: PhaseSource,
+    /// Common checked mathematical context.
+    context: Handle,
+    /// Exact domain of each Defined theorem.
+    domain: Handle,
+    /// Proof roots in target, first, second order; a Real pair has no target.
+    proofs: [Option<Handle>; 3],
+}
+
+impl CheckedPhaseDomain {
+    /// Original mathematical source identity.
+    #[must_use]
+    pub const fn source(&self) -> &PhaseSource {
+        &self.source
+    }
+
+    /// Common mathematical context of the retained Defined theorems.
+    #[must_use]
+    pub const fn context(&self) -> &Handle {
+        &self.context
+    }
+
+    /// Exact original domain of the retained Defined theorems.
+    #[must_use]
+    pub const fn domain(&self) -> &Handle {
+        &self.domain
+    }
+
+    /// Retained exact proof-root identities in target, first, second order.
+    #[must_use]
+    pub const fn proof_roots(&self) -> &[Option<Handle>; 3] {
+        &self.proofs
+    }
+
+    /// Recheck the retained source and all original Defined proof roots.
+    /// # Errors
+    /// Refuses another source, context, domain, proof or CAS store.
+    pub fn check_expected(
+        &self,
+        cas: &Cas,
+        source: &CheckedPhaseSource,
+        context: &Handle,
+        domain: &Handle,
+        guards: PhaseSourceGuards<'_>,
+        budget: &mut Budget,
+    ) -> Result<(), Fault> {
+        let copied_proofs = match &guards {
+            PhaseSourceGuards::RealPair { .. } => 2,
+            PhaseSourceGuards::ComplexTarget { .. } => 3,
+        };
+        budget.work(1 + 2 * copied_proofs, DOMAIN_AT)?;
+        let expected = domain_proofs(&guards);
+        if self.source != *source.source()
+            || self.context != *context
+            || self.domain != *domain
+            || self.proofs != expected
+        {
+            return Err(Fault::invalid(InvalidCode::PhaseDomainMismatch, DOMAIN_AT));
+        }
+        check_phase_source_domain(cas, source, context, domain, guards, budget)?;
+        Ok(())
+    }
+}
+
+/// Match a Real pair or Complex target's ordered Defined proof inventory.
+fn domain_proofs(guards: &PhaseSourceGuards<'_>) -> [Option<Handle>; 3] {
+    match guards {
+        PhaseSourceGuards::RealPair { a, b } => {
+            [None, Some(a.proof().clone()), Some(b.proof().clone())]
+        }
+        PhaseSourceGuards::ComplexTarget { target, a, b } => [
+            Some(target.proof().clone()),
+            Some(a.proof().clone()),
+            Some(b.proof().clone()),
+        ],
+    }
 }
 
 /// An original Real pair or the exact projections of one Complex target.
@@ -196,8 +701,8 @@ fn source_defined(
 
 /// Check the exact original source's complete component definedness inventory.
 ///
-/// The returned success is a premise check. The nonzero-domain, normalization,
-/// inverse/range and complete chart-cover proofs remain separate obligations.
+/// The returned object retains the exact Defined proof roots. The positive
+/// normalization, inverse/range and complete chart-cover proofs remain separate.
 /// For a Complex target the original target is kept Complex and both projection
 /// guards must refer to that same checked target's exact projection expressions.
 ///
@@ -211,7 +716,7 @@ pub fn check_phase_source_domain(
     domain: &Handle,
     guards: PhaseSourceGuards<'_>,
     budget: &mut Budget,
-) -> Result<(), Fault> {
+) -> Result<CheckedPhaseDomain, Fault> {
     budget.work(1, DOMAIN_AT)?;
     check_phase_source(cas, source.source().clone(), budget)?;
     let (a, b) = match source.source() {
@@ -223,7 +728,7 @@ pub fn check_phase_source_domain(
     if *domain != cas.admissible_region(context, budget)? {
         return Err(Fault::invalid(InvalidCode::PhaseDomainMismatch, DOMAIN_AT));
     }
-    match (source.source(), guards) {
+    match (source.source(), &guards) {
         (PhaseSource::RealPair { .. }, PhaseSourceGuards::RealPair { a: ga, b: gb }) => {
             source_defined(cas, a, context, domain, ga, budget)?;
             source_defined(cas, b, context, domain, gb, budget)?;
@@ -242,7 +747,26 @@ pub fn check_phase_source_domain(
         }
         _ => return Err(Fault::invalid(InvalidCode::PhaseDomainMismatch, DOMAIN_AT)),
     }
-    Ok(())
+    let edges = match source.source() {
+        PhaseSource::RealPair { .. } => 6,
+        PhaseSource::ComplexTarget { .. } => 8,
+    };
+    budget.work(
+        size_of::<CheckedPhaseDomain>() as u64 + 2 * edges,
+        DOMAIN_AT,
+    )?;
+    budget.check(
+        BudgetKind::OutputBytes,
+        size_of::<CheckedPhaseDomain>() as u64,
+        DOMAIN_AT,
+    )?;
+    let proofs = domain_proofs(&guards);
+    Ok(CheckedPhaseDomain {
+        source: source.source().clone(),
+        context: context.clone(),
+        domain: domain.clone(),
+        proofs,
+    })
 }
 
 /// Checked equality of one positive root with the original pair's sum of squares.
@@ -263,6 +787,66 @@ pub struct CheckedPhaseNormalization {
     positive_proof: Handle,
     /// Checked square-equation theorem root in this CAS store.
     equality_proof: Handle,
+}
+
+/// Positive normalization and complete Defined premises on one original source.
+///
+/// Since `rho>0` and `rho²=a²+b²`, the two defined original components cannot
+/// both be zero on this domain. This does not select a chart or phase inverse.
+#[derive(Clone, Debug)]
+pub struct CheckedPhaseNonzero {
+    /// Complete original component definedness.
+    domain: CheckedPhaseDomain,
+    /// Checked positive normalization of exactly those components.
+    normalization: CheckedPhaseNormalization,
+}
+
+impl CheckedPhaseNonzero {
+    /// Retained original source and component proof inventory.
+    #[must_use]
+    pub const fn domain(&self) -> &CheckedPhaseDomain {
+        &self.domain
+    }
+
+    /// Retained positive root and exact square equation.
+    #[must_use]
+    pub const fn normalization(&self) -> &CheckedPhaseNormalization {
+        &self.normalization
+    }
+}
+
+/// Join component definedness and positive normalization on one original domain.
+///
+/// This admits only the nonzero premise. A chart cover, principal inverse and
+/// numerical enclosure remain separate checked obligations.
+/// # Errors
+/// Refuses a changed original source, context or domain, or exhausted Work.
+pub fn check_phase_nonzero(
+    domain: &CheckedPhaseDomain,
+    normalization: &CheckedPhaseNormalization,
+    budget: &mut Budget,
+) -> Result<CheckedPhaseNonzero, Fault> {
+    budget.work(1, NORMAL_AT)?;
+    if domain.source != normalization.source
+        || domain.context != normalization.context
+        || domain.domain != normalization.domain
+    {
+        return Err(Fault::invalid(
+            InvalidCode::PhaseNormalizationMismatch,
+            NORMAL_AT,
+        ));
+    }
+    let bytes = u64::try_from(size_of::<CheckedPhaseNonzero>()).unwrap_or(u64::MAX);
+    let edges = match &domain.source {
+        PhaseSource::RealPair { .. } => 13,
+        PhaseSource::ComplexTarget { .. } => 16,
+    };
+    budget.work(bytes.saturating_add(2 * edges), NORMAL_AT)?;
+    budget.check(BudgetKind::OutputBytes, bytes, NORMAL_AT)?;
+    Ok(CheckedPhaseNonzero {
+        domain: domain.clone(),
+        normalization: normalization.clone(),
+    })
 }
 
 /// Original positive-root and equality premises for one phase source.
@@ -504,7 +1088,7 @@ pub fn check_phase_chart_signs(
     a_sign: Option<&VerifiedWitness>,
     b_sign: Option<&VerifiedWitness>,
     budget: &mut Budget,
-) -> Result<(), Fault> {
+) -> Result<CheckedPhaseChart, Fault> {
     budget.work(1, CHART_AT)?;
     check_phase_source(cas, source.source().clone(), budget)?;
     let (a, b) = match source.source() {
@@ -547,7 +1131,32 @@ pub fn check_phase_chart_signs(
             _ => return Err(Fault::invalid(InvalidCode::PhaseChartMismatch, CHART_AT)),
         }
     }
-    Ok(())
+    let copied = [a_sign, b_sign]
+        .into_iter()
+        .flatten()
+        .try_fold(0_u64, |total, witness| {
+            let bytes = u64::try_from(witness.exported_byte_len())
+                .ok()
+                .and_then(|length| length.checked_add(size_of::<VerifiedWitness>() as u64))
+                .and_then(|length| length.checked_add(2))
+                .ok_or_else(|| Fault::capacity(BudgetKind::Work, CHART_AT))?;
+            total
+                .checked_add(bytes)
+                .ok_or_else(|| Fault::capacity(BudgetKind::Work, CHART_AT))
+        })?;
+    let source_edges = match source.source() {
+        PhaseSource::RealPair { .. } => 3,
+        PhaseSource::ComplexTarget { .. } => 4,
+    };
+    budget.work(copied.saturating_add(2 * source_edges), CHART_AT)?;
+    budget.check(BudgetKind::OutputBytes, copied, CHART_AT)?;
+    Ok(CheckedPhaseChart {
+        source: source.source().clone(),
+        context: context.clone(),
+        chart,
+        a_sign: a_sign.cloned(),
+        b_sign: b_sign.cloned(),
+    })
 }
 
 /// Conditional analytic theorem for the two half-angle arctangent schedule.
@@ -591,6 +1200,32 @@ impl CheckedPhaseAtan {
     #[must_use]
     pub const fn formal_schema(&self) -> &'static crate::emptiness::LemmaSchema {
         &SCHEMA
+    }
+
+    /// Bind a scalar row's small rational radius and degree to this exact theorem.
+    ///
+    /// The scalar constructor independently imports this fraction outward,
+    /// requires its represented guard to be at most the lower import, and
+    /// derives the tail from the upper import. This comparison binds the same
+    /// exact fraction and polynomial degree across the two owners.
+    /// # Errors
+    /// Refuses a changed fraction, zero denominator, degree or exact resources.
+    pub fn check_native_row(
+        &self,
+        numerator: u8,
+        denominator: u8,
+        degree: u32,
+        budget: &mut Budget,
+    ) -> Result<(), Fault> {
+        budget.work(1, AT)?;
+        if denominator == 0 || degree != self.claim.degree {
+            return Err(Fault::invalid(InvalidCode::PhaseAtanDomain, AT));
+        }
+        let radius = Rational::from_ratio(i64::from(numerator), u64::from(denominator), budget)?;
+        if radius.compare(&self.claim.radius, budget)? != Ordering::Equal {
+            return Err(Fault::invalid(InvalidCode::PhaseAtanDomain, AT));
+        }
+        Ok(())
     }
 }
 
@@ -762,6 +1397,9 @@ mod tests {
                 ..
             }
         ));
+        checked.check_native_row(1, 3, 1, &mut budget)?;
+        assert!(checked.check_native_row(2, 3, 1, &mut budget).is_err());
+        assert!(checked.check_native_row(1, 3, 2, &mut budget).is_err());
         let mut wrong_radius = claim.clone();
         wrong_radius.radius = Rational::from_ratio(1, 4, &mut budget)?;
         let fault = check_phase_atan(wrong_radius, &mut Budget::new(Limits::default())?)

@@ -478,6 +478,8 @@ Formal primitive `real.sign`, version 1. Checked ordered-field sign inferences e
 
 Formal primitive `region.construct`, version 1. A region constructor satisfies its exact defining membership law. Required premises: No ordered proof premises; the original typed region constructor. Standing: Lemma; instances are CAS-checked.
 
+For `Disjoint`, two strict positive guards over the same base region also suffice when their Real operands are exact negations. The original complementary `GuardTrue` and `GuardFalse` case remains admitted; the two nonempty phase charts exercise the opposite-sign case (`test:integration:phase-chart-opposite-sign-cover`).
+
 **Theorem (Primitive region.decide)** · `thm:cas:primitive-region-decide`
 
 Formal primitive `region.decide`, version 2. Exact finite cells or a checked emptiness DAG establish the stated regional relation. Required premises: Zero or more earlier proofs consumed by the certificate, including complete covers and qualified sign, equality or empty-region facts. Standing: Lemma; instances are CAS-checked.

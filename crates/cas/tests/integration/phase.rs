@@ -2,7 +2,7 @@
 //! Original chart sign proofs must name the exact source components and region.
 
 use crate::testing::readings::{Fixture as ReadingFixture, ledger};
-use crate::testing::strict_sign::fixture;
+use crate::testing::strict_sign::{fixture, guarded};
 use crate::testing::trig::Fixture;
 use nrz_cas::domain::{
     AmbientDomain, AssumptionDraft, ContextDraft, HypothesisRef, RegionDraft, RegionExpr,
@@ -15,9 +15,10 @@ use nrz_cas::solving::{
 };
 use nrz_cas::syntax::{Draft, Operator, PredicateKind};
 use nrz_cas::{
-    Cas, FaultKind, Handle, InvalidCode, PhaseChart, PhaseNormalizationEvidence, PhaseSource,
-    PhaseSourceGuards, Rational, Reference, check_phase_chart_signs, check_phase_normalization,
-    check_phase_source, check_phase_source_domain,
+    Cas, FaultKind, Handle, InvalidCode, PhaseChart, PhaseCoverEvidence,
+    PhaseNormalizationEvidence, PhaseRowPremise, PhaseSource, PhaseSourceGuards, Rational,
+    Reference, check_phase_chart_cover, check_phase_chart_signs, check_phase_nonzero,
+    check_phase_normalization, check_phase_source, check_phase_source_domain,
 };
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -57,9 +58,32 @@ fn literal_zero(
     Ok(cas.check_proof(context, &[draft], &mut ledger()?)?)
 }
 
+fn region_theorem(
+    cas: &mut Cas,
+    context: &Handle,
+    conclusion: Statement,
+) -> TestResult<nrz_cas::proof::VerifiedWitness> {
+    Ok(cas.check_proof(
+        context,
+        &[ApplicationDraft {
+            rule: Primitive::RegionConstruct,
+            context: context.clone(),
+            conclusion,
+            premises: Vec::new(),
+            substitutions: Vec::new(),
+            certificate: Certificate::None,
+        }],
+        &mut ledger()?,
+    )?)
+}
+
 /// A checked negative sign for the first coordinate and positive sign for the
 /// second names the upper-left chart, not a swapped-source or lower-left chart.
 /// ´test:integration:phase-chart-original-signs´
+#[expect(
+    clippy::too_many_lines,
+    reason = "the original chart signs and their extra row premise share one source fixture"
+)]
 #[test]
 fn phase_chart_original_signs() -> TestResult {
     for (first, second, chart) in [
@@ -90,7 +114,7 @@ fn phase_chart_original_signs() -> TestResult {
         } else {
             Some(&b_sign)
         };
-        check_phase_chart_signs(
+        let checked_chart = check_phase_chart_signs(
             &source.cas,
             &pair,
             &source.context,
@@ -99,6 +123,44 @@ fn phase_chart_original_signs() -> TestResult {
             supplied_b,
             &mut budget,
         )?;
+        checked_chart.check_expected(&source.cas, &pair, &source.context, chart, &mut budget)?;
+        if chart == PhaseChart::PositiveReal {
+            checked_chart.check_row_premise(
+                &source.cas,
+                &pair,
+                &source.context,
+                PhaseRowPremise::PositiveBDenominator,
+                &b_sign,
+                &mut budget,
+            )?;
+            assert!(
+                checked_chart
+                    .check_row_premise(
+                        &source.cas,
+                        &pair,
+                        &source.context,
+                        PhaseRowPremise::PositiveRealAxis,
+                        &b_sign,
+                        &mut budget,
+                    )
+                    .is_err()
+            );
+            let changed = check_phase_source(
+                &source.cas,
+                PhaseSource::RealPair {
+                    a: a.clone(),
+                    b: a.clone(),
+                },
+                &mut budget,
+            )?;
+            assert_eq!(
+                checked_chart
+                    .check_expected(&source.cas, &changed, &source.context, chart, &mut budget,)
+                    .expect_err("equal-sign foreign original pair")
+                    .kind,
+                FaultKind::Invalid(InvalidCode::PhaseChartMismatch)
+            );
+        }
         let wrong_subject = check_phase_chart_signs(
             &source.cas,
             &pair,
@@ -126,6 +188,39 @@ fn phase_chart_original_signs() -> TestResult {
             .is_err()
         );
     }
+    let (mut source, _) = fixture(1, 1)?;
+    let a = source.symbol("L")?;
+    let b = source.term(
+        Operator::Rational(Rational::zero()),
+        crate::testing::common::real(),
+        &[],
+    )?;
+    let a_sign = source
+        .cas
+        .prove_strict_sign(&source.context, &a, &mut ledger()?)?;
+    let b_zero = literal_zero(&mut source.cas, &source.context, &b)?;
+    let pair = check_phase_source(
+        &source.cas,
+        PhaseSource::RealPair { a, b: b.clone() },
+        &mut ledger()?,
+    )?;
+    let chart = check_phase_chart_signs(
+        &source.cas,
+        &pair,
+        &source.context,
+        PhaseChart::PositiveReal,
+        Some(&a_sign),
+        None,
+        &mut ledger()?,
+    )?;
+    chart.check_row_premise(
+        &source.cas,
+        &pair,
+        &source.context,
+        PhaseRowPremise::PositiveRealAxis,
+        &b_zero,
+        &mut ledger()?,
+    )?;
     Ok(())
 }
 
@@ -194,8 +289,385 @@ fn phase_chart_exact_axes() -> TestResult {
     Ok(())
 }
 
+/// A checked one-chart restriction covers its exact original region.
+/// ´test:integration:phase-chart-original-cover´
+#[expect(
+    clippy::too_many_lines,
+    reason = "the original chart, Cover and Subset theorems share one exact fixture"
+)]
+#[test]
+fn phase_chart_original_cover() -> TestResult {
+    let (mut source, _) = fixture(1, 1)?;
+    let a = source.symbol("L")?;
+    let b = source.symbol("C")?;
+    let a_sign = source
+        .cas
+        .prove_strict_sign(&source.context, &a, &mut ledger()?)?;
+    let pair = check_phase_source(&source.cas, PhaseSource::RealPair { a, b }, &mut ledger()?)?;
+    let chart = check_phase_chart_signs(
+        &source.cas,
+        &pair,
+        &source.context,
+        PhaseChart::PositiveReal,
+        Some(&a_sign),
+        None,
+        &mut ledger()?,
+    )?;
+    let member = source
+        .cas
+        .admissible_region(&source.context, &mut ledger()?)?;
+    let header = source.cas.context_header(&source.context, &mut ledger()?)?;
+    let domain = source
+        .cas
+        .admit(
+            &[Draft::Region(RegionDraft {
+                header: Reference::Existing(header.clone()),
+                scope: Vec::new(),
+                ambient: AmbientDomain::Assignments,
+                expression: RegionExpr::Union(vec![Reference::Existing(member.clone())]),
+            })],
+            &mut ledger()?,
+        )?
+        .pop()
+        .ok_or("cover union")?;
+    let root = source
+        .cas
+        .admit(
+            &[Draft::Context(ContextDraft::Root {
+                header: Reference::Existing(header),
+                admissible: Reference::Existing(domain.clone()),
+                assumptions: Vec::new(),
+            })],
+            &mut ledger()?,
+        )?
+        .pop()
+        .ok_or("cover context")?;
+    let cover = source.cas.check_proof(
+        &root,
+        &[ApplicationDraft {
+            rule: Primitive::RegionConstruct,
+            context: root.clone(),
+            conclusion: Statement::Cover {
+                domain: domain.clone(),
+                members: vec![member.clone()],
+            },
+            premises: Vec::new(),
+            substitutions: Vec::new(),
+            certificate: Certificate::None,
+        }],
+        &mut ledger()?,
+    )?;
+    let subset = source.cas.check_proof(
+        &root,
+        &[ApplicationDraft {
+            rule: Primitive::RegionConstruct,
+            context: root.clone(),
+            conclusion: Statement::Subset {
+                subset: member.clone(),
+                superset: domain.clone(),
+            },
+            premises: Vec::new(),
+            substitutions: Vec::new(),
+            certificate: Certificate::None,
+        }],
+        &mut ledger()?,
+    )?;
+    let checked = check_phase_chart_cover(
+        &source.cas,
+        &pair,
+        &root,
+        &domain,
+        PhaseCoverEvidence {
+            charts: std::slice::from_ref(&chart),
+            cover: &cover,
+            subsets: std::slice::from_ref(&subset),
+            disjoint: &[],
+        },
+        &mut ledger()?,
+    )?;
+    assert_eq!(checked.source(), pair.source());
+    assert_eq!(checked.domain(), &domain);
+    assert_eq!(checked.charts().len(), 1);
+    assert!(
+        check_phase_chart_cover(
+            &source.cas,
+            &pair,
+            &root,
+            &domain,
+            PhaseCoverEvidence {
+                charts: std::slice::from_ref(&chart),
+                cover: &cover,
+                subsets: &[],
+                disjoint: &[]
+            },
+            &mut ledger()?,
+        )
+        .is_err()
+    );
+    assert!(
+        check_phase_chart_cover(
+            &source.cas,
+            &pair,
+            &root,
+            &member,
+            PhaseCoverEvidence {
+                charts: std::slice::from_ref(&chart),
+                cover: &cover,
+                subsets: std::slice::from_ref(&subset),
+                disjoint: &[]
+            },
+            &mut ledger()?,
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
+/// Two nonempty opposite strict-sign guards have a checked disjoint cover.
+/// ´test:integration:phase-chart-opposite-sign-cover´
+#[expect(
+    clippy::too_many_lines,
+    reason = "both chart branches and their original set theorems share one fixture"
+)]
+#[test]
+fn phase_chart_opposite_sign_cover() -> TestResult {
+    let (mut source, _) = fixture(0, 1)?;
+    let a = source.symbol("L")?;
+    let b = source.symbol("C")?;
+    let pair = check_phase_source(
+        &source.cas,
+        PhaseSource::RealPair {
+            a: a.clone(),
+            b: b.clone(),
+        },
+        &mut ledger()?,
+    )?;
+    let common = source.context.clone();
+    guarded(&mut source, &a, 1)?;
+    let positive_context = source.context.clone();
+    let positive_a = source
+        .cas
+        .prove_strict_sign(&positive_context, &a, &mut ledger()?)?;
+    let positive_chart = check_phase_chart_signs(
+        &source.cas,
+        &pair,
+        &positive_context,
+        PhaseChart::PositiveReal,
+        Some(&positive_a),
+        None,
+        &mut ledger()?,
+    )?;
+    let positive_region = source
+        .cas
+        .admissible_region(&positive_context, &mut ledger()?)?;
+    source.context = common;
+    guarded(&mut source, &a, -1)?;
+    let negative_context = source.context.clone();
+    let negative_a = source
+        .cas
+        .prove_strict_sign(&negative_context, &a, &mut ledger()?)?;
+    let positive_b = source
+        .cas
+        .prove_strict_sign(&negative_context, &b, &mut ledger()?)?;
+    let upper_chart = check_phase_chart_signs(
+        &source.cas,
+        &pair,
+        &negative_context,
+        PhaseChart::UpperLeft,
+        Some(&negative_a),
+        Some(&positive_b),
+        &mut ledger()?,
+    )?;
+    let negative_region = source
+        .cas
+        .admissible_region(&negative_context, &mut ledger()?)?;
+    let header = source
+        .cas
+        .context_header(&negative_context, &mut ledger()?)?;
+    let domain = source
+        .cas
+        .admit(
+            &[Draft::Region(RegionDraft {
+                header: Reference::Existing(header.clone()),
+                scope: Vec::new(),
+                ambient: AmbientDomain::Assignments,
+                expression: RegionExpr::Union(vec![
+                    Reference::Existing(positive_region.clone()),
+                    Reference::Existing(negative_region.clone()),
+                ]),
+            })],
+            &mut ledger()?,
+        )?
+        .pop()
+        .ok_or("two-chart union")?;
+    let root = source
+        .cas
+        .admit(
+            &[Draft::Context(ContextDraft::Root {
+                header: Reference::Existing(header),
+                admissible: Reference::Existing(domain.clone()),
+                assumptions: Vec::new(),
+            })],
+            &mut ledger()?,
+        )?
+        .pop()
+        .ok_or("two-chart root")?;
+    let cover = region_theorem(
+        &mut source.cas,
+        &root,
+        Statement::Cover {
+            domain: domain.clone(),
+            members: vec![positive_region.clone(), negative_region.clone()],
+        },
+    )?;
+    let first_subset = region_theorem(
+        &mut source.cas,
+        &root,
+        Statement::Subset {
+            subset: positive_region.clone(),
+            superset: domain.clone(),
+        },
+    )?;
+    let second_subset = region_theorem(
+        &mut source.cas,
+        &root,
+        Statement::Subset {
+            subset: negative_region.clone(),
+            superset: domain.clone(),
+        },
+    )?;
+    let disjoint = region_theorem(
+        &mut source.cas,
+        &root,
+        Statement::Disjoint {
+            left: positive_region.clone(),
+            right: negative_region,
+        },
+    )?;
+    let checked = check_phase_chart_cover(
+        &source.cas,
+        &pair,
+        &root,
+        &domain,
+        PhaseCoverEvidence {
+            charts: &[positive_chart, upper_chart.clone()],
+            cover: &cover,
+            subsets: &[first_subset.clone(), second_subset.clone()],
+            disjoint: std::slice::from_ref(&disjoint),
+        },
+        &mut ledger()?,
+    )?;
+    assert_eq!(checked.charts().len(), 2);
+    assert_eq!(checked.disjoint_proofs().len(), 1);
+    let foreign_header = source
+        .cas
+        .context_header(&positive_context, &mut ledger()?)?;
+    let predicate = source
+        .cas
+        .admit(
+            &[Draft::Condition {
+                header: Reference::Existing(foreign_header.clone()),
+                scope: Vec::new(),
+                kind: PredicateKind::Positive,
+                arguments: vec![Reference::Existing(a.clone())],
+            }],
+            &mut ledger()?,
+        )?
+        .pop()
+        .ok_or("foreign sign predicate")?;
+    let foreign = source
+        .cas
+        .admit(
+            &[Draft::Context(ContextDraft::Root {
+                header: Reference::Existing(foreign_header),
+                admissible: Reference::Existing(positive_region.clone()),
+                assumptions: vec![AssumptionDraft {
+                    key: "foreign-positive".into(),
+                    condition: Reference::Existing(predicate.clone()),
+                }],
+            })],
+            &mut ledger()?,
+        )?
+        .pop()
+        .ok_or("foreign sign context")?;
+    let assumed = ApplicationDraft {
+        rule: Primitive::ContextHypothesis,
+        context: foreign.clone(),
+        conclusion: Statement::PredicateFact {
+            region: positive_region.clone(),
+            predicate,
+        },
+        premises: Vec::new(),
+        substitutions: Vec::new(),
+        certificate: Certificate::Hypothesis(HypothesisRef {
+            context: foreign.clone(),
+            slot: 0,
+        }),
+    };
+    let sign = ApplicationDraft {
+        rule: Primitive::Solve(SolveSchema::RealSign),
+        context: foreign.clone(),
+        conclusion: Statement::Solve(Box::new(SolveStatement::RealSign(StatementRealSign {
+            subject: a.clone(),
+            region: positive_region.clone(),
+            conclusion: RealSignConclusion::Positive,
+        }))),
+        premises: vec![0],
+        substitutions: Vec::new(),
+        certificate: Certificate::Solve(Box::new(SolveCertificate::RealSign(
+            CertificateRealSign {
+                subject: a.clone(),
+                region: positive_region,
+                root: 0,
+                steps: vec![RealSignStep {
+                    rule: RealSignRule::Hypothesis,
+                    subject: a,
+                    conclusion: RealSignConclusion::Positive,
+                    arguments: Vec::new(),
+                    premises: vec![0],
+                    exponent: 0,
+                }],
+            },
+        ))),
+    };
+    let foreign_sign = source
+        .cas
+        .check_proof(&foreign, &[assumed, sign], &mut ledger()?)?;
+    assert_eq!(foreign_sign.hypotheses().len(), 1);
+    let foreign_chart = check_phase_chart_signs(
+        &source.cas,
+        &pair,
+        &foreign,
+        PhaseChart::PositiveReal,
+        Some(&foreign_sign),
+        None,
+        &mut ledger()?,
+    )?;
+    assert!(
+        check_phase_chart_cover(
+            &source.cas,
+            &pair,
+            &root,
+            &domain,
+            PhaseCoverEvidence {
+                charts: &[foreign_chart, upper_chart],
+                cover: &cover,
+                subsets: &[first_subset, second_subset],
+                disjoint: &[disjoint],
+            },
+            &mut ledger()?,
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
 /// Both original Real components keep separate Defined premises on one domain.
 /// ´test:integration:phase-original-definedness´
+#[expect(
+    clippy::too_many_lines,
+    reason = "the original proof inventory and its paired refusals stay in one control"
+)]
 #[test]
 fn phase_original_definedness() -> TestResult {
     let (mut source, _) = fixture(1, 1)?;
@@ -215,7 +687,7 @@ fn phase_original_definedness() -> TestResult {
         PhaseSource::RealPair { a: a.clone(), b },
         &mut ledger()?,
     )?;
-    check_phase_source_domain(
+    let checked = check_phase_source_domain(
         &source.cas,
         &pair,
         &source.context,
@@ -226,6 +698,68 @@ fn phase_original_definedness() -> TestResult {
         },
         &mut ledger()?,
     )?;
+    assert_eq!(checked.source(), pair.source());
+    assert_eq!(checked.context(), &source.context);
+    assert_eq!(checked.domain(), &domain);
+    assert_eq!(checked.proof_roots()[1].as_ref(), Some(guard_a.proof()));
+    assert_eq!(checked.proof_roots()[2].as_ref(), Some(guard_b.proof()));
+    checked.check_expected(
+        &source.cas,
+        &pair,
+        &source.context,
+        &domain,
+        PhaseSourceGuards::RealPair {
+            a: &guard_a,
+            b: &guard_b,
+        },
+        &mut ledger()?,
+    )?;
+    let mut measured = ledger()?;
+    check_phase_source_domain(
+        &source.cas,
+        &pair,
+        &source.context,
+        &domain,
+        PhaseSourceGuards::RealPair {
+            a: &guard_a,
+            b: &guard_b,
+        },
+        &mut measured,
+    )?;
+    let needed = measured.usage().work;
+    let mut one_below = Budget::new(Limits {
+        work: needed - 1,
+        ..Limits::default()
+    })?;
+    assert!(
+        check_phase_source_domain(
+            &source.cas,
+            &pair,
+            &source.context,
+            &domain,
+            PhaseSourceGuards::RealPair {
+                a: &guard_a,
+                b: &guard_b,
+            },
+            &mut one_below,
+        )
+        .is_err()
+    );
+    assert!(
+        checked
+            .check_expected(
+                &source.cas,
+                &pair,
+                &source.context,
+                &domain,
+                PhaseSourceGuards::RealPair {
+                    a: &guard_a,
+                    b: &guard_a,
+                },
+                &mut ledger()?,
+            )
+            .is_err()
+    );
     assert!(
         check_phase_source_domain(
             &source.cas,
@@ -361,7 +895,20 @@ fn phase_complex_original_definedness() -> TestResult {
         PhaseSource::ComplexTarget { target, a, b },
         &mut ledger()?,
     )?;
-    check_phase_source_domain(
+    let checked = check_phase_source_domain(
+        &fixture.cas,
+        &source,
+        &context,
+        &domain,
+        PhaseSourceGuards::ComplexTarget {
+            target: &guards[0],
+            a: &guards[1],
+            b: &guards[2],
+        },
+        &mut ledger()?,
+    )?;
+    assert_eq!(checked.proof_roots()[0].as_ref(), Some(guards[0].proof()));
+    checked.check_expected(
         &fixture.cas,
         &source,
         &context,
@@ -464,7 +1011,14 @@ fn phase_original_positive_normalization() -> TestResult {
         }],
         &mut ledger()?,
     )?;
-    let source = check_phase_source(&fixture.cas, PhaseSource::RealPair { a, b }, &mut ledger()?)?;
+    let source = check_phase_source(
+        &fixture.cas,
+        PhaseSource::RealPair {
+            a: a.clone(),
+            b: b.clone(),
+        },
+        &mut ledger()?,
+    )?;
     let checked = check_phase_normalization(
         &fixture.cas,
         &source,
@@ -498,6 +1052,96 @@ fn phase_original_positive_normalization() -> TestResult {
         )
         .is_err()
     );
+    let defined_a = fixture.cas.defined_total(&a, &context, &mut ledger()?)?;
+    let defined_b = fixture.cas.defined_total(&b, &context, &mut ledger()?)?;
+    let source_domain = check_phase_source_domain(
+        &fixture.cas,
+        &source,
+        &context,
+        &domain,
+        PhaseSourceGuards::RealPair {
+            a: &defined_a,
+            b: &defined_b,
+        },
+        &mut ledger()?,
+    )?;
+    let nonzero = check_phase_nonzero(&source_domain, &checked, &mut ledger()?)?;
+    assert_eq!(nonzero.domain().source(), source.source());
+    assert_eq!(nonzero.normalization().rho(), &rho);
+    let header = fixture.cas.context_header(&context, &mut ledger()?)?;
+    let empty = fixture
+        .cas
+        .admit(
+            &[Draft::Region(RegionDraft {
+                header: Reference::Existing(header.clone()),
+                scope: Vec::new(),
+                ambient: AmbientDomain::Assignments,
+                expression: RegionExpr::Empty,
+            })],
+            &mut ledger()?,
+        )?
+        .pop()
+        .ok_or("empty source region")?;
+    let empty_context = fixture
+        .cas
+        .admit(
+            &[Draft::Context(ContextDraft::Root {
+                header: Reference::Existing(header),
+                admissible: Reference::Existing(empty.clone()),
+                assumptions: Vec::new(),
+            })],
+            &mut ledger()?,
+        )?
+        .pop()
+        .ok_or("empty source context")?;
+    let empty_a = fixture
+        .cas
+        .defined_total(&a, &empty_context, &mut ledger()?)?;
+    let empty_b = fixture
+        .cas
+        .defined_total(&b, &empty_context, &mut ledger()?)?;
+    let empty_domain = check_phase_source_domain(
+        &fixture.cas,
+        &source,
+        &empty_context,
+        &empty,
+        PhaseSourceGuards::RealPair {
+            a: &empty_a,
+            b: &empty_b,
+        },
+        &mut ledger()?,
+    )?;
+    assert!(check_phase_nonzero(&empty_domain, &checked, &mut ledger()?).is_err());
+    let mut measured = ledger()?;
+    check_phase_nonzero(&source_domain, &checked, &mut measured)?;
+    let mut one_below = Budget::new(Limits {
+        work: measured.usage().work - 1,
+        ..Limits::default()
+    })?;
+    assert!(check_phase_nonzero(&source_domain, &checked, &mut one_below).is_err());
+    let other_source = check_phase_source(
+        &fixture.cas,
+        PhaseSource::RealPair {
+            a: a.clone(),
+            b: other.clone(),
+        },
+        &mut ledger()?,
+    )?;
+    let defined_other = fixture
+        .cas
+        .defined_total(&other, &context, &mut ledger()?)?;
+    let changed_domain = check_phase_source_domain(
+        &fixture.cas,
+        &other_source,
+        &context,
+        &domain,
+        PhaseSourceGuards::RealPair {
+            a: &defined_a,
+            b: &defined_other,
+        },
+        &mut ledger()?,
+    )?;
+    assert!(check_phase_nonzero(&changed_domain, &checked, &mut ledger()?).is_err());
     let wrong = check_phase_normalization(
         &fixture.cas,
         &source,
