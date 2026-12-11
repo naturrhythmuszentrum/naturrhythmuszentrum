@@ -8,6 +8,7 @@ use crate::error::{Fault, InvalidCode, Location};
 use crate::graph::{LogicalId, State, Vertex, size};
 use crate::model::{Operator, PredicateKind};
 use crate::number::Rational;
+use crate::rule_check::{BorrowedTerm, TermReader};
 
 /// The domain atoms required by the executable identity vocabulary.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -30,11 +31,11 @@ impl GuardKind {
 
 /// One graph-scoped condition reconstructed by the kernel.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) struct Obligation {
+pub(crate) struct Obligation<N = LogicalId> {
     /// Exact predicate semantics.
     pub(crate) kind: GuardKind,
     /// Expression, including its checked scope signature.
-    pub(crate) term: LogicalId,
+    pub(crate) term: N,
 }
 
 /// Mathematical status; assumptions never masquerade as unconditional facts.
@@ -51,27 +52,159 @@ pub enum ConditionStatus {
 }
 
 /// Evidence retained by a condition derivation.
-#[derive(Clone, Debug, Default)]
-struct Evidence {
+#[derive(Clone, Debug)]
+pub(crate) struct Evidence<F = LogicalId> {
     /// None means unknown; false is a refutation.
-    truth: Option<bool>,
+    pub(crate) truth: Option<bool>,
     /// Explicit context keys used, in canonical order.
-    hypotheses: BTreeSet<String>,
+    pub(crate) hypotheses: BTreeSet<String>,
     /// Exact introducing local frames and their one-based predicate slots.
-    qualified: BTreeSet<(LogicalId, u32)>,
+    pub(crate) qualified: BTreeSet<(F, u32)>,
+}
+
+/// A checked reduction borrowed from a supplied condition source.
+/// A local source supplies one only for an Unknown nonzero node with at least one
+/// residual and no refuted descendant, checked when the cell is appended. Children
+/// cite graph nodes without owning them.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Reduction<N = LogicalId, F = LogicalId> {
+    /// Requirements visited while reducing this node, excluding its caller's root.
+    pub(crate) requirements: BTreeSet<Obligation<N>>,
+    /// Reduced predicates still requiring authority.
+    pub(crate) residuals: BTreeSet<Obligation<N>>,
+    /// Context assumptions used in the reduction.
+    pub(crate) hypotheses: BTreeSet<String>,
+    /// Local frame evidence used in the reduction.
+    pub(crate) qualified: BTreeSet<(F, u32)>,
+    /// Checked child closures addressed by their graph-owned node identities.
+    pub(crate) children: Vec<N>,
+}
+
+/// Temporary checked reduction borrow, valid only under the source's store guard.
+pub(crate) type ReductionResult<'a, N, F> = Result<Option<&'a Reduction<N, F>>, Fault>;
+
+impl<F> Default for Evidence<F> {
+    fn default() -> Self {
+        Self {
+            truth: None,
+            hypotheses: BTreeSet::new(),
+            qualified: BTreeSet::new(),
+        }
+    }
+}
+
+/// Supply a checked condition outcome for one node without fixing its storage form.
+pub(crate) trait ConditionSource: TermReader {
+    /// Identity of a qualified local hypothesis frame.
+    type Frame: Clone + Ord;
+
+    /// Supply the checked nonzero evidence for one node.
+    fn nonzero(
+        &self,
+        node: Self::Node,
+        budget: &mut Budget,
+    ) -> Result<Evidence<Self::Frame>, Fault>;
+
+    /// Supply the checked context evidence for a non-nonzero requirement.
+    fn assumption(
+        &self,
+        obligation: Obligation<Self::Node>,
+        budget: &mut Budget,
+    ) -> Result<Evidence<Self::Frame>, Fault>;
+
+    /// Return a checked reduction of an unknown nonzero node, when cached.
+    /// A local source must lend one for every reducible Unknown node; otherwise
+    /// the reducer descends through the term instead of using its cached outcome.
+    fn reduction(
+        &self,
+        _node: Self::Node,
+        _budget: &mut Budget,
+    ) -> ReductionResult<'_, Self::Node, Self::Frame> {
+        Ok(None)
+    }
+}
+
+/// Indexed graph evidence for one fixed context.
+pub(crate) struct IndexedConditions<'a> {
+    /// Existing indexed graph and its checked contexts.
+    pub(crate) state: &'a State,
+    /// Fixed context for the indexed check.
+    pub(crate) context: LogicalId,
+}
+
+impl TermReader for IndexedConditions<'_> {
+    type Node = LogicalId;
+
+    fn term(
+        &self,
+        id: LogicalId,
+        budget: &mut Budget,
+    ) -> Result<BorrowedTerm<'_, LogicalId>, Fault> {
+        self.state.term(id, budget)
+    }
+}
+
+impl ConditionSource for IndexedConditions<'_> {
+    type Frame = LogicalId;
+
+    fn nonzero(&self, node: LogicalId, budget: &mut Budget) -> Result<Evidence, Fault> {
+        nonzero(self.state, self.context, node, budget)
+    }
+
+    fn assumption(&self, obligation: Obligation, budget: &mut Budget) -> Result<Evidence, Fault> {
+        assumption(self.state, self.context, obligation, budget)
+    }
+
+    fn reduction(
+        &self,
+        _node: LogicalId,
+        _budget: &mut Budget,
+    ) -> ReductionResult<'_, LogicalId, LogicalId> {
+        Ok(None)
+    }
 }
 
 /// A proof's reconstructed hypothesis class.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(crate) struct Conditions {
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Conditions<N = LogicalId, F = LogicalId> {
     /// Every primitive requirement, including discharged ones, for checked substitution.
-    pub(crate) requirements: BTreeSet<Obligation>,
+    pub(crate) requirements: BTreeSet<Obligation<N>>,
     /// Visible undischarged domain predicates.
-    pub(crate) residuals: BTreeSet<Obligation>,
+    pub(crate) residuals: BTreeSet<Obligation<N>>,
     /// Context assumptions used by successful derivations.
     pub(crate) hypotheses: BTreeSet<String>,
     /// Local provenance uses the existing qualified-hypothesis model.
-    pub(crate) qualified: BTreeSet<(LogicalId, u32)>,
+    pub(crate) qualified: BTreeSet<(F, u32)>,
+}
+
+impl<N, F> Default for Conditions<N, F> {
+    fn default() -> Self {
+        Self {
+            requirements: BTreeSet::new(),
+            residuals: BTreeSet::new(),
+            hypotheses: BTreeSet::new(),
+            qualified: BTreeSet::new(),
+        }
+    }
+}
+
+/// A checked flat delta plus graph-owned reductions that have not been materialized.
+/// Its complete flat view is available only through charged materialization.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ConditionClosure<N = LogicalId, F = LogicalId> {
+    /// Requirements and evidence already checked without referenced ancestry.
+    flat: Conditions<N, F>,
+    /// Deduplicated identities of graph-owned reduced residual closures.
+    references: BTreeSet<N>,
+}
+
+impl<N, F> Default for ConditionClosure<N, F> {
+    fn default() -> Self {
+        Self {
+            flat: Conditions::default(),
+            references: BTreeSet::new(),
+        }
+    }
 }
 
 /// Location shared by condition derivation failures.
@@ -101,16 +234,16 @@ fn charge(count: usize, budget: &mut Budget) -> Result<(), Fault> {
     budget.condition(work, AT)
 }
 
-impl Conditions {
+impl<N: Clone + Ord, F: Clone + Ord> Conditions<N, F> {
     /// Preserve every premise's conditions during proof composition.
     pub(crate) fn extend(&mut self, other: &Self, budget: &mut Budget) -> Result<(), Fault> {
         for requirement in &other.requirements {
             charge(self.requirements.len(), budget)?;
-            self.requirements.insert(*requirement);
+            self.requirements.insert(requirement.clone());
         }
         for residual in &other.residuals {
             charge(self.residuals.len(), budget)?;
-            self.residuals.insert(*residual);
+            self.residuals.insert(residual.clone());
         }
         for key in &other.hypotheses {
             charge(self.hypotheses.len(), budget)?;
@@ -118,17 +251,27 @@ impl Conditions {
         }
         for reference in &other.qualified {
             charge(self.qualified.len(), budget)?;
-            self.qualified.insert(*reference);
+            self.qualified.insert(reference.clone());
         }
         Ok(())
     }
 
     /// Derive the complete domain of one endpoint, retaining opaque scoped predicates.
-    pub(crate) fn endpoint(
+    pub(crate) fn endpoint_with<S: ConditionSource<Node = N, Frame = F>>(
         &mut self,
-        state: &State,
-        context: LogicalId,
-        root: LogicalId,
+        source: &S,
+        root: N,
+        budget: &mut Budget,
+    ) -> Result<(), Fault> {
+        self.endpoint_impl(source, root, None, budget)
+    }
+
+    /// Walk endpoints while recording cached reductions only for a closure owner.
+    fn endpoint_impl<S: ConditionSource<Node = N, Frame = F>>(
+        &mut self,
+        source: &S,
+        root: N,
+        mut references: Option<&mut BTreeSet<N>>,
         budget: &mut Budget,
     ) -> Result<(), Fault> {
         crate::work_observation::observe!(budget, AT, {
@@ -143,65 +286,90 @@ impl Conditions {
                     },
                     AT,
                 )?;
-                if !visited.insert(id) {
+                if !visited.insert(id.clone()) {
                     continue;
                 }
-                let term = state.expression(id, budget)?;
+                let term = source.term(id.clone(), budget)?;
                 pending
                     .try_reserve(term.operands.len())
                     .map_err(|_| Fault::allocation(AT))?;
-                pending.extend(term.operands.iter().rev().copied());
-                let required = match &term.operator {
-                    Operator::Rational(value) => {
-                        value.check(budget, AT)?;
-                        None
-                    }
-                    Operator::IntegerPower(exponent) if *exponent <= 0 => Some(Obligation {
-                        kind: GuardKind::NonZero,
-                        term: *term
-                            .operands
-                            .first()
-                            .ok_or_else(|| Fault::invalid(InvalidCode::Rule, AT))?,
-                    }),
-                    Operator::Free(_)
-                    | Operator::Bound { .. }
-                    | Operator::Constant(_)
-                    | Operator::Neg
-                    | Operator::Add
-                    | Operator::Sub
-                    | Operator::Mul
-                    | Operator::Matrix { .. }
-                    | Operator::MatrixMultiply
-                    | Operator::MatrixMap(crate::model::MatrixOperation::Determinant)
-                    | Operator::Select(_)
-                    | Operator::AffineReading(_)
-                    | Operator::IntegerPower(_) => None,
-                    Operator::Div => Some(Obligation {
-                        kind: GuardKind::NonZero,
-                        term: *term
-                            .operands
-                            .get(1)
-                            .ok_or_else(|| Fault::invalid(InvalidCode::Rule, AT))?,
-                    }),
-                    _ => Some(Obligation {
-                        kind: GuardKind::Defined,
-                        term: id,
-                    }),
-                };
-                if let Some(required) = required {
-                    self.require(state, context, required, budget)?;
-                }
+                pending.extend(term.operands.iter().rev().cloned());
+                self.endpoint_layer_with(source, id, &term, references.as_deref_mut(), budget)?;
             }
             Ok(())
         })
     }
 
-    /// Turn only an unknown fact into a residual; a refutation blocks the proof.
-    pub(crate) fn require(
+    /// Check only a new expression layer; callers retain their children's closures.
+    fn endpoint_layer_with<S: ConditionSource<Node = N, Frame = F>>(
         &mut self,
-        state: &State,
-        context: LogicalId,
-        obligation: Obligation,
+        source: &S,
+        id: N,
+        term: &BorrowedTerm<'_, N>,
+        references: Option<&mut BTreeSet<N>>,
+        budget: &mut Budget,
+    ) -> Result<(), Fault> {
+        let required = match term.operator {
+            Operator::Rational(value) => {
+                value.check(budget, AT)?;
+                None
+            }
+            Operator::IntegerPower(exponent) if *exponent <= 0 => Some(Obligation {
+                kind: GuardKind::NonZero,
+                term: term
+                    .operands
+                    .first()
+                    .cloned()
+                    .ok_or_else(|| Fault::invalid(InvalidCode::Rule, AT))?,
+            }),
+            Operator::Free(_)
+            | Operator::Bound { .. }
+            | Operator::Constant(_)
+            | Operator::Neg
+            | Operator::Add
+            | Operator::Sub
+            | Operator::Mul
+            | Operator::Matrix { .. }
+            | Operator::MatrixMultiply
+            | Operator::MatrixMap(crate::model::MatrixOperation::Determinant)
+            | Operator::Select(_)
+            | Operator::AffineReading(_)
+            | Operator::IntegerPower(_) => None,
+            Operator::Div => Some(Obligation {
+                kind: GuardKind::NonZero,
+                term: term
+                    .operands
+                    .get(1)
+                    .cloned()
+                    .ok_or_else(|| Fault::invalid(InvalidCode::Rule, AT))?,
+            }),
+            _ => Some(Obligation {
+                kind: GuardKind::Defined,
+                term: id,
+            }),
+        };
+        if let Some(required) = required {
+            self.require_impl(source, required, references, budget)?;
+        }
+        Ok(())
+    }
+
+    /// Turn only an unknown fact into a residual; a refutation blocks the proof.
+    pub(crate) fn require_with<S: ConditionSource<Node = N, Frame = F>>(
+        &mut self,
+        source: &S,
+        obligation: Obligation<N>,
+        budget: &mut Budget,
+    ) -> Result<ConditionStatus, Fault> {
+        self.require_impl(source, obligation, None, budget)
+    }
+
+    /// Decide a requirement while an optional closure owner retains cited nodes.
+    fn require_impl<S: ConditionSource<Node = N, Frame = F>>(
+        &mut self,
+        source: &S,
+        obligation: Obligation<N>,
+        mut references: Option<&mut BTreeSet<N>>,
         budget: &mut Budget,
     ) -> Result<ConditionStatus, Fault> {
         let mut pending = vec![obligation];
@@ -209,21 +377,43 @@ impl Conditions {
         let mut status = ConditionStatus::Proven;
         while let Some(required) = pending.pop() {
             charge(visited.len(), budget)?;
-            if !visited.insert(required) {
+            if !visited.insert(required.clone()) {
                 continue;
             }
             charge(self.requirements.len(), budget)?;
-            self.requirements.insert(required);
+            self.requirements.insert(required.clone());
             let evidence = if required.kind == GuardKind::NonZero {
-                nonzero(state, context, required.term, budget)?
+                source.nonzero(required.term.clone(), budget)?
             } else {
-                assumption(state, context, required, budget)?
+                source.assumption(required.clone(), budget)?
             };
             match evidence.truth {
                 Some(false) => return Err(Fault::invalid(InvalidCode::RefutedDomain, AT)),
                 None => {
                     if required.kind == GuardKind::NonZero {
-                        let term = state.expression(required.term, budget)?;
+                        if let Some(reduction) = source.reduction(required.term.clone(), budget)? {
+                            let term = source.term(required.term.clone(), budget)?;
+                            if !matches!(
+                                term.operator,
+                                Operator::Neg
+                                    | Operator::Mul
+                                    | Operator::Div
+                                    | Operator::IntegerPower(_)
+                            ) {
+                                return Err(Fault::invalid(InvalidCode::Rule, AT));
+                            }
+                            if reduction.residuals.is_empty() {
+                                return Err(Fault::invalid(InvalidCode::Rule, AT));
+                            }
+                            let Some(refs) = references.as_deref_mut() else {
+                                return Err(Fault::invalid(InvalidCode::Rule, AT));
+                            };
+                            charge(refs.len(), budget)?;
+                            refs.insert(required.term);
+                            status = ConditionStatus::Unknown;
+                            continue;
+                        }
+                        let term = source.term(required.term.clone(), budget)?;
                         if matches!(
                             term.operator,
                             Operator::Neg
@@ -236,7 +426,7 @@ impl Conditions {
                                 .map_err(|_| Fault::allocation(AT))?;
                             pending.extend(term.operands.iter().rev().map(|term| Obligation {
                                 kind: GuardKind::NonZero,
-                                term: *term,
+                                term: term.clone(),
                             }));
                             continue;
                         }
@@ -263,6 +453,117 @@ impl Conditions {
             }
         }
         Ok(status)
+    }
+}
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "only parity controls call supplied closures")
+)]
+impl<N: Clone + Ord, F: Clone + Ord> ConditionClosure<N, F> {
+    /// Retain another closure's flat delta and cited nodes with charged deduplication.
+    pub(crate) fn extend(&mut self, other: &Self, budget: &mut Budget) -> Result<(), Fault> {
+        self.flat.extend(&other.flat, budget)?;
+        for node in &other.references {
+            charge(self.references.len(), budget)?;
+            self.references.insert(node.clone());
+        }
+        Ok(())
+    }
+
+    /// Derive an endpoint while keeping cached reductions as graph node references.
+    pub(crate) fn endpoint_with<S: ConditionSource<Node = N, Frame = F>>(
+        &mut self,
+        source: &S,
+        root: N,
+        budget: &mut Budget,
+    ) -> Result<(), Fault> {
+        self.flat
+            .endpoint_impl(source, root, Some(&mut self.references), budget)
+    }
+
+    /// Decide a requirement while keeping cached reductions as graph node references.
+    pub(crate) fn require_with<S: ConditionSource<Node = N, Frame = F>>(
+        &mut self,
+        source: &S,
+        obligation: Obligation<N>,
+        budget: &mut Budget,
+    ) -> Result<ConditionStatus, Fault> {
+        self.flat
+            .require_impl(source, obligation, Some(&mut self.references), budget)
+    }
+
+    /// Construct the only complete flat view, charging each distinct referenced node.
+    pub(crate) fn materialized<S: ConditionSource<Node = N, Frame = F>>(
+        &self,
+        source: &S,
+        budget: &mut Budget,
+    ) -> Result<Conditions<N, F>, Fault> {
+        let mut result = Conditions::default();
+        result.extend(&self.flat, budget)?;
+        let mut pending = Vec::new();
+        pending
+            .try_reserve_exact(self.references.len())
+            .map_err(|_| Fault::allocation(AT))?;
+        pending.extend(self.references.iter().cloned());
+        let mut visited = BTreeSet::new();
+        while let Some(node) = pending.pop() {
+            charge(visited.len(), budget)?;
+            if !visited.insert(node.clone()) {
+                continue;
+            }
+            let reduction = source
+                .reduction(node, budget)?
+                .ok_or_else(|| Fault::invalid(InvalidCode::Reference, AT))?;
+            if reduction.residuals.is_empty() {
+                return Err(Fault::invalid(InvalidCode::Rule, AT));
+            }
+            for requirement in &reduction.requirements {
+                charge(result.requirements.len(), budget)?;
+                result.requirements.insert(requirement.clone());
+            }
+            for residual in &reduction.residuals {
+                charge(result.residuals.len(), budget)?;
+                result.residuals.insert(residual.clone());
+            }
+            for key in &reduction.hypotheses {
+                charge(result.hypotheses.len(), budget)?;
+                result.hypotheses.insert(key.clone());
+            }
+            for reference in &reduction.qualified {
+                charge(result.qualified.len(), budget)?;
+                result.qualified.insert(reference.clone());
+            }
+            pending
+                .try_reserve(reduction.children.len())
+                .map_err(|_| Fault::allocation(AT))?;
+            pending.extend(reduction.children.iter().cloned());
+        }
+        Ok(result)
+    }
+}
+
+impl Conditions {
+    /// Compute indexed endpoint outcomes through the shared reducer.
+    pub(crate) fn endpoint(
+        &mut self,
+        state: &State,
+        context: LogicalId,
+        root: LogicalId,
+        budget: &mut Budget,
+    ) -> Result<(), Fault> {
+        self.endpoint_with(&IndexedConditions { state, context }, root, budget)
+    }
+
+    /// Compute indexed requirement evidence before the shared decision logic.
+    pub(crate) fn require(
+        &mut self,
+        state: &State,
+        context: LogicalId,
+        obligation: Obligation,
+        budget: &mut Budget,
+    ) -> Result<ConditionStatus, Fault> {
+        self.require_with(&IndexedConditions { state, context }, obligation, budget)
     }
 }
 

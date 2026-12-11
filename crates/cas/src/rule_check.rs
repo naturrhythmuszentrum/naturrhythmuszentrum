@@ -12,6 +12,44 @@ use crate::scalar_model::{CheckedStep, ProofStep, Relation};
 /// Static schema-checking location.
 const AT: Location = Location::new("primitive schema");
 
+/// A borrowed expression boundary shared by indexed proofs and local cells.
+pub(crate) struct BorrowedTerm<'a, N> {
+    /// Checked operator of this expression.
+    pub(crate) operator: &'a Operator,
+    /// Ordered checked operand identities.
+    pub(crate) operands: &'a [N],
+}
+
+/// Read only the shape needed by local scalar identities.
+pub(crate) trait TermReader {
+    /// An identity meaningful only within this reader.
+    type Node: Clone + Ord;
+
+    /// Borrow one authenticated term without materializing its ancestry.
+    /// The borrow must reach graph-owned storage directly under the store guard.
+    fn term(
+        &self,
+        id: Self::Node,
+        budget: &mut Budget,
+    ) -> Result<BorrowedTerm<'_, Self::Node>, Fault>;
+}
+
+impl TermReader for State {
+    type Node = LogicalId;
+
+    fn term(
+        &self,
+        id: LogicalId,
+        budget: &mut Budget,
+    ) -> Result<BorrowedTerm<'_, LogicalId>, Fault> {
+        let expression = self.expression(id, budget)?;
+        Ok(BorrowedTerm {
+            operator: &expression.operator,
+            operands: &expression.operands,
+        })
+    }
+}
+
 /// A malformed schema instance never becomes an identity.
 pub(crate) const fn mismatch() -> Fault {
     Fault::invalid(InvalidCode::Rule, AT)
@@ -46,11 +84,21 @@ pub(crate) fn unary(
     operator: &Operator,
     budget: &mut crate::budget::Budget,
 ) -> Result<LogicalId, Fault> {
-    let term = state.expression(id, budget)?;
-    if term.operator != *operator || term.operands.len() != 1 {
+    unary_in(state, id, operator, budget)
+}
+
+/// Read an exact unary shape from either checked expression representation.
+pub(crate) fn unary_in<R: TermReader>(
+    reader: &R,
+    id: R::Node,
+    operator: &Operator,
+    budget: &mut Budget,
+) -> Result<R::Node, Fault> {
+    let term = reader.term(id, budget)?;
+    if term.operator != operator || term.operands.len() != 1 {
         return Err(mismatch());
     }
-    term.operands.first().copied().ok_or_else(mismatch)
+    term.operands.first().cloned().ok_or_else(mismatch)
 }
 
 /// Read an exact binary shape.
@@ -60,13 +108,23 @@ pub(crate) fn binary(
     operator: &Operator,
     budget: &mut crate::budget::Budget,
 ) -> Result<(LogicalId, LogicalId), Fault> {
-    let term = state.expression(id, budget)?;
-    if term.operator != *operator || term.operands.len() != 2 {
+    binary_in(state, id, operator, budget)
+}
+
+/// Read an exact binary shape from either checked expression representation.
+pub(crate) fn binary_in<R: TermReader>(
+    reader: &R,
+    id: R::Node,
+    operator: &Operator,
+    budget: &mut Budget,
+) -> Result<(R::Node, R::Node), Fault> {
+    let term = reader.term(id, budget)?;
+    if term.operator != operator || term.operands.len() != 2 {
         return Err(mismatch());
     }
     Ok((
-        term.operands.first().copied().ok_or_else(mismatch)?,
-        term.operands.get(1).copied().ok_or_else(mismatch)?,
+        term.operands.first().cloned().ok_or_else(mismatch)?,
+        term.operands.get(1).cloned().ok_or_else(mismatch)?,
     ))
 }
 
@@ -77,7 +135,18 @@ pub(crate) fn literal(
     expected: i64,
     budget: &mut Budget,
 ) -> Result<bool, Fault> {
-    let Operator::Rational(value) = &state.expression(id, budget)?.operator else {
+    literal_in(state, id, expected, budget)
+}
+
+/// Check a small literal through the same arithmetic on either representation.
+pub(crate) fn literal_in<R: TermReader>(
+    reader: &R,
+    id: R::Node,
+    expected: i64,
+    budget: &mut Budget,
+) -> Result<bool, Fault> {
+    let term = reader.term(id, budget)?;
+    let Operator::Rational(value) = term.operator else {
         return Ok(false);
     };
     value.check(budget, AT)?;
