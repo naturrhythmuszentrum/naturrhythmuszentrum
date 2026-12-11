@@ -52,6 +52,7 @@ The census lists current workspace members in manifest order; retired packages r
 |`nrz-bench`|`crates/bench`|Workspace Criterion benchmarks and host sampling comparisons|
 |`nrz-compute`|`crates/compute`|Explicit machine compute measurements and exact deterministic summaries|
 |`nrz`|`crates/engine`|Application-facing facade and command-line program for the Naturrhythmuszentrum engine|
+|`nrz-physics`|`crates/physics`|Checked physical plans and batch bindings|
 
 The project dataset records 9 entries in the broader engine plan. The LC implementation route is specified separately in `docs/design/lc-resonance.md`; a plan entry or generated description does not establish an implemented numerical domain.
 

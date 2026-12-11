@@ -16,6 +16,9 @@ use crate::rule::Primitive;
 /// Location of conditional support validation and resource charges.
 const AT: Location = Location::new("trigonometric support cover");
 
+/// The first sine/cosine native schedule checks integer quarter-turns -12 through 12.
+pub(crate) const FIRST_SCHEDULE_QUADRANT: i8 = 12;
+
 /// One supplied bounded Real support component, retaining endpoint ownership.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SupportInterval {
@@ -36,6 +39,79 @@ pub struct CriticalIndexRange {
     pub first: Rational,
     /// Last candidate index.
     pub last: Rational,
+}
+
+/// Which original component attains an extremum at a critical row.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CriticalComponent {
+    /// Sine has value `sign` at an odd quarter-turn quadrant.
+    Sine,
+    /// Cosine has value `sign` at an even quarter-turn quadrant.
+    Cosine,
+}
+
+/// One conditional critical argument, with exact identity and outward Pi bounds.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CriticalRow {
+    /// Integer quadrant in the identity `argument = quadrant * pi / 2`.
+    pub(crate) quadrant: i8,
+    /// Original component attaining the extremum.
+    pub(crate) component: CriticalComponent,
+    /// Exact extremum value, either -1 or +1.
+    pub(crate) sign: i8,
+    /// Rational lower bound on the critical argument.
+    pub(crate) lower: Rational,
+    /// Rational upper bound on the critical argument.
+    pub(crate) upper: Rational,
+}
+
+impl CriticalRow {
+    /// Integer quarter-turn index in the exact critical argument identity.
+    #[must_use]
+    pub const fn quadrant(&self) -> i8 {
+        self.quadrant
+    }
+
+    /// Component attaining this row's extremum.
+    #[must_use]
+    pub const fn component(&self) -> CriticalComponent {
+        self.component
+    }
+
+    /// Exact extremum value, either -1 or +1.
+    #[must_use]
+    pub const fn sign(&self) -> i8 {
+        self.sign
+    }
+
+    /// Exact rational lower bound on this row's critical argument.
+    #[must_use]
+    pub const fn lower(&self) -> &Rational {
+        &self.lower
+    }
+
+    /// Exact rational upper bound on this row's critical argument.
+    #[must_use]
+    pub const fn upper(&self) -> &Rational {
+        &self.upper
+    }
+}
+
+/// Every critical argument in the support, possibly with extra rows outside it.
+///
+/// Native classification excludes the extra rows using the retained support.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CriticalRows {
+    /// Sine and cosine rows, ordered by quadrant and then component.
+    pub(crate) rows: Vec<CriticalRow>,
+}
+
+impl CriticalRows {
+    /// Borrow the ordered rows without granting construction authority.
+    #[must_use]
+    pub fn rows(&self) -> &[CriticalRow] {
+        &self.rows
+    }
 }
 
 /// A checked conditional fact about supplied support, never proof of source feasibility.
@@ -148,6 +224,113 @@ pub(crate) fn validate(
         range(interval, cosine, false, &support.pi, budget)?;
     }
     Ok(())
+}
+
+/// Materialize the complete finite critical inventory of a conditional support.
+///
+/// The returned rows inherit only the supplied support theorem. A later owner
+/// must retain and authenticate the original support and import each rational
+/// bound outward before using a row in native execution. The first native
+/// schedule admits quadrants -12 through 12. Supplied covers may add rows
+/// outside the support; native classification excludes them.
+///
+/// # Errors
+/// Refuses an invalid support theorem, a cover outside the finite quadrant
+/// schedule, a caller row ceiling or exhausted cumulative resources.
+pub fn check_critical_rows(
+    cas: &Cas,
+    support: &WaveformSupport,
+    max_rows: usize,
+    budget: &mut Budget,
+) -> Result<CriticalRows, Fault> {
+    budget.work(1, AT)?;
+    validate(cas, support, budget)?;
+    let mut selected = [false; 2 * FIRST_SCHEDULE_QUADRANT as usize + 1];
+    for (sine, cosine) in support.sine.iter().zip(&support.cosine) {
+        for (cover, component) in [
+            (sine, CriticalComponent::Sine),
+            (cosine, CriticalComponent::Cosine),
+        ] {
+            budget.work(1, AT)?;
+            let first = cover.first.small_ratio(budget)?.ok_or_else(invalid)?;
+            let last = cover.last.small_ratio(budget)?.ok_or_else(invalid)?;
+            if first.1 != 1 || last.1 != 1 {
+                return Err(invalid());
+            }
+            let empty = first.0 > last.0;
+            if empty && first.0 != last.0.checked_add(1).ok_or_else(invalid)? {
+                return Err(invalid());
+            }
+            if empty {
+                continue;
+            }
+            let quadrant = |index: i64| {
+                index
+                    .checked_mul(2)
+                    .and_then(|even| {
+                        even.checked_add(i64::from(component == CriticalComponent::Sine))
+                    })
+                    .filter(|value| {
+                        (-i64::from(FIRST_SCHEDULE_QUADRANT)..=i64::from(FIRST_SCHEDULE_QUADRANT))
+                            .contains(value)
+                    })
+                    .ok_or_else(invalid)
+            };
+            let first_quadrant = quadrant(first.0)?;
+            let last_quadrant = quadrant(last.0)?;
+            for value in (first_quadrant..=last_quadrant).step_by(2) {
+                let slot = usize::try_from(value + i64::from(FIRST_SCHEDULE_QUADRANT))
+                    .map_err(|_| invalid())?;
+                selected[slot] = true;
+            }
+        }
+    }
+    let count = selected.iter().filter(|&&included| included).count();
+    let count_u64 = u64::try_from(count).map_err(|_| invalid())?;
+    if count > max_rows {
+        return Err(Fault::capacity(BudgetKind::RegionCells, AT));
+    }
+    budget.check(BudgetKind::RegionCells, count_u64, AT)?;
+    let per_row = u64::try_from(std::mem::size_of::<CriticalRow>())
+        .map_err(|_| invalid())?
+        .saturating_add(budget.limits().component_bits.div_ceil(8).saturating_mul(4));
+    let header = u64::try_from(std::mem::size_of::<CriticalRows>()).map_err(|_| invalid())?;
+    budget.check(
+        BudgetKind::OutputBytes,
+        header.saturating_add(count_u64.saturating_mul(per_row)),
+        AT,
+    )?;
+    let mut rows = Vec::new();
+    rows.try_reserve_exact(count)
+        .map_err(|_| Fault::allocation(AT))?;
+    for (slot, &included) in selected.iter().enumerate() {
+        if !included {
+            continue;
+        }
+        budget.work(1, AT)?;
+        let quadrant = i8::try_from(slot).map_err(|_| invalid())? - FIRST_SCHEDULE_QUADRANT;
+        let component = if quadrant % 2 == 0 {
+            CriticalComponent::Cosine
+        } else {
+            CriticalComponent::Sine
+        };
+        let index = i64::from(quadrant).div_euclid(2);
+        let exact_index = Rational::from_ratio(index, 1, budget)?;
+        let (lower, upper) = crate::decision_pi::critical_position(
+            &exact_index,
+            component == CriticalComponent::Sine,
+            &support.pi,
+            budget,
+        )?;
+        rows.push(CriticalRow {
+            quadrant,
+            component,
+            sign: if index % 2 == 0 { 1 } else { -1 },
+            lower,
+            upper,
+        });
+    }
+    Ok(CriticalRows { rows })
 }
 
 /// Register only the conditional index-cover theorem, retaining the original guard.

@@ -343,7 +343,10 @@ pub use trig::phase::{
     check_phase_nonzero, check_phase_normalization, check_phase_source, check_phase_source_domain,
     check_phase_transfer,
 };
-pub use trig::support::{CriticalIndexRange, SupportInterval, WaveformSupport};
+pub use trig::support::{
+    CriticalComponent, CriticalIndexRange, CriticalRow, CriticalRows, SupportInterval,
+    WaveformSupport, check_critical_rows,
+};
 pub use trig::symbolic::{HalfPiFamily, QuadrantEdge, QuadrantFamily};
 pub use trig::taylor::{CheckedSincosTaylor, SincosTaylorClaim, check_sincos_taylor};
 

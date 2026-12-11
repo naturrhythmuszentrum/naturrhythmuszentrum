@@ -12,6 +12,16 @@ use crate::{
 };
 
 mod allocation;
+mod critical;
+
+/// The first native sine/cosine schedule checks quarter-turns -12 through 12.
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "the schedule bound is crate-scoped"
+)]
+pub(crate) const FIRST_SCHEDULE_QUADRANT: i8 = 12;
+
+pub use critical::{SincosCriticalGuard, SincosCriticalStatus};
 
 /// Native refusal; no mathematical emptiness follows from a refusal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -642,7 +652,7 @@ impl<P: Scalar> SincosProgram<P> {
         let x = argument;
         let mut alternatives = [None, None];
         let mut count = 0;
-        for quadrant in -12_i8..=12 {
+        for quadrant in -FIRST_SCHEDULE_QUADRANT..=FIRST_SCHEDULE_QUADRANT {
             let residual = if quadrant == 0 {
                 x
             } else {
@@ -1389,6 +1399,16 @@ mod tests {
                 .expect_err("finite degree cannot meet the target"),
             SincosFailure::TargetNotCertifiable
         );
+        Ok(())
+    }
+
+    /// Native critical-row inclusion, exclusion, ambiguity and face ownership in both formats.
+    /// ´claim:scalar:sincos-critical-native-guards´
+    /// ´test:unit:sincos-critical-native-guards´
+    #[test]
+    fn sincos_critical_native_guards() -> Result<(), Box<dyn std::error::Error>> {
+        critical::tests::check::<f32>()?;
+        critical::tests::check::<f64>()?;
         Ok(())
     }
 }

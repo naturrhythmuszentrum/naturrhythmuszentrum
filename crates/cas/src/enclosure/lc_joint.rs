@@ -14,6 +14,7 @@ use crate::solving::{SolveSchema, SolveStatement};
 use crate::{Cas, Fault, FaultKind, Handle, InvalidCode, Location};
 
 mod original;
+mod scale;
 mod service;
 mod wire;
 
@@ -46,6 +47,20 @@ pub(crate) enum Authority<'a> {
     },
     /// Checked coverage whose every solution branch is empty on an exact original face.
     EmptyCoverage(&'a VerifiedWitness),
+    /// Checked positive-root premise and original amplitude-band predicates.
+    ScaleBand {
+        /// Checked positive-root, reciprocal and bracket premises.
+        root: &'a super::lc_root::Receipt,
+        /// Positions in the independently expected original question.
+        request: &'a scale::Request,
+    },
+    /// Checked conditional interval and converse over one scale relation.
+    ScaleInterval {
+        /// Prior graph-owned scale projection.
+        source: &'a service::Receipt,
+        /// Additional original energy-band occurrences.
+        request: &'a scale::IntervalRequest,
+    },
 }
 
 /// Closed identity of the checked child theorem cited by a leaf.
@@ -61,6 +76,10 @@ pub(crate) enum Recipe {
     SolveMembership,
     /// Checked empty solution coverage of an original face.
     EmptyCoverage,
+    /// Scoped positive-scale amplitude-band transport, without feasibility.
+    ScaleBand,
+    /// Closed conditional energy intersection and positive-branch converse.
+    ScaleInterval,
 }
 
 /// One implication admitted by a checked child theorem.
@@ -85,6 +104,8 @@ struct Leaf {
     values: Vec<ScopedValue>,
     /// Checked coordinate permutation when the reconstruction body is one.
     permutation: Option<Vec<u32>>,
+    /// Closed conditional scale-band statement, only for its own recipe.
+    scale: Option<Box<scale::Evidence>>,
 }
 
 /// One independent binder factor in a joined parameter family.
@@ -153,6 +174,8 @@ pub(crate) enum Direction {
     Existence,
     /// A separately scoped projection or structural assertion.
     Structural,
+    /// A separately scoped conditional image statement, never feasibility.
+    Projection,
 }
 
 /// One face of an original Boolean predicate.
@@ -253,6 +276,8 @@ pub(crate) struct Relation {
     pub(crate) guards: Vec<Guard>,
     /// Distinct covered branches, each with its own map, binder and guards.
     pub(crate) alternatives: Vec<Self>,
+    /// Conditional amplitude-band terms, without a feasibility implication.
+    pub(crate) scale: Option<Box<scale::Evidence>>,
     /// The one implication proved by this node.
     pub(crate) direction: Direction,
 }
@@ -306,6 +331,11 @@ impl Relation {
                 )
                 .saturating_add(
                     (node.alternatives.capacity() as u64).saturating_mul(size_of::<Self>() as u64),
+                )
+                .saturating_add(
+                    node.scale
+                        .as_ref()
+                        .map_or(0, |evidence| evidence.retained_bytes()),
                 );
             bytes = bytes.saturating_add(vectors);
         }
@@ -743,6 +773,11 @@ fn copy_relation(source: &Relation, budget: &mut Budget) -> Result<Relation, Fau
         constraints: copy_items(&source.constraints, budget)?,
         guards: copy_items(&source.guards, budget)?,
         alternatives: copy_alternatives(&source.alternatives, budget)?,
+        scale: source
+            .scale
+            .as_ref()
+            .map(|value| value.copy(budget).map(Box::new))
+            .transpose()?,
         direction: source.direction,
     })
 }
@@ -976,6 +1011,7 @@ fn covered_union(
         constraints: copy_items(&first.constraints, budget)?,
         guards: Vec::new(),
         alternatives,
+        scale: None,
         direction,
     })
 }
@@ -1052,6 +1088,11 @@ fn replay_relation_with_root(
                     constraints: copy_items(conditions, budget)?,
                     guards: copy_items(&leaf.guards, budget)?,
                     alternatives: Vec::new(),
+                    scale: leaf
+                        .scale
+                        .as_ref()
+                        .map(|value| value.copy(budget).map(Box::new))
+                        .transpose()?,
                     direction: *direction,
                 }
             }
@@ -1067,7 +1108,10 @@ fn replay_relation_with_root(
                 if guard.predicate >= predicates || relation.direction != *direction {
                     return Err(invalid());
                 }
-                if matches!(direction, Direction::Existence | Direction::Structural) {
+                if matches!(
+                    direction,
+                    Direction::Existence | Direction::Structural | Direction::Projection
+                ) {
                     return Err(invalid());
                 }
                 if *direction != Direction::OriginalToCover && !*original_constraint {
@@ -1104,6 +1148,9 @@ fn replay_relation_with_root(
             } => {
                 let mut relation =
                     copy_relation(checked.get(*child as usize).ok_or_else(invalid)?, budget)?;
+                if *direction == Direction::Projection || relation.scale.is_some() {
+                    return Err(invalid());
+                }
                 if !relation.alternatives.is_empty() {
                     return Err(invalid());
                 }
@@ -1492,6 +1539,7 @@ fn replay_relation_with_root(
                     constraints: merge(&child_constraints, residuals, budget)?,
                     guards,
                     alternatives: Vec::new(),
+                    scale: None,
                     direction: *direction,
                 }
             }
@@ -1706,6 +1754,7 @@ fn checked_leaves(
                     domains: Vec::new(),
                     values: Vec::new(),
                     permutation: None,
+                    scale: None,
                 });
                 live = next_live;
             }
@@ -1865,6 +1914,7 @@ fn checked_leaves(
                     domains,
                     values,
                     permutation: None,
+                    scale: None,
                 });
                 live = next_live;
             }
@@ -1995,6 +2045,7 @@ fn checked_leaves(
                     domains,
                     values,
                     permutation,
+                    scale: None,
                 });
                 live = next_live;
             }
@@ -2149,6 +2200,7 @@ fn checked_leaves(
                     domains,
                     values,
                     permutation,
+                    scale: None,
                 });
                 live = next_live;
             }
@@ -2256,6 +2308,101 @@ fn checked_leaves(
                     domains: Vec::new(),
                     values: Vec::new(),
                     permutation: None,
+                    scale: None,
+                });
+                live = next_live;
+            }
+            Authority::ScaleBand { root, request } => {
+                let evidence = scale::check(cas, question, root, request, budget)?;
+                let premise = scale::premise(cas, root, request, budget)?;
+                let next_live = live
+                    .saturating_add(evidence.retained_bytes())
+                    .saturating_add(premise.capacity() as u64)
+                    .saturating_add(
+                        (question
+                            .variables
+                            .len()
+                            .saturating_add(question.constraints.len())
+                            as u64)
+                            .saturating_mul(size_of::<u32>() as u64),
+                    );
+                budget.check(BudgetKind::StagedPayloadBytes, next_live, AT)?;
+                budget.work(4, AT)?;
+                let mut variables = Vec::new();
+                let mut constraints = Vec::new();
+                variables
+                    .try_reserve_exact(question.variables.len())
+                    .map_err(|_| Fault::allocation(AT))?;
+                constraints
+                    .try_reserve_exact(question.constraints.len())
+                    .map_err(|_| Fault::allocation(AT))?;
+                for index in 0..question.variables.len() {
+                    visit(budget)?;
+                    variables.push(u32::try_from(index).map_err(|_| invalid())?);
+                }
+                for index in 0..question.constraints.len() {
+                    visit(budget)?;
+                    constraints.push(u32::try_from(index).map_err(|_| invalid())?);
+                }
+                leaves.push(Leaf {
+                    recipe: Recipe::ScaleBand,
+                    premise,
+                    variables,
+                    parameter_map: Vec::new(),
+                    constraints,
+                    guards: Vec::new(),
+                    direction: Direction::Projection,
+                    domains: Vec::new(),
+                    values: Vec::new(),
+                    permutation: None,
+                    scale: Some(Box::new(evidence)),
+                });
+                live = next_live;
+            }
+            Authority::ScaleInterval { source, request } => {
+                let evidence = scale::check_interval(cas, question, source, request, budget)?;
+                let premise = scale::interval_premise(cas, source, request, budget)?;
+                let next_live = live
+                    .saturating_add(evidence.retained_bytes())
+                    .saturating_add(premise.capacity() as u64)
+                    .saturating_add(
+                        (question
+                            .variables
+                            .len()
+                            .saturating_add(question.constraints.len())
+                            as u64)
+                            .saturating_mul(size_of::<u32>() as u64),
+                    );
+                budget.check(BudgetKind::StagedPayloadBytes, next_live, AT)?;
+                budget.work(4, AT)?;
+                let mut variables = Vec::new();
+                let mut constraints = Vec::new();
+                variables
+                    .try_reserve_exact(question.variables.len())
+                    .map_err(|_| Fault::allocation(AT))?;
+                constraints
+                    .try_reserve_exact(question.constraints.len())
+                    .map_err(|_| Fault::allocation(AT))?;
+                for index in 0..question.variables.len() {
+                    visit(budget)?;
+                    variables.push(u32::try_from(index).map_err(|_| invalid())?);
+                }
+                for index in 0..question.constraints.len() {
+                    visit(budget)?;
+                    constraints.push(u32::try_from(index).map_err(|_| invalid())?);
+                }
+                leaves.push(Leaf {
+                    recipe: Recipe::ScaleInterval,
+                    premise,
+                    variables,
+                    parameter_map: Vec::new(),
+                    constraints,
+                    guards: Vec::new(),
+                    direction: Direction::Projection,
+                    domains: Vec::new(),
+                    values: Vec::new(),
+                    permutation: None,
+                    scale: Some(Box::new(evidence)),
                 });
                 live = next_live;
             }

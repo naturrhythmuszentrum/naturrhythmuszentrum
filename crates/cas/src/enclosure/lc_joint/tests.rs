@@ -748,6 +748,7 @@ fn authority(variables: &[u32], constraints: &[u32], direction: Direction) -> Le
         domains: Vec::new(),
         values: Vec::new(),
         permutation: None,
+        scale: None,
     }
 }
 

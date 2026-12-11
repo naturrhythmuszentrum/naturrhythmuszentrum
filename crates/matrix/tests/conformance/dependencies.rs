@@ -22,7 +22,7 @@ struct Package {
 }
 
 /// New workspace owners or direct edges require deliberate architecture review.
-const PACKAGES: [Package; 9] = [
+const PACKAGES: [Package; 10] = [
     Package {
         name: "nrz-cas",
         manifest: "crates/cas/Cargo.toml",
@@ -80,6 +80,13 @@ const PACKAGES: [Package; 9] = [
         ],
         build: &[],
         development: &["nrz-docgen"],
+    },
+    Package {
+        name: "nrz-physics",
+        manifest: "crates/physics/Cargo.toml",
+        normal: &["nrz-bindings", "nrz-matrix", "nrz-scalar", "thiserror"],
+        build: &[],
+        development: &[],
     },
     Package {
         name: "nrz-docgen",

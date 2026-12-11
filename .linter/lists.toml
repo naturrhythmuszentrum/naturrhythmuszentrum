@@ -257,3 +257,21 @@ allowances = []
 
 [COMPUTE."owners.reach-conform"]
 allowances = []
+
+[PHYSICS."labels.mints-well-formed"]
+allowances = []
+
+[PHYSICS."labels.mints-kind-conform"]
+allowances = []
+
+[PHYSICS."labels.mints-unique"]
+allowances = []
+
+[PHYSICS."labels.heads-conform"]
+allowances = []
+
+[PHYSICS."labels.citations-local-resolve"]
+allowances = []
+
+[PHYSICS."owners.reach-conform"]
+allowances = []
