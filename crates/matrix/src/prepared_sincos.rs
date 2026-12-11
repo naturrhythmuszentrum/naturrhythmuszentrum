@@ -10,8 +10,8 @@ use nrz_bindings::{
     SincosWidthClaim, TrigBuiltin, TrigLoweringError, check_sincos_native_width, decode_binary64,
 };
 use nrz_scalar::{
-    ArithmeticContext, Enclosure, Finite, PiUsage, Precision, Scalar, SincosFailure, SincosOutput,
-    SincosProgram,
+    ArithmeticContext, Enclosure, Finite, PiUsage, Precision, Scalar, SincosCoefficients,
+    SincosFailure, SincosOutput, SincosProgram,
 };
 
 /// Fixed preparation charge and capacity location for the original/native composition.
@@ -64,6 +64,8 @@ pub struct PreparedTrigAllocation<P: Scalar> {
     domain_count: usize,
     /// Frozen native schedule and component targets.
     program: SincosProgram<P>,
+    /// Coefficient bits constructed once by the admitted native divisions.
+    coefficients: SincosCoefficients<P>,
     /// Independently checked complete width transfer per source row.
     checked_widths: [Option<CheckedSincosWidth>; 16],
     /// Full scalar search attempt transferred once to this prepared authority.
@@ -159,6 +161,8 @@ impl<P: Scalar> PreparedTrigAllocation<P> {
         if !Rc::ptr_eq(sine.owner(), owner) || !Rc::ptr_eq(cosine.owner(), owner) {
             return Err(PreparedTrigFailure::SourceMismatch);
         }
+        let arithmetic = ArithmeticContext::new().map_err(SincosFailure::from)?;
+        let coefficients = program.prepared_coefficients(&arithmetic)?;
         sine.check_expected(
             owner,
             TrigBuiltin::Sine,
@@ -257,6 +261,7 @@ impl<P: Scalar> PreparedTrigAllocation<P> {
             domains: retained_domains,
             domain_count: domains.len(),
             program,
+            coefficients,
             checked_widths,
             search_usage,
         })
@@ -292,7 +297,9 @@ impl<P: Scalar> PreparedTrigAllocation<P> {
             return Err(PreparedTrigFailure::OutsideDomain);
         }
         let input = Enclosure::singleton(Finite::new(coherent_value).map_err(SincosFailure::from)?);
-        Ok(self.program.evaluate_stratum(row, input, context)?)
+        Ok(self
+            .program
+            .evaluate_stratum_prepared(row, input, &self.coefficients, context)?)
     }
 
     /// Apply one retained exact-point input enclosure without per-application rational work.
@@ -316,7 +323,9 @@ impl<P: Scalar> PreparedTrigAllocation<P> {
         if row >= self.domain_count {
             return Err(PreparedTrigFailure::OutsideDomain);
         }
-        Ok(self.program.evaluate_stratum(row, *enclosure, context)?)
+        Ok(self
+            .program
+            .evaluate_stratum_prepared(row, *enclosure, &self.coefficients, context)?)
     }
 
     /// Native program and its separately retained arithmetic and schedule revisions.

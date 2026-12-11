@@ -361,8 +361,17 @@ fn trig_prepared_allocation_composition() -> TestResult {
             Precision::F64 => 1_010_474_147,
         };
         assert_eq!(one_below_budget.usage().work, refused_prefix);
-        prepared.apply(&owner, &original, 0, P::ONE, &arithmetic)?;
-        prepared.apply(&owner, &original, 1, P::from_u8(16), &arithmetic)?;
+        for (row, value) in [(0, P::ONE), (1, P::from_u8(16))] {
+            let ordinary = program.evaluate_stratum(
+                row,
+                nrz_scalar::Enclosure::singleton(nrz_scalar::Finite::new(value)?),
+                &arithmetic,
+            )?;
+            assert_eq!(
+                prepared.apply(&owner, &original, row, value, &arithmetic)?,
+                ordinary
+            );
+        }
         prepared.apply_imported_point(&owner, &original, 2, &arithmetic)?;
         assert!(matches!(
             prepared.apply(&owner, &original, 2, center, &arithmetic),
