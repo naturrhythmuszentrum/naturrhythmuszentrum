@@ -72,7 +72,12 @@ pub use timing::{
 };
 mod shared;
 mod storage;
+mod waveform;
 mod witness;
+pub use waveform::{
+    LcWaveformBinding, LcWaveformDeclaration, LcWaveformDeclarationToken, LcWaveformEmbedding,
+    LcWaveformOccurrence, LcWaveformPosition, LcWaveformRatioCheck, LcWaveformRole,
+};
 
 pub use forward::{
     LcBoxForwardCover, LcCertainty, LcDeterminacy, LcForwardArc, LcForwardCover, LcPhaseEndpoint,

@@ -246,13 +246,13 @@ fn complete_answer_cumulative_ledger() -> TestResult {
 #[test]
 fn complete_answer_registry_inventory() {
     use nrz_cas::proof::{PRIMITIVES, Primitive};
-    assert_eq!(PRIMITIVES.len(), 114);
+    assert_eq!(PRIMITIVES.len(), 115);
     assert_eq!(
         PRIMITIVES
             .iter()
             .filter(|rule| rule.specification().available)
             .count(),
-        112
+        113
     );
     assert_eq!(
         PRIMITIVES

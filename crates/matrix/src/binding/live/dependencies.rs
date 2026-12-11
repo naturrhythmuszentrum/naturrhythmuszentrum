@@ -126,7 +126,7 @@ pub(crate) fn prepare(
     Ok(Rc::new(group))
 }
 
-/// Cache the closed homogeneous restriction once without discarding unsupported general readings.
+/// Cache selected symbols while preserving the bindings-owned numerical-only distinction.
 fn homogeneous(
     graph: &Rc<Cas>,
     coverage: &ReadingCoverage<usize>,
@@ -135,11 +135,17 @@ fn homogeneous(
 ) -> Result<Vec<Option<nrz_bindings::BindingSymbols>>, LiveBindingError> {
     let mut result = Vec::new();
     for adapter in coverage.readings() {
-        match nrz_bindings::BindingSymbols::from_reading(
-            Rc::clone(graph),
-            adapter.reading(),
-            budget,
-        ) {
+        let reading = adapter.reading();
+        let symbols = if reading.numerical_input_point() {
+            nrz_bindings::BindingSymbols::from_numerical_point_reading(
+                Rc::clone(graph),
+                reading,
+                budget,
+            )
+        } else {
+            nrz_bindings::BindingSymbols::from_reading(Rc::clone(graph), reading, budget)
+        };
+        match symbols {
             Ok(symbols) => {
                 extent.add(1)?;
                 extent.binding_symbols(&symbols)?;

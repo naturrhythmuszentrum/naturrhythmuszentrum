@@ -109,7 +109,7 @@ fn power_of_two(exponent: i32, budget: &mut Budget) -> Result<Rational, Fault> {
 }
 
 /// Exact unit roundoff and least subnormal for the selected binary format.
-fn rounding_parameters(
+pub(crate) fn rounding_parameters(
     format: SincosBinaryFormat,
     budget: &mut Budget,
 ) -> Result<(Rational, Rational), Fault> {
@@ -124,7 +124,7 @@ fn rounding_parameters(
 }
 
 /// Exact endpoint-rounding allowance 4*u*M+2*lambda.
-fn eta(
+pub(crate) fn eta(
     magnitude: &Rational,
     unit: &Rational,
     least: &Rational,
@@ -138,20 +138,117 @@ fn eta(
 }
 
 /// Fixed native transfer builder with a bounded retained checkpoint sequence.
-struct Replay<'a> {
+pub(crate) struct Replay<'a> {
     /// Caller-owned exact arithmetic and Work ledger.
-    budget: &'a mut Budget,
+    pub(crate) budget: &'a mut Budget,
     /// Format's unit roundoff as an exact rational.
-    unit: Rational,
+    pub(crate) unit: Rational,
     /// Format's least positive subnormal as an exact rational.
-    least: Rational,
+    pub(crate) least: Rational,
     /// Fixed-order retained stage records.
-    rows: Vec<SincosWidthCheckpoint>,
+    pub(crate) rows: Vec<SincosWidthCheckpoint>,
+}
+
+impl<'a> Replay<'a> {
+    /// Reserve one independent fixed-schedule trace on the caller's ledger.
+    pub(crate) fn for_phase(
+        format: SincosBinaryFormat,
+        capacity: usize,
+        budget: &'a mut Budget,
+    ) -> Result<Self, Fault> {
+        let bytes = u64::try_from(capacity.saturating_mul(size_of::<SincosWidthCheckpoint>()))
+            .map_err(|_| Fault::capacity(BudgetKind::OutputBytes, AT))?;
+        budget.check(BudgetKind::OutputBytes, bytes, AT)?;
+        budget.work(2, AT)?;
+        let (unit, least) = rounding_parameters(format, budget)?;
+        let mut rows = Vec::new();
+        rows.try_reserve_exact(capacity)
+            .map_err(|_| Fault::capacity(BudgetKind::OutputBytes, AT))?;
+        Ok(Self {
+            budget,
+            unit,
+            least,
+            rows,
+        })
+    }
 }
 
 impl Replay<'_> {
+    /// Divide two outward stages using a separately proved positive lower
+    /// magnitude for the actual denominator enclosure.
+    pub(crate) fn quotient(
+        &mut self,
+        numerator: usize,
+        denominator: usize,
+        floor: &Rational,
+    ) -> Result<usize, Fault> {
+        self.budget.work(1, AT)?;
+        floor.check(self.budget, AT)?;
+        if floor.compare(&Rational::zero(), self.budget)? != Ordering::Greater
+            || floor.compare(&self.rows[denominator].magnitude, self.budget)? == Ordering::Greater
+        {
+            return Err(Fault::invalid(InvalidCode::EndpointMismatch, AT));
+        }
+        let n = &self.rows[numerator];
+        let d = &self.rows[denominator];
+        let magnitude = n.magnitude.div(floor, self.budget)?;
+        let factor = floor.mul(floor, self.budget)?;
+        let two = Rational::from_ratio(2, 1, self.budget)?;
+        let error = eta(&magnitude, &self.unit, &self.least, self.budget)?;
+        let diameter = n
+            .diameter
+            .div(floor, self.budget)?
+            .add(
+                &n.magnitude
+                    .mul(&d.diameter, self.budget)?
+                    .div(&factor, self.budget)?,
+                self.budget,
+            )?
+            .add(&two.mul(&error, self.budget)?, self.budget)?;
+        self.rounded(&magnitude, diameter)
+    }
+
+    /// Positive square-root transfer with an exact rational Lipschitz bound.
+    pub(crate) fn positive_root(
+        &mut self,
+        value: usize,
+        floor: &Rational,
+        factor: &Rational,
+        result_magnitude: &Rational,
+    ) -> Result<usize, Fault> {
+        self.budget.work(1, AT)?;
+        for bound in [floor, factor, result_magnitude] {
+            bound.check(self.budget, AT)?;
+        }
+        let zero = Rational::zero();
+        let four = Rational::from_ratio(4, 1, self.budget)?;
+        let valid = floor.compare(&zero, self.budget)? == Ordering::Greater
+            && factor.compare(&zero, self.budget)? != Ordering::Less
+            && result_magnitude.compare(&zero, self.budget)? != Ordering::Less
+            && four
+                .mul(factor, self.budget)?
+                .mul(factor, self.budget)?
+                .mul(floor, self.budget)?
+                .compare(&Rational::one(), self.budget)?
+                != Ordering::Less
+            && result_magnitude
+                .mul(result_magnitude, self.budget)?
+                .compare(&self.rows[value].magnitude, self.budget)?
+                != Ordering::Less;
+        if !valid {
+            return Err(Fault::invalid(InvalidCode::EndpointMismatch, AT));
+        }
+        let two = Rational::from_ratio(2, 1, self.budget)?;
+        let error = eta(result_magnitude, &self.unit, &self.least, self.budget)?;
+        let diameter = self.rows[value]
+            .diameter
+            .mul(factor, self.budget)?
+            .add(&two.mul(&error, self.budget)?, self.budget)?;
+        self.rounded(result_magnitude, diameter)
+    }
+
     /// Validate one stage and retain it after paying its logical record edge.
-    fn push(&mut self, magnitude: Rational, diameter: Rational) -> Result<usize, Fault> {
+    pub(crate) fn push(&mut self, magnitude: Rational, diameter: Rational) -> Result<usize, Fault> {
         self.budget.work(2, AT)?;
         let zero = Rational::zero();
         let ceiling = Rational::from_ratio(128, 1, self.budget)?;
@@ -170,19 +267,23 @@ impl Replay<'_> {
     }
 
     /// Import one exact nonnegative constant with zero diameter.
-    fn exact(&mut self, magnitude: Rational) -> Result<usize, Fault> {
+    pub(crate) fn exact(&mut self, magnitude: Rational) -> Result<usize, Fault> {
         self.push(magnitude, Rational::zero())
     }
 
     /// Round a stage's exact-expression magnitude and pointwise diameter.
-    fn rounded(&mut self, magnitude: &Rational, diameter: Rational) -> Result<usize, Fault> {
+    pub(crate) fn rounded(
+        &mut self,
+        magnitude: &Rational,
+        diameter: Rational,
+    ) -> Result<usize, Fault> {
         let error = eta(magnitude, &self.unit, &self.least, self.budget)?;
         let rounded_magnitude = magnitude.add(&error, self.budget)?;
         self.push(rounded_magnitude, diameter)
     }
 
     /// Addition/subtraction transfer, with two outward endpoint roundings.
-    fn add(&mut self, left: usize, right: usize) -> Result<usize, Fault> {
+    pub(crate) fn add(&mut self, left: usize, right: usize) -> Result<usize, Fault> {
         let a = &self.rows[left];
         let b = &self.rows[right];
         let magnitude = a.magnitude.add(&b.magnitude, self.budget)?;
@@ -196,7 +297,7 @@ impl Replay<'_> {
     }
 
     /// Multiplication transfer, including both operand widths.
-    fn mul(&mut self, left: usize, right: usize) -> Result<usize, Fault> {
+    pub(crate) fn mul(&mut self, left: usize, right: usize) -> Result<usize, Fault> {
         let a = &self.rows[left];
         let b = &self.rows[right];
         let magnitude = a.magnitude.mul(&b.magnitude, self.budget)?;
@@ -211,7 +312,12 @@ impl Replay<'_> {
     }
 
     /// One FMA transfer; the product is not separately rounded.
-    fn fma(&mut self, left: usize, factor: usize, addend: usize) -> Result<usize, Fault> {
+    pub(crate) fn fma(
+        &mut self,
+        left: usize,
+        factor: usize,
+        addend: usize,
+    ) -> Result<usize, Fault> {
         let a = &self.rows[left];
         let b = &self.rows[factor];
         let c = &self.rows[addend];
@@ -231,7 +337,7 @@ impl Replay<'_> {
     }
 
     /// Division by a positive exact small integer.
-    fn div(&mut self, value: usize, divisor: i64) -> Result<usize, Fault> {
+    pub(crate) fn div(&mut self, value: usize, divisor: i64) -> Result<usize, Fault> {
         let a = &self.rows[value];
         let n = Rational::from_ratio(divisor, 1, self.budget)?;
         let magnitude = a.magnitude.div(&n, self.budget)?;
@@ -245,7 +351,7 @@ impl Replay<'_> {
     }
 
     /// Square uses the fixed nonnegative intersection but a conservative width.
-    fn square(&mut self, value: usize) -> Result<usize, Fault> {
+    pub(crate) fn square(&mut self, value: usize) -> Result<usize, Fault> {
         let a = &self.rows[value];
         let magnitude = a.magnitude.mul(&a.magnitude, self.budget)?;
         let two = Rational::from_ratio(2, 1, self.budget)?;
@@ -258,7 +364,7 @@ impl Replay<'_> {
     }
 
     /// Widen a polynomial by one imported symmetric tail interval.
-    fn widen(&mut self, value: usize, tail: &Rational) -> Result<usize, Fault> {
+    pub(crate) fn widen(&mut self, value: usize, tail: &Rational) -> Result<usize, Fault> {
         let a = &self.rows[value];
         let magnitude = a.magnitude.add(tail, self.budget)?;
         let two = Rational::from_ratio(2, 1, self.budget)?;

@@ -42,7 +42,7 @@ const fn named(
 /// Every native and solving primitive in the same ASCII key order as `PRIMITIVES`.
 ///
 /// Unavailable schemas remain represented assumptions and cannot certify an application.
-pub static PRIMITIVE_SCHEMAS: [PrimitiveSchema; 114] = [
+pub static PRIMITIVE_SCHEMAS: [PrimitiveSchema; 115] = [
     named(
         Primitive::CaseCongruence,
         "thm:cas:primitive-case-congruence",
@@ -686,6 +686,12 @@ pub static PRIMITIVE_SCHEMAS: [PrimitiveSchema; 114] = [
         "Original definedness, symbolic half-Pi, original sum equality and fixed zero-residue witness, all in one frame.",
     ),
     named(
+        Primitive::TrigPhaseArgument,
+        "thm:cas:primitive-trig-phase-argument",
+        "A checked nonzero original Real pair or Complex target has one owned principal inverse in (-Pi,Pi], with cosine and sine equal to its components divided by the positive normalization.",
+        "original component Defined theorems, positive normalization and its exact square equation, complete ordered chart signs, Cover, Subset and pairwise Disjoint theorems. The negative real axis owns positive Pi.",
+    ),
+    named(
         Primitive::TrigJoint,
         "thm:cas:primitive-trig-pythagorean",
         "One original Real argument has an exact unit-coefficient sum of its sine and cosine squares equal to rational one on its original defined domain.",
@@ -761,13 +767,14 @@ impl Primitive {
             Self::SymbolicHalfPi => &PRIMITIVE_SCHEMAS[104],
             Self::HalfPiWitness => &PRIMITIVE_SCHEMAS[105],
             Self::TrigPeriodic => &PRIMITIVE_SCHEMAS[106],
-            Self::TrigJoint => &PRIMITIVE_SCHEMAS[107],
-            Self::TrigQuadrantCover => &PRIMITIVE_SCHEMAS[108],
-            Self::TrigQuadrantFixed => &PRIMITIVE_SCHEMAS[109],
-            Self::TrigReduction => &PRIMITIVE_SCHEMAS[110],
-            Self::SinHalfPi => &PRIMITIVE_SCHEMAS[111],
-            Self::SinOdd => &PRIMITIVE_SCHEMAS[112],
-            Self::TrigSupport => &PRIMITIVE_SCHEMAS[113],
+            Self::TrigPhaseArgument => &PRIMITIVE_SCHEMAS[107],
+            Self::TrigJoint => &PRIMITIVE_SCHEMAS[108],
+            Self::TrigQuadrantCover => &PRIMITIVE_SCHEMAS[109],
+            Self::TrigQuadrantFixed => &PRIMITIVE_SCHEMAS[110],
+            Self::TrigReduction => &PRIMITIVE_SCHEMAS[111],
+            Self::SinHalfPi => &PRIMITIVE_SCHEMAS[112],
+            Self::SinOdd => &PRIMITIVE_SCHEMAS[113],
+            Self::TrigSupport => &PRIMITIVE_SCHEMAS[114],
             Self::Solve(schema) => solving(schema),
             Self::CaseCongruence => &PRIMITIVE_SCHEMAS[0],
             Self::CaseDomain => &PRIMITIVE_SCHEMAS[1],

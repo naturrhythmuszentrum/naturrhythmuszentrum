@@ -115,4 +115,5 @@ mod quantity_frequency;
 mod axis_phase;
 
 mod lc_graph;
+mod prepared_numerical_input;
 mod sincos_allocation_bridge;

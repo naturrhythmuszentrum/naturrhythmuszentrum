@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The homogeneous recipe consumes only an exact identity-coordinate general reading.
+//! Exact selected readings retain their declared measure for numerical input construction.
 
 use super::{AdmissionError, BindingSymbols, HomogeneousRecipe, QuantitySymbol, SymbolKind, graph};
 use crate::readings::PhysicalReading;
@@ -11,6 +11,42 @@ use nrz_cas::{
 use std::rc::Rc;
 
 impl BindingSymbols {
+    /// Retain one identity scalar difference reading in its declared input measure.
+    ///
+    /// This selected source does not acquire a homogeneous recipe. Its physical
+    /// conversion is checked separately by the numerical input map.
+    /// # Errors
+    /// Refuses a non-Real, point, mixed or nonidentity reading and exhausted Work.
+    pub fn from_numerical_point_reading(
+        graph: Rc<Cas>,
+        reading: &PhysicalReading,
+        budget: &mut Budget,
+    ) -> Result<Self, AdmissionError> {
+        let _syntax = graph.describe_syntax(reading.node(), budget)?;
+        let [entry] = reading.entries() else {
+            return Err(AdmissionError::UnsupportedRecipe);
+        };
+        if !reading.numerical_input_point() {
+            return Err(AdmissionError::UnsupportedRecipe);
+        }
+        budget.work(1, Location::new("numerical selected reading"))?;
+        identity(reading, budget)?;
+        let symbol = QuantitySymbol(Rc::new(graph::SymbolData {
+            graph: graph::Authority::Reading(graph),
+            node: reading.node().clone(),
+            sort: reading.sort().clone(),
+            shape: [1, 1],
+            quantity: entry.descriptor().clone(),
+            kind: SymbolKind::Value,
+            companions: [false, false],
+            relation: Some(reading.node().clone()),
+            target: Some(reading.family().root().clone()),
+            lineage: None,
+            reading: Some(reading.clone()),
+        }));
+        Self::check(symbol, None, None)
+    }
+
     /// Select an exact general reading for the closed homogeneous numerical recipe.
     ///
     /// The original definition and its graph are retained; no fresh unrelated symbol

@@ -80,6 +80,7 @@ may_cite = [
   { owner = "NRZ", target = "CAS" },
   { owner = "ACCURACY", target = "SCALAR" },
   { owner = "BINDINGS", target = "CAS" },
+  { owner = "BINDINGS", target = "SCALAR" },
   { owner = "DOCGEN", target = "BINDINGS" },
   { owner = "DOCGEN", target = "CAS" },
   { owner = "MATRIX", target = "ACCURACY" },

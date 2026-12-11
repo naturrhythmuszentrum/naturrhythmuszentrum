@@ -57,6 +57,7 @@ pub use lc_containment::{
 };
 mod lc_omega;
 mod lc_relation;
+mod numerical_input;
 #[doc(hidden)]
 pub use lc_omega::PrepaidCorrespondenceOverlap;
 pub use lc_omega::{
@@ -71,6 +72,7 @@ mod measure;
 )]
 mod original;
 mod pairing;
+mod phase_correspondence;
 pub mod readings;
 mod registry;
 #[expect(
@@ -140,12 +142,22 @@ pub use lc_relation::{
     LcSharedClockPhaseParameters, LcSharedMeasurementCover, LcSharedMeasurementParameters,
     LcSharedMeasurementWitness, LcSharedMeasurements, LcSharedPhase, LcSharedTiming,
     LcSharedTimingCover, LcSharedTimingWitness, LcTailOutcome, LcTailStatus, LcTimeBox, LcTimeTail,
-    LcTimingCover, LcTimingOuterCover, LcUnresolvedBranches, LcValues, LcWitness, LcZeroTimes,
+    LcTimingCover, LcTimingOuterCover, LcUnresolvedBranches, LcValues, LcWaveformBinding,
+    LcWaveformDeclaration, LcWaveformDeclarationToken, LcWaveformEmbedding, LcWaveformOccurrence,
+    LcWaveformPosition, LcWaveformRatioCheck, LcWaveformRole, LcWitness, LcZeroTimes,
 };
 pub use measure::{Conversion, Measure, Scale};
+pub use numerical_input::{
+    CheckedNumericalInput, CheckedNumericalInputSources, NumericalInputNode, NumericalInputRequest,
+};
 pub use pairing::{
     EvaluationDescriptor, EvaluationKind, NamedReference, PairingError, PairingKind, PairingSide,
     PairingWitness,
+};
+pub use phase_correspondence::{
+    CheckedPhaseCorrespondence, CheckedPhaseInputCorrespondence, CheckedPhaseMeaning,
+    CheckedPhaseNativeRow, PhaseConsumer, PhaseCorrespondenceError, PhaseNativeRequest,
+    PhaseOriginalMap,
 };
 pub use registry::{
     BinaryOp, FrequencyDirection, FrequencyRelation, Registry, RegistryLimit, RegistryLimits,

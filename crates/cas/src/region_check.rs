@@ -5,6 +5,7 @@ use crate::budget::{Budget, BudgetKind};
 use crate::domain_model::RegionExpr;
 use crate::error::{Fault, InvalidCode, Location};
 use crate::graph::{Cas, Handle, LogicalId, size};
+use crate::model::{Operator, PredicateKind};
 use crate::proof_model::{Certificate, ConstructorLaw, Statement};
 use crate::region::RegionCertificate;
 
@@ -261,6 +262,13 @@ pub(crate) fn construct(
                 let valid = match (first, second) {
                     (
                         RegionExpr::GuardTrue { base, predicate },
+                        RegionExpr::GuardTrue {
+                            base: other,
+                            predicate: guard,
+                        },
+                    ) if base == other => opposite_strict_signs(cas, *predicate, *guard, budget)?,
+                    (
+                        RegionExpr::GuardTrue { base, predicate },
                         RegionExpr::GuardFalse {
                             base: other,
                             predicate: guard,
@@ -280,6 +288,32 @@ pub(crate) fn construct(
             _ => Err(invalid()),
         }
     })
+}
+
+/// Strict positivity of a Real expression and its exact negation cannot overlap.
+fn opposite_strict_signs(
+    cas: &Cas,
+    left: LogicalId,
+    right: LogicalId,
+    budget: &mut Budget,
+) -> Result<bool, Fault> {
+    budget.work(1, AT)?;
+    let (left_kind, left_arguments) =
+        crate::solving::elementary::evidence::predicate(cas, left, budget)?;
+    let (right_kind, right_arguments) =
+        crate::solving::elementary::evidence::predicate(cas, right, budget)?;
+    if *left_kind != PredicateKind::Positive || *right_kind != PredicateKind::Positive {
+        return Ok(false);
+    }
+    let ([left_subject], [right_subject]) = (left_arguments, right_arguments) else {
+        return Ok(false);
+    };
+    let left_value = cas.state.expression(*left_subject, budget)?;
+    let right_value = cas.state.expression(*right_subject, budget)?;
+    Ok(
+        (left_value.operator == Operator::Neg && left_value.operands == [*right_subject])
+            || (right_value.operator == Operator::Neg && right_value.operands == [*left_subject]),
+    )
 }
 
 /// Compare the exact constructor cover inventory without changing its accounting.

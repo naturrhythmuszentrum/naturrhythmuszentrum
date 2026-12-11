@@ -17,6 +17,7 @@ mod literal;
 mod pi;
 mod prepared_dyadic_power;
 mod prepared_expm1;
+mod prepared_phase;
 mod prepared_sincos;
 #[expect(
     clippy::redundant_pub_crate,
@@ -43,6 +44,10 @@ pub use prepared_dyadic_power::{
 pub use prepared_expm1::{ExpFailure, ExpInput, ExpOutput, ExpProgram};
 pub use prepared_expm1::{Expm1Failure, Expm1Input, Expm1Output, Expm1Parameters, Expm1Program};
 pub use prepared_expm1::{SigmoidFailure, SigmoidInput, SigmoidOutput, SigmoidProgram};
+pub use prepared_phase::{
+    PhaseCandidate, PhaseChartProgram, PhaseCoefficients, PhaseFailure, PhaseNativeEvaluation,
+    PhaseNativeTrace, PhaseRatioStages, PhaseRecipe, PhaseRow, PhaseSearch, PhaseShift,
+};
 pub use prepared_sincos::{
     SincosAlternative, SincosFailure, SincosInputStratum, SincosOutput, SincosProgram,
 };

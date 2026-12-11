@@ -328,6 +328,16 @@ pub use trig::allocation::{
     CheckedSincosWidth, SincosBinaryFormat, SincosWidthCheckpoint, SincosWidthClaim,
     check_sincos_native_width,
 };
+pub use trig::phase::{
+    CheckedPhaseAtan, CheckedPhaseChart, CheckedPhaseCover, CheckedPhaseDomain,
+    CheckedPhaseNonzero, CheckedPhaseNormalization, CheckedPhaseSource, CheckedPhaseTransfer,
+    CheckedPhaseWidth, PhaseArgument, PhaseArgumentChart, PhaseAtanClaim, PhaseBinaryFormat,
+    PhaseChart, PhaseCoverEvidence, PhaseCoveredChart, PhaseNormalizationEvidence, PhaseRowPremise,
+    PhaseSource, PhaseSourceGuards, PhaseTransferClaim, PhaseWidthClaim, PhaseWidthRecipe,
+    check_phase_atan, check_phase_chart_cover, check_phase_chart_signs, check_phase_native_width,
+    check_phase_nonzero, check_phase_normalization, check_phase_source, check_phase_source_domain,
+    check_phase_transfer,
+};
 pub use trig::support::{CriticalIndexRange, SupportInterval, WaveformSupport};
 pub use trig::symbolic::{HalfPiFamily, QuadrantEdge, QuadrantFamily};
 pub use trig::taylor::{CheckedSincosTaylor, SincosTaylorClaim, check_sincos_taylor};

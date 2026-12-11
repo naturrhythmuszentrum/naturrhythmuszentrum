@@ -44,6 +44,8 @@ pub enum Statement {
     TrigQuadrantFamily(Box<crate::trig::symbolic::QuadrantFamily>),
     /// Complete Pi critical-index cover conditional on the explicitly supplied support.
     WaveformSupport(Box<crate::trig::support::WaveformSupport>),
+    /// Original nonzero pair with a unique owned principal phase and full chart cover.
+    PhaseArgument(Box<crate::trig::phase::PhaseArgument>),
     /// Exact finite computation in an admitted increment ring.
     Series(Box<crate::series::SeriesStatement>),
     /// Exact recognition of an original Real operand as an integer multiple of half Pi.

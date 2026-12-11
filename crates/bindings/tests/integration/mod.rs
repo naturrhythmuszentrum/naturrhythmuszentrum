@@ -23,6 +23,8 @@ mod coordinate_normalization;
 mod lc_coordinates;
 mod lc_relation;
 mod lc_roots;
+mod lc_waveform_declaration;
+mod numerical_input;
 
 mod phasor_blocks;
 
@@ -36,5 +38,6 @@ mod count_sign;
 
 mod axis_phase;
 
+mod phase_correspondence;
 mod source_maps;
 mod trig_lowering;

@@ -7,7 +7,7 @@
 //!
 //! |Surface|Available contract|Boundary|
 //! |-------|------------------|--------|
-//! |Registry|114 registered primitives: 93 non-solving native-weight and 19 executable solving rules among 21 solving entries; 112 available entries in total; logical policy v26.|`root.isolate` and `solve.local-branch` remain unavailable; subtype 13 is removed.|
+//! |Registry|115 registered primitives: 94 non-solving native-weight and 19 executable solving rules among 21 solving entries; 113 available entries in total; logical policy v27.|`root.isolate` and `solve.local-branch` remain unavailable; subtype 13 is removed.|
 //! |Complex producer|Complete symbolic cubic with original Complex parameters, all degree drops and Radicals presentation.|No general higher-degree radical or generic Galois-obstruction checker.|
 //! |Real producer|Complete symbolic cubic with Real radicals or counted Real cells and `RealExact` presentation.|Three-root cells do not satisfy a separate Real-radicals request.|
 //! |Mixed families|Explicit Real base and Complex fibre, complete linear/binomial and algebraic cubic pieces, checked optional base/fibre covers.|Mixed cubic radical discovery and automatic general nonlinear systems remain unavailable.|

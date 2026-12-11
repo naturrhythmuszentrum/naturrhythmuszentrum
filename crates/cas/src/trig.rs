@@ -22,6 +22,7 @@ pub(crate) mod joint;
 mod minus_one;
 pub use minus_one::TrigRecipeOutcome;
 pub(crate) mod parity;
+pub(crate) mod phase;
 pub(crate) mod reduction;
 pub(crate) mod support;
 pub(crate) mod symbolic;

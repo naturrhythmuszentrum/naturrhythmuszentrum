@@ -103,6 +103,8 @@
       "name": "nrz-bindings",
       "normal_dependencies": [
         "nrz-cas",
+        "nrz-scalar",
+        "num-bigint",
         "thiserror",
         "tracing"
       ],

@@ -46,6 +46,8 @@ pub enum Primitive {
     TrigJoint,
     /// Conditional finite support and complete Pi critical-index covers.
     TrigSupport,
+    /// Original nonzero pair with complete charts and principal inverse law.
+    TrigPhaseArgument,
     /// Exact concrete-quadrant reconstruction on the original argument domain.
     TrigReduction,
     /// Premise-free structural definedness of the closed numeric fragment.
@@ -211,6 +213,8 @@ pub enum ConclusionKind {
     TrigQuadrantFamily,
     /// Conditional Pi critical-index covers on supplied finite rational support.
     WaveformSupport,
+    /// Unique principal inverse on the original nonzero pair and complete chart cover.
+    PhaseArgument,
     /// Native typed solution, coefficient, root, family or local fact.
     Solve,
     /// Finite limit or polynomial series on an explicit approach.
@@ -351,6 +355,7 @@ impl Primitive {
                 | Self::TrigDefined
                 | Self::TrigJoint
                 | Self::TrigSupport
+                | Self::TrigPhaseArgument
                 | Self::TrigReduction
                 | Self::HalfPiWitness
                 | Self::SymbolicHalfPi
@@ -421,6 +426,7 @@ impl Primitive {
             Self::TrigDefined => ("trig.defined", 2),
             Self::TrigJoint => ("trig.pythagorean", 2),
             Self::TrigSupport => ("trig.support", 2),
+            Self::TrigPhaseArgument => ("trig.phase-argument", 1),
             Self::TrigReduction => ("trig.reduction", 2),
             Self::HalfPiWitness => ("trig.half-pi-witness", 2),
             Self::SymbolicHalfPi => ("trig.half-pi-symbolic", 4),
@@ -524,6 +530,7 @@ impl Primitive {
                 ConclusionKind::TrigQuadrantFamily
             }
             Self::TrigSupport => ConclusionKind::WaveformSupport,
+            Self::TrigPhaseArgument => ConclusionKind::PhaseArgument,
             Self::Solve(_) => ConclusionKind::Solve,
             Self::SeriesTruncate
             | Self::SeriesAdd
@@ -613,6 +620,7 @@ impl Primitive {
             | Self::CaseCongruence
             | Self::CaseEliminate => PremiseShape::CaseEvidence,
             Self::RegionDecide => PremiseShape::AtLeast(0),
+            Self::TrigPhaseArgument => PremiseShape::AtLeast(7),
             Self::ChainStep => PremiseShape::AtLeast(1),
             Self::ContextClose => PremiseShape::AtLeast(2),
             Self::Jacobian => PremiseShape::JacobianCells,
@@ -699,7 +707,7 @@ impl Primitive {
 }
 
 /// Every registered primitive, in ASCII key order; availability is separate metadata.
-pub const PRIMITIVES: [Primitive; 114] = [
+pub const PRIMITIVES: [Primitive; 115] = [
     Primitive::CaseCongruence,
     Primitive::CaseDomain,
     Primitive::CaseEliminate,
@@ -807,6 +815,7 @@ pub const PRIMITIVES: [Primitive; 114] = [
     Primitive::SymbolicHalfPi,
     Primitive::HalfPiWitness,
     Primitive::TrigPeriodic,
+    Primitive::TrigPhaseArgument,
     Primitive::TrigJoint,
     Primitive::TrigQuadrantCover,
     Primitive::TrigQuadrantFixed,
