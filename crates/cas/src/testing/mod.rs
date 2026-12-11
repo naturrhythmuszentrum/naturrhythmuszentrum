@@ -5,6 +5,8 @@
 //!
 //! Inline unit tests keep their setup local and never import this harness.
 
+mod proof_seam;
+
 #[expect(
     clippy::redundant_pub_crate,
     reason = "residual ownership tests share public fixtures"

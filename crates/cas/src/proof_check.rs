@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use crate::budget::{Budget, BudgetKind};
-use crate::conditions::{Conditions, Obligation};
+use crate::conditions::{Conditions, IndexedConditions, Obligation};
 use crate::error::{Fault, InvalidCode, Location};
 use crate::graph::{Cas, LogicalId, size};
 use crate::proof_model::{ApplicationDraft, Certificate};
@@ -373,8 +373,12 @@ fn compile_step_with_measurement(
             && crate::readings::check::applicable(&cas.state, left, right, budget)?;
         // The affine checker traverses every original source in its closed, total grammar.
         if !affine {
-            conditions.endpoint(&cas.state, context, left, budget)?;
-            conditions.endpoint(&cas.state, context, right, budget)?;
+            let source = IndexedConditions {
+                state: &cas.state,
+                context,
+            };
+            conditions.endpoint_with(&source, left, budget)?;
+            conditions.endpoint_with(&source, right, budget)?;
         }
         if step.primitive == Primitive::Substitute {
             substitute(cas, context, step, earlier, &mut conditions, budget)?;
@@ -436,10 +440,13 @@ fn substitute(
     for required in &previous.conditions.requirements {
         let term = cas.substitute(&cas.handle(required.term), &step.substitutions, budget)?;
         let id = cas.checked(&term, budget)?;
-        conditions.endpoint(&cas.state, context, id, budget)?;
-        conditions.require(
-            &cas.state,
+        let source = IndexedConditions {
+            state: &cas.state,
             context,
+        };
+        conditions.endpoint_with(&source, id, budget)?;
+        conditions.require_with(
+            &source,
             Obligation {
                 kind: required.kind,
                 term: id,

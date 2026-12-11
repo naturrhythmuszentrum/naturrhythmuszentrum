@@ -8,8 +8,75 @@ use crate::error::{Fault, InvalidCode, Location};
 use crate::graph::{Cas, LogicalId, State, size};
 use crate::model::{AtomicSort, Field, Operator, Sort};
 use crate::rule::Primitive;
-use crate::rule_check::{binary, literal, mismatch, premise, scalar, unary};
+use crate::rule_check::{TermReader, binary_in, literal_in, mismatch, premise, scalar, unary_in};
 use crate::scalar_model::{CheckedStep, ProofStep, Relation};
+
+/// One already checked ordered premise, addressed without fixing its storage form.
+pub(crate) struct DerivativePremise<'a, N> {
+    /// Checked relation of this premise.
+    pub(crate) relation: &'a Relation,
+    /// Original operand node.
+    pub(crate) left: &'a N,
+    /// Derivative node.
+    pub(crate) right: &'a N,
+}
+
+/// Read ordered premises in their checked order.
+pub(crate) trait DerivativePremises<N> {
+    /// Number of cited premises.
+    fn len(&self) -> usize;
+    /// One checked premise, or a refusal for an invalid citation.
+    fn get(&self, position: usize) -> Result<DerivativePremise<'_, N>, Fault>;
+}
+
+/// Existing ordered proof indices and their already checked predecessors.
+struct IndexedPremises<'a> {
+    /// Application whose premise order is being checked.
+    step: &'a ProofStep,
+    /// Strictly earlier checked applications.
+    earlier: &'a [CheckedStep],
+}
+
+impl DerivativePremises<LogicalId> for IndexedPremises<'_> {
+    fn len(&self) -> usize {
+        self.step.premises.len()
+    }
+
+    fn get(&self, position: usize) -> Result<DerivativePremise<'_, LogicalId>, Fault> {
+        let previous = premise(self.step, self.earlier, position)?;
+        Ok(DerivativePremise {
+            relation: &previous.relation,
+            left: &previous.left,
+            right: &previous.right,
+        })
+    }
+}
+
+/// Match each cited derivative to its corresponding operand.
+pub(crate) fn ordered_derivatives<R: TermReader, P: DerivativePremises<R::Node>>(
+    reader: &R,
+    left: R::Node,
+    relation: &Relation,
+    premises: &P,
+    budget: &mut Budget,
+) -> Result<Vec<R::Node>, Fault> {
+    let term = reader.term(left, budget)?;
+    if premises.len() != term.operands.len() {
+        return Err(mismatch());
+    }
+    let mut derivatives = Vec::new();
+    derivatives
+        .try_reserve_exact(term.operands.len())
+        .map_err(|_| Fault::allocation(AT))?;
+    for (position, child) in term.operands.iter().enumerate() {
+        let previous = premises.get(position)?;
+        if previous.relation != relation || previous.left != child {
+            return Err(mismatch());
+        }
+        derivatives.push(previous.right.clone());
+    }
+    Ok(derivatives)
+}
 
 /// Derivative-checking location.
 const AT: Location = Location::new("derivative schema");
@@ -67,25 +134,17 @@ pub(crate) fn check(
             && derivative.right == equality.left
             && equality.right == right
     } else {
-        let term = cas.state.expression(left, budget)?;
-        if step.premises.len() != term.operands.len() {
-            return Err(mismatch());
-        }
-        let mut derivatives = Vec::new();
-        derivatives
-            .try_reserve_exact(term.operands.len())
-            .map_err(|_| Fault::allocation(AT))?;
-        for (position, child) in term.operands.iter().enumerate() {
-            let previous = premise(step, earlier, position)?;
-            if previous.relation != step.relation || previous.left != *child {
-                return Err(mismatch());
-            }
-            derivatives.push(previous.right);
-        }
+        let derivatives = ordered_derivatives(
+            &cas.state,
+            left,
+            &step.relation,
+            &IndexedPremises { step, earlier },
+            budget,
+        )?;
         formula(
             &cas.state,
             step.primitive,
-            left,
+            &left,
             right,
             key,
             &derivatives,
@@ -96,91 +155,98 @@ pub(crate) fn check(
 }
 
 /// Reconstruct the exact right-hand-side shape of one elementary derivative.
-fn formula(
-    state: &State,
+pub(crate) fn formula<R: TermReader>(
+    state: &R,
     primitive: Primitive,
-    left: LogicalId,
-    right: LogicalId,
+    left: &R::Node,
+    right: R::Node,
     variable: &str,
-    derivatives: &[LogicalId],
+    derivatives: &[R::Node],
     budget: &mut Budget,
 ) -> Result<bool, Fault> {
-    let term = state.expression(left, budget)?;
-    let derivative = |position: usize| derivatives.get(position).copied().ok_or_else(mismatch);
-    let operand = |position: usize| term.operands.get(position).copied().ok_or_else(mismatch);
-    match (primitive, &term.operator) {
+    let term = state.term((*left).clone(), budget)?;
+    let derivative = |position: usize| derivatives.get(position).cloned().ok_or_else(mismatch);
+    let operand = |position: usize| term.operands.get(position).cloned().ok_or_else(mismatch);
+    match (primitive, term.operator) {
         (Primitive::DifferentiateConstant, Operator::Rational(_) | Operator::Constant(_)) => {
-            literal(state, right, 0, budget)
+            literal_in(state, right, 0, budget)
         }
         (Primitive::DifferentiateVariable, Operator::Free(key)) => {
-            literal(state, right, i64::from(key == variable), budget)
+            literal_in(state, right, i64::from(key == variable), budget)
         }
         (Primitive::DifferentiateNeg, Operator::Neg) => {
-            Ok(unary(state, right, &Operator::Neg, budget)? == derivative(0)?)
+            Ok(unary_in(state, right, &Operator::Neg, budget)? == derivative(0)?)
         }
         (Primitive::DifferentiateAdd, Operator::Add)
         | (Primitive::DifferentiateSub, Operator::Sub) => {
-            Ok(binary(state, right, &term.operator, budget)? == (derivative(0)?, derivative(1)?))
+            Ok(binary_in(state, right, term.operator, budget)? == (derivative(0)?, derivative(1)?))
         }
         (Primitive::DifferentiateProduct, Operator::Mul) => {
-            let (a, b) = binary(state, right, &Operator::Add, budget)?;
+            let (a, b) = binary_in(state, right, &Operator::Add, budget)?;
             Ok(
-                binary(state, a, &Operator::Mul, budget)? == (derivative(0)?, operand(1)?)
-                    && binary(state, b, &Operator::Mul, budget)? == (operand(0)?, derivative(1)?),
+                binary_in(state, a, &Operator::Mul, budget)? == (derivative(0)?, operand(1)?)
+                    && binary_in(state, b, &Operator::Mul, budget)?
+                        == (operand(0)?, derivative(1)?),
             )
         }
         (Primitive::DifferentiateQuotient, Operator::Div) => {
-            let (numerator, denominator) = binary(state, right, &Operator::Div, budget)?;
-            let (a, b) = binary(state, numerator, &Operator::Sub, budget)?;
+            let (numerator, denominator) = binary_in(state, right, &Operator::Div, budget)?;
+            let (a, b) = binary_in(state, numerator, &Operator::Sub, budget)?;
             Ok(
-                binary(state, a, &Operator::Mul, budget)? == (derivative(0)?, operand(1)?)
-                    && binary(state, b, &Operator::Mul, budget)? == (operand(0)?, derivative(1)?)
-                    && unary(state, denominator, &Operator::IntegerPower(2), budget)?
+                binary_in(state, a, &Operator::Mul, budget)? == (derivative(0)?, operand(1)?)
+                    && binary_in(state, b, &Operator::Mul, budget)?
+                        == (operand(0)?, derivative(1)?)
+                    && unary_in(state, denominator, &Operator::IntegerPower(2), budget)?
                         == operand(1)?,
             )
         }
         (Primitive::ChainStep, Operator::Div) => {
-            if !literal(state, operand(0)?, 1, budget)?
-                || !literal(state, derivative(0)?, 0, budget)?
+            if !literal_in(state, operand(0)?, 1, budget)?
+                || !literal_in(state, derivative(0)?, 0, budget)?
             {
                 return Ok(false);
             }
-            let (local, incoming) = binary(state, right, &Operator::Mul, budget)?;
+            let (local, incoming) = binary_in(state, right, &Operator::Mul, budget)?;
             if incoming != derivative(1)? {
                 return Ok(false);
             }
-            let square = unary(state, local, &Operator::Neg, budget)?;
-            Ok(unary(state, square, &Operator::IntegerPower(2), budget)? == left)
+            let square = unary_in(state, local, &Operator::Neg, budget)?;
+            Ok(&unary_in(state, square, &Operator::IntegerPower(2), budget)? == left)
         }
-        (Primitive::DifferentiatePower, Operator::IntegerPower(exponent)) => {
-            power(state, operand(0)?, derivative(0)?, right, *exponent, budget)
-        }
+        (Primitive::DifferentiatePower, Operator::IntegerPower(exponent)) => power(
+            state,
+            &operand(0)?,
+            &derivative(0)?,
+            right,
+            *exponent,
+            budget,
+        ),
         _ => Err(mismatch()),
     }
 }
 
 /// The zero and one cases preserve strict domains without manufacturing a zero power.
-fn power(
-    state: &State,
-    base: LogicalId,
-    derivative: LogicalId,
-    right: LogicalId,
+fn power<R: TermReader>(
+    state: &R,
+    base: &R::Node,
+    derivative: &R::Node,
+    right: R::Node,
     exponent: i64,
     budget: &mut Budget,
 ) -> Result<bool, Fault> {
     match exponent {
-        0 => literal(state, right, 0, budget),
-        1 => Ok(right == derivative),
+        0 => literal_in(state, right, 0, budget),
+        1 => Ok(&right == derivative),
         _ => {
             let previous = exponent
                 .checked_sub(1)
                 .ok_or_else(|| Fault::capacity(BudgetKind::DecimalExponent, AT))?;
             let (coefficient_power, actual_derivative) =
-                binary(state, right, &Operator::Mul, budget)?;
-            let (coefficient, power) = binary(state, coefficient_power, &Operator::Mul, budget)?;
-            Ok(actual_derivative == derivative
-                && literal(state, coefficient, exponent, budget)?
-                && unary(state, power, &Operator::IntegerPower(previous), budget)? == base)
+                binary_in(state, right, &Operator::Mul, budget)?;
+            let (coefficient, power) = binary_in(state, coefficient_power, &Operator::Mul, budget)?;
+            Ok(&actual_derivative == derivative
+                && literal_in(state, coefficient, exponent, budget)?
+                && &unary_in(state, power, &Operator::IntegerPower(previous), budget)? == base)
         }
     }
 }
