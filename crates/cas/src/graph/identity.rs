@@ -11,7 +11,7 @@ use crate::error::{Fault, Location};
 #[derive(Debug)]
 pub(super) struct Identities {
     /// Exclusive allocation bounds; a discarded reservation is never returned.
-    next: [AtomicU64; 42],
+    next: [AtomicU64; 43],
 }
 
 impl Default for Identities {

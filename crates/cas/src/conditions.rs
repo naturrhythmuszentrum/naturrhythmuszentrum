@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Independently derived domain obligations and explicit hypothesis provenance.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::budget::{Budget, BudgetKind};
@@ -62,6 +63,17 @@ pub(crate) struct Evidence<F = LogicalId> {
     pub(crate) qualified: BTreeSet<(F, u32)>,
 }
 
+/// Deterministic registered payload for retained evidence members.
+pub(crate) fn evidence_bytes<F>(evidence: &Evidence<F>) -> u64 {
+    let node = 4 * std::mem::size_of::<usize>() as u64;
+    evidence
+        .hypotheses
+        .iter()
+        .map(|name| node + std::mem::size_of::<String>() as u64 + name.len() as u64)
+        .sum::<u64>()
+        + evidence.qualified.len() as u64 * (node + std::mem::size_of::<(F, u32)>() as u64)
+}
+
 /// A checked reduction borrowed from a supplied condition source.
 /// A local source supplies one only for an Unknown nonzero node with at least one
 /// residual and no refuted descendant, checked when the cell is appended. Children
@@ -78,6 +90,24 @@ pub(crate) struct Reduction<N = LogicalId, F = LogicalId> {
     pub(crate) qualified: BTreeSet<(F, u32)>,
     /// Checked child closures addressed by their graph-owned node identities.
     pub(crate) children: Vec<N>,
+}
+
+/// Deterministic registered payload for a graph-owned reduced closure.
+pub(crate) fn reduction_bytes<N, F>(reduction: &Reduction<N, F>) -> u64 {
+    let node = 4 * std::mem::size_of::<usize>() as u64;
+    let obligations = (reduction.requirements.len() + reduction.residuals.len()) as u64
+        * (node + std::mem::size_of::<Obligation<N>>() as u64);
+    let names = reduction
+        .hypotheses
+        .iter()
+        .map(|name| node + std::mem::size_of::<String>() as u64 + name.len() as u64)
+        .sum::<u64>();
+    let qualified =
+        reduction.qualified.len() as u64 * (node + std::mem::size_of::<(F, u32)>() as u64);
+    obligations
+        + names
+        + qualified
+        + reduction.children.len() as u64 * std::mem::size_of::<N>() as u64
 }
 
 /// Temporary checked reduction borrow, valid only under the source's store guard.
@@ -98,19 +128,19 @@ pub(crate) trait ConditionSource: TermReader {
     /// Identity of a qualified local hypothesis frame.
     type Frame: Clone + Ord;
 
-    /// Supply the checked nonzero evidence for one node.
+    /// Lend the checked nonzero evidence for one node under the store guard.
     fn nonzero(
         &self,
         node: Self::Node,
         budget: &mut Budget,
-    ) -> Result<Evidence<Self::Frame>, Fault>;
+    ) -> Result<Cow<'_, Evidence<Self::Frame>>, Fault>;
 
-    /// Supply the checked context evidence for a non-nonzero requirement.
+    /// Lend checked context evidence for a non-nonzero requirement.
     fn assumption(
         &self,
         obligation: Obligation<Self::Node>,
         budget: &mut Budget,
-    ) -> Result<Evidence<Self::Frame>, Fault>;
+    ) -> Result<Cow<'_, Evidence<Self::Frame>>, Fault>;
 
     /// Return a checked reduction of an unknown nonzero node, when cached.
     /// A local source must lend one for every reducible Unknown node; otherwise
@@ -147,12 +177,16 @@ impl TermReader for IndexedConditions<'_> {
 impl ConditionSource for IndexedConditions<'_> {
     type Frame = LogicalId;
 
-    fn nonzero(&self, node: LogicalId, budget: &mut Budget) -> Result<Evidence, Fault> {
-        nonzero(self.state, self.context, node, budget)
+    fn nonzero(&self, node: LogicalId, budget: &mut Budget) -> Result<Cow<'_, Evidence>, Fault> {
+        nonzero(self.state, self.context, node, budget).map(Cow::Owned)
     }
 
-    fn assumption(&self, obligation: Obligation, budget: &mut Budget) -> Result<Evidence, Fault> {
-        assumption(self.state, self.context, obligation, budget)
+    fn assumption(
+        &self,
+        obligation: Obligation,
+        budget: &mut Budget,
+    ) -> Result<Cow<'_, Evidence>, Fault> {
+        assumption(self.state, self.context, obligation, budget).map(Cow::Owned)
     }
 
     fn reduction(
@@ -196,6 +230,25 @@ pub(crate) struct ConditionClosure<N = LogicalId, F = LogicalId> {
     flat: Conditions<N, F>,
     /// Deduplicated identities of graph-owned reduced residual closures.
     references: BTreeSet<N>,
+}
+
+impl<N, F> ConditionClosure<N, F> {
+    /// Deterministic registered payload for the closure's owned set members.
+    pub(crate) fn retained_bytes(&self) -> u64 {
+        let node = 4 * std::mem::size_of::<usize>() as u64;
+        let obligations = (self.flat.requirements.len() + self.flat.residuals.len()) as u64
+            * (node + std::mem::size_of::<Obligation<N>>() as u64);
+        let names = self
+            .flat
+            .hypotheses
+            .iter()
+            .map(|name| node + std::mem::size_of::<String>() as u64 + name.len() as u64)
+            .sum::<u64>();
+        let qualified =
+            self.flat.qualified.len() as u64 * (node + std::mem::size_of::<(F, u32)>() as u64);
+        let references = self.references.len() as u64 * (node + std::mem::size_of::<N>() as u64);
+        obligations + names + qualified + references
+    }
 }
 
 impl<N, F> Default for ConditionClosure<N, F> {
@@ -441,13 +494,13 @@ impl<N: Clone + Ord, F: Clone + Ord> Conditions<N, F> {
                     {
                         status = ConditionStatus::Assumed;
                     }
-                    for key in evidence.hypotheses {
+                    for key in &evidence.hypotheses {
                         charge(self.hypotheses.len(), budget)?;
-                        self.hypotheses.insert(key);
+                        self.hypotheses.insert(key.clone());
                     }
-                    for reference in evidence.qualified {
+                    for reference in &evidence.qualified {
                         charge(self.qualified.len(), budget)?;
-                        self.qualified.insert(reference);
+                        self.qualified.insert(reference.clone());
                     }
                 }
             }
@@ -458,7 +511,7 @@ impl<N: Clone + Ord, F: Clone + Ord> Conditions<N, F> {
 
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "only parity controls call supplied closures")
+    expect(dead_code, reason = "the full-walk parity entry is test-only")
 )]
 impl<N: Clone + Ord, F: Clone + Ord> ConditionClosure<N, F> {
     /// Retain another closure's flat delta and cited nodes with charged deduplication.
@@ -471,7 +524,8 @@ impl<N: Clone + Ord, F: Clone + Ord> ConditionClosure<N, F> {
         Ok(())
     }
 
-    /// Derive an endpoint while keeping cached reductions as graph node references.
+    /// Walk a complete endpoint for parity with the indexed checker.
+    /// Local append checks a fresh one-layer delta through `layer_with`.
     pub(crate) fn endpoint_with<S: ConditionSource<Node = N, Frame = F>>(
         &mut self,
         source: &S,
@@ -480,6 +534,18 @@ impl<N: Clone + Ord, F: Clone + Ord> ConditionClosure<N, F> {
     ) -> Result<(), Fault> {
         self.flat
             .endpoint_impl(source, root, Some(&mut self.references), budget)
+    }
+
+    /// Check one new expression layer while child closures stay in their own cells.
+    pub(crate) fn layer_with<S: ConditionSource<Node = N, Frame = F>>(
+        &mut self,
+        source: &S,
+        id: N,
+        term: &BorrowedTerm<'_, N>,
+        budget: &mut Budget,
+    ) -> Result<(), Fault> {
+        self.flat
+            .endpoint_layer_with(source, id, term, Some(&mut self.references), budget)
     }
 
     /// Decide a requirement while keeping cached reductions as graph node references.
@@ -746,10 +812,10 @@ fn nonzero(
 }
 
 /// Recompute a fully rational subexpression; symbolic constants and variables remain opaque.
-fn numerical_value(
+pub(crate) fn numerical_value<N: Ord>(
     operator: &Operator,
-    operands: &[LogicalId],
-    numbers: &BTreeMap<LogicalId, Rational>,
+    operands: &[N],
+    numbers: &BTreeMap<N, Rational>,
     budget: &mut Budget,
 ) -> Result<Option<Rational>, Fault> {
     if let Operator::Rational(value) = operator {
@@ -800,12 +866,12 @@ fn numerical_value(
 }
 
 /// Closed nonzero rules; unknown operations remain unknown.
-fn intrinsic_nonzero(
+pub(crate) fn intrinsic_nonzero<N: Ord, F: Clone + Ord>(
     operator: &Operator,
-    operands: &[LogicalId],
-    facts: &BTreeMap<LogicalId, Evidence>,
+    operands: &[N],
+    facts: &BTreeMap<N, Evidence<F>>,
     budget: &mut Budget,
-) -> Result<Evidence, Fault> {
+) -> Result<Evidence<F>, Fault> {
     let child = |position: usize| {
         operands
             .get(position)
@@ -841,7 +907,7 @@ fn intrinsic_nonzero(
                 }
                 for reference in a.qualified.iter().chain(&b.qualified) {
                     charge(result.qualified.len(), budget)?;
-                    result.qualified.insert(*reference);
+                    result.qualified.insert(reference.clone());
                 }
             } else if a.truth == Some(false)
                 || (matches!(operator, Operator::Mul) && b.truth == Some(false))

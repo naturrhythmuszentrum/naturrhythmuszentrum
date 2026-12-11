@@ -5,6 +5,23 @@ use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::mem::size_of;
 
+#[cfg(test)]
+thread_local! {
+    static FIND_CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Reset and read the local test's retained-index search count.
+#[cfg(test)]
+pub(crate) fn find_calls(reset: bool) -> u64 {
+    FIND_CALLS.with(|count| {
+        let value = count.get();
+        if reset {
+            count.set(0);
+        }
+        value
+    })
+}
+
 use crate::budget::{Budget, BudgetKind};
 use crate::error::{Fault, Location};
 
@@ -259,6 +276,8 @@ impl<K: Ord, V> RetainedMap<K, V> {
         budget: &mut Budget,
         at: Location,
     ) -> Result<Result<usize, usize>, Fault> {
+        #[cfg(test)]
+        FIND_CALLS.with(|count| count.set(count.get() + 1));
         crate::work_observation::observe!(budget, at, { budget.work(floor, at) })?;
         let (mut low, mut high) = (0, self.len());
         while low < high {

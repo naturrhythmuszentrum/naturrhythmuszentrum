@@ -23,6 +23,7 @@ pub use crate::hypothesis_kinds::{
     HYPOTHESIS_KINDS, HYPOTHESIS_SCHEMAS, HypothesisKind, QualifiedHypothesis,
 };
 pub use crate::lemma_cache::{ANONYMOUS_LEMMA_SCHEMA, AnonymousLemmaCache};
+pub use crate::local_cell::{LocalChain, LocalHandle};
 pub use crate::multiplicity::{GcdCertificate, SquareFreeCertificate, SquareFreeLayer};
 pub use crate::proof_citations::{PremiseCitation, ProofCitation};
 pub use crate::rule::{

@@ -3,7 +3,7 @@
 
 use super::AT;
 use crate::budget::{Budget, BudgetKind};
-use crate::error::Fault;
+use crate::error::{Fault, InvalidCode};
 use crate::graph::size;
 use crate::wire_build::{Assignments, Key};
 
@@ -72,6 +72,11 @@ pub(super) fn table_meter(
             Key::Guard(bytes) | Key::Statement(bytes) | Key::Conclusion(bytes) => {
                 size(bytes.len(), AT)?
             }
+            Key::Local(_)
+            | Key::LocalStatement(_)
+            | Key::LocalPredicate(_, _)
+            | Key::LocalGuard(..)
+            | Key::LocalConclusion(_) => return Err(Fault::invalid(InvalidCode::Reference, AT)),
         };
         meter.keep(
             size(descriptor.len(), AT)?
