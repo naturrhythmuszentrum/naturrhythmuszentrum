@@ -661,6 +661,17 @@ fn cas_local_chain_foreign_cells() -> TestResult {
     assert!(
         matches!(foreign, Err(error) if error.kind == FaultKind::Invalid(InvalidCode::ForeignHandle))
     );
+    let wrong_kind = chain.append_derivative(
+        &mut fixture.cas,
+        &x,
+        &x,
+        "x",
+        std::slice::from_ref(&x),
+        &mut budget()?,
+    );
+    assert!(
+        matches!(wrong_kind, Err(error) if error.kind == FaultKind::Invalid(InvalidCode::Reference))
+    );
 
     let child = fixture
         .cas
@@ -1148,8 +1159,18 @@ fn cas_local_chain_frame_twins() -> TestResult {
     reciprocal_guard_parity(AssumptionMode::TwinFrames)
 }
 
-fn reciprocal_depth_seed(fixture: &mut Fixture, refuted: bool) -> TestResult<VerifiedWitness> {
-    if refuted {
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ReciprocalGuard {
+    Unknown,
+    Discharged,
+    Refuted,
+}
+
+fn reciprocal_depth_seed(
+    fixture: &mut Fixture,
+    guard: ReciprocalGuard,
+) -> TestResult<VerifiedWitness> {
+    if guard == ReciprocalGuard::Refuted {
         let zero = fixture.number("0")?;
         Ok(fixture.cas.check_proof(
             &fixture.context,
@@ -1163,6 +1184,8 @@ fn reciprocal_depth_seed(fixture: &mut Fixture, refuted: bool) -> TestResult<Ver
             )],
             &mut budget()?,
         )?)
+    } else if guard == ReciprocalGuard::Unknown {
+        Ok(variable_derivative(fixture, "x")?.1)
     } else {
         let x = fixture.variable("x")?;
         let header = fixture
@@ -1204,9 +1227,9 @@ fn reciprocal_depth_seed(fixture: &mut Fixture, refuted: bool) -> TestResult<Ver
 }
 
 /// A Reciprocal layer pays the same Work with a distant Square predecessor.
-fn reciprocal_depth_work(depth: usize, refuted: bool) -> TestResult<u64> {
+fn reciprocal_depth_work(depth: usize, guard: ReciprocalGuard) -> TestResult<u64> {
     let mut fixture = Fixture::new(&["x"])?;
-    let seed = reciprocal_depth_seed(&mut fixture, refuted)?;
+    let seed = reciprocal_depth_seed(&mut fixture, guard)?;
     let chain = fixture.cas.local_chain(&fixture.context, &mut budget()?)?;
     let mut previous = chain.import_derivative(&mut fixture.cas, &seed, &mut budget()?)?;
     for _ in 0..depth {
@@ -1236,7 +1259,7 @@ fn reciprocal_depth_work(depth: usize, refuted: bool) -> TestResult<u64> {
         &[local_one, value],
         &mut meter,
     );
-    if refuted {
+    if guard == ReciprocalGuard::Refuted {
         assert!(
             matches!(reciprocal, Err(error) if error.kind == FaultKind::Invalid(InvalidCode::RefutedDomain))
         );
@@ -1268,17 +1291,21 @@ fn reciprocal_depth_work(depth: usize, refuted: bool) -> TestResult<u64> {
     Ok(meter.usage().work)
 }
 
-/// Refuted and discharged Reciprocal guards keep depth-independent local Work.
+/// Unknown, discharged and refuted Reciprocal guards keep depth-independent local Work.
 /// ´test:integration:cas-local-chain-reciprocal-depth-work´
 #[test]
 fn cas_local_chain_reciprocal_depth_work() -> TestResult {
     assert_eq!(
-        reciprocal_depth_work(2, false)?,
-        reciprocal_depth_work(6, false)?
+        reciprocal_depth_work(2, ReciprocalGuard::Unknown)?,
+        reciprocal_depth_work(6, ReciprocalGuard::Unknown)?
     );
     assert_eq!(
-        reciprocal_depth_work(2, true)?,
-        reciprocal_depth_work(6, true)?
+        reciprocal_depth_work(2, ReciprocalGuard::Discharged)?,
+        reciprocal_depth_work(6, ReciprocalGuard::Discharged)?
+    );
+    assert_eq!(
+        reciprocal_depth_work(2, ReciprocalGuard::Refuted)?,
+        reciprocal_depth_work(6, ReciprocalGuard::Refuted)?
     );
     Ok(())
 }

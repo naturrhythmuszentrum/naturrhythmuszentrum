@@ -1702,7 +1702,14 @@ mod tests {
             &[partial, incoming],
             &mut budget()?,
         )?;
-        chain.append_derivative(&mut cas, &square, &derivative, "x", &[root], &mut budget()?)?;
+        let step = chain.append_derivative(
+            &mut cas,
+            &square,
+            &derivative,
+            "x",
+            &[root],
+            &mut budget()?,
+        )?;
         assert_eq!(crate::graph::checked_in_calls(true), 0);
         assert_eq!(crate::graph::retained_find_calls(true), 0);
         let mut escaped: Option<LocalHandle> = None;
@@ -1715,6 +1722,8 @@ mod tests {
             ))
         });
         assert!(refusal.is_err());
+        assert!(chain.checked(&square, CellKind::Expression).is_ok());
+        assert!(chain.checked(&step, CellKind::Derivative).is_ok());
         let escaped = escaped.ok_or("missing escaped handle")?;
         assert!(chain.checked(&escaped, CellKind::Expression).is_err());
         let replacement =
@@ -1739,6 +1748,8 @@ mod tests {
             ))
         });
         assert!(outer.is_err());
+        assert!(chain.checked(&square, CellKind::Expression).is_ok());
+        assert!(chain.checked(&step, CellKind::Derivative).is_ok());
         assert!(
             chain
                 .checked(&inner.ok_or("missing inner handle")?, CellKind::Expression)

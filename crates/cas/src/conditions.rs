@@ -65,13 +65,26 @@ pub(crate) struct Evidence<F = LogicalId> {
 
 /// Deterministic registered payload for retained evidence members.
 pub(crate) fn evidence_bytes<F>(evidence: &Evidence<F>) -> u64 {
-    let node = 4 * std::mem::size_of::<usize>() as u64;
-    evidence
+    let node = byte_count(std::mem::size_of::<usize>()).saturating_mul(4);
+    let names = evidence
         .hypotheses
         .iter()
-        .map(|name| node + std::mem::size_of::<String>() as u64 + name.len() as u64)
-        .sum::<u64>()
-        + evidence.qualified.len() as u64 * (node + std::mem::size_of::<(F, u32)>() as u64)
+        .map(|name| named_bytes(name, node))
+        .fold(0, u64::saturating_add);
+    let qualified = byte_count(evidence.qualified.len())
+        .saturating_mul(node.saturating_add(byte_count(std::mem::size_of::<(F, u32)>())));
+    names.saturating_add(qualified)
+}
+
+/// Saturate a platform-sized payload count before it enters the byte ledger.
+fn byte_count(count: usize) -> u64 {
+    u64::try_from(count).unwrap_or(u64::MAX)
+}
+
+/// Registered payload of one retained assumption key.
+fn named_bytes(name: &str, node: u64) -> u64 {
+    node.saturating_add(byte_count(std::mem::size_of::<String>()))
+        .saturating_add(byte_count(name.len()))
 }
 
 /// A checked reduction borrowed from a supplied condition source.
@@ -94,20 +107,24 @@ pub(crate) struct Reduction<N = LogicalId, F = LogicalId> {
 
 /// Deterministic registered payload for a graph-owned reduced closure.
 pub(crate) fn reduction_bytes<N, F>(reduction: &Reduction<N, F>) -> u64 {
-    let node = 4 * std::mem::size_of::<usize>() as u64;
-    let obligations = (reduction.requirements.len() + reduction.residuals.len()) as u64
-        * (node + std::mem::size_of::<Obligation<N>>() as u64);
+    let node = byte_count(std::mem::size_of::<usize>()).saturating_mul(4);
+    let obligations = byte_count(reduction.requirements.len())
+        .saturating_add(byte_count(reduction.residuals.len()))
+        .saturating_mul(node.saturating_add(byte_count(std::mem::size_of::<Obligation<N>>())));
     let names = reduction
         .hypotheses
         .iter()
-        .map(|name| node + std::mem::size_of::<String>() as u64 + name.len() as u64)
-        .sum::<u64>();
-    let qualified =
-        reduction.qualified.len() as u64 * (node + std::mem::size_of::<(F, u32)>() as u64);
+        .map(|name| named_bytes(name, node))
+        .fold(0, u64::saturating_add);
+    let qualified = byte_count(reduction.qualified.len())
+        .saturating_mul(node.saturating_add(byte_count(std::mem::size_of::<(F, u32)>())));
     obligations
-        + names
-        + qualified
-        + reduction.children.len() as u64 * std::mem::size_of::<N>() as u64
+        .saturating_add(names)
+        .saturating_add(qualified)
+        .saturating_add(
+            byte_count(reduction.children.len())
+                .saturating_mul(byte_count(std::mem::size_of::<N>())),
+        )
 }
 
 /// Temporary checked reduction borrow, valid only under the source's store guard.
@@ -235,19 +252,24 @@ pub(crate) struct ConditionClosure<N = LogicalId, F = LogicalId> {
 impl<N, F> ConditionClosure<N, F> {
     /// Deterministic registered payload for the closure's owned set members.
     pub(crate) fn retained_bytes(&self) -> u64 {
-        let node = 4 * std::mem::size_of::<usize>() as u64;
-        let obligations = (self.flat.requirements.len() + self.flat.residuals.len()) as u64
-            * (node + std::mem::size_of::<Obligation<N>>() as u64);
+        let node = byte_count(std::mem::size_of::<usize>()).saturating_mul(4);
+        let obligations = byte_count(self.flat.requirements.len())
+            .saturating_add(byte_count(self.flat.residuals.len()))
+            .saturating_mul(node.saturating_add(byte_count(std::mem::size_of::<Obligation<N>>())));
         let names = self
             .flat
             .hypotheses
             .iter()
-            .map(|name| node + std::mem::size_of::<String>() as u64 + name.len() as u64)
-            .sum::<u64>();
-        let qualified =
-            self.flat.qualified.len() as u64 * (node + std::mem::size_of::<(F, u32)>() as u64);
-        let references = self.references.len() as u64 * (node + std::mem::size_of::<N>() as u64);
-        obligations + names + qualified + references
+            .map(|name| named_bytes(name, node))
+            .fold(0, u64::saturating_add);
+        let qualified = byte_count(self.flat.qualified.len())
+            .saturating_mul(node.saturating_add(byte_count(std::mem::size_of::<(F, u32)>())));
+        let references = byte_count(self.references.len())
+            .saturating_mul(node.saturating_add(byte_count(std::mem::size_of::<N>())));
+        obligations
+            .saturating_add(names)
+            .saturating_add(qualified)
+            .saturating_add(references)
     }
 }
 
