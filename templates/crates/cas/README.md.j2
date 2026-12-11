@@ -728,6 +728,8 @@ The checker recomputes both next terms with exact rational arithmetic and refuse
 
 `check_sincos_native_width` independently replays the finite binary32 or binary64 transfer checkpoints of a supplied reduction and Taylor schedule, including coefficient divisions, outward rounding, possible quadrant swap and the final two-alternative hull. It checks the analytic tails separately and accepts only a width within the supplied component target (`test:unit:trig-native-width-replay-boundaries`).
 
+Checked sine/cosine width and critical-row records report their direct retained heap allowance to the owner that keeps them. Their containing headers are counted by that owner.
+
 **Theorem (Guarded phase arctangent remainder)** · `thm:cas:enclosure-phase-atan`
 
 Formal schema `enclosure.phase-atan`, version 1. For a guarded Real ratio t with abs(t)<=T<=2, two positive-root half-angle reductions preserve principal arctangent and the signed polynomial of degree m has the checked absolute tail. Required premises: A nonnegative rational T at most two, a rational rho below one covering the twice-reduced magnitude, finite m, and a tail at least rho^(2m+3)/(2m+3). Original chart guards and native arithmetic remain separate. Standing: Lemma; instances are CAS-checked.

@@ -94,6 +94,47 @@ impl CheckedSincosWidth {
     pub const fn checked_width(&self) -> &Rational {
         &self.checked_width
     }
+
+    /// Direct retained checkpoint backing and conservative rational payload allowance.
+    ///
+    /// The containing record is counted by its owner, so this reports only owned
+    /// heap storage. Saturation is a capacity refusal for the retaining owner.
+    #[must_use]
+    pub fn retained_heap_bytes(&self) -> u64 {
+        let backing = u64::try_from(self.checkpoints.capacity())
+            .unwrap_or(u64::MAX)
+            .saturating_mul(size_of::<SincosWidthCheckpoint>() as u64);
+        let number = |value: &Rational| {
+            let (n, d) = value.component_bits();
+            n.div_ceil(8)
+                .saturating_add(d.div_ceil(8))
+                .saturating_mul(4)
+                .saturating_add(128)
+        };
+        let claim = &self.claim;
+        let fixed = [
+            &claim.pi_lower,
+            &claim.pi_upper,
+            &claim.quarter_upper,
+            &claim.input_magnitude,
+            &claim.input_diameter,
+            &claim.rho,
+            &claim.sine_tail,
+            &claim.cosine_tail,
+            &claim.proposed_width,
+            &claim.target,
+            &self.checked_width,
+        ];
+        let fixed_bytes = fixed
+            .into_iter()
+            .fold(0_u64, |sum, value| sum.saturating_add(number(value)));
+        self.checkpoints
+            .iter()
+            .fold(backing.saturating_add(fixed_bytes), |sum, row| {
+                sum.saturating_add(number(&row.magnitude))
+                    .saturating_add(number(&row.diameter))
+            })
+    }
 }
 
 /// Exact dyadic 2^exponent under the caller's bit and Work limits.
@@ -590,6 +631,7 @@ mod tests {
         };
         let mut budget = Budget::new(limits.clone())?;
         let checked = check_sincos_native_width(claim.clone(), &mut budget)?;
+        assert!(checked.retained_heap_bytes() >= 128 * size_of::<SincosWidthCheckpoint>() as u64);
         let used = budget.usage().work;
         assert_eq!(used, 712_741);
         assert_eq!(checked.checkpoints().len(), 16);

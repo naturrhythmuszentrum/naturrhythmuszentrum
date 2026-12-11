@@ -298,6 +298,7 @@ fn trig_prepared_allocation_composition() -> TestResult {
         let rows = prepared.certify_support(&support, 25, &mut Budget::new(limits.clone())?)?;
         assert_eq!(rows.rows().len(), 1);
         assert_eq!(rows.rows()[0].quadrant(), 0);
+        assert!(rows.retained_heap_bytes() >= std::mem::size_of_val(rows.rows()) as u64);
         let mut foreign_support = support.clone();
         foreign_support.argument = CheckedTrigLowering::new(
             &owner,

@@ -112,6 +112,28 @@ impl CriticalRows {
     pub fn rows(&self) -> &[CriticalRow] {
         &self.rows
     }
+
+    /// Direct retained row backing and conservative rational payload allowance.
+    ///
+    /// The containing header is counted by its owner; this reports owned heap
+    /// storage for a later retained authority.
+    #[must_use]
+    pub fn retained_heap_bytes(&self) -> u64 {
+        let backing = u64::try_from(self.rows.capacity())
+            .unwrap_or(u64::MAX)
+            .saturating_mul(std::mem::size_of::<CriticalRow>() as u64);
+        self.rows.iter().fold(backing, |sum, row| {
+            let allowance = |value: &Rational| {
+                let (n, d) = value.component_bits();
+                n.div_ceil(8)
+                    .saturating_add(d.div_ceil(8))
+                    .saturating_mul(4)
+                    .saturating_add(128)
+            };
+            sum.saturating_add(allowance(&row.lower))
+                .saturating_add(allowance(&row.upper))
+        })
+    }
 }
 
 /// A checked conditional fact about supplied support, never proof of source feasibility.
