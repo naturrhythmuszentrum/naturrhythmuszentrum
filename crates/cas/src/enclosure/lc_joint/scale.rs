@@ -14,8 +14,10 @@ use crate::model::{Operator, PredicateKind};
 use crate::{Cas, Fault, Handle, Location, Rational};
 use std::cmp::Ordering;
 
+mod interval;
 #[cfg(test)]
 mod tests;
+pub(crate) use interval::{IntervalRequest, check_interval, interval_premise};
 
 const AT: Location = Location::new("LC scale band transport");
 
@@ -68,6 +70,8 @@ pub(crate) enum EnergyBound {
         c: Handle,
         endpoint: Handle,
     },
+    /// An endpoint of an original energy restriction.
+    Energy(Handle),
 }
 
 /// One original endpoint and the ownership transported to its energy bound.
@@ -91,6 +95,75 @@ pub(crate) struct CheckedBand {
     pub(crate) unknown_order: bool,
 }
 
+/// Order of the complete conditional energy intersection.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum IntervalOrder {
+    /// Every retained lower/upper comparison is proved, including ownership.
+    Nonempty,
+    /// One proved comparison or original amplitude band excludes the fibre.
+    Empty,
+    /// At least one required comparison remains symbolic.
+    Unresolved,
+}
+
+/// Closed positive-branch inverse and amplitude reconstruction over one root.
+///
+/// `inverse` means `(a=1/√(L·C), c=C, e=E)`. The checked amplitude laws and
+/// positive faces recover `voltage=√(2e/c)` and `current=a√(2ec)` uniquely;
+/// their ratio is `1/(a·c)`. These are formal identities at the original
+/// point, not a claim that the conditional interval has a physical witness.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct PositiveConverse {
+    pub(crate) inverse: [Handle; 3],
+    pub(crate) voltage: Handle,
+    pub(crate) current: Handle,
+}
+
+/// Every conditional bound remains present even when one is active.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ConditionalInterval {
+    pub(crate) lowers: Vec<Bound>,
+    pub(crate) uppers: Vec<Bound>,
+    pub(crate) order: IntervalOrder,
+    /// Checked inverse and both positive amplitude recoveries.
+    pub(crate) converse: PositiveConverse,
+}
+
+impl ConditionalInterval {
+    const fn retained_bytes(&self) -> u64 {
+        (size_of::<Self>() as u64)
+            .saturating_add(
+                (self.lowers.capacity() as u64).saturating_mul(size_of::<Bound>() as u64),
+            )
+            .saturating_add(
+                (self.uppers.capacity() as u64).saturating_mul(size_of::<Bound>() as u64),
+            )
+    }
+
+    fn copy(&self, budget: &mut Budget) -> Result<Self, Fault> {
+        let count = self.lowers.len().saturating_add(self.uppers.len());
+        budget.check(BudgetKind::MatrixEntries, count as u64, AT)?;
+        budget.check(BudgetKind::StagedPayloadBytes, self.retained_bytes(), AT)?;
+        budget.work((count as u64).saturating_mul(8).saturating_add(9), AT)?;
+        let mut lowers = Vec::new();
+        lowers
+            .try_reserve_exact(self.lowers.len())
+            .map_err(|_| Fault::allocation(AT))?;
+        lowers.extend_from_slice(&self.lowers);
+        let mut uppers = Vec::new();
+        uppers
+            .try_reserve_exact(self.uppers.len())
+            .map_err(|_| Fault::allocation(AT))?;
+        uppers.extend_from_slice(&self.uppers);
+        Ok(Self {
+            lowers,
+            uppers,
+            order: self.order,
+            converse: self.converse.clone(),
+        })
+    }
+}
+
 /// Scoped conjunction of all original bands; no existence follows from it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Evidence {
@@ -106,16 +179,22 @@ pub(crate) struct Evidence {
     /// Ordered original positions of the checked root premises.
     pub(crate) root_premises: Vec<u32>,
     pub(crate) bands: Vec<CheckedBand>,
+    pub(crate) interval: Option<Box<ConditionalInterval>>,
 }
 
 impl Evidence {
-    pub(crate) const fn retained_bytes(&self) -> u64 {
+    pub(crate) fn retained_bytes(&self) -> u64 {
         (size_of::<Self>() as u64)
             .saturating_add(
                 (self.root_premises.capacity() as u64).saturating_mul(size_of::<u32>() as u64),
             )
             .saturating_add(
                 (self.bands.capacity() as u64).saturating_mul(size_of::<CheckedBand>() as u64),
+            )
+            .saturating_add(
+                self.interval
+                    .as_ref()
+                    .map_or(0, |value| value.retained_bytes()),
             )
     }
 
@@ -126,7 +205,8 @@ impl Evidence {
             (self.bands.len() as u64)
                 .saturating_mul(8)
                 .saturating_add(self.root_premises.len() as u64)
-                .saturating_add(7),
+                .saturating_add(7)
+                .saturating_add(if self.interval.is_some() { 2 } else { 0 }),
             AT,
         )?;
         let mut root_premises = Vec::new();
@@ -150,6 +230,11 @@ impl Evidence {
             positives: self.positives,
             root_premises,
             bands,
+            interval: self
+                .interval
+                .as_ref()
+                .map(|value| value.copy(budget).map(Box::new))
+                .transpose()?,
         })
     }
 }
@@ -548,6 +633,7 @@ pub(crate) fn check(
         ],
         root_premises,
         bands,
+        interval: None,
     })
 }
 

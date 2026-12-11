@@ -5,7 +5,11 @@
     reason = "the fixture mirrors the named LC scalar variables"
 )]
 
-use super::{Band, EnergyBound, Kind, Request, check, premise};
+use super::interval::EnergyBand;
+use super::{
+    Band, EnergyBound, IntervalOrder, IntervalRequest, Kind, Request, check, check_interval,
+    interval_premise, premise,
+};
 use crate::budget::{Budget, BudgetKind, Limits};
 use crate::domain_model::{AmbientDomain, ContextDraft, HeaderDraft, RegionDraft, RegionExpr};
 use crate::enclosure::lc_joint::{Authority, Direction, Form, Recipe, original};
@@ -291,6 +295,532 @@ fn fixture(
         }],
     };
     Ok((cas, question, receipt, request))
+}
+
+fn scale_receipt(
+    cas: &mut Cas,
+    question: &original::Question,
+    root: &lc_root::Receipt,
+    request: &Request,
+) -> Result<crate::enclosure::lc_joint::service::Receipt, Box<dyn std::error::Error>> {
+    let closure = premise(cas, root, request, &mut budget()?)?;
+    let forms = [Form::Leaf {
+        authority: 0,
+        recipe: Recipe::ScaleBand,
+        premise: closure,
+        variables: (0..u32::try_from(question.variables.len())?).collect(),
+        constraints: (0..u32::try_from(question.constraints.len())?).collect(),
+        direction: Direction::Projection,
+    }];
+    Ok(cas.check_lc_joint(
+        question,
+        &[Authority::ScaleBand { root, request }],
+        &forms,
+        1,
+        &mut budget()?,
+    )?)
+}
+
+fn energy_band(
+    cas: &mut Cas,
+    question: &mut original::Question,
+    low: &Handle,
+    high: &Handle,
+    lower_owned: bool,
+    upper_owned: bool,
+) -> Result<EnergyBand, Box<dyn std::error::Error>> {
+    let header_id = cas
+        .state
+        .context(
+            cas.checked(&question.context, &mut budget()?)?,
+            &mut budget()?,
+        )?
+        .header_id;
+    let header = cas.handle(header_id);
+    let energy = question.variables[2].clone();
+    let lower_diff = term(cas, &header, Operator::Sub, &[energy.clone(), low.clone()])?;
+    let lower = predicate(
+        cas,
+        &header,
+        if lower_owned {
+            PredicateKind::NonNegative
+        } else {
+            PredicateKind::Positive
+        },
+        &[lower_diff],
+    )?;
+    let lower_index = u32::try_from(question.constraints.len())?;
+    question.constraints.push(lower.clone());
+    question.predicates.push(lower);
+    let upper_diff = term(cas, &header, Operator::Sub, &[high.clone(), energy])?;
+    let upper = predicate(
+        cas,
+        &header,
+        if upper_owned {
+            PredicateKind::NonNegative
+        } else {
+            PredicateKind::Positive
+        },
+        &[upper_diff],
+    )?;
+    let upper_index = u32::try_from(question.constraints.len())?;
+    question.constraints.push(upper.clone());
+    question.predicates.push(upper);
+    Ok(EnergyBand {
+        lower: Some(lower_index),
+        upper: Some(upper_index),
+    })
+}
+
+fn amplitude_band(
+    cas: &mut Cas,
+    question: &mut original::Question,
+    kind: Kind,
+    low: &Handle,
+    high: &Handle,
+) -> Result<Band, Box<dyn std::error::Error>> {
+    let header = header(cas, question)?;
+    let (amplitude, positive_amplitude, energy_law) = match kind {
+        Kind::Voltage => (3, 3, 5),
+        Kind::Current => (4, 4, 6),
+    };
+    let value = question.variables[amplitude].clone();
+    let lower_diff = term(cas, &header, Operator::Sub, &[value.clone(), low.clone()])?;
+    let lower = predicate(cas, &header, PredicateKind::NonNegative, &[lower_diff])?;
+    let lower_index = u32::try_from(question.constraints.len())?;
+    question.constraints.push(lower.clone());
+    question.predicates.push(lower);
+    let upper_diff = term(cas, &header, Operator::Sub, &[high.clone(), value])?;
+    let upper = predicate(cas, &header, PredicateKind::NonNegative, &[upper_diff])?;
+    let upper_index = u32::try_from(question.constraints.len())?;
+    question.constraints.push(upper.clone());
+    question.predicates.push(upper);
+    Ok(Band {
+        kind,
+        amplitude: u32::try_from(amplitude)?,
+        positive_amplitude,
+        energy_law,
+        lower: Some(lower_index),
+        upper: Some(upper_index),
+    })
+}
+
+fn header(cas: &Cas, question: &original::Question) -> Result<Handle, Box<dyn std::error::Error>> {
+    let header_id = cas
+        .state
+        .context(
+            cas.checked(&question.context, &mut budget()?)?,
+            &mut budget()?,
+        )?
+        .header_id;
+    Ok(cas.handle(header_id))
+}
+
+fn interval_receipt(
+    cas: &mut Cas,
+    question: &original::Question,
+    source: &crate::enclosure::lc_joint::service::Receipt,
+    request: &IntervalRequest,
+) -> Result<crate::enclosure::lc_joint::service::Receipt, Box<dyn std::error::Error>> {
+    let closure = interval_premise(cas, source, request, &mut budget()?)?;
+    let forms = [Form::Leaf {
+        authority: 0,
+        recipe: Recipe::ScaleInterval,
+        premise: closure,
+        variables: (0..u32::try_from(question.variables.len())?).collect(),
+        constraints: (0..u32::try_from(question.constraints.len())?).collect(),
+        direction: Direction::Projection,
+    }];
+    Ok(cas.check_lc_joint(
+        question,
+        &[Authority::ScaleInterval { source, request }],
+        &forms,
+        1,
+        &mut budget()?,
+    )?)
+}
+
+/// ´test:unit:lc-joint-scale-interval-energy-intersection´
+#[test]
+fn energy_intersection_excludes_and_retains_converse() -> TestResult {
+    let (mut cas, mut question, root, mut scale) = fixture(Some(1), Some(3), true, true, false)?;
+    scale.bands.clear();
+    let header = header(&cas, &question)?;
+    let one = rational(&mut cas, &header, 1)?;
+    let two = rational(&mut cas, &header, 2)?;
+    let three = rational(&mut cas, &header, 3)?;
+    let four = rational(&mut cas, &header, 4)?;
+    let first = energy_band(&mut cas, &mut question, &one, &two, true, true)?;
+    let second = energy_band(&mut cas, &mut question, &three, &four, true, true)?;
+    let source = scale_receipt(&mut cas, &question, &root, &scale)?;
+    let request = IntervalRequest {
+        bands: vec![first, second],
+    };
+    let checked = check_interval(&cas, &question, &source, &request, &mut budget()?)?;
+    assert_eq!(
+        checked.interval.as_ref().ok_or("interval")?.order,
+        IntervalOrder::Empty
+    );
+    assert_eq!(
+        checked
+            .interval
+            .as_ref()
+            .ok_or("interval")?
+            .converse
+            .inverse,
+        [checked.a.clone(), checked.c.clone(), checked.e.clone()]
+    );
+    let receipt = interval_receipt(&mut cas, &question, &source, &request)?;
+    let (_, direction, relation) = receipt.claim(&cas, &mut budget()?)?;
+    assert_eq!(direction, Direction::Projection);
+    assert_eq!(
+        relation
+            .scale
+            .as_ref()
+            .ok_or("scale")?
+            .interval
+            .as_ref()
+            .ok_or("interval")?
+            .order,
+        IntervalOrder::Empty
+    );
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-scale-interval-same-amplitude-order´
+#[test]
+fn two_voltage_bands_prove_an_empty_intersection() -> TestResult {
+    let (mut cas, mut question, root, mut scale) = fixture(Some(1), Some(2), true, true, false)?;
+    let header = header(&cas, &question)?;
+    let three = rational(&mut cas, &header, 3)?;
+    let four = rational(&mut cas, &header, 4)?;
+    scale.bands.push(amplitude_band(
+        &mut cas,
+        &mut question,
+        Kind::Voltage,
+        &three,
+        &four,
+    )?);
+    let source = scale_receipt(&mut cas, &question, &root, &scale)?;
+    assert_eq!(source.claim(&cas, &mut budget()?)?.1, Direction::Projection);
+    let interval = check_interval(
+        &cas,
+        &question,
+        &source,
+        &IntervalRequest { bands: Vec::new() },
+        &mut budget()?,
+    )?;
+    assert_eq!(
+        interval.interval.as_ref().ok_or("interval")?.order,
+        IntervalOrder::Empty
+    );
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-scale-interval-mixed-family-order´
+#[test]
+fn mixed_energy_and_amplitude_families_stay_unresolved() -> TestResult {
+    let (mut cas, mut question, root, scale) = fixture(Some(1), Some(2), true, true, false)?;
+    let first_header = header(&cas, &question)?;
+    let one = rational(&mut cas, &first_header, 1)?;
+    let two = rational(&mut cas, &first_header, 2)?;
+    let band = energy_band(&mut cas, &mut question, &one, &two, true, true)?;
+    let source = scale_receipt(&mut cas, &question, &root, &scale)?;
+    assert_eq!(source.claim(&cas, &mut budget()?)?.1, Direction::Projection);
+    let interval = check_interval(
+        &cas,
+        &question,
+        &source,
+        &IntervalRequest { bands: vec![band] },
+        &mut budget()?,
+    )?;
+    assert_eq!(
+        interval.interval.as_ref().ok_or("interval")?.order,
+        IntervalOrder::Unresolved
+    );
+
+    let (mut cas, mut question, root, mut scale) = fixture(Some(1), Some(2), true, true, false)?;
+    let header = header(&cas, &question)?;
+    let one = rational(&mut cas, &header, 1)?;
+    let two = rational(&mut cas, &header, 2)?;
+    scale.bands.push(amplitude_band(
+        &mut cas,
+        &mut question,
+        Kind::Current,
+        &one,
+        &two,
+    )?);
+    let source = scale_receipt(&mut cas, &question, &root, &scale)?;
+    assert_eq!(source.claim(&cas, &mut budget()?)?.1, Direction::Projection);
+    let interval = check_interval(
+        &cas,
+        &question,
+        &source,
+        &IntervalRequest { bands: Vec::new() },
+        &mut budget()?,
+    )?;
+    assert_eq!(
+        interval.interval.as_ref().ok_or("interval")?.order,
+        IntervalOrder::Unresolved
+    );
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-scale-interval-touching-face´
+#[test]
+fn energy_intersection_touching_face_owns_its_point() -> TestResult {
+    for owned in [true, false] {
+        let (mut cas, mut question, root, mut scale) =
+            fixture(Some(1), Some(3), true, true, false)?;
+        scale.bands.clear();
+        let header = header(&cas, &question)?;
+        let one = rational(&mut cas, &header, 1)?;
+        let two = rational(&mut cas, &header, 2)?;
+        let three = rational(&mut cas, &header, 3)?;
+        let first = energy_band(&mut cas, &mut question, &one, &two, true, true)?;
+        let second = energy_band(&mut cas, &mut question, &two, &three, owned, true)?;
+        let source = scale_receipt(&mut cas, &question, &root, &scale)?;
+        let interval = check_interval(
+            &cas,
+            &question,
+            &source,
+            &IntervalRequest {
+                bands: vec![first, second],
+            },
+            &mut budget()?,
+        )?;
+        assert_eq!(
+            interval.interval.as_ref().ok_or("interval")?.order,
+            if owned {
+                IntervalOrder::Nonempty
+            } else {
+                IntervalOrder::Empty
+            }
+        );
+    }
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-scale-interval-symbolic-order´
+#[test]
+fn energy_intersection_unknown_order_stays_unresolved() -> TestResult {
+    let (mut cas, mut question, root, mut scale) = fixture(Some(1), Some(3), true, true, false)?;
+    scale.bands.clear();
+    let lower = question.variables[5].clone();
+    let upper = question.variables[6].clone();
+    let band = energy_band(&mut cas, &mut question, &lower, &upper, true, true)?;
+    let source = scale_receipt(&mut cas, &question, &root, &scale)?;
+    let interval = check_interval(
+        &cas,
+        &question,
+        &source,
+        &IntervalRequest { bands: vec![band] },
+        &mut budget()?,
+    )?;
+    assert_eq!(
+        interval.interval.as_ref().ok_or("interval")?.order,
+        IntervalOrder::Unresolved
+    );
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-scale-interval-symbolic-amplitude-lower´
+#[test]
+fn interval_keeps_a_symbolic_amplitude_lower_unresolved() -> TestResult {
+    let (mut cas, question, root, mut scale) = fixture(None, None, true, true, true)?;
+    scale.bands[0].upper = None;
+    let source = scale_receipt(&mut cas, &question, &root, &scale)?;
+    let interval = check_interval(
+        &cas,
+        &question,
+        &source,
+        &IntervalRequest { bands: Vec::new() },
+        &mut budget()?,
+    )?;
+    assert_eq!(
+        interval.interval.as_ref().ok_or("interval")?.order,
+        IntervalOrder::Unresolved
+    );
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-scale-interval-foreign-receipt´
+#[test]
+fn interval_converse_refuses_foreign_receipt() -> TestResult {
+    let (mut cas, question, root, mut scale) = fixture(Some(1), Some(3), true, true, false)?;
+    scale.bands.clear();
+    let source = scale_receipt(&mut cas, &question, &root, &scale)?;
+    source.claim(&cas, &mut budget()?)?;
+    cas.memo_owner = std::sync::Arc::new(());
+    let fault = check_interval(
+        &cas,
+        &question,
+        &source,
+        &IntervalRequest { bands: Vec::new() },
+        &mut budget()?,
+    )
+    .expect_err("a foreign scale judgment cannot prove this converse");
+    assert_eq!(
+        fault.kind,
+        crate::FaultKind::Invalid(crate::InvalidCode::ForeignHandle)
+    );
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-scale-interval-omitted-energy-face´
+#[test]
+fn interval_refuses_an_omitted_original_energy_face() -> TestResult {
+    let (mut cas, mut question, root, mut scale) = fixture(Some(1), Some(3), true, true, false)?;
+    scale.bands.clear();
+    let header = header(&cas, &question)?;
+    let one = rational(&mut cas, &header, 1)?;
+    let two = rational(&mut cas, &header, 2)?;
+    let band = energy_band(&mut cas, &mut question, &one, &two, true, true)?;
+    let source = scale_receipt(&mut cas, &question, &root, &scale)?;
+    check_interval(
+        &cas,
+        &question,
+        &source,
+        &IntervalRequest { bands: vec![band] },
+        &mut budget()?,
+    )?;
+    let fault = check_interval(
+        &cas,
+        &question,
+        &source,
+        &IntervalRequest { bands: Vec::new() },
+        &mut budget()?,
+    )
+    .expect_err("an original E face cannot vanish from the interval");
+    assert_eq!(
+        fault.kind,
+        crate::FaultKind::Invalid(crate::InvalidCode::UnsupportedCertificate)
+    );
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-scale-interval-self-referential-endpoint´
+#[test]
+fn interval_refuses_an_energy_endpoint_containing_energy() -> TestResult {
+    for dependent in [2, 3, 4] {
+        let (mut cas, mut question, root, mut scale) =
+            fixture(Some(1), Some(3), true, true, false)?;
+        scale.bands.clear();
+        let header = header(&cas, &question)?;
+        let coordinate = question.variables[dependent].clone();
+        let one = rational(&mut cas, &header, 1)?;
+        let two = rational(&mut cas, &header, 2)?;
+        let lower = term(&mut cas, &header, Operator::Add, &[coordinate, one])?;
+        let band = energy_band(&mut cas, &mut question, &lower, &two, true, true)?;
+        let source = scale_receipt(&mut cas, &question, &root, &scale)?;
+        source.claim(&cas, &mut budget()?)?;
+        let fault = check_interval(
+            &cas,
+            &question,
+            &source,
+            &IntervalRequest { bands: vec![band] },
+            &mut budget()?,
+        )
+        .expect_err("an E, V or I dependent endpoint is not a conditional bound on E");
+        assert_eq!(
+            fault.kind,
+            crate::FaultKind::Invalid(crate::InvalidCode::UnsupportedCertificate)
+        );
+    }
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-scale-interval-expected-root´
+#[test]
+fn interval_refuses_a_different_expected_root() -> TestResult {
+    let (mut cas, mut question, root, mut scale) = fixture(Some(1), Some(3), true, true, false)?;
+    scale.bands.clear();
+    let source = scale_receipt(&mut cas, &question, &root, &scale)?;
+    check_interval(
+        &cas,
+        &question,
+        &source,
+        &IntervalRequest { bands: Vec::new() },
+        &mut budget()?,
+    )?;
+    question.queries.reverse();
+    let fault = check_interval(
+        &cas,
+        &question,
+        &source,
+        &IntervalRequest { bands: Vec::new() },
+        &mut budget()?,
+    )
+    .expect_err("the cited projection must use the independently expected root");
+    assert_eq!(
+        fault.kind,
+        crate::FaultKind::Invalid(crate::InvalidCode::UnsupportedCertificate)
+    );
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-scale-interval-no-chaining´
+#[test]
+fn interval_refuses_to_reuse_an_interval_as_a_band_source() -> TestResult {
+    let (mut cas, question, root, mut scale) = fixture(Some(1), Some(3), true, true, false)?;
+    scale.bands.clear();
+    let source = scale_receipt(&mut cas, &question, &root, &scale)?;
+    let request = IntervalRequest { bands: Vec::new() };
+    let interval = interval_receipt(&mut cas, &question, &source, &request)?;
+    assert!(
+        interval
+            .claim(&cas, &mut budget()?)?
+            .2
+            .scale
+            .as_ref()
+            .ok_or("scale")?
+            .interval
+            .is_some()
+    );
+    let fault = check_interval(&cas, &question, &interval, &request, &mut budget()?)
+        .expect_err("an interval cannot silently become the initial band authority");
+    assert_eq!(
+        fault.kind,
+        crate::FaultKind::Invalid(crate::InvalidCode::UnsupportedCertificate)
+    );
+    Ok(())
+}
+
+/// ´test:unit:lc-joint-scale-interval-closure-bytes´
+#[test]
+fn interval_closure_admission_has_one_below_refusal() -> TestResult {
+    const CLOSURE_BYTES: u64 = 21_729;
+    const ONE_BELOW: u64 = 21_728;
+    let (mut cas, mut question, root, mut scale) = fixture(Some(1), Some(3), true, true, false)?;
+    scale.bands.clear();
+    let header = header(&cas, &question)?;
+    let one = rational(&mut cas, &header, 1)?;
+    let two = rational(&mut cas, &header, 2)?;
+    let band = energy_band(&mut cas, &mut question, &one, &two, true, true)?;
+    let source = scale_receipt(&mut cas, &question, &root, &scale)?;
+    let request = IntervalRequest { bands: vec![band] };
+    let transcript = source.certificate(&cas, &mut budget()?)?;
+    let expected = u64::try_from(transcript.len())? + 4 + 8;
+    assert_eq!(expected, CLOSURE_BYTES);
+    assert_eq!(ONE_BELOW + 1, CLOSURE_BYTES);
+    let exact = Limits {
+        witness_bytes: expected,
+        ..Limits::blind_cubic()
+    };
+    assert_eq!(
+        u64::try_from(interval_premise(&cas, &source, &request, &mut Budget::new(exact)?)?.len())?,
+        expected
+    );
+    let below = Limits {
+        witness_bytes: ONE_BELOW,
+        ..Limits::blind_cubic()
+    };
+    let fault = interval_premise(&cas, &source, &request, &mut Budget::new(below)?)
+        .expect_err("one byte below the interval closure must refuse");
+    assert!(matches!(fault.kind, crate::FaultKind::Exhausted {
+        budget: BudgetKind::WitnessBytes, limit, needed, ..
+    } if limit == ONE_BELOW && needed == expected));
+    Ok(())
 }
 
 /// ´test:unit:lc-joint-scale-band-endpoint-ownership´

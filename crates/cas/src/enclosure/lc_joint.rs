@@ -54,6 +54,13 @@ pub(crate) enum Authority<'a> {
         /// Positions in the independently expected original question.
         request: &'a scale::Request,
     },
+    /// Checked conditional interval and converse over one scale relation.
+    ScaleInterval {
+        /// Prior graph-owned scale projection.
+        source: &'a service::Receipt,
+        /// Additional original energy-band occurrences.
+        request: &'a scale::IntervalRequest,
+    },
 }
 
 /// Closed identity of the checked child theorem cited by a leaf.
@@ -71,6 +78,8 @@ pub(crate) enum Recipe {
     EmptyCoverage,
     /// Scoped positive-scale amplitude-band transport, without feasibility.
     ScaleBand,
+    /// Closed conditional energy intersection and positive-branch converse.
+    ScaleInterval,
 }
 
 /// One implication admitted by a checked child theorem.
@@ -2337,6 +2346,53 @@ fn checked_leaves(
                 }
                 leaves.push(Leaf {
                     recipe: Recipe::ScaleBand,
+                    premise,
+                    variables,
+                    parameter_map: Vec::new(),
+                    constraints,
+                    guards: Vec::new(),
+                    direction: Direction::Projection,
+                    domains: Vec::new(),
+                    values: Vec::new(),
+                    permutation: None,
+                    scale: Some(Box::new(evidence)),
+                });
+                live = next_live;
+            }
+            Authority::ScaleInterval { source, request } => {
+                let evidence = scale::check_interval(cas, question, source, request, budget)?;
+                let premise = scale::interval_premise(cas, source, request, budget)?;
+                let next_live = live
+                    .saturating_add(evidence.retained_bytes())
+                    .saturating_add(premise.capacity() as u64)
+                    .saturating_add(
+                        (question
+                            .variables
+                            .len()
+                            .saturating_add(question.constraints.len())
+                            as u64)
+                            .saturating_mul(size_of::<u32>() as u64),
+                    );
+                budget.check(BudgetKind::StagedPayloadBytes, next_live, AT)?;
+                budget.work(4, AT)?;
+                let mut variables = Vec::new();
+                let mut constraints = Vec::new();
+                variables
+                    .try_reserve_exact(question.variables.len())
+                    .map_err(|_| Fault::allocation(AT))?;
+                constraints
+                    .try_reserve_exact(question.constraints.len())
+                    .map_err(|_| Fault::allocation(AT))?;
+                for index in 0..question.variables.len() {
+                    visit(budget)?;
+                    variables.push(u32::try_from(index).map_err(|_| invalid())?);
+                }
+                for index in 0..question.constraints.len() {
+                    visit(budget)?;
+                    constraints.push(u32::try_from(index).map_err(|_| invalid())?);
+                }
+                leaves.push(Leaf {
+                    recipe: Recipe::ScaleInterval,
                     premise,
                     variables,
                     parameter_map: Vec::new(),

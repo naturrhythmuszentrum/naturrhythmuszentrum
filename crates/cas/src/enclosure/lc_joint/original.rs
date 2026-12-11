@@ -143,6 +143,7 @@ fn expression_support(
     question: &Question,
     root: &Handle,
     allow_coefficients: bool,
+    forbidden: &[crate::LogicalId],
     budget: &mut Budget,
 ) -> Result<(), Fault> {
     visit(budget)?;
@@ -157,6 +158,10 @@ fn expression_support(
         visited = visited.checked_add(1).ok_or_else(invalid)?;
         budget.check(BudgetKind::ProofNodes, visited, AT)?;
         visit(budget)?;
+        budget.work(forbidden.len() as u64, AT)?;
+        if forbidden.contains(&node) {
+            return Err(invalid());
+        }
         let expression = cas.state.expression(node, budget)?;
         if !expression.scope.is_empty() {
             return Err(invalid());
@@ -261,7 +266,19 @@ pub(super) fn predicate_support(
         .predicates
         .get(index as usize)
         .ok_or_else(invalid)?;
-    expression_support(cas, question, predicate, true, budget)
+    expression_support(cas, question, predicate, true, &[], budget)
+}
+
+/// A conditional energy endpoint cannot depend on energy or its amplitudes.
+pub(super) fn independent_endpoint(
+    cas: &Cas,
+    question: &Question,
+    endpoint: &Handle,
+    coordinates: [&Handle; 3],
+    budget: &mut Budget,
+) -> Result<(), Fault> {
+    let forbidden = coordinates.map(Handle::logical_id);
+    expression_support(cas, question, endpoint, true, &forbidden, budget)
 }
 
 /// Embed a checked solver relation into the independently expected closed LC root.
@@ -293,10 +310,10 @@ pub(super) fn solve_embedding(
         return Err(invalid());
     }
     for denominator in &question.denominators {
-        expression_support(cas, question, denominator, false, budget)?;
+        expression_support(cas, question, denominator, false, &[], budget)?;
     }
     for query in &question.queries {
-        expression_support(cas, question, query, false, budget)?;
+        expression_support(cas, question, query, false, &[], budget)?;
     }
     let coordinates =
         crate::solving::elementary::proof::coordinates(cas, &problem.unknowns, budget)?;

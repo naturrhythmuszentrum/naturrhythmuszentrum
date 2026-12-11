@@ -93,6 +93,7 @@ impl Cas {
                 | Authority::SolveMembership { witness, .. }
                 | Authority::EmptyCoverage(witness) => witness.proof().clone(),
                 Authority::ScaleBand { root, .. } => root.judgment.clone(),
+                Authority::ScaleInterval { source, .. } => source.judgment().clone(),
             });
         }
         let judgment = self.retain_lc_joint(

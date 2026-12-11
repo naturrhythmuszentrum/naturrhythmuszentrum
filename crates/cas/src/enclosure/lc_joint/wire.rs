@@ -129,6 +129,7 @@ pub(super) fn encode(scope: &[u8], forms: &[Form], budget: &mut Budget) -> Resul
                     Recipe::SolveMembership => 3,
                     Recipe::EmptyCoverage => 4,
                     Recipe::ScaleBand => 5,
+                    Recipe::ScaleInterval => 6,
                 })?;
                 out.count(premise.len())?;
                 out.raw(premise)?;
@@ -254,6 +255,7 @@ pub(super) fn decode(bytes: &[u8], scope: &[u8], budget: &mut Budget) -> Result<
                     3 => Recipe::SolveMembership,
                     4 => Recipe::EmptyCoverage,
                     5 => Recipe::ScaleBand,
+                    6 => Recipe::ScaleInterval,
                     _ => return Err(invalid()),
                 };
                 let length = reader.index()? as usize;
