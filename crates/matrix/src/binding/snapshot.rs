@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Concrete dependency snapshots are independent of storage addresses and relocation.
 
+use nrz_bindings::readings::algebra::Location;
+use nrz_bindings::{BindingSymbols, Budget};
 use nrz_scalar::Scalar;
 
 use super::{OperationError, RegionContract};
 use crate::{Companion, Handle, Heap, Layout, SchemaId, StructureScope, Value, ValueStamp};
+
+/// Fixed per-leaf validation charge; child heap checks keep their own resource limits.
+const INPUT_AT: Location = Location::new("matrix numerical input snapshot");
 
 /// Captured companion occupation, interpretation and exact target version.
 #[derive(Clone, Debug)]
@@ -96,6 +101,87 @@ impl<P: Scalar> InputSnapshot<P> {
 }
 
 impl<P: Scalar + 'static> InputSnapshot<P> {
+    /// Authenticate one current scalar point against its captured source and error lineage.
+    ///
+    /// A represented source has zero import discrepancy. A declared source without a
+    /// numerical-error companion has no point discrepancy evidence and refuses.
+    /// # Errors
+    /// Refuses changed occupation, version, selection, reading, companion or finite payload.
+    pub(crate) fn numerical_point(
+        &self,
+        heap: &Heap,
+        expected: &BindingSymbols,
+        slot: usize,
+        budget: &mut Budget,
+    ) -> Result<(P, P), OperationError> {
+        budget.work(12, INPUT_AT)?;
+        self.numerical_point_paid(heap, expected, slot)
+    }
+
+    /// Validate a point after the containing native pass prepays its leaf checks.
+    pub(crate) fn numerical_point_paid(
+        &self,
+        heap: &Heap,
+        expected: &BindingSymbols,
+        slot: usize,
+    ) -> Result<(P, P), OperationError> {
+        let current = Self::capture(heap, self.handle)?;
+        let same_symbols = current.symbols.value() == expected.value()
+            && current.symbols.value().shares_graph(expected.value())
+            && current.symbols.bound() == expected.bound()
+            && current.symbols.error() == expected.error();
+        let same_selected = match (&self.selected, &current.selected) {
+            (Some(first), Some(second)) => {
+                first.index == second.index && std::rc::Rc::ptr_eq(&first.group, &second.group)
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        let same_metadata = current.stamp == self.stamp
+            && current.schema == self.schema
+            && current.layout == self.layout
+            && current.coverage == self.coverage
+            && same_companion(current.companion.as_ref(), self.companion.as_ref())
+            && same_companion(current.evaluation.as_ref(), self.evaluation.as_ref());
+        if !same_symbols || !same_selected || !same_metadata || self.contributions.is_some() {
+            return Err(OperationError::InputMismatch { slot });
+        }
+        if let Some(reading) = expected.value().reading() {
+            let selected = current
+                .selected
+                .as_ref()
+                .ok_or(OperationError::InputMismatch { slot })?;
+            let actual = selected
+                .group
+                .coverage
+                .readings()
+                .get(selected.index)
+                .ok_or(OperationError::InputMismatch { slot })?;
+            if actual.reading() != reading {
+                return Err(OperationError::InputMismatch { slot });
+            }
+        }
+        let value = heap.value(self.handle)?;
+        if value.region().extent().entries() != 1 {
+            return Err(OperationError::InputMismatch { slot });
+        }
+        let center = value.region().get(0, 0)?;
+        let error = if let Some(evaluation) = heap.selected_evaluation(self.handle)? {
+            if self.evaluation.is_none() && self.selected.is_none() {
+                return Err(OperationError::InputMismatch { slot });
+            }
+            evaluation.region().get(0, 0)?
+        } else if self.coverage == crate::Coverage::RepresentedInputs {
+            P::ZERO
+        } else {
+            return Err(OperationError::InputMismatch { slot });
+        };
+        if !center.is_finite() || !error.is_finite() || error < P::ZERO {
+            return Err(OperationError::InputMismatch { slot });
+        }
+        Ok((center, error))
+    }
+
     /// Resolve the complete dependency set before numerical validation.
     pub(crate) fn capture(heap: &Heap, handle: Handle<Value, P>) -> Result<Self, OperationError> {
         heap.capture_joint_operation(handle)?;
@@ -198,6 +284,23 @@ impl<P: Scalar + 'static> InputSnapshot<P> {
     }
 }
 
+/// Compare one companion's concrete occupation and target version without copying its payload.
+fn same_companion<P: Scalar>(
+    left: Option<&CompanionSnapshot<P>>,
+    right: Option<&CompanionSnapshot<P>>,
+) -> bool {
+    match (left, right) {
+        (Some(left), Some(right)) => {
+            left.handle() == right.handle()
+                && left.target() == right.target()
+                && left.stamp() == right.stamp()
+                && left.schema() == right.schema()
+        }
+        (None, None) => true,
+        _ => false,
+    }
+}
+
 /// Identity normalization has no rounding; structural zeros still need numerical proof.
 fn check_entry<P: Scalar>(
     center: P,
@@ -273,5 +376,86 @@ impl<P: Scalar> InputSnapshot<P> {
         self.selected
             .iter()
             .flat_map(super::live::selected::SelectedReading::copies)
+    }
+}
+
+#[cfg(test)]
+mod numerical_tests {
+    use super::InputSnapshot;
+    use crate::{Extent, Heap, HeapLimits, OperationError, ValueVersion};
+    use nrz_bindings::{Budget, Descriptor, Limits};
+    use nrz_scalar::Scalar;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// A captured represented point refuses an equal-valued new version.
+    /// ´test:unit:numerical-input-snapshot-version´
+    #[test]
+    fn numerical_input_snapshot_version() -> TestResult {
+        version_and_discrepancy::<f32>()?;
+        version_and_discrepancy::<f64>()
+    }
+
+    fn version_and_discrepancy<P: Scalar + 'static>() -> TestResult {
+        let mut heap = Heap::new(HeapLimits::default())?;
+        let bundle =
+            heap.import_represented(Extent::new(1, 1)?, &Descriptor::ratio(), &[P::ONE])?;
+        let handle = bundle.value();
+        let snapshot = InputSnapshot::capture(&heap, handle)?;
+        let symbols = snapshot.symbols.clone();
+        let mut budget = Budget::new(Limits::default())?;
+        assert_eq!(
+            snapshot.numerical_point(&heap, &symbols, 0, &mut budget)?,
+            (P::ONE, P::ZERO)
+        );
+        assert_eq!(budget.usage().work, 12);
+        let mut below = Budget::new(Limits {
+            work: 11,
+            ..Limits::default()
+        })?;
+        assert!(
+            snapshot
+                .numerical_point(&heap, &symbols, 0, &mut below)
+                .is_err()
+        );
+        let mut changed_version = snapshot.clone();
+        changed_version.stamp.version = ValueVersion(snapshot.stamp.version().number() + 1);
+        let mut version_budget = Budget::new(Limits::default())?;
+        assert!(
+            changed_version
+                .numerical_point(&heap, &symbols, 0, &mut version_budget)
+                .is_err()
+        );
+        let declared = heap.import_declared_bounds(
+            Extent::new(1, 1)?,
+            &Descriptor::ratio(),
+            &[P::ONE],
+            &[P::ONE],
+        )?;
+        let declared_snapshot = InputSnapshot::capture(&heap, declared.value())?;
+        assert!(matches!(
+            declared_snapshot.numerical_point(
+                &heap,
+                &declared_snapshot.symbols,
+                0,
+                &mut Budget::new(Limits::default())?,
+            ),
+            Err(OperationError::InputMismatch { slot: 0 })
+        ));
+        let mut changed_discrepancy = snapshot.clone();
+        changed_discrepancy.evaluation = declared_snapshot.companion;
+        let mut discrepancy_budget = Budget::new(Limits::default())?;
+        assert!(
+            changed_discrepancy
+                .numerical_point(&heap, &symbols, 0, &mut discrepancy_budget)
+                .is_err()
+        );
+        heap.replace_represented(handle, snapshot.stamp().version(), &[P::ONE])?;
+        assert!(
+            snapshot
+                .numerical_point(&heap, &symbols, 0, &mut budget)
+                .is_err()
+        );
+        Ok(())
     }
 }

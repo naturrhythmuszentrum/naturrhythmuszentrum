@@ -203,6 +203,11 @@ impl CheckedNumericalInput {
     pub fn original(&self) -> &CheckedExpression {
         &self.original
     }
+    /// Require the receiving question's immutable original occurrence, not equal syntax alone.
+    #[must_use]
+    pub fn has_original(&self, expected: &Rc<CheckedExpression>) -> bool {
+        Rc::ptr_eq(&self.original, expected)
+    }
     /// Frozen checked topological schedule, without live values.
     #[must_use]
     pub fn nodes(&self) -> &[NumericalInputNode] {
