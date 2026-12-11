@@ -49,7 +49,8 @@ pub use prepared_phase::{
     PhaseNativeTrace, PhaseRatioStages, PhaseRecipe, PhaseRow, PhaseSearch, PhaseShift,
 };
 pub use prepared_sincos::{
-    SincosAlternative, SincosFailure, SincosInputStratum, SincosOutput, SincosProgram,
+    SincosAlternative, SincosCriticalGuard, SincosCriticalStatus, SincosFailure,
+    SincosInputStratum, SincosOutput, SincosProgram,
 };
 pub use reduction::{dot, norm_upper, sum};
 
