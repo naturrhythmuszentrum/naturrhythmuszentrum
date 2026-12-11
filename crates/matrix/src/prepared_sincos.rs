@@ -3,7 +3,10 @@
 
 use std::{cmp::Ordering, mem::size_of, rc::Rc};
 
-use nrz_bindings::readings::algebra::{Fault, Location, limits::BudgetKind, syntax::Operator};
+use nrz_bindings::readings::algebra::{
+    CriticalRows, Fault, Location, WaveformSupport, check_critical_rows, limits::BudgetKind,
+    syntax::Operator,
+};
 use nrz_bindings::{
     Budget, CheckedDeclarations, CheckedExpression, CheckedSincosWidth, CheckedTrigLowering,
     Declaration, Descriptor, ExactConstant, LcContainmentError, Rational, SincosBinaryFormat,
@@ -84,6 +87,9 @@ pub enum PreparedTrigFailure {
     /// The selected native schedule is absent, stale or does not carry the named rows.
     #[error("sine/cosine frozen schedule mismatch")]
     ScheduleMismatch,
+    /// The conditional critical support belongs to a different original argument.
+    #[error("sine/cosine conditional support argument mismatch")]
+    SupportMismatch,
     /// The queried represented coherent value is outside its retained source row.
     #[error("sine/cosine value outside prepared source domain")]
     OutsideDomain,
@@ -350,6 +356,28 @@ impl<P: Scalar> PreparedTrigAllocation<P> {
     #[must_use]
     pub const fn originals(&self) -> (&Rc<CheckedTrigLowering>, &Rc<CheckedTrigLowering>) {
         (&self.sine, &self.cosine)
+    }
+
+    /// Check bounded critical rows against this allocation's producing declarations graph.
+    ///
+    /// This remains conditional support data: source feasibility and native import are
+    /// separate obligations of the retaining owner.
+    /// # Errors
+    /// Refuses a foreign argument, malformed support or exhausted cumulative Work.
+    pub fn certify_support(
+        &self,
+        support: &WaveformSupport,
+        max_rows: usize,
+        budget: &mut Budget,
+    ) -> Result<CriticalRows, PreparedTrigFailure> {
+        budget.work(1, AT)?;
+        if support.argument != *self.sine.coordinate()
+            || self.sine.coordinate() != self.cosine.coordinate()
+        {
+            return Err(PreparedTrigFailure::SupportMismatch);
+        }
+        let cas = self.owner.cas().map_err(TrigLoweringError::from)?;
+        Ok(check_critical_rows(&cas, support, max_rows, budget)?)
     }
 }
 

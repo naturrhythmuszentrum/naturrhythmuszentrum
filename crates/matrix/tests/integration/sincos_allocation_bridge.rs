@@ -3,6 +3,9 @@
 
 use std::{cmp::Ordering, rc::Rc};
 
+use nrz_bindings::readings::algebra::{
+    CriticalIndexRange, SupportInterval, WaveformSupport, pi_bounds::PiBoundCertificate,
+};
 use nrz_bindings::{
     Budget, CheckedTrigLowering, Context, Declaration, Descriptor, Evidence, ExponentPolicy, Kind,
     Limits, Measure, Rational, Registry, Role, SincosBinaryFormat, SincosWidthClaim,
@@ -263,6 +266,50 @@ fn trig_prepared_allocation_composition() -> TestResult {
             &domains,
             &mut proof_budget,
         )?;
+        let mut pi_terms = budget()?;
+        let support = WaveformSupport {
+            argument: prepared.originals().0.coordinate().clone(),
+            domain: prepared.originals().0.coordinate().clone(),
+            intervals: vec![SupportInterval {
+                lower: rational(0, 1)?,
+                upper: rational(1, 1)?,
+                lower_closed: true,
+                upper_closed: true,
+            }],
+            sine: vec![CriticalIndexRange {
+                first: rational(0, 1)?,
+                last: rational(-1, 1)?,
+            }],
+            cosine: vec![CriticalIndexRange {
+                first: rational(0, 1)?,
+                last: rational(0, 1)?,
+            }],
+            pi: PiBoundCertificate {
+                version: 1,
+                terms: [2, 1],
+                sums: [
+                    Rational::parse("74/375", &mut pi_terms)?,
+                    Rational::parse("1/239", &mut pi_terms)?,
+                ],
+                lower: Rational::parse("640/205", &mut pi_terms)?,
+                upper: Rational::parse("640/203", &mut pi_terms)?,
+            },
+        };
+        let rows = prepared.certify_support(&support, 25, &mut Budget::new(limits.clone())?)?;
+        assert_eq!(rows.rows().len(), 1);
+        assert_eq!(rows.rows()[0].quadrant(), 0);
+        let mut foreign_support = support.clone();
+        foreign_support.argument = CheckedTrigLowering::new(
+            &owner,
+            TrigApplication::builtin(TrigBuiltin::Sine, &foreign),
+            &mut budget()?,
+        )?
+        .coordinate()
+        .clone();
+        assert!(matches!(
+            prepared.certify_support(&foreign_support, 25, &mut Budget::new(limits.clone())?),
+            Err(PreparedTrigFailure::SupportMismatch)
+        ));
         let boundary_strata = [
             strata[0],
             strata[1],
