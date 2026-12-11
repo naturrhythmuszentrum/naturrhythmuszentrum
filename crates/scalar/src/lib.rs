@@ -45,7 +45,8 @@ pub use prepared_expm1::{ExpFailure, ExpInput, ExpOutput, ExpProgram};
 pub use prepared_expm1::{Expm1Failure, Expm1Input, Expm1Output, Expm1Parameters, Expm1Program};
 pub use prepared_expm1::{SigmoidFailure, SigmoidInput, SigmoidOutput, SigmoidProgram};
 pub use prepared_phase::{
-    PhaseChartProgram, PhaseCoefficients, PhaseFailure, PhaseRecipe, PhaseRow, PhaseShift,
+    PhaseCandidate, PhaseChartProgram, PhaseCoefficients, PhaseFailure, PhaseNativeEvaluation,
+    PhaseNativeTrace, PhaseRatioStages, PhaseRecipe, PhaseRow, PhaseSearch, PhaseShift,
 };
 pub use prepared_sincos::{
     SincosAlternative, SincosFailure, SincosInputStratum, SincosOutput, SincosProgram,

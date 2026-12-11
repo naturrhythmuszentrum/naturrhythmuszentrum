@@ -9,6 +9,9 @@ use crate::{
     ArithmeticContext, ArithmeticFailure, Enclosure, Finite, PiBudget, PiEnclosure, PiError, Scalar,
 };
 
+mod search;
+pub use search::{PhaseCandidate, PhaseSearch};
+
 /// A fixed chart reconstruction, selected by an original guarded cover.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhaseRecipe {
@@ -70,6 +73,12 @@ pub enum PhaseFailure {
     /// Frozen inventory, guards or target are unsupported by this schedule.
     #[error("phase schedule limit")]
     ScheduleLimit,
+    /// The caller's cumulative request-derived native Work is exhausted.
+    #[error("phase preparation Work limit")]
+    Work,
+    /// One candidate's fixed logical payload exceeds caller storage.
+    #[error("phase candidate storage limit")]
+    Storage,
     /// The arithmetic revision changed after preparation.
     #[error("phase arithmetic environment changed")]
     Environment,
@@ -156,7 +165,135 @@ pub struct PhaseChartProgram<'a, P: Scalar> {
     revision: u32,
 }
 
+/// Native stages produced by the same evaluation that returns a phase interval.
+///
+/// These values are numerical evidence only. An exact checker must decode their
+/// endpoints and bind the selected row to the original chart before admission.
+#[derive(Clone, Copy, Debug)]
+pub struct PhaseNativeTrace<P: Scalar> {
+    /// Scaled source enclosures in original coordinate order.
+    scaled: [Enclosure<P>; 2],
+    /// Ratio stages, absent for exact-axis recipes.
+    ratio: Option<PhaseRatioStages<P>>,
+}
+
+impl<P: Scalar> PhaseNativeTrace<P> {
+    /// Actual scaled coordinate imports in original a, b order.
+    #[must_use]
+    pub const fn scaled(&self) -> [Enclosure<P>; 2] {
+        self.scaled
+    }
+
+    /// Actual ratio and the stages of both half-angle reductions, if used.
+    #[must_use]
+    pub const fn ratio_stages(&self) -> Option<PhaseRatioStages<P>> {
+        self.ratio
+    }
+}
+
+/// Native ratio and reduction stages in their fixed evaluation order.
+#[derive(Clone, Copy, Debug)]
+pub struct PhaseRatioStages<P: Scalar> {
+    /// Initial outward quotient.
+    ratio: Enclosure<P>,
+    /// Initial and reduced division denominators.
+    denominators: [Enclosure<P>; 3],
+    /// Actual outward positive-root inputs.
+    radicands: [Enclosure<P>; 2],
+    /// Actual outward positive-root outputs.
+    roots: [Enclosure<P>; 2],
+    /// Final twice-reduced quotient.
+    reduced: Enclosure<P>,
+}
+
+/// One native half-angle quotient and the stages that produced it.
+struct HalfAngleStages<P: Scalar> {
+    /// Reduced outward quotient.
+    quotient: Enclosure<P>,
+    /// Actual outward positive-root input.
+    radicand: Enclosure<P>,
+    /// Actual outward positive-root output.
+    root: Enclosure<P>,
+    /// Actual outward quotient denominator.
+    denominator: Enclosure<P>,
+}
+
+impl<P: Scalar> PhaseRatioStages<P> {
+    /// Division result before reduction.
+    #[must_use]
+    pub const fn ratio(&self) -> Enclosure<P> {
+        self.ratio
+    }
+    /// Actual division denominators, beginning with the scaled coordinate.
+    #[must_use]
+    pub const fn denominators(&self) -> [Enclosure<P>; 3] {
+        self.denominators
+    }
+    /// Actual outward root inputs.
+    #[must_use]
+    pub const fn radicands(&self) -> [Enclosure<P>; 2] {
+        self.radicands
+    }
+    /// Actual outward positive-root results.
+    #[must_use]
+    pub const fn roots(&self) -> [Enclosure<P>; 2] {
+        self.roots
+    }
+    /// Actual residual after two reductions.
+    #[must_use]
+    pub const fn reduced(&self) -> Enclosure<P> {
+        self.reduced
+    }
+}
+
+/// One evaluated interval and its inseparable native-stage trace.
+#[derive(Clone, Copy, Debug)]
+pub struct PhaseNativeEvaluation<P: Scalar> {
+    /// Outward returned interval.
+    value: Enclosure<P>,
+    /// Actual stages of this same evaluation.
+    trace: PhaseNativeTrace<P>,
+}
+
+impl<P: Scalar> PhaseNativeEvaluation<P> {
+    /// Evaluated outward phase interval.
+    #[must_use]
+    pub const fn value(&self) -> Enclosure<P> {
+        self.value
+    }
+
+    /// Native stages used for this very evaluation.
+    #[must_use]
+    pub const fn trace(&self) -> PhaseNativeTrace<P> {
+        self.trace
+    }
+}
+
 impl<'a, P: Scalar> PhaseChartProgram<'a, P> {
+    /// Frozen row used by this program.
+    #[must_use]
+    pub const fn row(&self) -> &PhaseRow<P> {
+        self.row
+    }
+
+    /// Frozen signed coefficient imports used by this program.
+    #[must_use]
+    pub const fn coefficients(&self) -> &PhaseCoefficients<P> {
+        self.coefficients
+    }
+
+    /// Direct native import of the checked Pi enclosure.
+    #[must_use]
+    pub const fn pi_import(&self) -> Enclosure<P> {
+        self.pi
+    }
+
+    /// Direct native import of the checked half-Pi enclosure.
+    #[must_use]
+    pub const fn half_pi_import(&self) -> Enclosure<P> {
+        self.half_pi
+    }
+
     /// Freeze one finite row and derive the reduced polynomial tail outward.
     ///
     /// The caller checks the exact coefficient imports, row bound and
@@ -248,6 +385,21 @@ impl<'a, P: Scalar> PhaseChartProgram<'a, P> {
         b: Enclosure<P>,
         context: &ArithmeticContext,
     ) -> Result<Enclosure<P>, PhaseFailure> {
+        Ok(self.evaluate_with_role(a, b, context, false)?.value)
+    }
+
+    /// Evaluate one actual point and retain its native ratio and root stages.
+    ///
+    /// The trace and value arise from the same execution. They remain
+    /// conditional until an exact owner checks their bounds and original chart.
+    /// # Errors
+    /// Refuses the same numerical guards and target as [`Self::evaluate`].
+    pub fn evaluate_traced(
+        &self,
+        a: Enclosure<P>,
+        b: Enclosure<P>,
+        context: &ArithmeticContext,
+    ) -> Result<PhaseNativeEvaluation<P>, PhaseFailure> {
         self.evaluate_with_role(a, b, context, false)
     }
 
@@ -258,12 +410,16 @@ impl<'a, P: Scalar> PhaseChartProgram<'a, P> {
         b: Enclosure<P>,
         context: &ArithmeticContext,
         closure_corner: bool,
-    ) -> Result<Enclosure<P>, PhaseFailure> {
+    ) -> Result<PhaseNativeEvaluation<P>, PhaseFailure> {
         if context.revision() != self.revision {
             return Err(PhaseFailure::Environment);
         }
         let a = self.scale_exact(a)?;
         let b = self.scale_exact(b)?;
+        let mut trace = PhaseNativeTrace {
+            scaled: [a, b],
+            ratio: None,
+        };
         let zero = Finite::ZERO;
         let result = match self.row.recipe {
             PhaseRecipe::PositiveRealAxis => {
@@ -306,7 +462,8 @@ impl<'a, P: Scalar> PhaseChartProgram<'a, P> {
                 if !admitted {
                     return Err(PhaseFailure::UnresolvedGuard);
                 }
-                let angle = self.atan_ratio(b, a, context)?;
+                let (angle, stages) = self.atan_ratio(b, a, context)?;
+                trace.ratio = Some(stages);
                 match shift {
                     PhaseShift::None => angle,
                     PhaseShift::PositivePi => angle.add(self.pi, context)?,
@@ -317,7 +474,8 @@ impl<'a, P: Scalar> PhaseChartProgram<'a, P> {
                 if (positive_b && b.lower() <= zero) || (!positive_b && b.upper() >= zero) {
                     return Err(PhaseFailure::UnresolvedGuard);
                 }
-                let angle = self.atan_ratio(a, b, context)?;
+                let (angle, stages) = self.atan_ratio(a, b, context)?;
+                trace.ratio = Some(stages);
                 let shift = if positive_b {
                     self.half_pi
                 } else {
@@ -333,7 +491,10 @@ impl<'a, P: Scalar> PhaseChartProgram<'a, P> {
         if width > self.row.endpoint_error {
             return Err(PhaseFailure::Target);
         }
-        Ok(result)
+        Ok(PhaseNativeEvaluation {
+            value: result,
+            trace,
+        })
     }
 
     /// Enclose the closure image of one already guarded rectangular chart row.
@@ -353,11 +514,13 @@ impl<'a, P: Scalar> PhaseChartProgram<'a, P> {
         b: [Enclosure<P>; 2],
         context: &ArithmeticContext,
     ) -> Result<Enclosure<P>, PhaseFailure> {
-        let first = self.evaluate_with_role(a[0], b[0], context, true)?;
+        let first = self.evaluate_with_role(a[0], b[0], context, true)?.value;
         let mut lower = first.lower();
         let mut upper = first.upper();
         for (a_corner, b_corner) in [(a[0], b[1]), (a[1], b[0]), (a[1], b[1])] {
-            let corner = self.evaluate_with_role(a_corner, b_corner, context, true)?;
+            let corner = self
+                .evaluate_with_role(a_corner, b_corner, context, true)?
+                .value;
             if corner.lower() < lower {
                 lower = corner.lower();
             }
@@ -387,7 +550,7 @@ impl<'a, P: Scalar> PhaseChartProgram<'a, P> {
         numerator: Enclosure<P>,
         denominator: Enclosure<P>,
         context: &ArithmeticContext,
-    ) -> Result<Enclosure<P>, PhaseFailure> {
+    ) -> Result<(Enclosure<P>, PhaseRatioStages<P>), PhaseFailure> {
         if denominator.abs().lower().get() < self.row.denominator_floor {
             return Err(PhaseFailure::UnresolvedGuard);
         }
@@ -396,7 +559,8 @@ impl<'a, P: Scalar> PhaseChartProgram<'a, P> {
             return Err(PhaseFailure::OutsideRow);
         }
         let first = Self::half_angle(t, context)?;
-        let u = Self::half_angle(first, context)?;
+        let second = Self::half_angle(first.quotient, context)?;
+        let u = second.quotient;
         self.check_reduced(u)?;
         let square = u.square(context)?;
         let coefficients = self.coefficients.as_slice();
@@ -407,17 +571,34 @@ impl<'a, P: Scalar> PhaseChartProgram<'a, P> {
         let core = polynomial.mul(u, context)?;
         let widened = core.add(Enclosure::new(-self.tail, self.tail)?, context)?;
         let four = Enclosure::singleton(Finite::new(P::from_u8(4))?);
-        Ok(widened.mul(four, context)?)
+        let angle = widened.mul(four, context)?;
+        Ok((
+            angle,
+            PhaseRatioStages {
+                ratio: t,
+                denominators: [denominator, first.denominator, second.denominator],
+                radicands: [first.radicand, second.radicand],
+                roots: [first.root, second.root],
+                reduced: u,
+            },
+        ))
     }
 
     /// Apply one outward positive-root half-angle reduction.
     fn half_angle(
         value: Enclosure<P>,
         context: &ArithmeticContext,
-    ) -> Result<Enclosure<P>, ArithmeticFailure> {
+    ) -> Result<HalfAngleStages<P>, ArithmeticFailure> {
         let one = Enclosure::singleton(Finite::new(P::ONE)?);
-        let root = one.add(value.square(context)?, context)?.sqrt(context)?;
-        value.div(one.add(root, context)?, context)
+        let radicand = one.add(value.square(context)?, context)?;
+        let root = radicand.sqrt(context)?;
+        let denominator = one.add(root, context)?;
+        Ok(HalfAngleStages {
+            quotient: value.div(denominator, context)?,
+            radicand,
+            root,
+            denominator,
+        })
     }
 
     /// The checked downward threshold is the sole native tail-domain guard.
@@ -448,6 +629,10 @@ mod tests {
         ));
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the format fixture tests all fixed recipes"
+    )]
     fn check_format<P: Scalar>(tolerance: P) -> Result<(), Box<dyn std::error::Error>> {
         let context = ArithmeticContext::new()?;
         let mut pi_budget = PiBudget::new(PiLimits {
@@ -513,6 +698,35 @@ mod tests {
                 Enclosure::singleton(Finite::new(b)?),
                 &context,
             )?;
+            let traced = program.evaluate_traced(
+                Enclosure::singleton(Finite::new(a)?),
+                Enclosure::singleton(Finite::new(b)?),
+                &context,
+            )?;
+            assert_eq!(traced.value(), output);
+            if matches!(
+                recipe,
+                PhaseRecipe::ADenominator(_) | PhaseRecipe::BDenominator { .. }
+            ) {
+                let stages = traced
+                    .trace()
+                    .ratio_stages()
+                    .ok_or("missing ratio stages")?;
+                assert!(
+                    stages
+                        .radicands()
+                        .iter()
+                        .all(|value| value.lower().get() > P::ZERO)
+                );
+                assert!(
+                    stages
+                        .roots()
+                        .iter()
+                        .all(|value| value.lower().get() > P::ZERO)
+                );
+            } else {
+                assert!(traced.trace().ratio_stages().is_none());
+            }
             let expected = b.to_f64().atan2(a.to_f64());
             assert!(
                 output.lower().get().to_f64() <= expected,
