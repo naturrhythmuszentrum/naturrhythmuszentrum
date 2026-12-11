@@ -142,7 +142,7 @@ fn trig_prepared_allocation_composition() -> TestResult {
         clippy::too_many_lines,
         reason = "the two source rows and refusal controls share fixtures"
     )]
-    fn run<P: Scalar>(goal: P) -> TestResult {
+    fn run<P: Scalar + 'static>(goal: P) -> TestResult {
         let radian = Descriptor::new(Kind::Angle, Measure::coherent(), Role::Difference)?;
         let mut context = Context::with_real_symbols(
             Registry::new(ExponentPolicy::Rational),
@@ -239,7 +239,7 @@ fn trig_prepared_allocation_composition() -> TestResult {
             work: 2_000_000_000,
             component_bits: 32_768,
             intermediate_bits: 65_536,
-            output_bytes: 65_536,
+            output_bytes: 262_144,
             ..Limits::default()
         };
         assert!(matches!(
@@ -272,17 +272,17 @@ fn trig_prepared_allocation_composition() -> TestResult {
             domain: prepared.originals().0.coordinate().clone(),
             intervals: vec![SupportInterval {
                 lower: rational(0, 1)?,
-                upper: rational(1, 1)?,
+                upper: rational(16, 1)?,
                 lower_closed: true,
                 upper_closed: true,
             }],
             sine: vec![CriticalIndexRange {
                 first: rational(0, 1)?,
-                last: rational(-1, 1)?,
+                last: rational(5, 1)?,
             }],
             cosine: vec![CriticalIndexRange {
                 first: rational(0, 1)?,
-                last: rational(0, 1)?,
+                last: rational(5, 1)?,
             }],
             pi: PiBoundCertificate {
                 version: 1,
@@ -296,10 +296,64 @@ fn trig_prepared_allocation_composition() -> TestResult {
             },
         };
         let rows = prepared.certify_support(&support, 25, &mut Budget::new(limits.clone())?)?;
-        assert_eq!(rows.rows().len(), 1);
+        assert_eq!(rows.rows().len(), 12);
         assert_eq!(rows.rows()[0].quadrant(), 0);
         assert!(rows.retained_heap_bytes() >= std::mem::size_of_val(rows.rows()) as u64);
-        let mut foreign_support = support.clone();
+        let mut split_support = support.clone();
+        split_support.intervals = vec![
+            SupportInterval {
+                lower: rational(0, 1)?,
+                upper: rational(1, 1)?,
+                lower_closed: true,
+                upper_closed: true,
+            },
+            SupportInterval {
+                lower: rational(1, 1)?,
+                upper: rational(16, 1)?,
+                lower_closed: true,
+                upper_closed: true,
+            },
+        ];
+        split_support.sine = vec![
+            CriticalIndexRange {
+                first: rational(0, 1)?,
+                last: rational(-1, 1)?,
+            },
+            CriticalIndexRange {
+                first: rational(0, 1)?,
+                last: rational(5, 1)?,
+            },
+        ];
+        split_support.cosine = vec![
+            CriticalIndexRange {
+                first: rational(0, 1)?,
+                last: rational(0, 1)?,
+            },
+            CriticalIndexRange {
+                first: rational(1, 1)?,
+                last: rational(5, 1)?,
+            },
+        ];
+        assert_eq!(
+            prepared
+                .certify_support(&split_support, 25, &mut Budget::new(limits.clone())?)?
+                .rows()
+                .len(),
+            12
+        );
+        split_support.intervals[0].upper_closed = false;
+        split_support.intervals[1].lower_closed = false;
+        assert!(matches!(
+            prepared.certify_support(&split_support, 25, &mut Budget::new(limits.clone())?),
+            Err(PreparedTrigFailure::SupportMismatch)
+        ));
+        let mut narrow_support = support.clone();
+        narrow_support.intervals[0].upper = rational(1, 1)?;
+        assert!(matches!(
+            prepared.certify_support(&narrow_support, 25, &mut Budget::new(limits.clone())?),
+            Err(PreparedTrigFailure::SupportMismatch)
+        ));
+        let mut foreign_support = support;
         foreign_support.argument = CheckedTrigLowering::new(
             &owner,
             TrigApplication::builtin(TrigBuiltin::Sine, &foreign),

@@ -48,9 +48,8 @@ pub enum TrigSourceRow<P: Scalar> {
 
 /// Prepared original law, finite source-domain rows, frozen native program and exact replay.
 ///
-/// This first input construction admits represented coherent values and a named
-/// exact point with its checked outward native import. General numerical phase
-/// construction requires its own checked map.
+/// Direct construction admits represented coherent values and a named exact point.
+/// The mapped construction retains one checked composite numerical input map.
 #[derive(Debug)]
 pub struct PreparedTrigAllocation<P: Scalar> {
     /// Immutable physical and CAS declaration owner.
@@ -73,6 +72,8 @@ pub struct PreparedTrigAllocation<P: Scalar> {
     checked_widths: [Option<CheckedSincosWidth>; 16],
     /// Full scalar search attempt transferred once to this prepared authority.
     search_usage: PiUsage,
+    /// One checked live composite construction, absent for direct source rows.
+    input_map: Option<crate::PreparedNumericalInput<P>>,
 }
 
 /// Typed refusal of the composed original/native preparation or application.
@@ -87,8 +88,8 @@ pub enum PreparedTrigFailure {
     /// The selected native schedule is absent, stale or does not carry the named rows.
     #[error("sine/cosine frozen schedule mismatch")]
     ScheduleMismatch,
-    /// The conditional critical support belongs to a different original argument.
-    #[error("sine/cosine conditional support argument mismatch")]
+    /// The conditional support names another argument or omits a native stratum.
+    #[error("sine/cosine conditional support or stratum mismatch")]
     SupportMismatch,
     /// The queried represented coherent value is outside its retained source row.
     #[error("sine/cosine value outside prepared source domain")]
@@ -105,9 +106,15 @@ pub enum PreparedTrigFailure {
     /// Exact decoding of a selected finite binary field refused.
     #[error(transparent)]
     Decode(#[from] LcContainmentError),
+    /// A retained composite source map refused or became stale.
+    #[error(transparent)]
+    Input(#[from] crate::NumericalInputFailure),
+    /// The funded retained use or its account is no longer current.
+    #[error(transparent)]
+    Ownership(#[from] crate::LoanError),
 }
 
-impl<P: Scalar> PreparedTrigAllocation<P> {
+impl<P: Scalar + 'static> PreparedTrigAllocation<P> {
     /// Pair an already selected native program with every represented source-domain row.
     ///
     /// The exact checker independently replays one complete native bound for each row.
@@ -115,10 +122,6 @@ impl<P: Scalar> PreparedTrigAllocation<P> {
     /// # Errors
     /// Refuses a changed original, unsupported identity map, missing schedule, exact
     /// replay failure or exhausted caller Work/storage. No partial authority escapes.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the finite source, native and exact checks have one publication point"
-    )]
     pub fn new(
         sine: Rc<CheckedTrigLowering>,
         cosine: Rc<CheckedTrigLowering>,
@@ -126,6 +129,56 @@ impl<P: Scalar> PreparedTrigAllocation<P> {
         original: &Rc<CheckedExpression>,
         program: SincosProgram<P>,
         domains: &[TrigSourceRow<P>],
+        budget: &mut Budget,
+    ) -> Result<Self, PreparedTrigFailure> {
+        Self::new_inner(
+            sine, cosine, owner, original, program, domains, None, budget,
+        )
+    }
+
+    /// Bind one checked composite point map to the same original native law.
+    /// # Errors
+    /// Refuses a foreign map, unmatched original, failed native guard or exhausted resources.
+    pub(crate) fn new_mapped(
+        sine: Rc<CheckedTrigLowering>,
+        cosine: Rc<CheckedTrigLowering>,
+        owner: &Rc<CheckedDeclarations>,
+        original: &Rc<CheckedExpression>,
+        program: SincosProgram<P>,
+        map: crate::PreparedNumericalInput<P>,
+        budget: &mut Budget,
+    ) -> Result<Self, PreparedTrigFailure> {
+        let root = map.coherent_root();
+        let domains = [TrigSourceRow::Represented(TrigNativeDomain {
+            lower: root.lower().get(),
+            upper: root.upper().get(),
+        })];
+        Self::new_inner(
+            sine,
+            cosine,
+            owner,
+            original,
+            program,
+            &domains,
+            Some(map),
+            budget,
+        )
+    }
+
+    /// Admit direct rows or one checked map under a common native width replay.
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "the checked map and original ledgers stay explicit through one publication point"
+    )]
+    fn new_inner(
+        sine: Rc<CheckedTrigLowering>,
+        cosine: Rc<CheckedTrigLowering>,
+        owner: &Rc<CheckedDeclarations>,
+        original: &Rc<CheckedExpression>,
+        program: SincosProgram<P>,
+        domains: &[TrigSourceRow<P>],
+        input_map: Option<crate::PreparedNumericalInput<P>>,
         budget: &mut Budget,
     ) -> Result<Self, PreparedTrigFailure> {
         budget.work(1, AT)?;
@@ -183,23 +236,28 @@ impl<P: Scalar> PreparedTrigAllocation<P> {
             &Descriptor::ratio(),
             budget,
         )?;
-        // This closed constructor accepts a direct free input whose source-to-coherent
-        // conversion is exact identity. A constant or composite expression needs a
-        // separate numerical input map rather than a caller-supplied value assertion.
-        let conversion = sine.source_conversion();
-        if conversion.scale != ExactConstant::one() || !conversion.shift.is_zero() {
-            return Err(PreparedTrigFailure::InputMapMismatch);
-        }
-        let cas = owner.cas().map_err(TrigLoweringError::from)?;
-        let (operator, _) = cas.expression(sine.coordinate(), budget)?;
-        let Operator::Free(key) = operator else {
-            return Err(PreparedTrigFailure::InputMapMismatch);
-        };
-        if !matches!(
-            original.declarations().get(key),
-            Some(Declaration::Input { .. })
-        ) {
-            return Err(PreparedTrigFailure::InputMapMismatch);
+        // The direct route requires a free input and exact identity conversion.
+        // The composite route already retains its checked coherent-root map.
+        if let Some(map) = &input_map {
+            if domains.len() != 1 || !std::ptr::eq(map.original(), original.as_ref()) {
+                return Err(PreparedTrigFailure::InputMapMismatch);
+            }
+        } else {
+            let conversion = sine.source_conversion();
+            if conversion.scale != ExactConstant::one() || !conversion.shift.is_zero() {
+                return Err(PreparedTrigFailure::InputMapMismatch);
+            }
+            let cas = owner.cas().map_err(TrigLoweringError::from)?;
+            let (operator, _) = cas.expression(sine.coordinate(), budget)?;
+            let Operator::Free(key) = operator else {
+                return Err(PreparedTrigFailure::InputMapMismatch);
+            };
+            if !matches!(
+                original.declarations().get(key),
+                Some(Declaration::Input { .. })
+            ) {
+                return Err(PreparedTrigFailure::InputMapMismatch);
+            }
         }
         let (sine_target, cosine_target) = program
             .component_targets()
@@ -218,7 +276,16 @@ impl<P: Scalar> PreparedTrigAllocation<P> {
                 .ok_or(PreparedTrigFailure::ScheduleMismatch)?;
             match domain {
                 TrigSourceRow::Represented(interval) => {
-                    if !interval.lower.is_finite()
+                    if input_map.is_some() {
+                        program
+                            .admits_input(
+                                index,
+                                Enclosure::new(interval.lower, interval.upper)
+                                    .map_err(SincosFailure::from)?,
+                                &arithmetic,
+                            )
+                            .map_err(|_| PreparedTrigFailure::InputMapMismatch)?;
+                    } else if !interval.lower.is_finite()
                         || !interval.upper.is_finite()
                         || interval.lower > interval.upper
                         || bounds.diameter != P::ZERO
@@ -270,6 +337,35 @@ impl<P: Scalar> PreparedTrigAllocation<P> {
             coefficients,
             checked_widths,
             search_usage,
+            input_map,
+        })
+    }
+
+    /// Revalidate the retained source map and evaluate its coherent root as one point.
+    /// # Errors
+    /// Refuses stale selected readings, a foreign source graph or a failed frozen guard.
+    pub(crate) fn apply_mapped(
+        &self,
+        heap: &crate::Heap,
+        context: &ArithmeticContext,
+        budget: &mut Budget,
+    ) -> Result<SincosOutput<P>, PreparedTrigFailure> {
+        let map = self
+            .input_map
+            .as_ref()
+            .ok_or(PreparedTrigFailure::InputMapMismatch)?;
+        let input = map.apply_coherent(heap, context, budget)?;
+        self.program.admits_input(0, input, context)?;
+        Ok(self
+            .program
+            .evaluate_stratum_prepared(0, input, &self.coefficients, context)?)
+    }
+
+    /// Direct map backing retained inside this law's inline map slot.
+    pub(crate) fn retained_map_backing_bytes(&self) -> u64 {
+        self.input_map.as_ref().map_or(0, |map| {
+            map.direct_bytes()
+                .saturating_sub(size_of::<crate::PreparedNumericalInput<P>>() as u64)
         })
     }
 
@@ -286,6 +382,9 @@ impl<P: Scalar> PreparedTrigAllocation<P> {
     ) -> Result<SincosOutput<P>, PreparedTrigFailure> {
         if !Rc::ptr_eq(owner, &self.owner) || !Rc::ptr_eq(original, &self.original) {
             return Err(PreparedTrigFailure::SourceMismatch);
+        }
+        if self.input_map.is_some() {
+            return Err(PreparedTrigFailure::InputMapMismatch);
         }
         let domain = self
             .domains
@@ -352,6 +451,26 @@ impl<P: Scalar> PreparedTrigAllocation<P> {
         self.checked_widths.get(row).and_then(Option::as_ref)
     }
 
+    /// Direct checked-width heap allowance, excluding these inline result headers.
+    pub(crate) fn retained_evidence_bytes(&self) -> u64 {
+        self.checked_widths
+            .iter()
+            .flatten()
+            .fold(0_u64, |sum, width| {
+                sum.saturating_add(width.retained_heap_bytes())
+            })
+    }
+
+    /// Borrow the exact frozen declarations graph that admitted both lowerings.
+    pub(crate) const fn retained_graph(&self) -> &Rc<CheckedDeclarations> {
+        &self.owner
+    }
+
+    /// Borrow the checked original without granting a construction route.
+    pub(crate) const fn original_argument(&self) -> &Rc<CheckedExpression> {
+        &self.original
+    }
+
     /// Same-original closed sine and cosine laws.
     #[must_use]
     pub const fn originals(&self) -> (&Rc<CheckedTrigLowering>, &Rc<CheckedTrigLowering>) {
@@ -363,7 +482,8 @@ impl<P: Scalar> PreparedTrigAllocation<P> {
     /// This remains conditional support data: source feasibility and native import are
     /// separate obligations of the retaining owner.
     /// # Errors
-    /// Refuses a foreign argument, malformed support or exhausted cumulative Work.
+    /// Refuses a foreign argument, a stratum outside the exact support union,
+    /// malformed support or exhausted cumulative Work.
     pub fn certify_support(
         &self,
         support: &WaveformSupport,
@@ -376,9 +496,72 @@ impl<P: Scalar> PreparedTrigAllocation<P> {
         {
             return Err(PreparedTrigFailure::SupportMismatch);
         }
+        let intervals = u64::try_from(support.intervals.len())
+            .map_err(|_| Fault::capacity(BudgetKind::RegionCells, AT))?;
+        budget.check(BudgetKind::RegionCells, intervals, AT)?;
+        for domain in self.domains.iter().take(self.domain_count).flatten() {
+            let (lower, upper) = match domain {
+                TrigSourceRow::Represented(interval) => (interval.lower, interval.upper),
+                TrigSourceRow::ImportedPoint { enclosure, .. } => {
+                    (enclosure.lower().get(), enclosure.upper().get())
+                }
+            };
+            let lower = exact(lower, budget)?;
+            let upper = exact(upper, budget)?;
+            if !inside_support_union(&lower, &upper, &support.intervals, budget)? {
+                return Err(PreparedTrigFailure::SupportMismatch);
+            }
+        }
         let cas = self.owner.cas().map_err(TrigLoweringError::from)?;
         Ok(check_critical_rows(&cas, support, max_rows, budget)?)
     }
+}
+
+/// A closed native stratum must be covered pointwise by the supplied union.
+/// Each pass extends a reachable exact frontier; at most one more pass than
+/// support components is needed even when components arrive out of order.
+fn inside_support_union(
+    lower: &Rational,
+    upper: &Rational,
+    intervals: &[nrz_bindings::readings::algebra::SupportInterval],
+    budget: &mut Budget,
+) -> Result<bool, PreparedTrigFailure> {
+    if lower.compare(upper, budget)? == Ordering::Greater {
+        return Ok(false);
+    }
+    let mut frontier = lower;
+    let mut frontier_closed = false;
+    for _ in 0..=intervals.len() {
+        let mut advanced = false;
+        for interval in intervals {
+            let start = interval.lower.compare(frontier, budget)?;
+            let reaches_frontier = start == Ordering::Less
+                || (start == Ordering::Equal && (interval.lower_closed || frontier_closed));
+            if !reaches_frontier {
+                continue;
+            }
+            match interval.upper.compare(frontier, budget)? {
+                Ordering::Greater => {
+                    frontier = &interval.upper;
+                    frontier_closed = interval.upper_closed;
+                    advanced = true;
+                }
+                Ordering::Equal if interval.upper_closed && !frontier_closed => {
+                    frontier_closed = true;
+                    advanced = true;
+                }
+                Ordering::Less | Ordering::Equal => {}
+            }
+        }
+        let relation = frontier.compare(upper, budget)?;
+        if relation == Ordering::Greater || (relation == Ordering::Equal && frontier_closed) {
+            return Ok(true);
+        }
+        if !advanced {
+            return Ok(false);
+        }
+    }
+    Ok(false)
 }
 
 /// Decode one selected format field exactly, including binary32 through binary64.

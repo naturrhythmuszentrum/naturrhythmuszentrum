@@ -81,6 +81,8 @@ impl Heap {
                             | AllocationKind::LcUse { .. }
                             | AllocationKind::DyadicOwner { .. }
                             | AllocationKind::DyadicUse(_)
+                            | AllocationKind::SincosOwner { .. }
+                            | AllocationKind::SincosUse(_)
                             | AllocationKind::Constant(_)
                             | AllocationKind::GeneralUse(_) => return Err(LoanError::WrongLoan),
                         };

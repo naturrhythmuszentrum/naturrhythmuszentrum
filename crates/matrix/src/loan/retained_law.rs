@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A closed retained-law allocation moves with its containing application bundle.
 
-use super::{LoanError, retained_dyadic_power, retained_expm1};
+use super::{LoanError, retained_dyadic_power, retained_expm1, retained_sincos};
 use crate::Heap;
 
 /// The admitted laws whose already funded uses can be retained by an application.
@@ -12,6 +12,15 @@ enum RetainedLaw {
     Expm1(retained_expm1::Attachment),
     /// The original dyadic power use and its exact binding.
     DyadicPower(retained_dyadic_power::Attachment),
+    /// The original sine/cosine use and its exact binding.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "general sine cosine admission follows this owner slice"
+        )
+    )]
+    Sincos(retained_sincos::Attachment),
 }
 
 /// A private shell exists before the fallible preparation finishes its ownership transfer.
@@ -44,6 +53,7 @@ impl RetainedLawAttachment {
         match &self.law {
             Some(RetainedLaw::DyadicPower(_)) => retained_dyadic_power::Attachment::WORK,
             Some(RetainedLaw::Expm1(_)) => retained_expm1::Attachment::WORK,
+            Some(RetainedLaw::Sincos(_)) => retained_sincos::Attachment::WORK,
             None => Self::EMPTY_WORK,
         }
     }
@@ -65,6 +75,20 @@ impl RetainedLawAttachment {
         ));
     }
 
+    /// Move the checked sine/cosine use into the preallocated shell.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "general sine cosine admission follows this owner slice"
+        )
+    )]
+    pub(in crate::loan) fn install_sincos(&mut self, law: retained_sincos::RetainedSincos) {
+        self.law = Some(RetainedLaw::Sincos(retained_sincos::Attachment::prepared(
+            law,
+        )));
+    }
+
     /// Wrap an already checked concrete attachment for private refusal fixtures.
     #[cfg(test)]
     pub(in crate::loan) const fn wrap_expm1(law: retained_expm1::Attachment) -> Self {
@@ -77,7 +101,9 @@ impl RetainedLawAttachment {
     pub(in crate::loan) const fn expm1(&self) -> Result<&retained_expm1::Attachment, LoanError> {
         match &self.law {
             Some(RetainedLaw::Expm1(law)) => Ok(law),
-            Some(RetainedLaw::DyadicPower(_)) | None => Err(LoanError::WrongLoan),
+            Some(RetainedLaw::DyadicPower(_) | RetainedLaw::Sincos(_)) | None => {
+                Err(LoanError::WrongLoan)
+            }
         }
     }
 
@@ -87,7 +113,26 @@ impl RetainedLawAttachment {
     ) -> Result<&retained_dyadic_power::Attachment, LoanError> {
         match &self.law {
             Some(RetainedLaw::DyadicPower(law)) => Ok(law),
-            Some(RetainedLaw::Expm1(_)) | None => Err(LoanError::WrongLoan),
+            Some(RetainedLaw::Expm1(_) | RetainedLaw::Sincos(_)) | None => {
+                Err(LoanError::WrongLoan)
+            }
+        }
+    }
+
+    /// Borrow the sine/cosine law after rejecting another member kind.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "general sine cosine admission follows this owner slice"
+        )
+    )]
+    pub(in crate::loan) const fn sincos(&self) -> Result<&retained_sincos::Attachment, LoanError> {
+        match &self.law {
+            Some(RetainedLaw::Sincos(law)) => Ok(law),
+            Some(RetainedLaw::Expm1(_) | RetainedLaw::DyadicPower(_)) | None => {
+                Err(LoanError::WrongLoan)
+            }
         }
     }
 
@@ -96,6 +141,7 @@ impl RetainedLawAttachment {
         match &self.law {
             Some(RetainedLaw::Expm1(law)) => law.validate(),
             Some(RetainedLaw::DyadicPower(law)) => law.validate(),
+            Some(RetainedLaw::Sincos(law)) => law.validate(),
             None => Err(LoanError::WrongLoan),
         }
     }
@@ -105,6 +151,7 @@ impl RetainedLawAttachment {
         match &self.law {
             Some(RetainedLaw::Expm1(law)) => law.validate_current(heap),
             Some(RetainedLaw::DyadicPower(law)) => law.validate_current(heap),
+            Some(RetainedLaw::Sincos(law)) => law.validate_current(heap),
             None => Err(LoanError::WrongLoan),
         }
     }
@@ -126,11 +173,27 @@ impl RetainedLawAttachment {
         self.dyadic_power()?.validate_binding(binding)
     }
 
+    /// Bind the retained use to the sine/cosine original and native seal.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "general sine cosine admission follows this owner slice"
+        )
+    )]
+    pub(in crate::loan) fn validate_sincos_binding(
+        &self,
+        binding: retained_sincos::Binding,
+    ) -> Result<(), LoanError> {
+        self.sincos()?.validate_binding(binding)
+    }
+
     /// Expose only the diagnostic owner identity of a filled attachment.
     pub(in crate::loan) fn owner_identity(&self) -> Result<u64, LoanError> {
         match &self.law {
             Some(RetainedLaw::Expm1(law)) => Ok(law.owner_identity()),
             Some(RetainedLaw::DyadicPower(law)) => Ok(law.owner_identity()),
+            Some(RetainedLaw::Sincos(law)) => Ok(law.owner_identity()),
             None => Err(LoanError::WrongLoan),
         }
     }

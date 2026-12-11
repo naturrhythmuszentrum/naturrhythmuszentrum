@@ -90,7 +90,12 @@ impl<P: Scalar> NativeConversion<P> {
 }
 
 /// Transfer the scalar spelling-import spend to the exact caller ledger, even on refusal.
-fn import_rational<P: Scalar>(
+/// Import an exact rational outward under the existing bounded literal schedule.
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "the sibling law owner reuses this private input importer"
+)]
+pub(crate) fn import_rational<P: Scalar>(
     value: &Rational,
     context: &ArithmeticContext,
     preparation_peak: u64,
@@ -391,6 +396,28 @@ impl<P: Scalar + 'static> PreparedNumericalInput<P> {
         context: &ArithmeticContext,
         budget: &mut Budget,
     ) -> Result<Enclosure<P>, NumericalInputFailure> {
+        Ok(self.apply_inner(heap, context, budget)?.1)
+    }
+
+    /// Revalidate the same map and return its coherent root before consumer conversion.
+    /// # Errors
+    /// Refuses a stale source, changed environment, failed guard or exhausted resources.
+    pub(crate) fn apply_coherent(
+        &self,
+        heap: &Heap,
+        context: &ArithmeticContext,
+        budget: &mut Budget,
+    ) -> Result<Enclosure<P>, NumericalInputFailure> {
+        Ok(self.apply_inner(heap, context, budget)?.0)
+    }
+
+    /// Validate the frozen schedule once and return both coherent and consumer roots.
+    fn apply_inner(
+        &self,
+        heap: &Heap,
+        context: &ArithmeticContext,
+        budget: &mut Budget,
+    ) -> Result<(Enclosure<P>, Enclosure<P>), NumericalInputFailure> {
         // Defence in depth for future admitted arithmetic revisions. The current
         // public context constructor only produces revision 1.
         if context.revision() != self.arithmetic_revision {
@@ -463,7 +490,13 @@ impl<P: Scalar + 'static> PreparedNumericalInput<P> {
         {
             return Err(NumericalInputFailure::Original);
         }
-        Ok(converted)
+        Ok((root, converted))
+    }
+
+    /// Frozen coherent root supplied to a consuming native allocation.
+    #[must_use]
+    pub(crate) fn coherent_root(&self) -> Enclosure<P> {
+        self.prepared[self.prepared.len() - 1]
     }
 
     /// Exact receiving original retained through the live point construction.

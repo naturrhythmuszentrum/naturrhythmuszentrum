@@ -78,6 +78,8 @@ impl Heap {
                             | AllocationKind::GeneralUse(_)
                             | AllocationKind::DyadicOwner { .. }
                             | AllocationKind::DyadicUse(_)
+                            | AllocationKind::SincosOwner { .. }
+                            | AllocationKind::SincosUse(_)
                             | AllocationKind::Constant(_)
                             | AllocationKind::Numerical
                             | AllocationKind::Tracking

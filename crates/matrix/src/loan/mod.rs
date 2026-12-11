@@ -41,6 +41,7 @@ mod registry;
 mod retained_dyadic_power;
 mod retained_expm1;
 mod retained_law;
+mod retained_sincos;
 mod scans;
 
 pub use graph::{
@@ -99,6 +100,7 @@ pub use retained_dyadic_power::{
     RetainedDyadicPower, RetainedDyadicPowerError, RetainedDyadicPowerInventory,
 };
 pub use retained_expm1::{RetainedExpm1, RetainedExpm1Error, RetainedExpm1Inventory};
+pub use retained_sincos::{RetainedSincos, RetainedSincosError, SincosPreparationSpec};
 pub use scans::{Residence, ScanCursor, ScanOutcome};
 
 use nrz_bindings::{Budget, readings::algebra::Location};

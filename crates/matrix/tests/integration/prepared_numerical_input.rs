@@ -6,22 +6,26 @@ use std::rc::Rc;
 use crate::reading_testing::{Fixture, matrix, real};
 use nrz_bindings::Limits;
 use nrz_bindings::readings::algebra::readings::{AffineMap, EntryIndex, SelectionSpec};
+use nrz_bindings::readings::algebra::{
+    CriticalIndexRange, SupportInterval, WaveformSupport, pi_bounds::PiBoundCertificate,
+};
 use nrz_bindings::readings::{
     CoordinateFamily, EntryMeaning, Representation, RepresentationDefinition,
 };
 use nrz_bindings::{
-    BindingSymbols, Budget, CheckedNumericalInput, Context, Declaration, Evidence, ExponentPolicy,
-    LcQuantity, LcRelation, LcWaveformBinding, LcWaveformDeclaration, LcWaveformDeclarationToken,
-    LcWaveformEmbedding, LcWaveformOccurrence, LcWaveformPosition, LcWaveformRole, Measure,
-    NumericalInputNode, NumericalInputRequest, Rational, ReferenceDefinition, Registry, Role,
-    Scale,
+    BindingSymbols, Budget, CheckedNumericalInput, CheckedNumericalInputSources, Context,
+    Declaration, Evidence, ExponentPolicy, LcQuantity, LcRelation, LcWaveformBinding,
+    LcWaveformDeclaration, LcWaveformDeclarationToken, LcWaveformEmbedding, LcWaveformOccurrence,
+    LcWaveformPosition, LcWaveformRole, Measure, NumericalInputNode, NumericalInputRequest,
+    Rational, ReferenceDefinition, Registry, Role, Scale,
 };
 use nrz_matrix::{
-    Binding, DependencyPolicy, EntryTicket, ExecutionLimits, Extent, Heap, HeapError, HeapLimits,
-    NumericalInputFailure, OperationDraft, OperationError, PreparedNumericalInput, ReadingAdapter,
-    ReadingCoverage, ReadingRegion,
+    Binding, DependencyPolicy, EntryTicket, ExecutionAccount, ExecutionLimits, Extent, Heap,
+    HeapError, HeapLimits, NumericalInputFailure, OperationDraft, OperationError,
+    PreparedNumericalInput, ReadingAdapter, ReadingCoverage, ReadingRegion, RetainedSincos,
+    SincosPreparationSpec,
 };
-use nrz_scalar::{ArithmeticContext, Finite, Scalar};
+use nrz_scalar::{ArithmeticContext, Finite, PiBudget, PiLimits, Scalar, SincosOutput};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -122,33 +126,148 @@ fn milliampere_selection<P: Scalar + 'static>() -> TestResult {
 /// ´test:integration:prepared-numerical-input-point´
 #[test]
 fn prepared_numerical_input_point() -> TestResult {
-    point::<f32>(false, false)?;
-    point::<f64>(false, false)
+    point::<f32>(false, false, TrigCase::Absent)?;
+    point::<f64>(false, false, TrigCase::Absent)
 }
 
 /// A milliampere source passes through one leaf conversion and one root conversion.
 /// ´test:integration:prepared-numerical-input-milliampere-conversion´
 #[test]
 fn prepared_numerical_input_milliampere_conversion() -> TestResult {
-    point::<f32>(true, false)?;
-    point::<f64>(true, false)
+    point::<f32>(true, false, TrigCase::Absent)?;
+    point::<f64>(true, false, TrigCase::Absent)
 }
 
 /// A checked exact rational node is imported once and retained for native use.
 /// ´test:integration:prepared-numerical-input-rational-import´
 #[test]
 fn prepared_numerical_input_rational_import() -> TestResult {
-    point::<f32>(false, true)?;
-    point::<f64>(false, true)
+    point::<f32>(false, true, TrigCase::Absent)?;
+    point::<f64>(false, true, TrigCase::Absent)
+}
+
+/// A checked composite angle keeps its selected leaf and original in one retained law.
+/// ´test:integration:retained-sincos-composite-input´
+#[test]
+fn retained_sincos_composite_input() -> TestResult {
+    point::<f32>(false, true, TrigCase::Outside)?;
+    point::<f64>(false, true, TrigCase::Outside)?;
+    point::<f32>(false, true, TrigCase::Inside)?;
+    point::<f64>(false, true, TrigCase::Inside)
+}
+
+/// The trigonometric fixture's support relationship.
+#[derive(Clone, Copy)]
+enum TrigCase {
+    /// Exercise a numerical map without sine/cosine.
+    Absent,
+    /// The coherent root belongs to the certified support.
+    Inside,
+    /// The coherent root lies outside the certified support.
+    Outside,
+}
+
+trait TrigFormat: Scalar + 'static {
+    fn spec<'a>(
+        semantic: Rc<CheckedNumericalInputSources>,
+        bindings: &'a [LcWaveformBinding],
+        selections: &'a [nrz_matrix::ValueBinding<Self>],
+    ) -> SincosPreparationSpec<'a>;
+    fn evaluate(
+        law: &RetainedSincos,
+        heap: &Heap,
+        context: &ArithmeticContext,
+        account: &mut ExecutionAccount,
+    ) -> Result<SincosOutput<Self>, nrz_matrix::PreparedTrigFailure>;
+    fn bare(
+        law: &RetainedSincos,
+        value: Self,
+        context: &ArithmeticContext,
+    ) -> Result<SincosOutput<Self>, nrz_matrix::PreparedTrigFailure>;
+}
+
+impl TrigFormat for f32 {
+    fn spec<'a>(
+        semantic: Rc<CheckedNumericalInputSources>,
+        bindings: &'a [LcWaveformBinding],
+        selections: &'a [nrz_matrix::ValueBinding<Self>],
+    ) -> SincosPreparationSpec<'a> {
+        SincosPreparationSpec::Composite32 {
+            pi_goals: &[0.000_000_3_f32],
+            semantic,
+            bindings,
+            selections,
+            max_degree: 12,
+            sine_target: Some(0.01),
+            cosine_target: Some(0.01),
+        }
+    }
+    fn evaluate(
+        law: &RetainedSincos,
+        heap: &Heap,
+        context: &ArithmeticContext,
+        account: &mut ExecutionAccount,
+    ) -> Result<SincosOutput<Self>, nrz_matrix::PreparedTrigFailure> {
+        law.evaluate_composite_f32(heap, context, account)
+    }
+    fn bare(
+        law: &RetainedSincos,
+        value: Self,
+        context: &ArithmeticContext,
+    ) -> Result<SincosOutput<Self>, nrz_matrix::PreparedTrigFailure> {
+        law.evaluate_f32(0, value, context)
+    }
+}
+
+impl TrigFormat for f64 {
+    fn spec<'a>(
+        semantic: Rc<CheckedNumericalInputSources>,
+        bindings: &'a [LcWaveformBinding],
+        selections: &'a [nrz_matrix::ValueBinding<Self>],
+    ) -> SincosPreparationSpec<'a> {
+        SincosPreparationSpec::Composite64 {
+            pi_goals: &[5e-16_f64],
+            semantic,
+            bindings,
+            selections,
+            max_degree: 12,
+            sine_target: Some(0.01),
+            cosine_target: Some(0.01),
+        }
+    }
+    fn evaluate(
+        law: &RetainedSincos,
+        heap: &Heap,
+        context: &ArithmeticContext,
+        account: &mut ExecutionAccount,
+    ) -> Result<SincosOutput<Self>, nrz_matrix::PreparedTrigFailure> {
+        law.evaluate_composite_f64(heap, context, account)
+    }
+    fn bare(
+        law: &RetainedSincos,
+        value: Self,
+        context: &ArithmeticContext,
+    ) -> Result<SincosOutput<Self>, nrz_matrix::PreparedTrigFailure> {
+        law.evaluate_f64(0, value, context)
+    }
 }
 
 #[expect(
     clippy::too_many_lines,
     reason = "the original, graph and live reading are one fixture"
 )]
-fn point<P: Scalar + 'static>(milliampere: bool, rational: bool) -> TestResult {
+fn point<P: TrigFormat>(milliampere: bool, rational: bool, trig_case: TrigCase) -> TestResult {
+    let trig = !matches!(trig_case, TrigCase::Absent);
+    let outside = matches!(trig_case, TrigCase::Outside);
     let mut budget = Budget::new(Limits::default())?;
-    let (quantity, source_name, original_name, role) = if milliampere {
+    let (quantity, source_name, original_name, role) = if trig {
+        (
+            LcQuantity::InitialPhase.descriptor()?,
+            "phi",
+            "phi",
+            LcWaveformRole::InitialAngle,
+        )
+    } else if milliampere {
         let coherent = LcQuantity::CurrentAmplitude.descriptor()?;
         (
             nrz_bindings::Descriptor::new(
@@ -233,7 +352,11 @@ fn point<P: Scalar + 'static>(milliampere: bool, rational: bool) -> TestResult {
         Vec::new(),
         &[ReadingRegion {
             extent: Extent::new(1, 1)?,
-            values: vec![P::ONE],
+            values: vec![if outside {
+                P::from_f64_nearest(2.0)
+            } else {
+                P::ONE
+            }],
         }],
         DependencyPolicy::Entries,
         &mut budget,
@@ -253,7 +376,9 @@ fn point<P: Scalar + 'static>(milliampere: bool, rational: bool) -> TestResult {
             evidence: Evidence::default(),
         },
     )?;
-    let original_text = if rational {
+    let original_text = if trig {
+        "2*phi"
+    } else if rational {
         "2*v0"
     } else if milliampere {
         "1*i0"
@@ -287,7 +412,7 @@ fn point<P: Scalar + 'static>(milliampere: bool, rational: bool) -> TestResult {
         source: 0,
         support: nrz_bindings::LcInterval::unbounded(),
     }];
-    let embeddings = [
+    let mut embeddings = vec![
         LcWaveformEmbedding {
             position: 0,
             quantity: LcQuantity::Inductance,
@@ -299,6 +424,13 @@ fn point<P: Scalar + 'static>(milliampere: bool, rational: bool) -> TestResult {
             root_input: None,
         },
     ];
+    if trig {
+        embeddings.push(LcWaveformEmbedding {
+            position: 2,
+            quantity: LcQuantity::InitialPhase,
+            root_input: None,
+        });
+    }
     let binding = LcWaveformBinding {
         occurrence: 0,
         selection: 0,
@@ -336,7 +468,7 @@ fn point<P: Scalar + 'static>(milliampere: bool, rational: bool) -> TestResult {
     };
     let semantic = CheckedNumericalInput::new(
         NumericalInputRequest {
-            owner,
+            owner: Rc::clone(&owner),
             original: Rc::clone(&original),
             requested: 0,
             declaration,
@@ -350,6 +482,133 @@ fn point<P: Scalar + 'static>(milliampere: bool, rational: bool) -> TestResult {
     let arithmetic = ArithmeticContext::new()?;
     let semantic = Rc::new(semantic);
     let selected = [selected];
+    if trig {
+        let coordinate = nrz_bindings::CheckedTrigLowering::new(
+            &owner,
+            nrz_bindings::TrigApplication::builtin(nrz_bindings::TrigBuiltin::Sine, &original),
+            &mut budget,
+        )?
+        .coordinate()
+        .clone();
+        let mut pi_terms = Budget::new(Limits::default())?;
+        let zero = Rational::zero();
+        let support = WaveformSupport {
+            argument: coordinate.clone(),
+            domain: coordinate,
+            intervals: vec![SupportInterval {
+                lower: zero.clone(),
+                upper: Rational::from_ratio(3, 1, &mut pi_terms)?,
+                lower_closed: true,
+                upper_closed: true,
+            }],
+            sine: vec![CriticalIndexRange {
+                first: zero.clone(),
+                last: zero.clone(),
+            }],
+            cosine: vec![CriticalIndexRange {
+                first: zero,
+                last: Rational::from_ratio(1, 1, &mut pi_terms)?,
+            }],
+            pi: PiBoundCertificate {
+                version: 1,
+                terms: [2, 1],
+                sums: [
+                    Rational::parse("74/375", &mut pi_terms)?,
+                    Rational::parse("1/239", &mut pi_terms)?,
+                ],
+                lower: Rational::parse("640/205", &mut pi_terms)?,
+                upper: Rational::parse("640/203", &mut pi_terms)?,
+            },
+        };
+        let wrong_original = Rc::new((*original).clone());
+        let wrong = PreparedNumericalInput::new(
+            &heap,
+            Rc::clone(&semantic),
+            wrong_original,
+            std::slice::from_ref(&binding),
+            &selected,
+            &arithmetic,
+            &mut budget,
+        );
+        assert!(matches!(wrong, Err(NumericalInputFailure::Original)));
+        let mut account = ExecutionAccount::new(Budget::new(Limits {
+            work: 4_000_000_000,
+            arithmetic_steps: 40_000_000,
+            component_bits: 32_768,
+            intermediate_bits: 65_536,
+            output_bytes: 4_194_304,
+            staged_payload_bytes: 64_000_000,
+            ..Limits::default()
+        })?)?;
+        let mut pi_budget = PiBudget::new(PiLimits {
+            work: 2_000_000,
+            steps: 100,
+            staged_bytes: 4096,
+            output_bytes: 8192,
+        });
+        let attempted = heap.prepare_retained_sincos(
+            &owner,
+            &original,
+            support,
+            P::spec(
+                Rc::clone(&semantic),
+                std::slice::from_ref(&binding),
+                &selected,
+            ),
+            &mut pi_budget,
+            &arithmetic,
+            &mut account,
+        );
+        if outside {
+            assert!(matches!(
+                attempted,
+                Err(nrz_matrix::RetainedSincosError::Prepared(
+                    nrz_matrix::PreparedTrigFailure::SupportMismatch
+                ))
+            ));
+            return Ok(());
+        }
+        let law = attempted?;
+        assert!(matches!(
+            P::bare(&law, P::from_f64_nearest(2.0), &arithmetic),
+            Err(nrz_matrix::PreparedTrigFailure::InputMapMismatch)
+        ));
+        let foreign_heap = Heap::new(HeapLimits::default())?;
+        assert!(matches!(
+            P::evaluate(&law, &foreign_heap, &arithmetic, &mut account),
+            Err(nrz_matrix::PreparedTrigFailure::Ownership(_))
+        ));
+        let mut foreign_account = ExecutionAccount::new(Budget::new(Limits {
+            work: 4_000_000_000,
+            ..Limits::default()
+        })?)?;
+        assert!(matches!(
+            P::evaluate(&law, &heap, &arithmetic, &mut foreign_account),
+            Err(nrz_matrix::PreparedTrigFailure::Ownership(_))
+        ));
+        let result = P::evaluate(&law, &heap, &arithmetic, &mut account)?;
+        assert!(result.sine.lower().get() > P::from_f64_nearest(0.8));
+        assert!(result.sine.upper().get() < P::ONE);
+        assert!(result.cosine.lower().get() > P::from_f64_nearest(-0.5));
+        assert!(result.cosine.upper().get() < P::from_f64_nearest(-0.3));
+        heap.replace_reading_entries(&imported.bindings()[0], &[P::ONE], &mut budget)?;
+        assert!(matches!(
+            P::evaluate(&law, &heap, &arithmetic, &mut account),
+            Err(nrz_matrix::PreparedTrigFailure::Input(
+                NumericalInputFailure::Live(_)
+            ))
+        ));
+        let extra = heap.retain_retained_sincos(&law, &mut account)?;
+        heap.release_retained_sincos(extra, &mut account)
+            .map_err(|(error, _)| error)?;
+        heap.release_retained_sincos(law, &mut account)
+            .map_err(|(error, _)| error)?;
+        assert!(matches!(
+            heap.reconcile_detached(&mut account, 1000, None),
+            nrz_matrix::ScanOutcome::Complete
+        ));
+        return Ok(());
+    }
     if rational {
         let preparation_bytes = if std::mem::size_of::<P>() == 4 {
             1037

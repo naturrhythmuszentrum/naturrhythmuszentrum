@@ -147,7 +147,7 @@ fn original_rational_with_limits(
 }
 
 /// Create a true retained owner and an independent cumulative execution account.
-pub(super) fn prepare() -> TestResult<(Heap, ExecutionAccount, RetainedDyadicPower)> {
+pub(in crate::loan) fn prepare() -> TestResult<(Heap, ExecutionAccount, RetainedDyadicPower)> {
     let mut heap = Heap::new(HeapLimits::default())?;
     let mut account = ExecutionAccount::new(Budget::new(limits())?)?;
     let law = prepare_on(&mut heap, &mut account, false)?;
