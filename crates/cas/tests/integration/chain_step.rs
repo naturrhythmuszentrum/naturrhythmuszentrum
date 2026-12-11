@@ -5,6 +5,7 @@ use crate::test_api::Handle;
 use crate::test_api::Rational;
 use crate::test_api::domain::Layer;
 use crate::test_api::domain::{AssumptionDraft, ContextDraft};
+use crate::test_api::jacobians::SourceCoordinates;
 use crate::test_api::limits::{Budget, BudgetKind};
 use crate::test_api::proof::Primitive;
 use crate::test_api::proof::{ChainCell, VerifiedWitness};
@@ -91,6 +92,152 @@ fn cas_local_chain_square_export() -> TestResult {
     assert_eq!(exported.judgment(), &expected);
     assert_eq!(meter.usage().work, 19_786);
     assert_eq!(exported.exported_byte_len(), 737);
+    Ok(())
+}
+
+/// A member's candidate expressions and derivative publish as one unit.
+/// ´test:integration:cas-local-member-step-atomic´
+#[test]
+fn cas_local_member_step_atomic() -> TestResult {
+    let mut fixture = Fixture::new(&["x"])?;
+    let (_, seed) = variable_derivative(&mut fixture, "x")?;
+    let chain = fixture.cas.local_chain(&fixture.context, &mut budget()?)?;
+    let root = chain.import_derivative(&mut fixture.cas, &seed, &mut budget()?)?;
+    let (value, partial) = chain.derivative_endpoints(&root)?;
+    let two = Rational::parse("2", &mut budget()?)?;
+    let before = fixture.cas.counts().payload_bytes;
+    let mut escaped = None;
+    let refused = chain.append_member_step(
+        &mut fixture.cas,
+        "x",
+        std::slice::from_ref(&root),
+        &mut budget()?,
+        |member| {
+            let square =
+                member.expression(Operator::IntegerPower(2), std::slice::from_ref(&value))?;
+            escaped = Some(square);
+            let invalid = member.expression(Operator::Div, std::slice::from_ref(&value))?;
+            Ok((invalid, partial.clone()))
+        },
+    );
+    assert!(refused.is_err());
+    assert_eq!(fixture.cas.counts().payload_bytes, before);
+    let escaped = escaped.ok_or("candidate expression")?;
+    assert!(
+        chain
+            .append_expression(&mut fixture.cas, Operator::Neg, &[escaped], &mut budget()?)
+            .is_err()
+    );
+    let accepted =
+        chain.append_member_step(&mut fixture.cas, "x", &[root], &mut budget()?, |member| {
+            let square =
+                member.expression(Operator::IntegerPower(2), std::slice::from_ref(&value))?;
+            let coefficient = member.expression(Operator::Rational(two), &[])?;
+            let power =
+                member.expression(Operator::IntegerPower(1), std::slice::from_ref(&value))?;
+            let local = member.expression(Operator::Mul, &[coefficient, power])?;
+            let derivative = member.expression(Operator::Mul, &[local, partial])?;
+            Ok((square, derivative))
+        })?;
+    assert!(chain.derivative_endpoints(&accepted.judgment).is_ok());
+    Ok(())
+}
+
+fn jacobian_witness(
+    fixture: &mut Fixture,
+    original: &Handle,
+    sources: &[&str],
+) -> TestResult<VerifiedWitness> {
+    let coordinates = SourceCoordinates {
+        sources: sources.iter().map(|source| (*source).into()).collect(),
+        fixed: Vec::new(),
+    };
+    let key = fixture.cas.source_jacobian_key(
+        &fixture.context,
+        original,
+        &coordinates,
+        &mut budget()?,
+    )?;
+    Ok(fixture
+        .cas
+        .source_jacobian(&key, &mut budget()?)?
+        .witness()
+        .clone())
+}
+
+/// A checked scalar Jacobian becomes a local premise and exports after one Square.
+/// ´test:integration:cas-local-chain-jacobian-root´
+#[test]
+fn cas_local_chain_jacobian_root() -> TestResult {
+    let mut fixture = Fixture::new(&["x"])?;
+    let x = fixture.variable("x")?;
+    let seed = jacobian_witness(&mut fixture, &x, &["x"])?;
+    let chain = fixture.cas.local_chain(&fixture.context, &mut budget()?)?;
+    let root = chain.import_derivative(&mut fixture.cas, &seed, &mut budget()?)?;
+    let (value, incoming) = chain.derivative_endpoints(&root)?;
+    let (square, derivative) = local_power_formula(&chain, &mut fixture, &value, &incoming)?;
+    let checked = chain.append_derivative(
+        &mut fixture.cas,
+        &square,
+        &derivative,
+        "x",
+        &[root],
+        &mut budget()?,
+    )?;
+    let one = fixture.number("1")?;
+    let (indexed_square, indexed_derivative) = power_formula(&mut fixture, &x, &one, 2)?;
+    let expected = fixture.cas.check_chain_step(
+        &fixture.context,
+        &indexed_square,
+        &indexed_derivative,
+        "x",
+        &[(&seed, FIRST)],
+        &mut budget()?,
+    )?;
+    let exported = chain.export(
+        &mut fixture.cas,
+        &checked,
+        expected.judgment(),
+        &mut budget()?,
+    )?;
+    assert_eq!(exported.judgment(), expected.judgment());
+    Ok(())
+}
+
+/// Jacobian roots require one variable and a one-cell input and output.
+/// ´test:integration:cas-local-chain-jacobian-shape-refusals´
+#[test]
+fn cas_local_chain_jacobian_shape_refusals() -> TestResult {
+    let mut two_variables = Fixture::new(&["x", "y"])?;
+    let x = two_variables.variable("x")?;
+    let witness = jacobian_witness(&mut two_variables, &x, &["x", "y"])?;
+    let chain = two_variables
+        .cas
+        .local_chain(&two_variables.context, &mut budget()?)?;
+    let refused = chain.import_derivative(&mut two_variables.cas, &witness, &mut budget()?);
+    assert!(matches!(refused, Err(error) if error.kind == FaultKind::Invalid(InvalidCode::Rule)));
+
+    let mut two_cells = Fixture::new(&["x"])?;
+    let x = two_cells.variable("x")?;
+    let original = crate::testing::builders::expression(
+        &mut two_cells.cas,
+        &two_cells.context,
+        Operator::Matrix {
+            rows: 2,
+            columns: 1,
+        },
+        crate::testing::readings::matrix(2, 1),
+        &[x.clone(), x],
+        &mut budget()?,
+    )?;
+    let witness = jacobian_witness(&mut two_cells, &original, &["x"])?;
+    let chain = two_cells
+        .cas
+        .local_chain(&two_cells.context, &mut budget()?)?;
+    let refused = chain.import_derivative(&mut two_cells.cas, &witness, &mut budget()?);
+    assert!(
+        matches!(refused, Err(error) if error.kind == FaultKind::Invalid(InvalidCode::EndpointMismatch))
+    );
     Ok(())
 }
 
@@ -936,6 +1083,17 @@ fn reciprocal_guard_parity(mode: AssumptionMode) -> TestResult {
         &[negative, local_first_derivative],
         &mut budget()?,
     )?;
+    if mode == AssumptionMode::None {
+        let missing_numerator = chain.append_derivative(
+            &mut fixture.cas,
+            &local_reciprocal,
+            &local_derivative,
+            "x",
+            std::slice::from_ref(&local_first),
+            &mut budget()?,
+        );
+        assert!(missing_numerator.is_err());
+    }
     let local_second = chain.append_derivative(
         &mut fixture.cas,
         &local_reciprocal,
