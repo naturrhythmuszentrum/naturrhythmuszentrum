@@ -10,6 +10,7 @@ use std::cmp::Ordering;
 use crate::budget::Budget;
 use crate::error::{Fault, InvalidCode, Location};
 use crate::number::Rational;
+use crate::trig::allocation::{SincosBinaryFormat, eta as native_eta, rounding_parameters};
 
 /// Resource and invalid-claim location for the exact transfer checkpoint.
 const AT: Location = Location::new("guarded phase native transfer");
@@ -21,18 +22,6 @@ pub enum PhaseBinaryFormat {
     Binary32,
     /// Binary64 with 53 significant bits and least subnormal 2^-1074.
     Binary64,
-}
-
-impl PhaseBinaryFormat {
-    /// Return the unit exponent and a bounded factorization of the subnormal exponent.
-    const fn exponents(self) -> (i64, i64, i64) {
-        match self {
-            Self::Binary32 => (-24, -149, 1),
-            // The fixed subnormal constant is (2^-179)^6. Each checked
-            // exponent fits the ordinary exact-arithmetic request limit.
-            Self::Binary64 => (-53, -179, 6),
-        }
-    }
 }
 
 /// Conditional exact bounds for one fixed native division or positive root.
@@ -99,14 +88,12 @@ fn eta(
     magnitude: &Rational,
     budget: &mut Budget,
 ) -> Result<Rational, Fault> {
-    let (unit_exponent, least_chunk, least_count) = format.exponents();
-    let two = Rational::from_ratio(2, 1, budget)?;
-    let four = Rational::from_ratio(4, 1, budget)?;
-    let unit = two.pow(unit_exponent, budget)?;
-    let least = two.pow(least_chunk, budget)?.pow(least_count, budget)?;
-    four.mul(&unit, budget)?
-        .mul(magnitude, budget)?
-        .add(&two.mul(&least, budget)?, budget)
+    let format = match format {
+        PhaseBinaryFormat::Binary32 => SincosBinaryFormat::Binary32,
+        PhaseBinaryFormat::Binary64 => SincosBinaryFormat::Binary64,
+    };
+    let (unit, least) = rounding_parameters(format, budget)?;
+    native_eta(magnitude, &unit, &least, budget)
 }
 
 /// Check one exact transfer inequality on the caller's cumulative ledger.

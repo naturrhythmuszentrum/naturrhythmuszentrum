@@ -436,6 +436,9 @@ pub(crate) fn encode(
         Statement::WaveformSupport(value) => {
             crate::trig::support::encode(value, out, &mut write)?;
         }
+        Statement::PhaseArgument(value) => {
+            crate::trig::phase::argument::encode(value, out, &mut write)?;
+        }
         Statement::HalfPiWitness { .. } => crate::trig::encode_statement(value, out, &mut write)?,
         Statement::LatticeSelection(value) => {
             crate::lattice::selection::wire::encode(value, 29, out, &mut write)?;
@@ -702,6 +705,7 @@ pub(crate) fn objects(value: &Statement) -> Vec<&Handle> {
         Statement::SymbolicHalfPi(value) => crate::trig::symbolic::half_pi_objects(value),
         Statement::TrigQuadrantFamily(value) => crate::trig::symbolic::quadrant_objects(value),
         Statement::WaveformSupport(value) => vec![&value.argument, &value.domain],
+        Statement::PhaseArgument(value) => crate::trig::phase::argument::objects(value),
         Statement::Series(value) => value.objects(),
         Statement::HalfPiWitness {
             u, context, domain, ..
@@ -957,6 +961,7 @@ pub(crate) const fn layer(value: &Statement) -> Layer {
         | Statement::TrigQuadrantFamily(_)
         | Statement::Series(_)
         | Statement::WaveformSupport(_)
+        | Statement::PhaseArgument(_)
         | Statement::LatticeSelection(_)
         | Statement::LatticeNearestSelection(_)
         | Statement::LatticeCover(_)

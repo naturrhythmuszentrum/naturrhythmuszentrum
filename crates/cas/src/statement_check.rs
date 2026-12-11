@@ -73,6 +73,9 @@ pub(crate) fn validate(cas: &Cas, statement: &Statement, budget: &mut Budget) ->
             Statement::WaveformSupport(value) => {
                 crate::trig::support::validate(cas, value, budget)?;
             }
+            Statement::PhaseArgument(value) => {
+                crate::trig::phase::argument::roles(cas, value, budget)?;
+            }
             Statement::Series(value) => crate::series::check::roles(cas, value, budget)?,
             Statement::HalfPiWitness {
                 u,

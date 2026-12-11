@@ -220,6 +220,9 @@ fn rule_conditions(
         Primitive::TrigDefined => crate::trig::defined::check(cas, draft, premises, budget)?,
         Primitive::TrigJoint => crate::trig::joint::check(cas, draft, premises, budget)?,
         Primitive::TrigSupport => crate::trig::support::check(cas, draft, premises, budget)?,
+        Primitive::TrigPhaseArgument => {
+            crate::trig::phase::argument::check(cas, draft, premises, budget)?
+        }
         Primitive::TrigReduction => crate::trig::reduction::check(cas, draft, premises, budget)?,
         Primitive::HalfPiWitness => crate::trig::check(cas, draft, premises, budget)?,
         Primitive::SymbolicHalfPi => {

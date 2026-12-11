@@ -869,6 +869,7 @@ pub(crate) fn validate_judgment(
                         | Statement::Integer(_)
                         | Statement::SymbolicHalfPi(_)
                         | Statement::TrigQuadrantFamily(_)
+                        | Statement::PhaseArgument(_)
                         | Statement::HalfPiWitness { .. }
                         | Statement::LatticeSelection(_)
                         | Statement::LatticeNearestSelection(_)

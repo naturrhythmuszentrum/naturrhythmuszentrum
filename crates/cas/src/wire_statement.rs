@@ -34,6 +34,9 @@ pub(crate) fn statement(
         )?)),
         34 => Statement::Integer(Box::new(crate::integer_wire::decode(reader, records)?)),
         33 => Statement::WaveformSupport(Box::new(crate::trig::support::decode(reader, records)?)),
+        37 => Statement::PhaseArgument(Box::new(crate::trig::phase::argument::decode(
+            reader, records,
+        )?)),
         31 => Statement::HalfPiWitness {
             u: object(reader, records)?,
             k: Box::new(integer(reader)?),

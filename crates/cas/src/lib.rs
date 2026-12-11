@@ -331,9 +331,10 @@ pub use trig::allocation::{
 pub use trig::phase::{
     CheckedPhaseAtan, CheckedPhaseChart, CheckedPhaseCover, CheckedPhaseDomain,
     CheckedPhaseNonzero, CheckedPhaseNormalization, CheckedPhaseSource, CheckedPhaseTransfer,
-    PhaseAtanClaim, PhaseBinaryFormat, PhaseChart, PhaseCoverEvidence, PhaseCoveredChart,
-    PhaseNormalizationEvidence, PhaseRowPremise, PhaseSource, PhaseSourceGuards,
-    PhaseTransferClaim, check_phase_atan, check_phase_chart_cover, check_phase_chart_signs,
+    CheckedPhaseWidth, PhaseArgument, PhaseArgumentChart, PhaseAtanClaim, PhaseBinaryFormat,
+    PhaseChart, PhaseCoverEvidence, PhaseCoveredChart, PhaseNormalizationEvidence, PhaseRowPremise,
+    PhaseSource, PhaseSourceGuards, PhaseTransferClaim, PhaseWidthClaim, PhaseWidthRecipe,
+    check_phase_atan, check_phase_chart_cover, check_phase_chart_signs, check_phase_native_width,
     check_phase_nonzero, check_phase_normalization, check_phase_source, check_phase_source_domain,
     check_phase_transfer,
 };

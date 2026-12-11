@@ -15,10 +15,14 @@ use crate::number::Rational;
 use crate::proof_model::{DomainContract, Statement, VerifiedWitness};
 use crate::solving::{RealSignConclusion, SolveStatement};
 
+pub(crate) mod argument;
 mod transfer;
+mod width;
+pub use argument::{PhaseArgument, PhaseArgumentChart};
 pub use transfer::{
     CheckedPhaseTransfer, PhaseBinaryFormat, PhaseTransferClaim, check_phase_transfer,
 };
+pub use width::{CheckedPhaseWidth, PhaseWidthClaim, PhaseWidthRecipe, check_phase_native_width};
 
 /// Resource and invalid-claim location for the guarded arctangent theorem.
 const AT: Location = Location::new("guarded phase arctangent remainder");

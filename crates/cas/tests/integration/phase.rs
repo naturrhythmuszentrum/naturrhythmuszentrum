@@ -8,17 +8,19 @@ use nrz_cas::domain::{
     AmbientDomain, AssumptionDraft, ContextDraft, HypothesisRef, RegionDraft, RegionExpr,
 };
 use nrz_cas::limits::{Budget, Limits};
-use nrz_cas::proof::{ApplicationDraft, Certificate, DomainContract, Primitive, Statement};
+use nrz_cas::proof::{
+    ApplicationDraft, Certificate, DomainContract, Judgment, Primitive, Statement, VerifiedWitness,
+};
 use nrz_cas::solving::{
     CertificateRealSign, RealSignConclusion, RealSignRule, RealSignStep, SolveCertificate,
     SolveSchema, SolveStatement, StatementRealSign,
 };
 use nrz_cas::syntax::{Draft, Operator, PredicateKind};
 use nrz_cas::{
-    Cas, FaultKind, Handle, InvalidCode, PhaseChart, PhaseCoverEvidence,
-    PhaseNormalizationEvidence, PhaseRowPremise, PhaseSource, PhaseSourceGuards, Rational,
-    Reference, check_phase_chart_cover, check_phase_chart_signs, check_phase_nonzero,
-    check_phase_normalization, check_phase_source, check_phase_source_domain,
+    Cas, FaultKind, Handle, InvalidCode, PhaseArgument, PhaseArgumentChart, PhaseChart,
+    PhaseCoverEvidence, PhaseNormalizationEvidence, PhaseRowPremise, PhaseSource,
+    PhaseSourceGuards, Rational, Reference, check_phase_chart_cover, check_phase_chart_signs,
+    check_phase_nonzero, check_phase_normalization, check_phase_source, check_phase_source_domain,
 };
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -1189,6 +1191,192 @@ fn phase_original_positive_normalization() -> TestResult {
     assert_eq!(
         wrong.kind,
         FaultKind::Invalid(InvalidCode::PhaseNormalizationMismatch)
+    );
+    Ok(())
+}
+
+/// Build the same original one-chart graph independently in either store.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the fixture constructs the complete original proof inventory in one store"
+)]
+fn principal_argument_fixture() -> TestResult<(Cas, PhaseArgument, Vec<VerifiedWitness>)> {
+    let mut fixture = ReadingFixture::new(&[])?;
+    let real = crate::testing::common::real();
+    let a = fixture.term(
+        Operator::Rational(Rational::from_ratio(3, 1, &mut ledger()?)?),
+        real.clone(),
+        &[],
+    )?;
+    let b = fixture.term(
+        Operator::Rational(Rational::from_ratio(4, 1, &mut ledger()?)?),
+        real.clone(),
+        &[],
+    )?;
+    let rho = fixture.term(
+        Operator::Rational(Rational::from_ratio(5, 1, &mut ledger()?)?),
+        real.clone(),
+        &[],
+    )?;
+    let a_square = fixture.term(
+        Operator::IntegerPower(2),
+        real.clone(),
+        std::slice::from_ref(&a),
+    )?;
+    let b_square = fixture.term(
+        Operator::IntegerPower(2),
+        real.clone(),
+        std::slice::from_ref(&b),
+    )?;
+    let rho_square = fixture.term(
+        Operator::IntegerPower(2),
+        real.clone(),
+        std::slice::from_ref(&rho),
+    )?;
+    let sum = fixture.term(Operator::Add, real, &[a_square, b_square])?;
+    let chart_context = fixture.context.clone();
+    let chart_region = fixture
+        .cas
+        .admissible_region(&chart_context, &mut ledger()?)?;
+    let chart_a = fixture
+        .cas
+        .prove_strict_sign(&chart_context, &a, &mut ledger()?)?;
+    let header = fixture.cas.context_header(&chart_context, &mut ledger()?)?;
+    let domain = fixture
+        .cas
+        .admit(
+            &[Draft::Region(RegionDraft {
+                header: Reference::Existing(header.clone()),
+                scope: Vec::new(),
+                ambient: AmbientDomain::Assignments,
+                expression: RegionExpr::Union(vec![Reference::Existing(chart_region.clone())]),
+            })],
+            &mut ledger()?,
+        )?
+        .pop()
+        .ok_or("one-chart union")?;
+    let context = fixture
+        .cas
+        .admit(
+            &[Draft::Context(ContextDraft::Root {
+                header: Reference::Existing(header),
+                admissible: Reference::Existing(domain.clone()),
+                assumptions: Vec::new(),
+            })],
+            &mut ledger()?,
+        )?
+        .pop()
+        .ok_or("one-chart context")?;
+    let defined_a = fixture.cas.defined_total(&a, &context, &mut ledger()?)?;
+    let defined_b = fixture.cas.defined_total(&b, &context, &mut ledger()?)?;
+    let positive_rho = fixture
+        .cas
+        .prove_strict_sign(&context, &rho, &mut ledger()?)?;
+    let equality = fixture.cas.check_proof(
+        &context,
+        &[ApplicationDraft {
+            rule: Primitive::RationalIdentity,
+            context: context.clone(),
+            conclusion: Statement::Equality {
+                left: rho_square,
+                right: sum,
+                domain: domain.clone(),
+                domain_contract: DomainContract::DefinedAndEqual,
+            },
+            premises: Vec::new(),
+            substitutions: Vec::new(),
+            certificate: Certificate::None,
+        }],
+        &mut ledger()?,
+    )?;
+    let cover = region_theorem(
+        &mut fixture.cas,
+        &context,
+        Statement::Cover {
+            domain: domain.clone(),
+            members: vec![chart_region.clone()],
+        },
+    )?;
+    let subset = region_theorem(
+        &mut fixture.cas,
+        &context,
+        Statement::Subset {
+            subset: chart_region.clone(),
+            superset: domain.clone(),
+        },
+    )?;
+    Ok((
+        fixture.cas,
+        PhaseArgument {
+            source: PhaseSource::RealPair { a, b },
+            context,
+            domain,
+            rho,
+            charts: vec![PhaseArgumentChart {
+                chart: PhaseChart::PositiveReal,
+                context: chart_context,
+                region: chart_region,
+            }],
+        },
+        vec![
+            defined_a,
+            defined_b,
+            positive_rho,
+            equality,
+            chart_a,
+            cover,
+            subset,
+        ],
+    ))
+}
+
+/// Original inverse authority replays in a fresh store and refuses a missing
+/// sign root or changed source independently of the numerical chart program.
+/// ´test:integration:phase-argument-principal-replay´
+#[test]
+fn phase_argument_principal_replay() -> TestResult {
+    let (mut origin, argument, premises) = principal_argument_fixture()?;
+    let witness = origin.trig_phase_argument(argument.clone(), &premises, &mut ledger()?)?;
+    assert_eq!(
+        witness.judgment().statement,
+        Statement::PhaseArgument(Box::new(argument.clone()))
+    );
+    let bytes = origin.export_witness(&witness, &mut ledger()?)?;
+    let (mut receiver, expected_argument, _) = principal_argument_fixture()?;
+    let expected = Judgment {
+        context: expected_argument.context.clone(),
+        layer: nrz_cas::domain::Layer::Logic,
+        space: None,
+        statement: Statement::PhaseArgument(Box::new(expected_argument)),
+        residuals: Vec::new(),
+    };
+    let replayed = receiver.replay(&bytes, &expected, &mut ledger()?)?;
+    assert_eq!(replayed.judgment(), &expected);
+    let mut changed = expected;
+    if let Statement::PhaseArgument(value) = &mut changed.statement
+        && let PhaseSource::RealPair { a, b } = &mut value.source
+    {
+        std::mem::swap(a, b);
+    }
+    assert!(receiver.replay(&bytes, &changed, &mut ledger()?).is_err());
+    let mut omitted = premises.clone();
+    omitted.remove(4);
+    assert!(
+        origin
+            .trig_phase_argument(argument.clone(), &omitted, &mut ledger()?)
+            .is_err()
+    );
+    let b = match &argument.source {
+        PhaseSource::RealPair { b, .. } => b,
+        PhaseSource::ComplexTarget { .. } => return Err("expected Real pair".into()),
+    };
+    let wrong_sign = origin.prove_strict_sign(&argument.charts[0].context, b, &mut ledger()?)?;
+    let mut crossed = premises;
+    crossed[4] = wrong_sign;
+    assert!(
+        origin
+            .trig_phase_argument(argument, &crossed, &mut ledger()?)
+            .is_err()
     );
     Ok(())
 }
