@@ -55,7 +55,13 @@ const PACKAGES: [Package; 9] = [
     Package {
         name: "nrz-bindings",
         manifest: "crates/bindings/Cargo.toml",
-        normal: &["nrz-cas", "thiserror", "tracing"],
+        normal: &[
+            "nrz-cas",
+            "nrz-scalar",
+            "num-bigint",
+            "thiserror",
+            "tracing",
+        ],
         build: &[],
         development: &[],
     },

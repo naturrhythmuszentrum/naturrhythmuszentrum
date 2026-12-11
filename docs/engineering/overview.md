@@ -14,7 +14,7 @@ This set records the adopted scalar, accuracy and documentation-generator surfac
 |`nrz-scalar`|Finite binary element arithmetic with outward enclosures|thiserror, tracing|num-bigint, num-rational, num-traits||
 |`nrz-accuracy`|Dimension-neutral nonnegative bounds and conservative accuracy policies|nrz-scalar, tracing|num-bigint, num-rational, num-traits||
 |`nrz-matrix`|Typed descriptor heap with owned numerical regions and bound companions|faer, nrz-accuracy, nrz-bindings, nrz-scalar, oorandom, thiserror, tracing|nrz-docgen||
-|`nrz-bindings`|Data-time quantity descriptors and checks over original symbolic expressions|nrz-cas, thiserror, tracing|||
+|`nrz-bindings`|Data-time quantity descriptors and checks over original symbolic expressions|nrz-cas, nrz-scalar, num-bigint, thiserror, tracing|||
 |`nrz-cas`|Exact graph construction and checked symbolic derivations|num-bigint, num-complex, num-integer, num-rational, num-traits, petgraph, tracing|||
 |`nrz-bench`|Workspace Criterion benchmarks and host sampling comparisons||criterion, nrz-bindings, nrz-matrix, nrz-scalar||
 |`nrz-compute`|Explicit machine compute measurements and exact deterministic summaries|nrz-matrix, serde, serde_json, thiserror||serde_json|

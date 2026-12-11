@@ -750,6 +750,8 @@ name = "nrz-bindings"
 version = "0.1.0"
 dependencies = [
  "nrz-cas",
+ "nrz-scalar",
+ "num-bigint",
  "thiserror 2.0.21",
  "tracing",
 ]

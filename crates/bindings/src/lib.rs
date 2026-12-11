@@ -71,6 +71,7 @@ mod measure;
 )]
 mod original;
 mod pairing;
+mod phase_correspondence;
 pub mod readings;
 mod registry;
 #[expect(
@@ -146,6 +147,11 @@ pub use measure::{Conversion, Measure, Scale};
 pub use pairing::{
     EvaluationDescriptor, EvaluationKind, NamedReference, PairingError, PairingKind, PairingSide,
     PairingWitness,
+};
+pub use phase_correspondence::{
+    CheckedPhaseCorrespondence, CheckedPhaseInputCorrespondence, CheckedPhaseMeaning,
+    CheckedPhaseNativeRow, PhaseConsumer, PhaseCorrespondenceError, PhaseNativeRequest,
+    PhaseOriginalMap,
 };
 pub use registry::{
     BinaryOp, FrequencyDirection, FrequencyRelation, Registry, RegistryLimit, RegistryLimits,
