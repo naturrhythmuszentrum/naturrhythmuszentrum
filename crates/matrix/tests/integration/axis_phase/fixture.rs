@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Independently declared nominal LC reactance questions for public consumer tests.
-
 use nrz_bindings::{
     AxisPhaseCase, AxisPhaseSpec, Budget, Context, DecisionExpression, Declaration, Descriptor,
     Dimension, Evidence, ExponentPolicy, Kind, Limits, Measure, Observable, Registry, Role,
@@ -23,19 +22,19 @@ use std::{
 };
 
 /// Test failures preserve their original typed cause.
-pub(in crate::integration) type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+pub(crate) type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 /// Unchanged default limits for every setup and cumulative consumer ledger.
-pub(in crate::integration) fn ledger() -> TestResult<Budget> {
+pub(crate) fn ledger() -> TestResult<Budget> {
     Ok(Budget::new(Limits::default())?)
 }
 /// Original declaration authority retained independently of the adapter.
-pub(in crate::integration) struct Fixture {
+pub(crate) struct Fixture {
     /// Authoritative CAS graph, used to inspect original retained proof citations.
-    pub(in crate::integration) graph: Arc<Mutex<Cas>>,
+    pub(crate) graph: Arc<Mutex<Cas>>,
     /// Complete physical and mathematical question.
-    pub(in crate::integration) case: AxisPhaseCase,
+    pub(crate) case: AxisPhaseCase,
     /// Exact normalized reactance, computed from independent rational circuit values.
-    pub(in crate::integration) value: Rational,
+    pub(crate) value: Rational,
 }
 
 /// Source-free inductive/capacitive reactances retain physical ohm meanings before normalization.
@@ -87,15 +86,12 @@ fn physical(inductive: &Rational, capacitive: &Rational) -> TestResult<DecisionE
 }
 
 /// Build the complete original a*L-1/(a*C) target without asking the implementation for a sign.
-pub(in crate::integration) fn fixture(frequency: i64) -> TestResult<Fixture> {
+pub(crate) fn fixture(frequency: i64) -> TestResult<Fixture> {
     fixture_with_budget(frequency, &mut ledger()?)
 }
 
 /// Measure the new case declaration separately from existing original-source construction.
-pub(in crate::integration) fn fixture_with_budget(
-    frequency: i64,
-    caller: &mut Budget,
-) -> TestResult<Fixture> {
+pub(crate) fn fixture_with_budget(frequency: i64, caller: &mut Budget) -> TestResult<Fixture> {
     let mut budget = ledger()?;
     let a = Rational::from_ratio(frequency, 1, &mut budget)?;
     let l = Rational::from_ratio(1, 40, &mut budget)?;
@@ -169,7 +165,7 @@ pub(in crate::integration) fn fixture_with_budget(
 }
 
 /// Explicit rational boxes are independent of the adapter's sign and floating calculations.
-pub(in crate::integration) fn enclosure(
+pub(crate) fn enclosure(
     fixture: &Fixture,
     lower: &str,
     upper: &str,

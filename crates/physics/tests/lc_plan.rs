@@ -17,7 +17,7 @@ use nrz_bindings::{
     Budget, Limits,
     readings::algebra::{FaultKind, limits::BudgetKind},
 };
-use nrz_matrix::{LcSpectralBatchLimits, LcSpectralSchema, LcSpectralStatus};
+use nrz_matrix::{LcSpectralBatchLimits, LcSpectralSchema, LcSpectralStatus, SpectralError};
 use nrz_physics::{LcPlan, LcPlanError, LcPlanSlot, LcSlotBinding};
 use nrz_scalar::{ArithmeticContext, LiteralLimits, Scalar};
 use spectral_testing::{Fixture, TestResult};
@@ -62,7 +62,7 @@ fn lc_physics_plan_rebinds_autonomous_slots() -> TestResult {
 fn rebinds<P: Scalar + 'static>(fixture: &Fixture, plan: &LcPlan) -> TestResult {
     let context = ArithmeticContext::new()?;
     for (quarter, expected) in [(P::ONE / P::from_u8(4), 8.0), (P::ONE, 4.0)] {
-        let (heap, pair) = fixture.import::<P>([
+        let (mut heap, pair) = fixture.import::<P>([
             [quarter, P::ZERO, P::ZERO],
             [P::ONE / P::from_u8(16), P::ZERO, P::ZERO],
         ])?;
@@ -79,6 +79,24 @@ fn rebinds<P: Scalar + 'static>(fixture: &Fixture, plan: &LcPlan) -> TestResult 
         assert_eq!(bound.point_keys().collect::<Vec<_>>(), [7, 19]);
         assert_eq!(bound.status(7), Some(LcSpectralStatus::Pending));
         assert_eq!(bound.status(8), None);
+        let mut missing = Budget::new(Limits {
+            work: 1,
+            ..Limits::default()
+        })?;
+        assert!(matches!(
+            bound.publish_impedance(7, &mut heap, &context, &mut missing),
+            Err(LcPlanError::NoImpedance)
+        ));
+        assert_eq!(missing.usage().work, 1);
+        let mut short = Budget::new(Limits {
+            work: 0,
+            ..Limits::default()
+        })?;
+        assert!(matches!(
+            bound.publish_impedance(7, &mut heap, &context, &mut short),
+            Err(LcPlanError::Exact(_))
+        ));
+        assert_eq!(short.usage().work, 0);
         bound.execute(&heap, &context, &mut budget)?;
         assert_eq!(bound.status(7), Some(LcSpectralStatus::Successful));
         assert_eq!(bound.status(19), Some(LcSpectralStatus::Successful));
@@ -105,7 +123,65 @@ fn rebinds<P: Scalar + 'static>(fixture: &Fixture, plan: &LcPlan) -> TestResult 
 fn lc_physics_plan_refuses_wrong_bindings() -> TestResult {
     let fixture = Fixture::new(["5", "1/10", "1/2000"])?;
     let schema = declaration_refusals(schema(&fixture)?)?;
-    binding_refusals(&fixture, &plan(schema)?)
+    let plan = plan(schema)?;
+    binding_refusals(&fixture, &plan)?;
+    binding_bytes::<f32>(&fixture)?;
+    binding_bytes::<f64>(&fixture)
+}
+
+/// Bind retained publication handles check their exact byte ceiling before child work.
+fn binding_bytes<P: Scalar + 'static>(fixture: &Fixture) -> TestResult {
+    let context = ArithmeticContext::new()?;
+    let (heap, pair) = fixture.import::<P>([[P::ONE, P::ZERO, P::ZERO]; 2])?;
+    let slots = (0..64).map(LcPlanSlot::new).collect::<Vec<_>>();
+    let plan = LcPlan::new(
+        schema(fixture)?,
+        &slots,
+        LcSpectralBatchLimits {
+            points: 64,
+            bindings: 1,
+            key_bytes: 4096,
+        },
+        &mut Budget::new(Limits::default())?,
+    )?;
+    let inputs = (0..64)
+        .map(|_| LcSlotBinding::autonomous(pair.clone()))
+        .collect::<Vec<_>>();
+    let needed = u64::try_from(64 * size_of::<Option<nrz_matrix::LcImpedancePublication<P>>>())?;
+    assert_eq!(needed, 512);
+    let mut below = Budget::new(Limits {
+        output_bytes: 511,
+        ..Limits::default()
+    })?;
+    assert!(matches!(
+        plan.bind(&heap, &inputs, &context, &mut below),
+        Err(LcPlanError::Exact(fault)) if matches!(fault.kind, FaultKind::Exhausted {
+            budget: BudgetKind::OutputBytes,
+            needed: 512,
+            ..
+        })
+    ));
+    assert_eq!(below.usage().work, 1);
+    let mut exact = Budget::new(Limits {
+        output_bytes: needed,
+        ..Limits::default()
+    })?;
+    let refusal = plan.bind(&heap, &inputs, &context, &mut exact);
+    assert!(matches!(
+        &refusal,
+        Err(LcPlanError::Spectral(SpectralError::Exact(fault)))
+            if matches!(fault.kind, FaultKind::Exhausted {
+                budget: BudgetKind::OutputBytes, needed, ..
+            } if needed > 512)
+    ));
+    assert!(exact.usage().work > below.usage().work);
+    plan.bind(
+        &heap,
+        &inputs,
+        &context,
+        &mut Budget::new(Limits::default())?,
+    )?;
+    Ok(())
 }
 
 fn declaration_refusals(schema: LcSpectralSchema) -> TestResult<LcSpectralSchema> {

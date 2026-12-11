@@ -130,6 +130,13 @@ impl<P: Scalar> LcSpectralBatch<P> {
         self.rows.iter().map(|row| row.point)
     }
 
+    /// The admitted original spectrum shared by this row's key.
+    #[must_use]
+    pub fn spectrum(&self, row: usize) -> Option<&LcSpectrum<P>> {
+        let row = self.rows.get(row)?;
+        Some(&self.entries[row.binding].plan)
+    }
+
     /// Historical status of one original row; no live value is exposed here.
     #[must_use]
     pub fn status(&self, row: usize) -> Option<LcSpectralStatus> {

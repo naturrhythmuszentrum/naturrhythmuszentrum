@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A checked LC declaration and its first autonomous numerical stratum.
 
+use nrz_bindings::readings::algebra::Cas;
 use nrz_bindings::{
-    Budget,
+    Budget, LcDrivenImpedance,
     readings::algebra::{Fault, Location, limits::BudgetKind},
 };
 use nrz_matrix::{
-    Heap, LcSpectralBatch, LcSpectralBatchLimits, LcSpectralEvaluation, LcSpectralSchema,
-    LcSpectralStatus, ReadingBinding, SpectralError,
+    CompanionAdapter, Heap, LcDrivenError, LcImpedancePublication, LcSpectralBatch,
+    LcSpectralBatchLimits, LcSpectralEvaluation, LcSpectralSchema, LcSpectralStatus,
+    PublishedLcImpedance, ReadingBinding, ReadingCoverage, SpectralError,
 };
-use nrz_scalar::{ArithmeticContext, Scalar};
+use nrz_scalar::{ArithmeticContext, LiteralLimits, Scalar};
+use std::rc::Rc;
 use thiserror::Error;
 
 /// Accounting location for the declaration and binding adapter.
@@ -45,13 +48,60 @@ impl LcPlanSlot {
 pub struct LcSlotBinding<P: Scalar> {
     /// Original L/C readings for the autonomous stratum.
     lc: [ReadingBinding<P>; 2],
+    /// Original written impedance and fresh output declaration, when requested.
+    impedance: Option<LcImpedanceSlot>,
 }
 
 impl<P: Scalar> LcSlotBinding<P> {
     /// Bind one point without driven inputs.
     #[must_use]
     pub const fn autonomous(lc: [ReadingBinding<P>; 2]) -> Self {
-        Self { lc }
+        Self {
+            lc,
+            impedance: None,
+        }
+    }
+
+    /// Attach an original-expression impedance output to this point.
+    #[must_use]
+    pub fn with_impedance(mut self, impedance: LcImpedanceSlot) -> Self {
+        self.impedance = Some(impedance);
+        self
+    }
+}
+
+/// Original driven source and output symbols rebound to each fresh L/C pair.
+#[derive(Clone, Debug)]
+pub struct LcImpedanceSlot {
+    /// Written original source and impedance expression.
+    definition: LcDrivenImpedance,
+    /// Exact graph with the output's fresh symbols.
+    graph: Rc<Cas>,
+    /// Whole impedance and component output inventory.
+    coverage: ReadingCoverage<usize>,
+    /// Total and numerical radii for each stored copy.
+    companions: Vec<CompanionAdapter<usize>>,
+    /// Finite original-rational conversion limits.
+    literals: LiteralLimits,
+}
+
+impl LcImpedanceSlot {
+    /// Retain the complete original expression and its fresh output declaration.
+    #[must_use]
+    pub const fn new(
+        definition: LcDrivenImpedance,
+        graph: Rc<Cas>,
+        coverage: ReadingCoverage<usize>,
+        companions: Vec<CompanionAdapter<usize>>,
+        literals: LiteralLimits,
+    ) -> Self {
+        Self {
+            definition,
+            graph,
+            coverage,
+            companions,
+            literals,
+        }
     }
 }
 
@@ -68,12 +118,24 @@ pub enum LcPlanError {
     /// The requested original point key was not declared by this plan.
     #[error("LC plan point key is not declared")]
     UnknownPoint,
+    /// The point has no driven impedance declaration.
+    #[error("LC plan point has no driven impedance declaration")]
+    NoImpedance,
     /// The caller's cumulative exact Work or storage allowance refused.
     #[error("LC plan allowance refused: {0:?}")]
     Exact(#[from] Fault),
     /// The checked schema or live numerical owner refused.
     #[error("LC plan numerical owner refused: {0:?}")]
     Spectral(#[from] SpectralError),
+    /// The original-expression impedance declaration or producer refused.
+    #[error("LC plan driven impedance refused: {0:?}")]
+    Impedance(Rc<LcDrivenError>),
+}
+
+impl From<LcDrivenError> for LcPlanError {
+    fn from(error: LcDrivenError) -> Self {
+        Self::Impedance(Rc::new(error))
+    }
 }
 
 /// One immutable checked schema and finite spectrum output inventory.
@@ -158,17 +220,47 @@ impl LcPlan {
         if inputs.len() != self.slots.len() {
             return Err(LcPlanError::Capacity);
         }
+        let bytes = inputs
+            .len()
+            .checked_mul(size_of::<Option<LcImpedancePublication<P>>>())
+            .and_then(|bytes| u64::try_from(bytes).ok())
+            .ok_or(LcPlanError::Capacity)?;
+        budget.check(BudgetKind::OutputBytes, bytes, AT)?;
         let mut points = Vec::new();
+        let mut impedance = Vec::new();
         points
+            .try_reserve_exact(inputs.len())
+            .map_err(|_| LcPlanError::Capacity)?;
+        impedance
             .try_reserve_exact(inputs.len())
             .map_err(|_| LcPlanError::Capacity)?;
         for (slot, pair) in self.slots.iter().zip(inputs) {
             budget.work(1, AT)?;
-            points.push((slot.point, self.schema.bind(heap, pair.lc.clone(), budget)?));
+            let spectrum = self.schema.bind(heap, pair.lc.clone(), budget)?;
+            points.push((slot.point, spectrum));
         }
         let batch =
             LcSpectralBatch::prepare(&self.schema, heap, &points, self.limits, context, budget)?;
-        Ok(LcBoundPlan { batch })
+        for (row, pair) in inputs.iter().enumerate() {
+            let publication = pair
+                .impedance
+                .as_ref()
+                .map(|source| {
+                    LcImpedancePublication::new(
+                        batch.spectrum(row).ok_or(LcPlanError::Capacity)?.clone(),
+                        source.definition.clone(),
+                        Rc::clone(&source.graph),
+                        source.coverage.clone(),
+                        source.companions.clone(),
+                        source.literals,
+                        budget,
+                    )
+                    .map_err(LcPlanError::from)
+                })
+                .transpose()?;
+            impedance.push(publication);
+        }
+        Ok(LcBoundPlan { batch, impedance })
     }
 }
 
@@ -177,6 +269,8 @@ impl LcPlan {
 pub struct LcBoundPlan<P: Scalar> {
     /// Existing autonomous owner of the only scheduled numerical stratum.
     batch: LcSpectralBatch<P>,
+    /// Validated impedance publications aligned with the bounded point-key inventory.
+    impedance: Vec<Option<LcImpedancePublication<P>>>,
 }
 
 impl<P: Scalar + 'static> LcBoundPlan<P> {
@@ -243,5 +337,29 @@ impl<P: Scalar + 'static> LcBoundPlan<P> {
             .row_for_point(point, Some(budget))?
             .ok_or(LcPlanError::UnknownPoint)?;
         Ok(self.batch.result(row, heap, context, budget)?)
+    }
+
+    /// Publish one requested original-expression impedance after autonomous execution.
+    ///
+    /// The retained autonomous result is revalidated before the existing producer
+    /// evaluates the written expression on the caller's cumulative ledger.
+    /// # Errors
+    /// Refuses an undeclared point, a point without impedance, stale inputs,
+    /// occupied output symbols and exhausted caller resources.
+    pub fn publish_impedance(
+        &self,
+        point: u64,
+        heap: &mut Heap,
+        context: &ArithmeticContext,
+        budget: &mut Budget,
+    ) -> Result<PublishedLcImpedance<P>, LcPlanError> {
+        let row = self
+            .row_for_point(point, Some(budget))?
+            .ok_or(LcPlanError::UnknownPoint)?;
+        let publication = self.impedance[row]
+            .as_ref()
+            .ok_or(LcPlanError::NoImpedance)?;
+        let invariant = self.batch.result(row, heap, context, budget)?;
+        Ok(heap.publish_lc_impedance_reusing(publication, invariant, context, budget)?)
     }
 }

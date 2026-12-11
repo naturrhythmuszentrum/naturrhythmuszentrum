@@ -3,6 +3,10 @@
 
 #[path = "axis_phase/costs.rs"]
 mod costs;
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "shared fixture has crate-visible helpers"
+)]
 pub(super) mod fixture;
 #[path = "axis_phase/lifecycle.rs"]
 mod lifecycle;
