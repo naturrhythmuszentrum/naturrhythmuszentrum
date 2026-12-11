@@ -531,6 +531,20 @@ fn live_homogeneous_facade_selects_general_companions() -> TestResult {
         .ok_or("error view missing")?;
     assert_eq!(error.region().get(0, 0)?.to_bits(), 0.25_f64.to_bits());
     assert_eq!(heap.reading_entries(&imported.bindings()[0])?, vec![3.0; 2]);
+    let input = heap.symbol_binding(selected.handle())?;
+    let operation = crate::OperationDraft::copy(vec![crate::binding_testing::shape(
+        2,
+        1,
+        selected.symbols().value().descriptor(),
+    )?])
+    .check(crate::ExecutionLimits::default())?;
+    let bound = crate::Binding::<f64, f64>::from_symbols(
+        operation,
+        vec![input],
+        crate::ExecutionLimits::default(),
+    )
+    .validate(&mut heap)?;
+    let _candidate = bound.evaluate(bound.normalized_inputs()?)?;
     Ok(())
 }
 

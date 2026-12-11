@@ -5,10 +5,12 @@ use std::{mem::size_of, rc::Rc};
 
 use nrz_bindings::readings::algebra::{Fault, Location, limits::BudgetKind};
 use nrz_bindings::{
-    Budget, CheckedExpression, CheckedNumericalInputSources, ExactConstant, LcWaveformBinding,
-    NumericalInputNode,
+    Budget, CheckedExpression, CheckedNumericalInputSources, Conversion, ExactConstant,
+    LcWaveformBinding, NumericalInputNode, Rational,
 };
-use nrz_scalar::{ArithmeticContext, ArithmeticFailure, Enclosure, Finite, Scalar};
+use nrz_scalar::{
+    ArithmeticContext, ArithmeticFailure, Enclosure, Finite, LiteralLimits, NumericLiteral, Scalar,
+};
 
 use crate::{
     Heap, ValueBinding,
@@ -32,8 +34,14 @@ pub struct PreparedNumericalInput<P: Scalar> {
     leaves: Vec<LcWaveformBinding>,
     /// Complete live selected source closures and versions.
     snapshots: Vec<InputSnapshot<P>>,
+    /// Imported leaf conversions at their original coordinate boundaries.
+    conversions: Vec<Option<NativeConversion<P>>>,
+    /// Imported coherent-to-original consumer conversion, if required.
+    root_conversion: Option<NativeConversion<P>>,
     /// Frozen outward point enclosures for every node, including each intermediate.
     prepared: Vec<Enclosure<P>>,
+    /// Frozen consumer-coordinate image of the original root.
+    converted_root: Enclosure<P>,
     /// Frozen native arithmetic environment revision.
     arithmetic_revision: u32,
     /// Direct retained footprint for simultaneous native scratch admission.
@@ -55,6 +63,82 @@ pub enum NumericalInputFailure {
     /// Caller exact resources refused.
     #[error(transparent)]
     Exact(#[from] Fault),
+}
+
+/// A checked exact affine conversion imported into one finite environment.
+#[derive(Clone, Copy, Debug)]
+struct NativeConversion<P: Scalar> {
+    /// Outward image of the exact source-to-target scale.
+    scale: Enclosure<P>,
+    /// Outward image of a nonzero exact shift.
+    shift: Option<Enclosure<P>>,
+}
+
+impl<P: Scalar> NativeConversion<P> {
+    /// Apply the imported affine map without another exact import.
+    fn apply(
+        self,
+        value: Enclosure<P>,
+        context: &ArithmeticContext,
+    ) -> Result<Enclosure<P>, NumericalInputFailure> {
+        let scaled = value.mul(self.scale, context)?;
+        match self.shift {
+            Some(shift) => Ok(scaled.add(shift, context)?),
+            None => Ok(scaled),
+        }
+    }
+}
+
+/// Transfer the scalar spelling-import spend to the exact caller ledger, even on refusal.
+fn import_rational<P: Scalar>(
+    value: &Rational,
+    context: &ArithmeticContext,
+    preparation_peak: u64,
+    budget: &mut Budget,
+) -> Result<Enclosure<P>, NumericalInputFailure> {
+    let text = value.exact_string(budget)?;
+    let staging_peak = preparation_peak
+        .checked_add(u64::try_from(text.len()).map_err(|_| NumericalInputFailure::Original)?)
+        .ok_or(NumericalInputFailure::Original)?;
+    budget.check(BudgetKind::OutputBytes, staging_peak, AT)?;
+    let mut used = 0;
+    let literal = match NumericLiteral::new_with_work(&text, LiteralLimits::default(), &mut used) {
+        Ok(literal) => literal,
+        Err(error) => {
+            budget.work(used, AT)?;
+            return Err(error.into());
+        }
+    };
+    let decoded = literal.decode_with_work(context, &mut used);
+    budget.work(used, AT)?;
+    Ok(decoded?.enclosure())
+}
+
+/// Import only exact rational coefficients; identity has no numerical stage.
+fn import_conversion<P: Scalar>(
+    conversion: &Conversion,
+    context: &ArithmeticContext,
+    preparation_peak: u64,
+    budget: &mut Budget,
+) -> Result<Option<NativeConversion<P>>, NumericalInputFailure> {
+    if conversion.scale == ExactConstant::one() && conversion.shift.is_zero() {
+        return Ok(None);
+    }
+    let scale = conversion
+        .scale
+        .as_rational()
+        .ok_or(NumericalInputFailure::Original)?;
+    let shift = conversion
+        .shift
+        .as_rational()
+        .ok_or(NumericalInputFailure::Original)?;
+    let scale = import_rational(scale, context, preparation_peak, budget)?;
+    let shift = if shift.is_zero() {
+        None
+    } else {
+        Some(import_rational(shift, context, preparation_peak, budget)?)
+    };
+    Ok(Some(NativeConversion { scale, shift }))
 }
 
 /// Import one current center and its authenticated numerical-only discrepancy once.
@@ -80,19 +164,23 @@ const fn edges(node: &NumericalInputNode) -> u64 {
 }
 
 /// Evaluate the checked topological order, retaining every intermediate for native guards.
-fn evaluate<P: Scalar>(
+fn evaluate<P: Scalar, F>(
     nodes: &[NumericalInputNode],
     sources: &[Enclosure<P>],
     context: &ArithmeticContext,
     frozen: Option<&[Enclosure<P>]>,
-) -> Result<Vec<Enclosure<P>>, NumericalInputFailure> {
+    mut rational: F,
+) -> Result<Vec<Enclosure<P>>, NumericalInputFailure>
+where
+    F: FnMut(usize, &Rational) -> Result<Enclosure<P>, NumericalInputFailure>,
+{
     if frozen.is_some_and(|bounds| bounds.len() != nodes.len()) {
         return Err(NumericalInputFailure::Original);
     }
     let mut slots = Vec::new();
     slots
         .try_reserve_exact(nodes.len())
-        .map_err(|_| NumericalInputFailure::Original)?;
+        .map_err(|_| Fault::allocation(AT))?;
     for (index, node) in nodes.iter().enumerate() {
         let prior = |at: &usize| -> Result<Enclosure<P>, NumericalInputFailure> {
             slots
@@ -107,7 +195,7 @@ fn evaluate<P: Scalar>(
             NumericalInputNode::Neg(child) => prior(child)?.negated(),
             NumericalInputNode::Add(left, right) => prior(left)?.add(prior(right)?, context)?,
             NumericalInputNode::Mul(left, right) => prior(left)?.mul(prior(right)?, context)?,
-            NumericalInputNode::Rational(_) => return Err(NumericalInputFailure::Original),
+            NumericalInputNode::Rational(value) => rational(index, value)?,
         };
         if let Some(bounds) = frozen {
             let prepared = bounds[index];
@@ -121,10 +209,11 @@ fn evaluate<P: Scalar>(
 }
 
 impl<P: Scalar + 'static> PreparedNumericalInput<P> {
-    /// Capture one coherent point map from independently bound selected source handles.
+    /// Capture one point map from independently bound selected source handles.
     ///
-    /// Rational constants and nonidentity conversions await their separate exact import
-    /// allocation. This constructor refuses them, preserving the original map boundary.
+    /// Each rational leaf conversion is imported once at its leaf, and an original
+    /// noncoherent consumer coordinate is imported once at the root. Checked
+    /// rational expression constants are imported into their frozen node slots.
     /// # Errors
     /// Refuses source mismatch, stale or absent numerical evidence, unsupported conversion,
     /// nonfinite point imports and exhausted request-derived Work or direct bytes.
@@ -148,10 +237,6 @@ impl<P: Scalar + 'static> PreparedNumericalInput<P> {
             || count != selections.len()
             || count != semantic.source_count()
             || !semantic.input().has_original(&original)
-            || original.descriptor() != &original.descriptor().coherent()
-            || nodes
-                .iter()
-                .any(|node| matches!(node, NumericalInputNode::Rational(_)))
         {
             return Err(NumericalInputFailure::Original);
         }
@@ -183,6 +268,9 @@ impl<P: Scalar + 'static> PreparedNumericalInput<P> {
             )
             .and_then(|v| v.checked_add(count.checked_mul(size_of::<InputSnapshot<P>>())?))
             .and_then(|v| v.checked_add(nodes.len().checked_mul(size_of::<Enclosure<P>>())?))
+            .and_then(|v| {
+                v.checked_add(count.checked_mul(size_of::<Option<NativeConversion<P>>>())?)
+            })
             .ok_or(NumericalInputFailure::Original)?;
         let preparation_peak = retained_bytes
             .checked_add(
@@ -194,35 +282,57 @@ impl<P: Scalar + 'static> PreparedNumericalInput<P> {
         budget.check(BudgetKind::OutputBytes, preparation_peak as u64, AT)?;
         let mut leaves = Vec::new();
         let mut snapshots = Vec::new();
+        let mut conversions = Vec::new();
         leaves
             .try_reserve_exact(count)
-            .map_err(|_| NumericalInputFailure::Original)?;
+            .map_err(|_| Fault::allocation(AT))?;
         snapshots
             .try_reserve_exact(count)
-            .map_err(|_| NumericalInputFailure::Original)?;
+            .map_err(|_| Fault::allocation(AT))?;
+        conversions
+            .try_reserve_exact(count)
+            .map_err(|_| Fault::allocation(AT))?;
         let mut sources = Vec::new();
         sources
             .try_reserve_exact(count)
-            .map_err(|_| NumericalInputFailure::Original)?;
+            .map_err(|_| Fault::allocation(AT))?;
         for (index, (binding, selection)) in bindings.iter().zip(selections).enumerate() {
             semantic
                 .input()
                 .check_leaf(index, binding, budget)
                 .map_err(|_| NumericalInputFailure::Original)?;
-            // Binding construction refuses nonidentity sources until numerical-point capture; this guard is defence in depth.
-            if binding.conversion.scale != ExactConstant::one()
-                || !binding.conversion.shift.is_zero()
-            {
-                return Err(NumericalInputFailure::Original);
-            }
+            // Before numerical-point capture, binding construction refused nonidentity sources.
+            let conversion = import_conversion(
+                &binding.conversion,
+                context,
+                preparation_peak as u64,
+                budget,
+            )?;
             let snapshot = InputSnapshot::capture(heap, selection.handle())?;
             let (center, error) =
                 snapshot.numerical_point(heap, &binding.symbols, index, budget)?;
-            sources.push(point(center, error, context)?);
+            let point = point(center, error, context)?;
+            sources.push(match conversion {
+                Some(conversion) => conversion.apply(point, context)?,
+                None => point,
+            });
             snapshots.push(snapshot);
+            conversions.push(conversion);
             leaves.push(binding.clone());
         }
-        let prepared = evaluate(nodes, &sources, context, None)?;
+        let prepared = evaluate(nodes, &sources, context, None, |_, value| {
+            import_rational(value, context, preparation_peak as u64, budget)
+        })?;
+        let root_conversion = original
+            .descriptor()
+            .coherent()
+            .conversion_to(original.descriptor())
+            .map_err(|_| NumericalInputFailure::Original)?;
+        let root_conversion =
+            import_conversion(&root_conversion, context, preparation_peak as u64, budget)?;
+        let root = *prepared.last().ok_or(NumericalInputFailure::Original)?;
+        let converted_root =
+            root_conversion.map_or(Ok(root), |conversion| conversion.apply(root, context))?;
         let actual_bytes = size_of::<Self>()
             .checked_add(
                 leaves
@@ -240,6 +350,13 @@ impl<P: Scalar + 'static> PreparedNumericalInput<P> {
             .and_then(|v| {
                 v.checked_add(prepared.capacity().checked_mul(size_of::<Enclosure<P>>())?)
             })
+            .and_then(|v| {
+                v.checked_add(
+                    conversions
+                        .capacity()
+                        .checked_mul(size_of::<Option<NativeConversion<P>>>())?,
+                )
+            })
             .ok_or(NumericalInputFailure::Original)?;
         let actual_peak = actual_bytes
             .checked_add(
@@ -255,7 +372,10 @@ impl<P: Scalar + 'static> PreparedNumericalInput<P> {
             original,
             leaves,
             snapshots,
+            conversions,
+            root_conversion,
             prepared,
+            converted_root,
             arithmetic_revision: context.revision(),
             retained_bytes: actual_bytes as u64,
         })
@@ -304,14 +424,46 @@ impl<P: Scalar + 'static> PreparedNumericalInput<P> {
         let mut sources = Vec::new();
         sources
             .try_reserve_exact(self.leaves.len())
-            .map_err(|_| NumericalInputFailure::Original)?;
-        for (index, (snapshot, binding)) in self.snapshots.iter().zip(&self.leaves).enumerate() {
+            .map_err(|_| Fault::allocation(AT))?;
+        for (index, ((snapshot, binding), conversion)) in self
+            .snapshots
+            .iter()
+            .zip(&self.leaves)
+            .zip(&self.conversions)
+            .enumerate()
+        {
             let (center, error) = snapshot.numerical_point_paid(heap, &binding.symbols, index)?;
             let actual = point(center, error, context)?;
-            sources.push(actual);
+            sources.push(match conversion {
+                Some(conversion) => conversion.apply(actual, context)?,
+                None => actual,
+            });
         }
-        let slots = evaluate(nodes, &sources, context, Some(&self.prepared))?;
-        slots.last().copied().ok_or(NumericalInputFailure::Original)
+        let slots = evaluate(
+            nodes,
+            &sources,
+            context,
+            Some(&self.prepared),
+            |index, _| {
+                self.prepared
+                    .get(index)
+                    .copied()
+                    .ok_or(NumericalInputFailure::Original)
+            },
+        )?;
+        let root = slots
+            .last()
+            .copied()
+            .ok_or(NumericalInputFailure::Original)?;
+        let converted = self
+            .root_conversion
+            .map_or(Ok(root), |conversion| conversion.apply(root, context))?;
+        if converted.lower() < self.converted_root.lower()
+            || converted.upper() > self.converted_root.upper()
+        {
+            return Err(NumericalInputFailure::Original);
+        }
+        Ok(converted)
     }
 
     /// Exact receiving original retained through the live point construction.
@@ -355,19 +507,25 @@ mod tests {
             NumericalInputNode::Mul(0, 1),
             NumericalInputNode::Neg(2),
         ];
-        let frozen = evaluate(&nodes, &sources, &context, None)?;
+        let frozen = evaluate(&nodes, &sources, &context, None, |_, _| {
+            Err(NumericalInputFailure::Original)
+        })?;
         assert!(frozen[3].contains(Finite::new(P::ONE)?));
         assert!(frozen[3].lower().get() > P::ZERO);
         let mut wrong = frozen.clone();
         wrong[2] = Enclosure::singleton(Finite::ZERO);
         assert!(matches!(
-            evaluate(&nodes, &sources, &context, Some(&wrong)),
+            evaluate(&nodes, &sources, &context, Some(&wrong), |_, _| {
+                Err(NumericalInputFailure::Original)
+            }),
             Err(NumericalInputFailure::Original)
         ));
         let mut wrong = frozen;
         wrong.pop();
         assert!(matches!(
-            evaluate(&nodes, &sources, &context, Some(&wrong)),
+            evaluate(&nodes, &sources, &context, Some(&wrong), |_, _| {
+                Err(NumericalInputFailure::Original)
+            }),
             Err(NumericalInputFailure::Original)
         ));
         Ok(())

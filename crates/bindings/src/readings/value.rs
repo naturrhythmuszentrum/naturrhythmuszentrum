@@ -2,6 +2,7 @@
 //! One defined reading retains its exact source selection and ordered affine map.
 
 use super::{CoordinateFamily, EntryMeaning, ReadingError, meaning, support};
+use crate::{Kind, Role};
 use nrz_cas::{
     Cas, Handle,
     limits::Budget,
@@ -45,6 +46,25 @@ pub struct PhysicalReading {
 }
 
 impl PhysicalReading {
+    /// Whether this selected LC input needs its declared noncoherent point measure.
+    ///
+    /// This class is admitted only by the checked numerical input map. It does not
+    /// acquire the coherent homogeneous recipe used by ordinary operations.
+    #[must_use]
+    pub fn numerical_input_point(&self) -> bool {
+        let [entry] = self.entries() else {
+            return false;
+        };
+        self.sort() == &Sort::Value(AtomicSort::Scalar(Field::Real))
+            && entry.descriptor().role() == Role::Difference
+            && entry.descriptor() != &entry.descriptor().coherent()
+            && matches!(
+                entry.descriptor().kind(),
+                Kind::Named(name, _)
+                    if matches!(name.as_str(), "current" | "voltage" | "resistance")
+            )
+    }
+
     /// Check physical meanings and construct the retained CAS definition.
     /// # Errors
     /// Refuses missing declarations, wrong order/extent, kind/reference/origin changes and limits.

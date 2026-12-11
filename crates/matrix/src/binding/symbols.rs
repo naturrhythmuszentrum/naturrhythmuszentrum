@@ -781,11 +781,22 @@ pub(crate) fn capture<P: Scalar + 'static>(
 ) -> Result<BindingSymbols, HeapError> {
     if let Some(selected) = heap.symbols.selection(handle.key) {
         selected.validate(heap)?;
-        return heap
+        let symbols = heap
             .symbols
             .selection_symbols(handle.key)
             .cloned()
-            .ok_or(HeapError::MissingBinding);
+            .ok_or(HeapError::MissingBinding)?;
+        let reading = selected
+            .group
+            .coverage
+            .readings()
+            .get(selected.index)
+            .ok_or(HeapError::MissingBinding)?
+            .reading();
+        for entry in reading.entries() {
+            symbols.value().check_descriptor(entry.descriptor())?;
+        }
+        return Ok(symbols);
     }
     let base = heap.base_handle(handle)?;
     let view = heap.value(base)?;

@@ -138,6 +138,9 @@ impl Heap {
     ) -> Result<ValueBinding<P>, HeapError> {
         let symbols = super::symbols::capture(self, handle)?;
         if let Some(reading) = self.symbols.selection(handle.key) {
+            if reading.reading().numerical_input_point() {
+                return Err(HeapError::MissingBinding);
+            }
             let record = self.record(handle)?;
             let base = self.base_handle(handle)?;
             let region = reading
