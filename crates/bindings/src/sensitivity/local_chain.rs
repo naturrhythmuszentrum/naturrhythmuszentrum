@@ -210,60 +210,62 @@ impl CheckedLocalChain {
         limits: &LimitsOverride,
         caller: &mut Budget,
     ) -> Result<Rc<Self>, SensitivityError> {
-        caller.work(1, AT)?;
-        if !Rc::ptr_eq(&self.owner, &previous.owner) {
-            return Err(Fault::invalid(InvalidCode::ForeignHandle, AT).into());
-        }
-        let depth = previous
-            .depth
-            .checked_add(1)
-            .ok_or(SensitivityError::ResourceLimit)?;
-        caller.check(BudgetKind::Depth, depth, AT)?;
-        caller.work(1, AT)?;
-        let descriptor = match member {
-            LocalUnaryMember::Square => {
-                let exponent = Rational::from_ratio(2, 1, caller)?;
-                self.owner.registry.power(&previous.descriptor, &exponent)?
+        caller.with_work_phase("bindings-local-chain", "local.append", |caller| {
+            caller.work(1, AT)?;
+            if !Rc::ptr_eq(&self.owner, &previous.owner) {
+                return Err(Fault::invalid(InvalidCode::ForeignHandle, AT).into());
             }
-            LocalUnaryMember::Reciprocal => self.owner.registry.binary(
-                BinaryOp::Divide,
-                &Descriptor::ratio(),
-                &previous.descriptor,
-            )?,
-        };
-        caller.work(1, AT)?;
-        let pairing = PairingWitness::sensitivity(&descriptor, &self.owner.input)?;
-        let retained_slots = previous
-            .retained_slots
-            .checked_add(result_slot(&descriptor, &pairing)?)
-            .ok_or(SensitivityError::ResourceLimit)?;
-        caller.with_retained_payload(retained_slots, AT, |caller| {
-            let old = self.owner.root.declarations().cas()?;
-            old.with_retained_graph(caller, |caller| {
-                let mut store = self.owner.lock_store()?;
-                let headroom = store.with_retained_graph(caller, |budget| {
-                    Ok::<_, SensitivityError>(budget.limits().staged_payload_bytes)
-                })?;
-                // The final graph registration pays one Work after the atomic CAS step.
-                // Keep that amount available so a Work refusal occurs before publication.
-                caller.check(BudgetKind::Work, caller.usage().work.saturating_add(1), AT)?;
-                let mut child_limits = self.owner.cas_limits.resolve(limits)?;
-                child_limits.work = child_limits.work.min(
-                    caller
-                        .limits()
-                        .work
-                        .saturating_sub(caller.usage().work)
-                        .saturating_sub(1),
-                );
-                child_limits.staged_payload_bytes = child_limits
-                    .staged_payload_bytes
-                    .min(store.counts().payload_bytes.saturating_add(headroom));
-                let mut child = Budget::new(child_limits)?;
-                let result = (|| {
-                    let two = match member {
-                        LocalUnaryMember::Square => Some(Rational::from_ratio(2, 1, &mut child)?),
-                        LocalUnaryMember::Reciprocal => None,
-                    };
+            let depth = previous
+                .depth
+                .checked_add(1)
+                .ok_or(SensitivityError::ResourceLimit)?;
+            caller.check(BudgetKind::Depth, depth, AT)?;
+            caller.work(1, AT)?;
+            let (descriptor, exponent) = match member {
+                LocalUnaryMember::Square => {
+                    let exponent = Rational::from_ratio(2, 1, caller)?;
+                    (
+                        self.owner.registry.power(&previous.descriptor, &exponent)?,
+                        Some(exponent),
+                    )
+                }
+                LocalUnaryMember::Reciprocal => (
+                    self.owner.registry.binary(
+                        BinaryOp::Divide,
+                        &Descriptor::ratio(),
+                        &previous.descriptor,
+                    )?,
+                    None,
+                ),
+            };
+            caller.work(1, AT)?;
+            let pairing = PairingWitness::sensitivity(&descriptor, &self.owner.input)?;
+            let retained_slots = previous
+                .retained_slots
+                .checked_add(result_slot(&descriptor, &pairing)?)
+                .ok_or(SensitivityError::ResourceLimit)?;
+            caller.with_retained_payload(retained_slots, AT, |caller| {
+                let old = self.owner.root.declarations().cas()?;
+                old.with_retained_graph(caller, |caller| {
+                    let mut store = self.owner.lock_store()?;
+                    let headroom = store.with_retained_graph(caller, |budget| {
+                        Ok::<_, SensitivityError>(budget.staged_payload_headroom())
+                    })?;
+                    // The final graph registration pays one Work after the atomic CAS step.
+                    // Keep that amount available so a Work refusal occurs before publication.
+                    caller.check(BudgetKind::Work, caller.usage().work.saturating_add(1), AT)?;
+                    let mut child_limits = self.owner.cas_limits.resolve(limits)?;
+                    child_limits.work = child_limits.work.min(
+                        caller
+                            .limits()
+                            .work
+                            .saturating_sub(caller.usage().work)
+                            .saturating_sub(1),
+                    );
+                    child_limits.staged_payload_bytes = child_limits
+                        .staged_payload_bytes
+                        .min(store.counts().payload_bytes.saturating_add(headroom));
+                    let mut child = Budget::new(child_limits)?;
                     let premises = [
                         self.owner.one_judgment.clone(),
                         previous.step.judgment.clone(),
@@ -272,7 +274,7 @@ impl CheckedLocalChain {
                         LocalUnaryMember::Square => &premises[1..],
                         LocalUnaryMember::Reciprocal => &premises[..],
                     };
-                    self.owner.chain.append_member_step(
+                    let result = self.owner.chain.append_member_step(
                         &mut store,
                         &self.owner.coordinate,
                         selected,
@@ -283,25 +285,25 @@ impl CheckedLocalChain {
                                 &previous.step,
                                 &self.owner.one_value,
                                 candidate,
-                                two.as_ref(),
+                                exponent.as_ref(),
                             )
                         },
-                    )
-                })();
-                caller.work(child.usage().work, AT)?;
-                let step = result?;
-                store.with_retained_graph(caller, |_| Ok::<_, SensitivityError>(()))?;
-                drop(store);
-                Ok(Rc::new(Self {
-                    owner: Rc::clone(&self.owner),
-                    parent: Some(Rc::clone(previous)),
-                    member: Some(member),
-                    step,
-                    descriptor,
-                    pairing,
-                    depth,
-                    retained_slots,
-                }))
+                    );
+                    caller.work(child.usage().work, AT)?;
+                    let step = result?;
+                    store.with_retained_graph(caller, |_| Ok::<_, SensitivityError>(()))?;
+                    drop(store);
+                    Ok(Rc::new(Self {
+                        owner: Rc::clone(&self.owner),
+                        parent: Some(Rc::clone(previous)),
+                        member: Some(member),
+                        step,
+                        descriptor,
+                        pairing,
+                        depth,
+                        retained_slots,
+                    }))
+                })
             })
         })
     }
@@ -318,7 +320,8 @@ impl Context {
     ///
     /// # Errors
     /// Refuses changed source evidence, a non-scalar Jacobian or exhausted
-    /// admission; every child Work prefix is transferred to the caller.
+    /// admission; every child Work prefix is transferred to the caller. The
+    /// context and source sensitivity are consumed on every refusal.
     #[expect(
         clippy::too_many_lines,
         reason = "root preparation replays and retains one fixed-context source"
@@ -330,172 +333,256 @@ impl Context {
         limits: &LimitsOverride,
         caller: &mut Budget,
     ) -> Result<Rc<CheckedLocalChain>, SensitivityError> {
-        caller.work(1, AT)?;
-        if previous.coordinates().len() != 1
-            || previous.coordinates()[0] != coordinate
-            || previous.originals().len() != 1
-            || previous.inputs().len() != 1
-            || previous.outputs().len() != 1
-        {
-            return Err(SensitivityError::Coordinates);
-        }
-        self.check_all_cumulative(caller)?;
-        let remaining = caller.limits().work.saturating_sub(caller.usage().work);
-        let mut child_limits = limits.clone();
-        child_limits.work = Some(child_limits.work.unwrap_or(u64::MAX).min(remaining));
-        let mut graph = Graph::new_charged(&self, &child_limits, caller)?;
-        let imported = (|| {
-            if previous.obligations().iter().any(|obligation| {
-                matches!(obligation, SensitivityObligation::Nonzero { coordinate: 0 })
-            }) {
-                let input = graph.term(Operator::Free(coordinate.into()), &[])?;
-                graph.nonzero_context(&[(0, input)])?;
+        caller.with_work_phase("bindings-local-chain", "local.start", |caller| {
+            caller.work(1, AT)?;
+            if previous.coordinates().len() != 1
+                || previous.coordinates()[0] != coordinate
+                || previous.originals().len() != 1
+                || previous.inputs().len() != 1
+                || previous.outputs().len() != 1
+            {
+                return Err(SensitivityError::Coordinates);
             }
-            let old = previous.declarations().cas()?;
-            let witness = previous
-                .jacobian()
-                .witnesses()
-                .first()
-                .ok_or(SensitivityError::WitnessMismatch)?;
-            let placeholder = Budget::new(graph.budget.limits().clone())?;
-            let mut accounting = std::mem::replace(&mut graph.budget, placeholder);
-            let result = old.with_retained_graph(&mut accounting, |budget| {
-                std::mem::swap(&mut graph.budget, budget);
-                let result = (|| {
-                    let bytes = old.export_witness(witness, &mut graph.budget)?;
-                    let expected = rebuild_judgment(&mut graph, &old, witness.judgment())?;
-                    let replayed = graph.budget.with_retained_payload(
-                        u64::try_from(bytes.len()).map_err(|_| SensitivityError::ResourceLimit)?,
-                        AT,
-                        |budget| graph.cas.replay(&bytes, &expected, budget),
-                    )?;
-                    let one = Rational::from_ratio(1, 1, &mut graph.budget)?;
-                    let one = graph.constant(one)?;
-                    let zero = Rational::from_ratio(0, 1, &mut graph.budget)?;
-                    let zero = graph.constant(zero)?;
-                    let constant = graph.cas.check_proof(
-                        &graph.context,
-                        &[ApplicationDraft {
-                            rule: Primitive::DifferentiateConstant,
-                            context: graph.context.clone(),
-                            conclusion: Statement::DerivativeOn {
-                                function: one,
-                                derivative: zero,
-                                coordinate: coordinate.into(),
-                                domain: graph.domain.clone(),
-                            },
-                            premises: Vec::new(),
-                            substitutions: Vec::new(),
-                            certificate: Certificate::None,
-                        }],
-                        &mut graph.budget,
-                    )?;
-                    let chain = graph.cas.local_chain(&graph.context, &mut graph.budget)?;
-                    let root =
-                        chain.import_derivative(&mut graph.cas, &replayed, &mut graph.budget)?;
-                    let one_judgment =
-                        chain.import_derivative(&mut graph.cas, &constant, &mut graph.budget)?;
-                    let (one_value, _) = chain.derivative_endpoints(&one_judgment)?;
-                    Ok::<_, SensitivityError>((chain, root, replayed, one_judgment, one_value))
-                })();
-                std::mem::swap(&mut graph.budget, budget);
+            self.check_all_cumulative(caller)?;
+            let remaining = caller.limits().work.saturating_sub(caller.usage().work);
+            let mut child_limits = limits.clone();
+            child_limits.work = Some(child_limits.work.unwrap_or(u64::MAX).min(remaining));
+            let mut graph = Graph::new_charged(&self, &child_limits, caller)?;
+            let imported = (|| {
+                if previous.obligations().iter().any(|obligation| {
+                    matches!(obligation, SensitivityObligation::Nonzero { coordinate: 0 })
+                }) {
+                    let input = graph.term(Operator::Free(coordinate.into()), &[])?;
+                    graph.nonzero_context(&[(0, input)])?;
+                }
+                let old = previous.declarations().cas()?;
+                let witness = previous
+                    .jacobian()
+                    .witnesses()
+                    .first()
+                    .ok_or(SensitivityError::WitnessMismatch)?;
+                let placeholder = Budget::new(graph.budget.limits().clone())?;
+                let mut accounting = std::mem::replace(&mut graph.budget, placeholder);
+                let result = old.with_retained_graph(&mut accounting, |budget| {
+                    std::mem::swap(&mut graph.budget, budget);
+                    let result = (|| {
+                        let bytes = old.export_witness(witness, &mut graph.budget)?;
+                        let expected = rebuild_judgment(&mut graph, &old, witness.judgment())?;
+                        let replayed = graph.budget.with_retained_payload(
+                            u64::try_from(bytes.len())
+                                .map_err(|_| SensitivityError::ResourceLimit)?,
+                            AT,
+                            |budget| graph.cas.replay(&bytes, &expected, budget),
+                        )?;
+                        let one = Rational::from_ratio(1, 1, &mut graph.budget)?;
+                        let one = graph.constant(one)?;
+                        let zero = Rational::from_ratio(0, 1, &mut graph.budget)?;
+                        let zero = graph.constant(zero)?;
+                        let constant = graph.cas.check_proof(
+                            &graph.context,
+                            &[ApplicationDraft {
+                                rule: Primitive::DifferentiateConstant,
+                                context: graph.context.clone(),
+                                conclusion: Statement::DerivativeOn {
+                                    function: one,
+                                    derivative: zero,
+                                    coordinate: coordinate.into(),
+                                    domain: graph.domain.clone(),
+                                },
+                                premises: Vec::new(),
+                                substitutions: Vec::new(),
+                                certificate: Certificate::None,
+                            }],
+                            &mut graph.budget,
+                        )?;
+                        let chain = graph.cas.local_chain(&graph.context, &mut graph.budget)?;
+                        let root = chain.import_derivative(
+                            &mut graph.cas,
+                            &replayed,
+                            &mut graph.budget,
+                        )?;
+                        let one_judgment = chain.import_derivative(
+                            &mut graph.cas,
+                            &constant,
+                            &mut graph.budget,
+                        )?;
+                        let (one_value, _) = chain.derivative_endpoints(&one_judgment)?;
+                        Ok::<_, SensitivityError>((chain, root, replayed, one_judgment, one_value))
+                    })();
+                    std::mem::swap(&mut graph.budget, budget);
+                    result
+                });
+                graph.budget = accounting;
                 result
+            })();
+            caller.work(graph.budget.usage().work, AT)?;
+            let context = graph.context.clone();
+            drop(graph);
+            let (chain, judgment, root_witness, one_judgment, one_value) = imported?;
+            let (value, derivative) = chain.derivative_endpoints(&judgment)?;
+            let descriptor = previous.outputs()[0].clone();
+            let input = previous.inputs()[0].clone();
+            let pairing = PairingWitness::sensitivity(&descriptor, &input)?;
+            let Self {
+                cas,
+                registry,
+                cas_limits,
+                ..
+            } = self;
+            let owner = Rc::new(LocalOwner {
+                store: Arc::new(Mutex::new(cas.into_inner())),
+                chain,
+                context,
+                root_witness,
+                one_judgment,
+                one_value,
+                root: previous,
+                registry,
+                cas_limits,
+                coordinate: coordinate.into(),
+                input,
             });
-            graph.budget = accounting;
-            result
-        })();
-        caller.work(graph.budget.usage().work, AT)?;
-        let context = graph.context.clone();
-        drop(graph);
-        let (chain, judgment, root_witness, one_judgment, one_value) = imported?;
-        let (value, derivative) = chain.derivative_endpoints(&judgment)?;
-        let descriptor = previous.outputs()[0].clone();
-        let input = previous.inputs()[0].clone();
-        let pairing = PairingWitness::sensitivity(&descriptor, &input)?;
-        let Self {
-            cas,
-            registry,
-            cas_limits,
-            ..
-        } = self;
-        let owner = Rc::new(LocalOwner {
-            store: Arc::new(Mutex::new(cas.into_inner())),
-            chain,
-            context,
-            root_witness,
-            one_judgment,
-            one_value,
-            root: previous,
-            registry,
-            cas_limits,
-            coordinate: coordinate.into(),
-            input,
-        });
-        let owner_slot = u64::try_from(std::mem::size_of::<LocalOwner>())
-            .ok()
-            .and_then(|bytes| bytes.checked_add(u64::try_from(coordinate.len()).ok()?))
-            .and_then(|bytes| bytes.checked_add(owner.input.logical_extent()?))
-            .and_then(|bytes| {
-                bytes.checked_add(u64::try_from(owner.root_witness.exported_byte_len()).ok()?)
-            })
-            .and_then(|bytes| {
-                bytes.checked_add(
-                    u64::try_from(std::mem::size_of_val(owner.root_witness.hypotheses())).ok()?,
-                )
-            })
-            .and_then(|bytes| {
-                bytes.checked_add(
-                    u64::try_from(std::mem::size_of_val(
-                        owner.root_witness.judgment().residuals.as_slice(),
-                    ))
-                    .ok()?,
-                )
-            })
-            .ok_or(SensitivityError::ResourceLimit)?;
-        let retained_slots = owner_slot
-            .checked_add(result_slot(&descriptor, &pairing)?)
-            .ok_or(SensitivityError::ResourceLimit)?;
-        caller.with_retained_payload(retained_slots, AT, |caller| {
-            let old = owner.root.declarations().cas()?;
-            old.with_retained_graph(caller, |caller| {
-                let store = owner.lock_store()?;
-                store.with_retained_graph(caller, |_| Ok::<_, SensitivityError>(()))
-            })
-        })?;
-        Ok(Rc::new(CheckedLocalChain {
-            owner,
-            parent: None,
-            member: None,
-            step: LocalMemberStep {
-                value,
-                derivative,
-                judgment,
-            },
-            descriptor,
-            pairing,
-            depth: 0,
-            retained_slots,
-        }))
+            let owner_slot = u64::try_from(std::mem::size_of::<LocalOwner>())
+                .ok()
+                .and_then(|bytes| bytes.checked_add(u64::try_from(coordinate.len()).ok()?))
+                .and_then(|bytes| bytes.checked_add(owner.input.logical_extent()?))
+                .and_then(|bytes| {
+                    bytes.checked_add(u64::try_from(owner.root_witness.exported_byte_len()).ok()?)
+                })
+                .and_then(|bytes| {
+                    bytes.checked_add(
+                        u64::try_from(std::mem::size_of_val(owner.root_witness.hypotheses()))
+                            .ok()?,
+                    )
+                })
+                .and_then(|bytes| {
+                    bytes.checked_add(
+                        u64::try_from(std::mem::size_of_val(
+                            owner.root_witness.judgment().residuals.as_slice(),
+                        ))
+                        .ok()?,
+                    )
+                })
+                .ok_or(SensitivityError::ResourceLimit)?;
+            let retained_slots = owner_slot
+                .checked_add(result_slot(&descriptor, &pairing)?)
+                .ok_or(SensitivityError::ResourceLimit)?;
+            caller.with_retained_payload(retained_slots, AT, |caller| {
+                let old = owner.root.declarations().cas()?;
+                old.with_retained_graph(caller, |caller| {
+                    let store = owner.lock_store()?;
+                    store.with_retained_graph(caller, |_| Ok::<_, SensitivityError>(()))
+                })
+            })?;
+            Ok(Rc::new(CheckedLocalChain {
+                owner,
+                parent: None,
+                member: None,
+                step: LocalMemberStep {
+                    value,
+                    derivative,
+                    judgment,
+                },
+                descriptor,
+                pairing,
+                depth: 0,
+                retained_slots,
+            }))
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::rc::Rc;
+    use std::sync::{Arc, LazyLock, Mutex};
 
-    use nrz_cas::FaultKind;
+    use tracing::field::{Field, Visit};
+    use tracing::span::{Attributes, Id, Record};
+    use tracing::{Event, Metadata, Subscriber};
+
     use nrz_cas::limits::{Budget, BudgetKind, Limits, LimitsOverride};
     use nrz_cas::proof::{
         ApplicationDraft, Certificate, ChainCell, Primitive, Statement, VerifiedWitness,
     };
     use nrz_cas::syntax::Operator;
     use nrz_cas::syntax::{AtomicSort, Draft, ExpressionDraft, PredicateKind, Sort};
+    use nrz_cas::{FaultKind, InvalidCode};
     use nrz_cas::{Rational, Reference};
 
     use super::{CheckedLocalChain, LocalUnaryMember};
     use crate::SensitivityError;
     use crate::sensitivity::SensitivityRecipe;
     use crate::{Context, Declaration, Descriptor, Evidence, ExponentPolicy, Registry};
+
+    static OBSERVERS: Mutex<()> = Mutex::new(());
+    static NOOP: LazyLock<tracing::Dispatch> =
+        LazyLock::new(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new()));
+
+    #[derive(Default)]
+    struct WorkSpan {
+        family: String,
+        operation: String,
+        entry: Option<u64>,
+        exit: Option<u64>,
+    }
+
+    impl Visit for WorkSpan {
+        fn record_str(&mut self, field: &Field, value: &str) {
+            match field.name() {
+                "family" => self.family = value.into(),
+                "operation" => self.operation = value.into(),
+                _ => {}
+            }
+        }
+
+        fn record_u64(&mut self, field: &Field, value: u64) {
+            if field.name() == "work" {
+                self.exit = Some(value);
+                self.entry.get_or_insert(value);
+            }
+        }
+
+        fn record_debug(&mut self, _field: &Field, _value: &dyn std::fmt::Debug) {}
+    }
+
+    struct WorkObserver(Arc<Mutex<Vec<WorkSpan>>>);
+
+    impl Subscriber for WorkObserver {
+        fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+            metadata.name() == "nrz.work.phase"
+        }
+
+        fn new_span(&self, attributes: &Attributes<'_>) -> Id {
+            let mut spans = self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut span = WorkSpan::default();
+            attributes.record(&mut span);
+            spans.push(span);
+            Id::from_u64(u64::try_from(spans.len()).unwrap_or(u64::MAX))
+        }
+
+        fn record(&self, id: &Id, values: &Record<'_>) {
+            let mut spans = self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(span) = usize::try_from(id.into_u64())
+                .ok()
+                .and_then(|index| index.checked_sub(1))
+                .and_then(|index| spans.get_mut(index))
+            {
+                values.record(span);
+            }
+        }
+
+        fn record_follows_from(&self, _span: &Id, _follows: &Id) {}
+        fn event(&self, _event: &Event<'_>) {}
+        fn enter(&self, _id: &Id) {}
+        fn exit(&self, _id: &Id) {}
+    }
 
     fn builder() -> Result<Context, Box<dyn std::error::Error>> {
         let mut builder = Context::with_real_symbols(
@@ -734,7 +821,7 @@ mod tests {
             .counts()
             .payload_bytes;
         let mut below = Budget::new(Limits {
-            work: 4_768,
+            work: 4_640,
             ..Limits::default()
         })?;
         let refusal = current.append(
@@ -755,7 +842,7 @@ mod tests {
             .payload_bytes;
         assert_eq!(before, after);
         let mut exact = Budget::new(Limits {
-            work: 4_769,
+            work: 4_641,
             ..Limits::default()
         })?;
         let next = current.append(
@@ -763,7 +850,7 @@ mod tests {
             &LimitsOverride::default(),
             &mut exact,
         )?;
-        assert_eq!(exact.usage().work, 4_769);
+        assert_eq!(exact.usage().work, 4_641);
         Ok(next)
     }
 
@@ -802,15 +889,14 @@ mod tests {
             work: 1,
             ..Limits::default()
         })?;
+        let refusal = first.append_from(
+            &foreign,
+            LocalUnaryMember::Square,
+            &LimitsOverride::default(),
+            &mut caller,
+        );
         assert!(
-            first
-                .append_from(
-                    &foreign,
-                    LocalUnaryMember::Square,
-                    &LimitsOverride::default(),
-                    &mut caller,
-                )
-                .is_err()
+            matches!(refusal, Err(SensitivityError::Algebra(fault)) if fault.kind == FaultKind::Invalid(InvalidCode::ForeignHandle))
         );
         assert_eq!(caller.usage().work, 1);
         let mut below = Budget::new(Limits {
@@ -847,6 +933,68 @@ mod tests {
         Ok(())
     }
 
+    /// A panic while a caller holds the shared store poisons subsequent entries.
+    /// # Panics
+    /// Panics inside the operation deliberately; the control catches that panic.
+    /// ´test:unit:derivative-local-owner-poisoned-store´
+    #[test]
+    fn derivative_local_owner_poisoned_store() -> Result<(), Box<dyn std::error::Error>> {
+        let root = root()?;
+        let mut caller = Budget::new(Limits::default())?;
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _result =
+                root.with_retained_graph(&mut caller, |_| -> Result<(), SensitivityError> {
+                    panic!("deliberately poison the retained store")
+                });
+        }));
+        assert!(panicked.is_err());
+        let refusal = root.append(
+            LocalUnaryMember::Square,
+            &LimitsOverride::default(),
+            &mut caller,
+        );
+        assert!(
+            matches!(refusal, Err(SensitivityError::Algebra(fault)) if fault.kind == FaultKind::Invalid(InvalidCode::Reference))
+        );
+        Ok(())
+    }
+
+    /// The caller-side receipt covers the complete Square append Work.
+    /// ´test:unit:derivative-local-owner-append-receipt´
+    #[test]
+    fn derivative_local_owner_append_receipt() -> Result<(), Box<dyn std::error::Error>> {
+        let _guard = OBSERVERS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        LazyLock::force(&NOOP);
+        let root = root()?;
+        let spans = Arc::new(Mutex::new(Vec::new()));
+        let mut caller = Budget::new(Limits::default())?;
+        tracing::subscriber::with_default(WorkObserver(Arc::clone(&spans)), || {
+            tracing::callsite::rebuild_interest_cache();
+            root.append(
+                LocalUnaryMember::Square,
+                &LimitsOverride::default(),
+                &mut caller,
+            )
+        })?;
+        assert_eq!(caller.usage().work, 4_641);
+        let append = {
+            let spans = spans
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            spans
+                .iter()
+                .filter(|span| {
+                    span.family == "bindings-local-chain" && span.operation == "local.append"
+                })
+                .map(|span| (span.entry, span.exit))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(append, [(Some(0), Some(4_641))]);
+        Ok(())
+    }
+
     /// One local Square layer pays the same Work at depths two and six.
     /// ´test:unit:derivative-local-owner-depth-work´
     #[test]
@@ -858,7 +1006,7 @@ mod tests {
         for depth in 1..=6 {
             let spent = if depth == 2 || depth == 6 {
                 current = square_at_work_boundary(&current)?;
-                4_769
+                4_641
             } else {
                 let before = caller.usage().work;
                 current = current.append(
@@ -875,7 +1023,7 @@ mod tests {
                 sixth = Some(spent);
             }
         }
-        assert_eq!(second, Some(4_769));
+        assert_eq!(second, Some(4_641));
         assert_eq!(sixth, second);
         Ok(())
     }
@@ -1065,22 +1213,63 @@ mod tests {
         Ok(())
     }
 
-    /// One Square layer fits 74,761 bytes of caller headroom and refuses one below.
+    /// One Square layer fits 75,017 bytes of caller headroom and refuses one below.
     /// ´test:unit:derivative-local-owner-staged-headroom´
     #[test]
     fn derivative_local_owner_staged_headroom() -> Result<(), Box<dyn std::error::Error>> {
-        staged_attempt(74_761, true)?;
-        staged_attempt(74_760, false)?;
+        staged_attempt(75_017, true)?;
+        staged_attempt(75_016, false)?;
         Ok(())
     }
 
-    /// The caller pays 4,769 Work for one Square layer; its next entry cannot restart that allowance.
+    fn staged_with_other_owner(
+        headroom: u64,
+        succeeds: bool,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let other = root()?;
+        let root = root()?;
+        let mut measure = Budget::new(Limits::default())?;
+        let ceiling = measure.limits().staged_payload_bytes;
+        let unrelated = other.with_retained_graph(&mut measure, |budget| {
+            Ok::<_, SensitivityError>(ceiling.saturating_sub(budget.staged_payload_headroom()))
+        })?;
+        let mut caller = Budget::new(Limits {
+            staged_payload_bytes: unrelated
+                .checked_add(headroom)
+                .ok_or("staged limit overflow")?,
+            ..Limits::default()
+        })?;
+        let before = root.owner.lock_store()?.counts().payload_bytes;
+        let attempt = other.with_retained_graph(&mut caller, |budget| {
+            root.append(LocalUnaryMember::Square, &LimitsOverride::default(), budget)
+        });
+        if succeeds {
+            attempt?;
+        } else {
+            assert!(
+                matches!(attempt, Err(SensitivityError::Algebra(fault)) if matches!(fault.kind, FaultKind::Exhausted { budget: BudgetKind::StagedPayloadBytes, .. }))
+            );
+            assert_eq!(root.owner.lock_store()?.counts().payload_bytes, before);
+        }
+        Ok(())
+    }
+
+    /// An unrelated registered owner is deducted before the child staged cap.
+    /// ´test:unit:derivative-local-owner-registered-headroom´
+    #[test]
+    fn derivative_local_owner_registered_headroom() -> Result<(), Box<dyn std::error::Error>> {
+        staged_with_other_owner(75_017, true)?;
+        staged_with_other_owner(75_016, false)?;
+        Ok(())
+    }
+
+    /// The caller pays 4,641 Work for one Square layer; its next entry cannot restart that allowance.
     /// ´test:unit:derivative-local-owner-work-boundary´
     #[test]
     fn derivative_local_owner_work_boundary() -> Result<(), Box<dyn std::error::Error>> {
         let first = root()?;
         let limits = Limits {
-            work: 4_769,
+            work: 4_641,
             ..Limits::default()
         };
         let mut caller = Budget::new(limits)?;
@@ -1089,7 +1278,7 @@ mod tests {
             &LimitsOverride::default(),
             &mut caller,
         )?;
-        assert_eq!(caller.usage().work, 4_769);
+        assert_eq!(caller.usage().work, 4_641);
         let second = first.append(
             LocalUnaryMember::Square,
             &LimitsOverride::default(),
@@ -1107,7 +1296,7 @@ mod tests {
             .counts()
             .payload_bytes;
         let limits = Limits {
-            work: 4_768,
+            work: 4_640,
             ..Limits::default()
         };
         let mut caller = Budget::new(limits)?;
@@ -1155,7 +1344,26 @@ mod tests {
         Ok(())
     }
 
-    /// A refusal during child rational setup transfers its spent prefix to the caller.
+    /// A wrong root coordinate refuses after its prepaid entry without an owner.
+    /// ´test:unit:derivative-local-owner-start-coordinate-refusal´
+    #[test]
+    fn derivative_local_owner_start_coordinate_refusal() -> Result<(), Box<dyn std::error::Error>> {
+        let first = builder()?;
+        let square = first.parse("square", "x^2")?;
+        let source = first.check_square_pair(&square, "x", &LimitsOverride::default())?;
+        let mut caller = Budget::new(Limits::default())?;
+        let refusal = builder()?.start_local_derivative_chain(
+            source,
+            "other",
+            &LimitsOverride::default(),
+            &mut caller,
+        );
+        assert!(matches!(refusal, Err(SensitivityError::Coordinates)));
+        assert_eq!(caller.usage().work, 1);
+        Ok(())
+    }
+
+    /// A child Work refusal after a partial charge transfers its spent prefix.
     /// ´test:unit:derivative-local-owner-early-child-work´
     #[test]
     fn derivative_local_owner_early_child_work() -> Result<(), Box<dyn std::error::Error>> {
@@ -1179,37 +1387,27 @@ mod tests {
         assert!(
             matches!(empty_child, Err(SensitivityError::Algebra(fault)) if matches!(fault.kind, FaultKind::Exhausted { budget: BudgetKind::Work, .. }))
         );
-        let mut complete_literal = Budget::new(Limits::default())?;
-        nrz_cas::Rational::from_ratio(2, 1, &mut complete_literal)?;
-        let partial_limit = complete_literal
-            .usage()
-            .work
-            .checked_sub(1)
-            .ok_or("literal construction used no Work")?;
-        let mut partial_literal = Budget::new(Limits {
-            work: partial_limit,
-            ..Limits::default()
-        })?;
-        let partial = nrz_cas::Rational::from_ratio(2, 1, &mut partial_literal);
+        let mut found = false;
+        for allowance in [128, 256, 512, 1_024] {
+            let mut caller = Budget::new(Limits::default())?;
+            let spent_child = root.append(
+                LocalUnaryMember::Square,
+                &LimitsOverride {
+                    work: Some(allowance),
+                    ..LimitsOverride::default()
+                },
+                &mut caller,
+            );
+            if matches!(spent_child, Err(SensitivityError::Algebra(fault)) if matches!(fault.kind, FaultKind::Exhausted { budget: BudgetKind::Work, .. }))
+                && caller.usage().work > zero.usage().work
+            {
+                found = true;
+                break;
+            }
+        }
         assert!(
-            matches!(partial, Err(fault) if matches!(fault.kind, FaultKind::Exhausted { budget: BudgetKind::Work, .. }))
-        );
-        assert!(partial_literal.usage().work > 0);
-        let mut one = Budget::new(Limits::default())?;
-        let spent_child = root.append(
-            LocalUnaryMember::Square,
-            &LimitsOverride {
-                work: Some(partial_limit),
-                ..LimitsOverride::default()
-            },
-            &mut one,
-        );
-        assert!(
-            matches!(spent_child, Err(SensitivityError::Algebra(fault)) if matches!(fault.kind, FaultKind::Exhausted { budget: BudgetKind::Work, .. }))
-        );
-        assert_eq!(
-            one.usage().work - zero.usage().work,
-            partial_literal.usage().work
+            found,
+            "a bounded child allowance must charge before refusing"
         );
         let after = root
             .owner
