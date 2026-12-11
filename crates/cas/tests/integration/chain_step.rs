@@ -2,17 +2,1313 @@
 //! Public checked chain-step identities and refusal boundaries.
 
 use crate::test_api::Handle;
+use crate::test_api::Rational;
+use crate::test_api::domain::Layer;
+use crate::test_api::domain::{AssumptionDraft, ContextDraft};
 use crate::test_api::limits::{Budget, BudgetKind};
 use crate::test_api::proof::Primitive;
 use crate::test_api::proof::{ChainCell, VerifiedWitness};
+use crate::test_api::proof::{Judgment, LocalChain, LocalHandle, Statement};
 use crate::test_api::syntax::Operator;
-use crate::test_api::{FaultKind, InvalidCode};
+use crate::test_api::syntax::PredicateKind;
+use crate::test_api::syntax::{AtomicSort, Draft, ExpressionDraft, Sort};
+use crate::test_api::{FaultKind, InvalidCode, Reference};
 use crate::testing::budgets::derivation_budget as budget;
 use crate::testing::common::TestResult;
 use crate::testing::requests::Fixture;
 use crate::testing::witness;
 
 const FIRST: ChainCell = ChainCell { row: 0, column: 0 };
+
+fn local_square_case() -> TestResult<(Fixture, LocalChain, LocalHandle, Judgment)> {
+    let mut fixture = Fixture::new(&["x"])?;
+    let (x, seed) = variable_derivative(&mut fixture, "x")?;
+    let chain = fixture.cas.local_chain(&fixture.context, &mut budget()?)?;
+    let root = chain.import_derivative(&mut fixture.cas, &seed, &mut budget()?)?;
+    let (local_x, local_one) = chain.derivative_endpoints(&root)?;
+    let two = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Rational(Rational::parse("2", &mut budget()?)?),
+        &[],
+        &mut budget()?,
+    )?;
+    let square = chain.append_expression(
+        &mut fixture.cas,
+        Operator::IntegerPower(2),
+        std::slice::from_ref(&local_x),
+        &mut budget()?,
+    )?;
+    let power = chain.append_expression(
+        &mut fixture.cas,
+        Operator::IntegerPower(1),
+        std::slice::from_ref(&local_x),
+        &mut budget()?,
+    )?;
+    let partial = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Mul,
+        &[two, power],
+        &mut budget()?,
+    )?;
+    let derivative = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Mul,
+        &[partial, local_one],
+        &mut budget()?,
+    )?;
+    let checked = chain.append_derivative(
+        &mut fixture.cas,
+        &square,
+        &derivative,
+        "x",
+        &[root],
+        &mut budget()?,
+    )?;
+    let (indexed_square, indexed_derivative) =
+        power_formula(&mut fixture, &x, &derivative_of(&seed)?, 2)?;
+    let expected = Judgment {
+        context: fixture.context.clone(),
+        layer: Layer::Pointwise,
+        space: None,
+        statement: Statement::DerivativeOn {
+            function: indexed_square,
+            derivative: indexed_derivative,
+            coordinate: "x".into(),
+            domain: fixture.domain.clone(),
+        },
+        residuals: Vec::new(),
+    };
+    Ok((fixture, chain, checked, expected))
+}
+
+/// Local cells check a Square layer and export its exact ordinary theorem.
+/// ´test:integration:cas-local-chain-square-export´
+#[test]
+fn cas_local_chain_square_export() -> TestResult {
+    let (mut fixture, chain, checked, expected) = local_square_case()?;
+    let mut meter = budget()?;
+    let exported = chain.export(&mut fixture.cas, &checked, &expected, &mut meter)?;
+    assert_eq!(exported.judgment(), &expected);
+    assert_eq!(meter.usage().work, 19_786);
+    assert_eq!(exported.exported_byte_len(), 737);
+    Ok(())
+}
+
+fn local_export_attempt(
+    work: Option<u64>,
+    witness_bytes: Option<u64>,
+) -> TestResult<(Result<usize, crate::test_api::Fault>, u64)> {
+    let (mut fixture, chain, checked, expected) = local_square_case()?;
+    let mut limits = budget()?.limits().clone();
+    if let Some(work) = work {
+        limits.work = work;
+    }
+    if let Some(witness_bytes) = witness_bytes {
+        limits.witness_bytes = witness_bytes;
+    }
+    let mut ledger = Budget::new(limits)?;
+    let result = chain
+        .export(&mut fixture.cas, &checked, &expected, &mut ledger)
+        .map(|witness| witness.exported_byte_len());
+    Ok((result, ledger.usage().work))
+}
+
+/// Local export checks the complete Work and portable-byte limits before authority escapes.
+/// ´test:integration:cas-local-chain-export-boundaries´
+#[test]
+fn cas_local_chain_export_boundaries() -> TestResult {
+    const EXPORT_WORK: u64 = 19_786;
+    const WITNESS_BYTES: u64 = 737;
+    let (ordinary, work) = local_export_attempt(None, None)?;
+    let bytes = u64::try_from(ordinary?).map_err(|_| "witness size")?;
+    assert_eq!(work, EXPORT_WORK);
+    assert_eq!(bytes, WITNESS_BYTES);
+    let (exact, charged) = local_export_attempt(Some(EXPORT_WORK), Some(WITNESS_BYTES))?;
+    assert_eq!(
+        u64::try_from(exact?).map_err(|_| "witness size")?,
+        WITNESS_BYTES
+    );
+    assert_eq!(charged, EXPORT_WORK);
+    let (below_work, charged) = local_export_attempt(Some(EXPORT_WORK - 1), None)?;
+    assert!(
+        matches!(below_work, Err(error) if matches!(error.kind, FaultKind::Exhausted { budget: BudgetKind::Work, .. }))
+    );
+    assert!(charged > 0);
+    let (below_bytes, _) = local_export_attempt(None, Some(WITNESS_BYTES - 1))?;
+    assert!(
+        matches!(below_bytes, Err(error) if matches!(error.kind, FaultKind::Exhausted { budget: BudgetKind::WitnessBytes, .. }))
+    );
+    Ok(())
+}
+
+/// Each failed export leaves the same local root available for a later replay.
+/// ´test:integration:cas-local-chain-export-refusal-retains-root´
+#[test]
+fn cas_local_chain_export_refusal_retains_root() -> TestResult {
+    let (mut fixture, chain, root, expected) = local_square_case()?;
+    let (ordinary, work) = local_export_attempt(None, None)?;
+    let bytes = u64::try_from(ordinary?).map_err(|_| "witness size")?;
+    let mut limits = budget()?.limits().clone();
+    limits.work = work - 1;
+    let refused_work = chain.export(
+        &mut fixture.cas,
+        &root,
+        &expected,
+        &mut Budget::new(limits)?,
+    );
+    assert!(
+        matches!(refused_work, Err(error) if matches!(error.kind, FaultKind::Exhausted { budget: BudgetKind::Work, .. }))
+    );
+    let mut limits = budget()?.limits().clone();
+    limits.witness_bytes = bytes - 1;
+    let refused_bytes = chain.export(
+        &mut fixture.cas,
+        &root,
+        &expected,
+        &mut Budget::new(limits)?,
+    );
+    assert!(
+        matches!(refused_bytes, Err(error) if matches!(error.kind, FaultKind::Exhausted { budget: BudgetKind::WitnessBytes, .. }))
+    );
+    let mut wrong = expected.clone();
+    if let Statement::DerivativeOn {
+        function,
+        derivative,
+        ..
+    } = &mut wrong.statement
+    {
+        *derivative = function.clone();
+    }
+    let refused_expected = chain.export(&mut fixture.cas, &root, &wrong, &mut budget()?);
+    assert!(
+        matches!(refused_expected, Err(error) if error.kind == FaultKind::Invalid(InvalidCode::EndpointMismatch))
+    );
+    let accepted = chain.export(&mut fixture.cas, &root, &expected, &mut budget()?)?;
+    assert_eq!(accepted.judgment(), &expected);
+    Ok(())
+}
+
+fn local_power_formula(
+    chain: &LocalChain,
+    fixture: &mut Fixture,
+    base: &LocalHandle,
+    incoming: &LocalHandle,
+) -> TestResult<(LocalHandle, LocalHandle)> {
+    let function = chain.append_expression(
+        &mut fixture.cas,
+        Operator::IntegerPower(2),
+        std::slice::from_ref(base),
+        &mut budget()?,
+    )?;
+    let coefficient = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Rational(Rational::parse("2", &mut budget()?)?),
+        &[],
+        &mut budget()?,
+    )?;
+    let power = chain.append_expression(
+        &mut fixture.cas,
+        Operator::IntegerPower(1),
+        std::slice::from_ref(base),
+        &mut budget()?,
+    )?;
+    let local = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Mul,
+        &[coefficient, power],
+        &mut budget()?,
+    )?;
+    let derivative = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Mul,
+        &[local, incoming.clone()],
+        &mut budget()?,
+    )?;
+    Ok((function, derivative))
+}
+
+fn local_square_step(
+    chain: &LocalChain,
+    fixture: &mut Fixture,
+    predecessor: LocalHandle,
+    ledger: &mut Budget,
+) -> Result<LocalHandle, crate::test_api::Fault> {
+    let (value, incoming) = chain.derivative_endpoints(&predecessor)?;
+    let square = chain.append_expression(
+        &mut fixture.cas,
+        Operator::IntegerPower(2),
+        std::slice::from_ref(&value),
+        ledger,
+    )?;
+    let two = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Rational(Rational::parse("2", ledger)?),
+        &[],
+        ledger,
+    )?;
+    let power = chain.append_expression(
+        &mut fixture.cas,
+        Operator::IntegerPower(1),
+        &[value],
+        ledger,
+    )?;
+    let partial =
+        chain.append_expression(&mut fixture.cas, Operator::Mul, &[two, power], ledger)?;
+    let derivative = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Mul,
+        &[partial, incoming],
+        ledger,
+    )?;
+    chain.append_derivative(
+        &mut fixture.cas,
+        &square,
+        &derivative,
+        "x",
+        &[predecessor],
+        ledger,
+    )
+}
+
+fn local_depth_work(
+    depth: usize,
+    limit: Option<u64>,
+) -> TestResult<(Result<LocalHandle, crate::test_api::Fault>, u64)> {
+    let mut fixture = Fixture::new(&["x"])?;
+    let (_, seed) = variable_derivative(&mut fixture, "x")?;
+    let chain = fixture.cas.local_chain(&fixture.context, &mut budget()?)?;
+    let mut predecessor = chain.import_derivative(&mut fixture.cas, &seed, &mut budget()?)?;
+    for _ in 1..depth {
+        predecessor = local_square_step(&chain, &mut fixture, predecessor, &mut budget()?)?;
+    }
+    let mut limits = budget()?.limits().clone();
+    if let Some(limit) = limit {
+        limits.work = limit;
+    }
+    let mut ledger = Budget::new(limits)?;
+    let result = local_square_step(&chain, &mut fixture, predecessor, &mut ledger);
+    Ok((result, ledger.usage().work))
+}
+
+/// A checked Square step pays the same Work after one or five local predecessors.
+/// ´test:integration:cas-local-chain-depth-work´
+#[test]
+fn cas_local_chain_depth_work() -> TestResult {
+    const LOCAL_STEP_WORK: u64 = 4_476;
+    let (shallow_result, shallow) = local_depth_work(2, None)?;
+    shallow_result?;
+    let (deep_result, deep) = local_depth_work(6, None)?;
+    deep_result?;
+    assert_eq!(shallow, deep);
+    assert_eq!(shallow, LOCAL_STEP_WORK);
+    let (exact, charged) = local_depth_work(2, Some(LOCAL_STEP_WORK))?;
+    exact?;
+    assert_eq!(charged, shallow);
+    let (below, charged) = local_depth_work(2, Some(LOCAL_STEP_WORK - 1))?;
+    assert!(
+        matches!(below, Err(error) if matches!(error.kind, FaultKind::Exhausted { budget: BudgetKind::Work, .. }))
+    );
+    assert!(charged > 0);
+    Ok(())
+}
+
+/// A checked next-layer partial may precede the predecessor's proof cell.
+/// ´test:integration:cas-local-chain-out-of-order-partial´
+#[test]
+fn cas_local_chain_out_of_order_partial() -> TestResult {
+    let mut fixture = Fixture::new(&["x"])?;
+    let (x, seed) = variable_derivative(&mut fixture, "x")?;
+    let chain = fixture.cas.local_chain(&fixture.context, &mut budget()?)?;
+    let root = chain.import_derivative(&mut fixture.cas, &seed, &mut budget()?)?;
+    let (local_x, local_one) = chain.derivative_endpoints(&root)?;
+    let (first_value, first_derivative) =
+        local_power_formula(&chain, &mut fixture, &local_x, &local_one)?;
+    let next_value = chain.append_expression(
+        &mut fixture.cas,
+        Operator::IntegerPower(2),
+        std::slice::from_ref(&first_value),
+        &mut budget()?,
+    )?;
+    let two = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Rational(Rational::parse("2", &mut budget()?)?),
+        &[],
+        &mut budget()?,
+    )?;
+    let next_power = chain.append_expression(
+        &mut fixture.cas,
+        Operator::IntegerPower(1),
+        std::slice::from_ref(&first_value),
+        &mut budget()?,
+    )?;
+    let next_partial = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Mul,
+        &[two, next_power],
+        &mut budget()?,
+    )?;
+    let first = chain.append_derivative(
+        &mut fixture.cas,
+        &first_value,
+        &first_derivative,
+        "x",
+        &[root],
+        &mut budget()?,
+    )?;
+    let next_derivative = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Mul,
+        &[next_partial, first_derivative],
+        &mut budget()?,
+    )?;
+    let mut second_meter = budget()?;
+    let second = chain.append_derivative(
+        &mut fixture.cas,
+        &next_value,
+        &next_derivative,
+        "x",
+        &[first],
+        &mut second_meter,
+    )?;
+    assert_eq!(
+        second_meter.usage().work,
+        in_order_second_derivative_work()?
+    );
+    let (indexed_first_value, indexed_first_derivative) =
+        power_formula(&mut fixture, &x, &derivative_of(&seed)?, 2)?;
+    let indexed_first = fixture.cas.check_chain_step(
+        &fixture.context,
+        &indexed_first_value,
+        &indexed_first_derivative,
+        "x",
+        &[(&seed, FIRST)],
+        &mut budget()?,
+    )?;
+    let (indexed_next_value, indexed_next_derivative) = power_formula(
+        &mut fixture,
+        &indexed_first_value,
+        &indexed_first_derivative,
+        2,
+    )?;
+    let indexed_second = fixture.cas.check_chain_step(
+        &fixture.context,
+        &indexed_next_value,
+        &indexed_next_derivative,
+        "x",
+        &[(&indexed_first, FIRST)],
+        &mut budget()?,
+    )?;
+    let exported = chain.export(
+        &mut fixture.cas,
+        &second,
+        indexed_second.judgment(),
+        &mut budget()?,
+    )?;
+    assert_eq!(exported.judgment(), indexed_second.judgment());
+    Ok(())
+}
+
+/// The same depth-two proof cell with its syntax appended after the first proof.
+fn in_order_second_derivative_work() -> TestResult<u64> {
+    let mut fixture = Fixture::new(&["x"])?;
+    let (_, seed) = variable_derivative(&mut fixture, "x")?;
+    let chain = fixture.cas.local_chain(&fixture.context, &mut budget()?)?;
+    let root = chain.import_derivative(&mut fixture.cas, &seed, &mut budget()?)?;
+    let (value, incoming) = chain.derivative_endpoints(&root)?;
+    let (first_value, first_derivative) =
+        local_power_formula(&chain, &mut fixture, &value, &incoming)?;
+    let first = chain.append_derivative(
+        &mut fixture.cas,
+        &first_value,
+        &first_derivative,
+        "x",
+        &[root],
+        &mut budget()?,
+    )?;
+    let (second_value, second_derivative) =
+        local_power_formula(&chain, &mut fixture, &first_value, &first_derivative)?;
+    let mut meter = budget()?;
+    chain.append_derivative(
+        &mut fixture.cas,
+        &second_value,
+        &second_derivative,
+        "x",
+        &[first],
+        &mut meter,
+    )?;
+    Ok(meter.usage().work)
+}
+
+fn local_step_with_unrelated_cells(count: usize) -> TestResult<u64> {
+    let mut fixture = Fixture::new(&["x"])?;
+    let (_, seed) = variable_derivative(&mut fixture, "x")?;
+    let chain = fixture.cas.local_chain(&fixture.context, &mut budget()?)?;
+    let root = chain.import_derivative(&mut fixture.cas, &seed, &mut budget()?)?;
+    for index in 0..count {
+        let value = Rational::parse(&(index + 10).to_string(), &mut budget()?)?;
+        chain.append_expression(
+            &mut fixture.cas,
+            Operator::Rational(value),
+            &[],
+            &mut budget()?,
+        )?;
+    }
+    let mut ledger = budget()?;
+    local_square_step(&chain, &mut fixture, root, &mut ledger)?;
+    Ok(ledger.usage().work)
+}
+
+/// A citation pays the same Work beside unrelated local graph cells.
+/// ´test:integration:cas-local-chain-unrelated-cells´
+#[test]
+fn cas_local_chain_unrelated_cells() -> TestResult {
+    assert_eq!(
+        local_step_with_unrelated_cells(0)?,
+        local_step_with_unrelated_cells(32)?
+    );
+    Ok(())
+}
+
+fn local_diamond_work(shared: bool) -> TestResult<(u64, u64)> {
+    let mut fixture = Fixture::new(&["x"])?;
+    let chain = fixture.cas.local_chain(&fixture.context, &mut budget()?)?;
+    let x = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Free("x".into()),
+        &[],
+        &mut budget()?,
+    )?;
+    let two = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Rational(Rational::parse("2", &mut budget()?)?),
+        &[],
+        &mut budget()?,
+    )?;
+    let mut ledger = budget()?;
+    let source = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Mul,
+        &[x.clone(), two.clone()],
+        &mut ledger,
+    )?;
+    let before_extra = ledger.usage().work;
+    let second = if shared {
+        source.clone()
+    } else {
+        chain.append_expression(&mut fixture.cas, Operator::Mul, &[x, two], &mut ledger)?
+    };
+    let extra = ledger.usage().work - before_extra;
+    let square = chain.append_expression(
+        &mut fixture.cas,
+        Operator::IntegerPower(2),
+        &[source],
+        &mut ledger,
+    )?;
+    let negative =
+        chain.append_expression(&mut fixture.cas, Operator::Neg, &[second], &mut ledger)?;
+    chain.append_expression(
+        &mut fixture.cas,
+        Operator::Add,
+        &[square, negative],
+        &mut ledger,
+    )?;
+    Ok((ledger.usage().work, extra))
+}
+
+/// A shared diamond pays one checked source cell and both cited edges.
+/// ´test:integration:cas-local-chain-shared-diamond´
+#[test]
+fn cas_local_chain_shared_diamond() -> TestResult {
+    let (shared, _) = local_diamond_work(true)?;
+    let (split, extra_source) = local_diamond_work(false)?;
+    assert!(extra_source > 0);
+    assert_eq!(split, shared + extra_source);
+    Ok(())
+}
+
+/// Equal-syntax binary sources refuse before encoding; another root still exports.
+/// ´test:integration:cas-local-chain-repeated-source-export´
+#[test]
+fn cas_local_chain_repeated_source_export() -> TestResult {
+    let mut fixture = Fixture::new(&["x"])?;
+    let (_, seed) = variable_derivative(&mut fixture, "x")?;
+    let chain = fixture.cas.local_chain(&fixture.context, &mut budget()?)?;
+    let first = chain.import_derivative(&mut fixture.cas, &seed, &mut budget()?)?;
+    let second = chain.import_derivative(&mut fixture.cas, &seed, &mut budget()?)?;
+    let (left, left_derivative) = chain.derivative_endpoints(&first)?;
+    let (right, right_derivative) = chain.derivative_endpoints(&second)?;
+    let product = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Mul,
+        &[left.clone(), right.clone()],
+        &mut budget()?,
+    )?;
+    let first_part = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Mul,
+        &[left_derivative, right],
+        &mut budget()?,
+    )?;
+    let second_part = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Mul,
+        &[left, right_derivative],
+        &mut budget()?,
+    )?;
+    let derivative = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Add,
+        &[first_part, second_part],
+        &mut budget()?,
+    )?;
+    let binary = chain.append_derivative(
+        &mut fixture.cas,
+        &product,
+        &derivative,
+        "x",
+        &[first.clone(), second],
+        &mut budget()?,
+    )?;
+    let duplicate = chain.export(&mut fixture.cas, &binary, seed.judgment(), &mut budget()?);
+    assert!(
+        matches!(duplicate, Err(error) if error.kind == FaultKind::Invalid(InvalidCode::EndpointMismatch) && error.location.operation == "typed witness DAG")
+    );
+    let unaffected = chain.export(&mut fixture.cas, &first, seed.judgment(), &mut budget()?)?;
+    assert_eq!(unaffected.judgment(), seed.judgment());
+    Ok(())
+}
+
+/// A checked false denominator refuses through the local condition layer.
+/// ´test:integration:cas-local-chain-refuted-denominator´
+#[test]
+fn cas_local_chain_refuted_denominator() -> TestResult {
+    let mut fixture = Fixture::new(&["x"])?;
+    let chain = fixture.cas.local_chain(&fixture.context, &mut budget()?)?;
+    let one = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Rational(Rational::parse("1", &mut budget()?)?),
+        &[],
+        &mut budget()?,
+    )?;
+    let zero = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Rational(Rational::parse("0", &mut budget()?)?),
+        &[],
+        &mut budget()?,
+    )?;
+    let local = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Div,
+        &[one, zero],
+        &mut budget()?,
+    );
+    assert!(
+        matches!(local, Err(ref error) if error.kind == FaultKind::Invalid(InvalidCode::RefutedDomain)),
+        "{local:?}"
+    );
+    let indexed_zero = fixture.number("0")?;
+    let checked_zero = fixture.cas.check_proof(
+        &fixture.context,
+        &[witness::derivative(
+            &fixture.context,
+            &fixture.domain,
+            Primitive::DifferentiateConstant,
+            &indexed_zero,
+            &indexed_zero,
+            &[],
+        )],
+        &mut budget()?,
+    )?;
+    let (value, derivative, checked_one) =
+        reciprocal_formula(&mut fixture, &indexed_zero, &indexed_zero, "x")?;
+    let indexed = fixture.cas.check_chain_step(
+        &fixture.context,
+        &value,
+        &derivative,
+        "x",
+        &[(&checked_one, FIRST), (&checked_zero, FIRST)],
+        &mut budget()?,
+    );
+    assert!(
+        matches!(indexed, Err(ref error) if error.kind == FaultKind::Invalid(InvalidCode::RefutedDomain)),
+        "{indexed:?}"
+    );
+    Ok(())
+}
+
+/// A checked cell cannot cross either store authority or fixed context.
+/// ´test:integration:cas-local-chain-foreign-cells´
+#[test]
+fn cas_local_chain_foreign_cells() -> TestResult {
+    let mut fixture = Fixture::new(&["x"])?;
+    let chain = fixture.cas.local_chain(&fixture.context, &mut budget()?)?;
+    let x = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Free("x".into()),
+        &[],
+        &mut budget()?,
+    )?;
+    let mut other = Fixture::new(&["x"])?;
+    let other_chain = other.cas.local_chain(&other.context, &mut budget()?)?;
+    let other_x = other_chain.append_expression(
+        &mut other.cas,
+        Operator::Free("x".into()),
+        &[],
+        &mut budget()?,
+    )?;
+    let foreign =
+        chain.append_expression(&mut fixture.cas, Operator::Neg, &[other_x], &mut budget()?);
+    assert!(
+        matches!(foreign, Err(error) if error.kind == FaultKind::Invalid(InvalidCode::ForeignHandle))
+    );
+    let wrong_kind = chain.append_derivative(
+        &mut fixture.cas,
+        &x,
+        &x,
+        "x",
+        std::slice::from_ref(&x),
+        &mut budget()?,
+    );
+    assert!(
+        matches!(wrong_kind, Err(error) if error.kind == FaultKind::Invalid(InvalidCode::Reference))
+    );
+
+    let child = fixture
+        .cas
+        .admit(
+            &[Draft::Context(ContextDraft::Local {
+                parent: Reference::Existing(fixture.context.clone()),
+                region: Reference::Existing(fixture.domain.clone()),
+                hypotheses: Vec::new(),
+            })],
+            &mut budget()?,
+        )?
+        .into_iter()
+        .next()
+        .ok_or("local context")?;
+    let child_chain = fixture.cas.local_chain(&child, &mut budget()?)?;
+    let wrong_context =
+        child_chain.append_expression(&mut fixture.cas, Operator::Neg, &[x], &mut budget()?);
+    assert!(
+        matches!(wrong_context, Err(error) if error.kind == FaultKind::Invalid(InvalidCode::ForeignHandle))
+    );
+    let (_, seed) = variable_derivative(&mut fixture, "x")?;
+    let base_premise = chain.import_derivative(&mut fixture.cas, &seed, &mut budget()?)?;
+    let child_x = child_chain.append_expression(
+        &mut fixture.cas,
+        Operator::Free("x".into()),
+        &[],
+        &mut budget()?,
+    )?;
+    let foreign_premise = child_chain.append_derivative(
+        &mut fixture.cas,
+        &child_x,
+        &child_x,
+        "x",
+        &[base_premise],
+        &mut budget()?,
+    );
+    assert!(
+        matches!(foreign_premise, Err(error) if error.kind == FaultKind::Invalid(InvalidCode::ForeignHandle))
+    );
+    Ok(())
+}
+
+/// A local Reciprocal after Square agrees on a reduced nonzero guard or its discharge.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum AssumptionMode {
+    None,
+    Root,
+    RootChild,
+    RootPositive,
+    RootDoubleNot,
+    RootConjunction,
+    Local,
+    TwinFrames,
+}
+
+fn predicate_term(
+    fixture: &mut Fixture,
+    header: &Handle,
+    kind: PredicateKind,
+    operands: Vec<Handle>,
+) -> TestResult<Handle> {
+    fixture
+        .cas
+        .admit(
+            &[Draft::Expression(ExpressionDraft {
+                space: None,
+                header: Reference::Existing(header.clone()),
+                scope: Vec::new(),
+                sort: Sort::Value(AtomicSort::Boolean),
+                operator: Operator::Predicate(kind),
+                binding: None,
+                operands: operands.into_iter().map(Reference::Existing).collect(),
+            })],
+            &mut budget()?,
+        )?
+        .pop()
+        .ok_or_else(|| "predicate expression".into())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one reciprocal and re-export proof lifecycle"
+)]
+fn reciprocal_guard_parity(mode: AssumptionMode) -> TestResult {
+    let mut fixture = Fixture::new(&["x"])?;
+    let mut root_assumption = None;
+    let mut twin_frames = None;
+    if mode != AssumptionMode::None {
+        let subject = fixture.variable("x")?;
+        let header = fixture
+            .cas
+            .context_header(&fixture.context, &mut budget()?)?;
+        let (kind, arguments) = match mode {
+            AssumptionMode::RootPositive => (PredicateKind::Positive, vec![subject]),
+            AssumptionMode::RootDoubleNot => {
+                let inner =
+                    predicate_term(&mut fixture, &header, PredicateKind::NonZero, vec![subject])?;
+                let outer = predicate_term(&mut fixture, &header, PredicateKind::Not, vec![inner])?;
+                (PredicateKind::Not, vec![outer])
+            }
+            AssumptionMode::RootConjunction => {
+                let nonzero = predicate_term(
+                    &mut fixture,
+                    &header,
+                    PredicateKind::NonZero,
+                    vec![subject.clone()],
+                )?;
+                let defined =
+                    predicate_term(&mut fixture, &header, PredicateKind::Defined, vec![subject])?;
+                (PredicateKind::And, vec![nonzero, defined])
+            }
+            _ => (PredicateKind::NonZero, vec![subject]),
+        };
+        let condition = fixture
+            .cas
+            .admit(
+                &[Draft::Condition {
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    kind,
+                    arguments: arguments.into_iter().map(Reference::Existing).collect(),
+                }],
+                &mut budget()?,
+            )?
+            .pop()
+            .ok_or("nonzero condition")?;
+        let twin_condition = condition.clone();
+        let assumption = AssumptionDraft {
+            key: "x-nonzero".into(),
+            condition: Reference::Existing(condition),
+        };
+        let context = match mode {
+            AssumptionMode::Root
+            | AssumptionMode::RootChild
+            | AssumptionMode::RootPositive
+            | AssumptionMode::RootDoubleNot
+            | AssumptionMode::RootConjunction => ContextDraft::Root {
+                header: Reference::Existing(header),
+                admissible: Reference::Existing(fixture.domain.clone()),
+                assumptions: vec![assumption],
+            },
+            AssumptionMode::Local | AssumptionMode::TwinFrames => ContextDraft::Local {
+                parent: Reference::Existing(fixture.context.clone()),
+                region: Reference::Existing(fixture.domain.clone()),
+                hypotheses: vec![assumption],
+            },
+            AssumptionMode::None => return Err("assumption context only".into()),
+        };
+        fixture.context = fixture
+            .cas
+            .admit(&[Draft::Context(context)], &mut budget()?)?
+            .pop()
+            .ok_or("assumed context")?;
+        fixture.domain = fixture
+            .cas
+            .admissible_region(&fixture.context, &mut budget()?)?;
+        if mode == AssumptionMode::RootChild {
+            root_assumption = Some(fixture.context.clone());
+            fixture.context = fixture
+                .cas
+                .admit(
+                    &[Draft::Context(ContextDraft::Local {
+                        parent: Reference::Existing(fixture.context.clone()),
+                        region: Reference::Existing(fixture.domain.clone()),
+                        hypotheses: Vec::new(),
+                    })],
+                    &mut budget()?,
+                )?
+                .pop()
+                .ok_or("local child")?;
+            fixture.domain = fixture
+                .cas
+                .admissible_region(&fixture.context, &mut budget()?)?;
+        }
+        if mode == AssumptionMode::TwinFrames {
+            let outer = fixture.context.clone();
+            fixture.context = fixture
+                .cas
+                .admit(
+                    &[Draft::Context(ContextDraft::Local {
+                        parent: Reference::Existing(outer.clone()),
+                        region: Reference::Existing(fixture.domain.clone()),
+                        hypotheses: vec![AssumptionDraft {
+                            key: "inner-nonzero".into(),
+                            condition: Reference::Existing(twin_condition),
+                        }],
+                    })],
+                    &mut budget()?,
+                )?
+                .pop()
+                .ok_or("inner local frame")?;
+            twin_frames = Some((outer, fixture.context.clone()));
+            fixture.domain = fixture
+                .cas
+                .admissible_region(&fixture.context, &mut budget()?)?;
+        }
+    }
+    let (x, seed) = variable_derivative(&mut fixture, "x")?;
+    let chain = fixture.cas.local_chain(&fixture.context, &mut budget()?)?;
+    let local_seed = chain.import_derivative(&mut fixture.cas, &seed, &mut budget()?)?;
+    if mode != AssumptionMode::None {
+        let duplicate = chain.append_expression(
+            &mut fixture.cas,
+            Operator::Free("x".into()),
+            &[],
+            &mut budget()?,
+        );
+        assert!(
+            matches!(duplicate, Err(error) if error.kind == FaultKind::Invalid(InvalidCode::Rule))
+        );
+    }
+    let (local_x, local_one) = chain.derivative_endpoints(&local_seed)?;
+    let (local_square, local_first_derivative) =
+        local_power_formula(&chain, &mut fixture, &local_x, &local_one)?;
+    let local_first = chain.append_derivative(
+        &mut fixture.cas,
+        &local_square,
+        &local_first_derivative,
+        "x",
+        &[local_seed],
+        &mut budget()?,
+    )?;
+    let (indexed_square, indexed_first_derivative) =
+        power_formula(&mut fixture, &x, &derivative_of(&seed)?, 2)?;
+    let indexed_first = fixture.cas.check_chain_step(
+        &fixture.context,
+        &indexed_square,
+        &indexed_first_derivative,
+        "x",
+        &[(&seed, FIRST)],
+        &mut budget()?,
+    )?;
+    let (indexed_reciprocal, indexed_derivative, constant) = reciprocal_formula(
+        &mut fixture,
+        &indexed_square,
+        &indexed_first_derivative,
+        "x",
+    )?;
+    let local_constant = chain.import_derivative(&mut fixture.cas, &constant, &mut budget()?)?;
+    let (local_one, _) = chain.derivative_endpoints(&local_constant)?;
+    let local_reciprocal = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Div,
+        &[local_one, local_square],
+        &mut budget()?,
+    )?;
+    let squared_reciprocal = chain.append_expression(
+        &mut fixture.cas,
+        Operator::IntegerPower(2),
+        std::slice::from_ref(&local_reciprocal),
+        &mut budget()?,
+    )?;
+    let negative = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Neg,
+        &[squared_reciprocal],
+        &mut budget()?,
+    )?;
+    let local_derivative = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Mul,
+        &[negative, local_first_derivative],
+        &mut budget()?,
+    )?;
+    let local_second = chain.append_derivative(
+        &mut fixture.cas,
+        &local_reciprocal,
+        &local_derivative,
+        "x",
+        &[local_constant, local_first],
+        &mut budget()?,
+    )?;
+    let indexed_second = fixture.cas.check_chain_step(
+        &fixture.context,
+        &indexed_reciprocal,
+        &indexed_derivative,
+        "x",
+        &[(&constant, FIRST), (&indexed_first, FIRST)],
+        &mut budget()?,
+    )?;
+    if mode == AssumptionMode::None {
+        let mut missing_guard = indexed_second.judgment().clone();
+        missing_guard.residuals.clear();
+        let refused_guard = chain.export(
+            &mut fixture.cas,
+            &local_second,
+            &missing_guard,
+            &mut budget()?,
+        );
+        assert!(
+            matches!(refused_guard, Err(error) if error.kind == FaultKind::Invalid(InvalidCode::EndpointMismatch))
+        );
+    }
+    let exported = chain.export(
+        &mut fixture.cas,
+        &local_second,
+        indexed_second.judgment(),
+        &mut budget()?,
+    )?;
+    assert_eq!(exported.judgment(), indexed_second.judgment());
+    if let Some(root) = root_assumption {
+        assert!(
+            exported
+                .hypotheses()
+                .iter()
+                .any(|entry| entry.context == root && entry.slot == 0)
+        );
+    }
+    if let Some((outer, inner)) = twin_frames {
+        assert!(
+            exported
+                .hypotheses()
+                .iter()
+                .any(|entry| entry.context == inner && entry.slot == 1)
+        );
+        assert!(
+            !exported
+                .hypotheses()
+                .iter()
+                .any(|entry| entry.context == outer && entry.slot == 1)
+        );
+    }
+    assert_eq!(
+        exported.judgment().residuals.is_empty(),
+        mode != AssumptionMode::None
+    );
+
+    // Importing the guarded result retains its indexed residual. The next
+    // local Square rebuilds the same guard through separate local syntax;
+    // structural export must keep only the complete equal tuple.
+    let next_chain = fixture.cas.local_chain(&fixture.context, &mut budget()?)?;
+    let imported =
+        next_chain.import_derivative(&mut fixture.cas, &indexed_second, &mut budget()?)?;
+    let next_local = local_square_step(&next_chain, &mut fixture, imported, &mut budget()?)?;
+    let (next_value, next_derivative) =
+        power_formula(&mut fixture, &indexed_reciprocal, &indexed_derivative, 2)?;
+    let next_indexed = fixture.cas.check_chain_step(
+        &fixture.context,
+        &next_value,
+        &next_derivative,
+        "x",
+        &[(&indexed_second, FIRST)],
+        &mut budget()?,
+    )?;
+    let replayed = next_chain.export(
+        &mut fixture.cas,
+        &next_local,
+        next_indexed.judgment(),
+        &mut budget()?,
+    )?;
+    assert_eq!(replayed.judgment(), next_indexed.judgment());
+    Ok(())
+}
+
+/// A local Reciprocal after Square exports the same reduced unknown guard.
+/// ´test:integration:cas-local-chain-reciprocal-guard´
+#[test]
+fn cas_local_chain_reciprocal_guard() -> TestResult {
+    reciprocal_guard_parity(AssumptionMode::None)
+}
+
+/// The same local guard discharges through exactly the fixed context assumption.
+/// ´test:integration:cas-local-chain-assumption-parity´
+#[test]
+fn cas_local_chain_assumption_parity() -> TestResult {
+    reciprocal_guard_parity(AssumptionMode::Root)
+}
+
+/// A qualified local-frame guard agrees with ordinary indexed replay.
+/// ´test:integration:cas-local-chain-frame-parity´
+#[test]
+fn cas_local_chain_frame_parity() -> TestResult {
+    reciprocal_guard_parity(AssumptionMode::Local)
+}
+
+/// A child-context chain exports the root assumption at its root slot.
+/// ´test:integration:cas-local-chain-root-child-parity´
+#[test]
+fn cas_local_chain_root_child_parity() -> TestResult {
+    reciprocal_guard_parity(AssumptionMode::RootChild)
+}
+
+/// Positivity supplies the same discharged nonzero guard to local and indexed proofs.
+/// ´test:integration:cas-local-chain-positive-parity´
+#[test]
+fn cas_local_chain_positive_parity() -> TestResult {
+    reciprocal_guard_parity(AssumptionMode::RootPositive)
+}
+
+/// A double negation retains its named root provenance through export and replay.
+/// ´test:integration:cas-local-chain-negated-parity´
+#[test]
+fn cas_local_chain_negated_parity() -> TestResult {
+    reciprocal_guard_parity(AssumptionMode::RootDoubleNot)
+}
+
+/// A single negated nonzero assumption refutes Reciprocal in both proof routes.
+/// ´test:integration:cas-local-chain-negated-refusal´
+#[test]
+fn cas_local_chain_negated_refusal() -> TestResult {
+    let mut fixture = Fixture::new(&["x"])?;
+    let x = fixture.variable("x")?;
+    let header = fixture
+        .cas
+        .context_header(&fixture.context, &mut budget()?)?;
+    let nonzero = predicate_term(
+        &mut fixture,
+        &header,
+        PredicateKind::NonZero,
+        vec![x.clone()],
+    )?;
+    let negated = fixture
+        .cas
+        .admit(
+            &[Draft::Condition {
+                header: Reference::Existing(header.clone()),
+                scope: Vec::new(),
+                kind: PredicateKind::Not,
+                arguments: vec![Reference::Existing(nonzero)],
+            }],
+            &mut budget()?,
+        )?
+        .pop()
+        .ok_or("negated condition")?;
+    fixture.context = fixture
+        .cas
+        .admit(
+            &[Draft::Context(ContextDraft::Root {
+                header: Reference::Existing(header),
+                admissible: Reference::Existing(fixture.domain.clone()),
+                assumptions: vec![AssumptionDraft {
+                    key: "x-zero".into(),
+                    condition: Reference::Existing(negated),
+                }],
+            })],
+            &mut budget()?,
+        )?
+        .pop()
+        .ok_or("negated context")?;
+    fixture.domain = fixture
+        .cas
+        .admissible_region(&fixture.context, &mut budget()?)?;
+    let (_, seed) = variable_derivative(&mut fixture, "x")?;
+    let (function, derivative, constant) =
+        reciprocal_formula(&mut fixture, &x, &derivative_of(&seed)?, "x")?;
+    let indexed = fixture.cas.check_chain_step(
+        &fixture.context,
+        &function,
+        &derivative,
+        "x",
+        &[(&constant, FIRST), (&seed, FIRST)],
+        &mut budget()?,
+    );
+    let chain = fixture.cas.local_chain(&fixture.context, &mut budget()?)?;
+    let root = chain.import_derivative(&mut fixture.cas, &seed, &mut budget()?)?;
+    let numerator = chain.import_derivative(&mut fixture.cas, &constant, &mut budget()?)?;
+    let (local_x, _) = chain.derivative_endpoints(&root)?;
+    let (local_one, _) = chain.derivative_endpoints(&numerator)?;
+    let local = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Div,
+        &[local_one, local_x],
+        &mut budget()?,
+    );
+    assert!(
+        matches!(indexed, Err(error) if error.kind == FaultKind::Invalid(InvalidCode::RefutedDomain))
+    );
+    assert!(
+        matches!(local, Err(error) if error.kind == FaultKind::Invalid(InvalidCode::RefutedDomain))
+    );
+    Ok(())
+}
+
+/// Conjunction projection discharges the same guard through both proof routes.
+/// ´test:integration:cas-local-chain-conjunction-parity´
+#[test]
+fn cas_local_chain_conjunction_parity() -> TestResult {
+    reciprocal_guard_parity(AssumptionMode::RootConjunction)
+}
+
+/// Equal frame predicates retain only the innermost qualified hypothesis slot.
+/// ´test:integration:cas-local-chain-frame-twins´
+#[test]
+fn cas_local_chain_frame_twins() -> TestResult {
+    reciprocal_guard_parity(AssumptionMode::TwinFrames)
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ReciprocalGuard {
+    Unknown,
+    Discharged,
+    Refuted,
+}
+
+fn reciprocal_depth_seed(
+    fixture: &mut Fixture,
+    guard: ReciprocalGuard,
+) -> TestResult<VerifiedWitness> {
+    if guard == ReciprocalGuard::Refuted {
+        let zero = fixture.number("0")?;
+        Ok(fixture.cas.check_proof(
+            &fixture.context,
+            &[witness::derivative(
+                &fixture.context,
+                &fixture.domain,
+                Primitive::DifferentiateConstant,
+                &zero,
+                &zero,
+                &[],
+            )],
+            &mut budget()?,
+        )?)
+    } else if guard == ReciprocalGuard::Unknown {
+        Ok(variable_derivative(fixture, "x")?.1)
+    } else {
+        let x = fixture.variable("x")?;
+        let header = fixture
+            .cas
+            .context_header(&fixture.context, &mut budget()?)?;
+        let condition = fixture
+            .cas
+            .admit(
+                &[Draft::Condition {
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    kind: PredicateKind::NonZero,
+                    arguments: vec![Reference::Existing(x)],
+                }],
+                &mut budget()?,
+            )?
+            .pop()
+            .ok_or("nonzero condition")?;
+        fixture.context = fixture
+            .cas
+            .admit(
+                &[Draft::Context(ContextDraft::Root {
+                    header: Reference::Existing(header),
+                    admissible: Reference::Existing(fixture.domain.clone()),
+                    assumptions: vec![AssumptionDraft {
+                        key: "x-nonzero".into(),
+                        condition: Reference::Existing(condition),
+                    }],
+                })],
+                &mut budget()?,
+            )?
+            .pop()
+            .ok_or("assumed context")?;
+        fixture.domain = fixture
+            .cas
+            .admissible_region(&fixture.context, &mut budget()?)?;
+        Ok(variable_derivative(fixture, "x")?.1)
+    }
+}
+
+/// A Reciprocal layer pays the same Work with a distant Square predecessor.
+fn reciprocal_depth_work(depth: usize, guard: ReciprocalGuard) -> TestResult<u64> {
+    let mut fixture = Fixture::new(&["x"])?;
+    let seed = reciprocal_depth_seed(&mut fixture, guard)?;
+    let chain = fixture.cas.local_chain(&fixture.context, &mut budget()?)?;
+    let mut previous = chain.import_derivative(&mut fixture.cas, &seed, &mut budget()?)?;
+    for _ in 0..depth {
+        previous = local_square_step(&chain, &mut fixture, previous, &mut budget()?)?;
+    }
+    let (value, incoming) = chain.derivative_endpoints(&previous)?;
+    let one = fixture.number("1")?;
+    let zero = fixture.number("0")?;
+    let constant = fixture.cas.check_proof(
+        &fixture.context,
+        &[witness::derivative(
+            &fixture.context,
+            &fixture.domain,
+            Primitive::DifferentiateConstant,
+            &one,
+            &zero,
+            &[],
+        )],
+        &mut budget()?,
+    )?;
+    let local_constant = chain.import_derivative(&mut fixture.cas, &constant, &mut budget()?)?;
+    let (local_one, _) = chain.derivative_endpoints(&local_constant)?;
+    let mut meter = budget()?;
+    let reciprocal = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Div,
+        &[local_one, value],
+        &mut meter,
+    );
+    if guard == ReciprocalGuard::Refuted {
+        assert!(
+            matches!(reciprocal, Err(error) if error.kind == FaultKind::Invalid(InvalidCode::RefutedDomain))
+        );
+        return Ok(meter.usage().work);
+    }
+    let reciprocal = reciprocal?;
+    let square = chain.append_expression(
+        &mut fixture.cas,
+        Operator::IntegerPower(2),
+        std::slice::from_ref(&reciprocal),
+        &mut meter,
+    )?;
+    let negative =
+        chain.append_expression(&mut fixture.cas, Operator::Neg, &[square], &mut meter)?;
+    let derivative = chain.append_expression(
+        &mut fixture.cas,
+        Operator::Mul,
+        &[negative, incoming],
+        &mut meter,
+    )?;
+    chain.append_derivative(
+        &mut fixture.cas,
+        &reciprocal,
+        &derivative,
+        "x",
+        &[local_constant, previous],
+        &mut meter,
+    )?;
+    Ok(meter.usage().work)
+}
+
+/// Unknown, discharged and refuted Reciprocal guards keep depth-independent local Work.
+/// ´test:integration:cas-local-chain-reciprocal-depth-work´
+#[test]
+fn cas_local_chain_reciprocal_depth_work() -> TestResult {
+    assert_eq!(
+        reciprocal_depth_work(2, ReciprocalGuard::Unknown)?,
+        reciprocal_depth_work(6, ReciprocalGuard::Unknown)?
+    );
+    assert_eq!(
+        reciprocal_depth_work(2, ReciprocalGuard::Discharged)?,
+        reciprocal_depth_work(6, ReciprocalGuard::Discharged)?
+    );
+    assert_eq!(
+        reciprocal_depth_work(2, ReciprocalGuard::Refuted)?,
+        reciprocal_depth_work(6, ReciprocalGuard::Refuted)?
+    );
+    Ok(())
+}
 
 fn variable_derivative(fixture: &mut Fixture, key: &str) -> TestResult<(Handle, VerifiedWitness)> {
     let variable = fixture.variable(key)?;

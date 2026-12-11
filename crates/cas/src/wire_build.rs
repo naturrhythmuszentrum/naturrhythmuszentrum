@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::budget::{Budget, BudgetKind};
 use crate::domain_model::Layer;
 use crate::encoding::Encoder;
-use crate::error::{Fault, Location};
+use crate::error::{Fault, InvalidCode, Location};
 use crate::graph::{Cas, LogicalId, size};
 use crate::proof_model::{GuardedObligation, Judgment};
 use crate::rule::Primitive;
@@ -19,6 +19,21 @@ const AT: Location = Location::new("typed witness DAG");
 /// Local identities are used only for dependency lookup, never for wire ordering.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Key {
+    /// One store-local checked cell, independent of canonical structural order.
+    Local(crate::local_cell::CellId),
+    /// Synthetic statement of one local derivative cell.
+    LocalStatement(crate::local_cell::CellId),
+    /// Synthetic predicate over one local expression cell.
+    LocalPredicate(crate::local_cell::CellId, crate::conditions::GuardKind),
+    /// Complete local guarded tuple.
+    LocalGuard(
+        crate::local_cell::CellId,
+        crate::conditions::GuardKind,
+        LogicalId,
+        LogicalId,
+    ),
+    /// Complete local theorem.
+    LocalConclusion(crate::local_cell::CellId),
     /// Complete series statement and its qualified condition closure.
     SeriesStatement(LogicalId),
     /// Checked finite certificate with ordered mixed proof dependencies.
@@ -36,6 +51,16 @@ pub(crate) enum Key {
 /// Reachable graph objects and synthetic theorem records.
 #[derive(Clone, Debug)]
 pub(crate) enum Entity {
+    /// Immutable graph-owned local expression or derivative proof.
+    Local(Box<crate::local_cell::LocalHandle>),
+    /// Statement of a local derivative proof.
+    LocalStatement(Box<crate::local_cell::LocalHandle>),
+    /// Predicate over a checked local expression.
+    LocalPredicate(Box<crate::local_cell::LocalGuard>),
+    /// Complete local guarded tuple.
+    LocalGuard(Box<crate::local_cell::LocalGuard>),
+    /// Local checked conclusion with budgeted materialized conditions.
+    LocalConclusion(Box<crate::local_cell::LocalConclusion>),
     /// Complete series statement and its qualified condition closure.
     SeriesStatement(LogicalId),
     /// Checked finite certificate with ordered mixed proof dependencies.
@@ -131,6 +156,27 @@ fn key_with_charge(
         out = out.for_discovery();
     }
     Ok(match value {
+        Entity::Local(handle) => {
+            let cell = cas.local_cell(handle)?;
+            if let crate::local_cell::CellContent::Derivative {
+                imported: Some(witness),
+                ..
+            } = &cell.content
+            {
+                Key::Object(witness.proof().logical_id())
+            } else {
+                Key::Local(handle.id)
+            }
+        }
+        Entity::LocalStatement(handle) => Key::LocalStatement(handle.id),
+        Entity::LocalPredicate(guard) => Key::LocalPredicate(guard.term.id, guard.kind),
+        Entity::LocalGuard(guard) => Key::LocalGuard(
+            guard.term.id,
+            guard.kind,
+            guard.home.logical_id(),
+            guard.region.logical_id(),
+        ),
+        Entity::LocalConclusion(value) => Key::LocalConclusion(value.proof.id),
         Entity::SeriesStatement(id) => Key::SeriesStatement(*id),
         Entity::SeriesCertificate(id) => Key::SeriesCertificate(*id),
         Entity::Object(id) => Key::Object(*id),
@@ -193,7 +239,45 @@ fn gather(
                 .ok_or_else(invalid)?,
             AT,
         )?;
-        let record = crate::wire_memo::record_with_charge(cas, &entity, &id, budget, charge_work)?;
+        let imported_proof = if let Entity::Local(handle) = &entity {
+            let cell = cas.local_cell(handle)?;
+            if let crate::local_cell::CellContent::Derivative {
+                imported: Some(witness),
+                ..
+            } = &cell.content
+            {
+                Some(witness.proof().logical_id())
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let record = if let Some(proof) = imported_proof {
+            crate::wire_memo::record_with_charge(
+                cas,
+                &Entity::Object(proof),
+                &id,
+                budget,
+                charge_work,
+            )?
+        } else if matches!(
+            &entity,
+            Entity::Local(_)
+                | Entity::LocalStatement(_)
+                | Entity::LocalPredicate(_)
+                | Entity::LocalGuard(_)
+                | Entity::LocalConclusion(_)
+        ) {
+            Arc::new(crate::wire_records::describe_with_charge(
+                cas,
+                &entity,
+                budget,
+                charge_work,
+            )?)
+        } else {
+            crate::wire_memo::record_with_charge(cas, &entity, &id, budget, charge_work)?
+        };
         let footprint = if budget.witness_records.enabled {
             crate::wire_memo::key_bytes(&id)?
                 .checked_add(128)
@@ -273,6 +357,9 @@ fn ready_with_charge(
         } else {
             None
         };
+        if !distinct_local_sources(cas, record, assigned, budget, charge_work)? {
+            return Ok(None);
+        }
         if charge_work {
             budget.work(size(record.payload.len(), AT)?, AT)?;
         }
@@ -316,6 +403,7 @@ fn ready_with_charge(
                 .copy_from_slice(&index.to_le_bytes());
         }
         reorder_rows(cas, record, assigned, &mut payload, budget, charge_work)?;
+        dedup_local_residual_set(record, &mut payload)?;
         let mut out = Encoder::witness(budget, AT);
         if !charge_work {
             out = out.for_discovery();
@@ -335,6 +423,97 @@ fn ready_with_charge(
         out.raw(&payload)?;
         Ok(Some(out.finish()))
     })
+}
+
+/// Recheck repeated source operands after structural indices replace local identities.
+fn distinct_local_sources(
+    cas: &Cas,
+    record: &Record,
+    assigned: &BTreeMap<Key, (u32, Vec<u8>)>,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<bool, Fault> {
+    let Some((_, Entity::LocalStatement(proof))) = record.references.first() else {
+        return Ok(true);
+    };
+    if record.tag != 11 {
+        return Ok(true);
+    }
+    let proof = cas.local_cell(proof)?;
+    let crate::local_cell::CellContent::Derivative { function, .. } = &proof.content else {
+        return Err(invalid());
+    };
+    let function = cas.local_cell(function)?;
+    let crate::local_cell::CellContent::Expression { operands, .. } = &function.content else {
+        return Err(invalid());
+    };
+    let mut seen = BTreeSet::new();
+    for operand in operands {
+        if charge_work {
+            budget.work(size(seen.len(), AT)?.saturating_add(1), AT)?;
+        }
+        let Some((index, _)) = assigned.get(&Key::Local(operand.id)) else {
+            return Ok(false);
+        };
+        if !seen.insert(*index) {
+            return Err(Fault::invalid(InvalidCode::EndpointMismatch, AT));
+        }
+    }
+    Ok(true)
+}
+
+/// Coalesce local conclusion guards after structural sorting makes equal indices adjacent.
+/// This record has one unordered set with a four-byte count immediately before its members.
+fn dedup_local_residual_set(record: &Record, payload: &mut Vec<u8>) -> Result<(), Fault> {
+    if record.tag != 12 || !matches!(record.references.first(), Some((_, Entity::Local(_)))) {
+        return Ok(());
+    }
+    let Some(positions) = record.sets.first() else {
+        return Ok(());
+    };
+    let Some(first) = positions.first() else {
+        return Ok(());
+    };
+    let first_offset = record.references.get(*first).ok_or_else(invalid)?.0;
+    let count_offset = first_offset.checked_sub(4).ok_or_else(invalid)?;
+    let mut unique = 0_usize;
+    let mut previous: Option<[u8; 4]> = None;
+    for position in positions {
+        let original = record.references.get(*position).ok_or_else(invalid)?.0;
+        let end = original.checked_add(4).ok_or_else(invalid)?;
+        let value: [u8; 4] = payload
+            .get(original..end)
+            .ok_or_else(invalid)?
+            .try_into()
+            .map_err(|_| invalid())?;
+        if previous == Some(value) {
+            continue;
+        }
+        let target = first_offset
+            .checked_add(unique.checked_mul(4).ok_or_else(invalid)?)
+            .ok_or_else(invalid)?;
+        payload
+            .get_mut(target..target + 4)
+            .ok_or_else(invalid)?
+            .copy_from_slice(&value);
+        unique += 1;
+        previous = Some(value);
+    }
+    let removed = positions.len().checked_sub(unique).ok_or_else(invalid)?;
+    if removed != 0 {
+        let start = first_offset
+            .checked_add(unique.checked_mul(4).ok_or_else(invalid)?)
+            .ok_or_else(invalid)?;
+        let end = start
+            .checked_add(removed.checked_mul(4).ok_or_else(invalid)?)
+            .ok_or_else(invalid)?;
+        payload.drain(start..end);
+        payload
+            .get_mut(count_offset..count_offset + 4)
+            .ok_or_else(invalid)?
+            .copy_from_slice(&u32::try_from(unique).map_err(|_| invalid())?.to_le_bytes());
+    }
+    Ok(())
 }
 
 /// Encoded records, root index and the exact set of referenced primitive schemas.
@@ -461,6 +640,16 @@ fn take_ready_with_charge(
 /// Encode a theorem DAG with a sorted manifest; table-local framing patches primitive indices.
 pub(crate) fn encode(cas: &Cas, proof: LogicalId, budget: &mut Budget) -> Result<Vec<u8>, Fault> {
     encode_with_charge(cas, proof, budget, true)
+}
+
+/// Export one graph-owned local conclusion through the ordinary structural orderer.
+pub(crate) fn encode_local(
+    cas: &Cas,
+    conclusion: crate::local_cell::LocalConclusion,
+    budget: &mut Budget,
+) -> Result<Vec<u8>, Fault> {
+    let (records, root, rules) = table(cas, Entity::LocalConclusion(Box::new(conclusion)), budget)?;
+    envelope_with_charge(records, root, &rules, crate::wire::MAGIC, budget, true)
 }
 
 /// Candidate-only portable bytes retain every non-Work proof and byte check.

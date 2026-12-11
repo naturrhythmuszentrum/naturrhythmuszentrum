@@ -91,6 +91,11 @@ impl Assembly<'_> {
                     self.premise(*node, DependencyPremiseKind::Statement, budget)?;
                 }
                 Key::Conclusion(_) | Key::SeriesCertificate(_) => {}
+                Key::Local(_)
+                | Key::LocalStatement(_)
+                | Key::LocalPredicate(_, _)
+                | Key::LocalGuard(..)
+                | Key::LocalConclusion(_) => return Err(invalid(InvalidCode::Reference)),
             }
         }
         let count = size(objects.len(), AT)?;

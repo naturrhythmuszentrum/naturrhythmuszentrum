@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Indexed and supplied scalar proof inputs over the same checked graph.
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -174,8 +175,10 @@ impl Mirror {
 
     fn capture(&mut self, indexed: &IndexedConditions<'_>, nodes: &[LogicalId]) -> TestResult {
         for &node in nodes {
-            self.nonzero
-                .insert(node, indexed.nonzero(node, &mut default_budget()?)?);
+            self.nonzero.insert(
+                node,
+                indexed.nonzero(node, &mut default_budget()?)?.into_owned(),
+            );
         }
         Ok(())
     }
@@ -187,7 +190,9 @@ impl Mirror {
     ) -> TestResult {
         self.assumptions.insert(
             obligation,
-            indexed.assumption(obligation, &mut default_budget()?)?,
+            indexed
+                .assumption(obligation, &mut default_budget()?)?
+                .into_owned(),
         );
         Ok(())
     }
@@ -212,17 +217,21 @@ impl TermReader for Mirror {
 impl ConditionSource for Mirror {
     type Frame = LogicalId;
 
-    fn nonzero(&self, node: LogicalId, _budget: &mut Budget) -> Result<Evidence, Fault> {
+    fn nonzero(&self, node: LogicalId, _budget: &mut Budget) -> Result<Cow<'_, Evidence>, Fault> {
         self.nonzero
             .get(&node)
-            .cloned()
+            .map(Cow::Borrowed)
             .ok_or_else(|| Fault::invalid(InvalidCode::Reference, AT))
     }
 
-    fn assumption(&self, obligation: Obligation, _budget: &mut Budget) -> Result<Evidence, Fault> {
+    fn assumption(
+        &self,
+        obligation: Obligation,
+        _budget: &mut Budget,
+    ) -> Result<Cow<'_, Evidence>, Fault> {
         self.assumptions
             .get(&obligation)
-            .cloned()
+            .map(Cow::Borrowed)
             .ok_or_else(|| Fault::invalid(InvalidCode::Reference, AT))
     }
 
@@ -595,6 +604,16 @@ fn check_reduction_depth(
     assert_eq!(
         indexed_endpoint,
         supplied_endpoint.materialized(&mirror, &mut default_budget()?)?
+    );
+
+    let mut layer = ConditionClosure::default();
+    layer.extend(&supplied, &mut default_budget()?)?;
+    let mut layer_budget = default_budget()?;
+    let term = mirror.term(reciprocal.logical_id(), &mut layer_budget)?;
+    layer.layer_with(&mirror, reciprocal.logical_id(), &term, &mut layer_budget)?;
+    assert_eq!(
+        indexed_endpoint,
+        layer.materialized(&mirror, &mut default_budget()?)?
     );
 
     if depth == 4 {

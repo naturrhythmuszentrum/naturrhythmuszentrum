@@ -102,6 +102,11 @@ mod graph;
 mod hypothesis_kinds;
 /// Checked exact affine lattice basis admission.
 pub mod lattice;
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "local cell internals are shared by private CAS modules"
+)]
+mod local_cell;
 mod model;
 /// Independently checked rational bounds for mathematical pi.
 pub mod pi_bounds;

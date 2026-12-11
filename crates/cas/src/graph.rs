@@ -11,6 +11,29 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
+#[cfg(test)]
+thread_local! {
+    static CHECKED_IN_CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Reset and read the local test's logical-handle lookup count.
+#[cfg(test)]
+pub(crate) fn checked_in_calls(reset: bool) -> u64 {
+    CHECKED_IN_CALLS.with(|count| {
+        let value = count.get();
+        if reset {
+            count.set(0);
+        }
+        value
+    })
+}
+
+/// Reset and read the local test's retained-index search count.
+#[cfg(test)]
+pub(crate) fn retained_find_calls(reset: bool) -> u64 {
+    retained_map::find_calls(reset)
+}
+
 use petgraph::graph::{DiGraph, EdgeIndex, NodeIndex};
 
 use crate::budget::{Budget, BudgetKind, Limits};
@@ -110,6 +133,8 @@ pub enum VertexKind {
     Application,
     /// A checked acyclic proof record, admitted only by the proof module.
     Proof,
+    /// An immutable checked cell addressed only by a store-local weak handle.
+    LocalCell,
     /// A complete immutable versioned logical-cost policy.
     Policy,
     /// Declared mathematical space.
@@ -172,6 +197,7 @@ impl VertexKind {
             Self::ScalarSpace => 37,
             Self::SpacePlacement => 38,
             Self::ScalarPiece => 39,
+            Self::LocalCell => 42,
         }
     }
 }
@@ -547,6 +573,15 @@ pub(crate) enum Vertex {
     ScopedApplication(Box<crate::proof_model::CheckedApplication>),
     /// A sealed proof root pointing to its authoritative application.
     Proof(LogicalId),
+    /// Store-owned local proof or expression, absent from both logical indices.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "local cells are read through checked weak handles"
+        )
+    )]
+    LocalCell(Arc<crate::local_cell::Cell>),
     /// A replayed strict improvement under one immutable policy identity.
     PolicyShortcut {
         /// Older checked mathematical proof.
@@ -1272,7 +1307,8 @@ pub struct Cas {
     pub(crate) receipt_records: std::sync::Mutex<crate::decision_kernel::cache::Cache>,
     /// Serialize one store's receipt validation and publication without changing its thread traits.
     pub(crate) receipt_guard: std::sync::Mutex<()>,
-    /// Runtime owner of request-local canonical records, excluded from mathematical identity.
+    /// Runtime owner of request-local records and stable local-cell store authority.
+    /// Rollback advances `memo_epoch` but must not rotate this token while cells remain live.
     pub(crate) memo_owner: Arc<()>,
     /// Cache namespace generation advances on rollback independently of mathematical state.
     pub(crate) memo_epoch: u64,
@@ -1383,16 +1419,19 @@ impl Cas {
     /// Unmetered retained-state copy; the shared token also shares allocation high-water marks.
     #[cfg(test)]
     pub(crate) fn full_copy_for_test(&self) -> Self {
+        let memo_owner = Arc::new(());
+        let mut state = self.state.clone();
+        crate::local_cell::copy_graph_cells(&mut state.graph, &memo_owner);
         Self {
             catalogs: self.catalogs.clone(),
             catalog_bytes: self.catalog_bytes,
             receipt_records: std::sync::Mutex::default(),
             receipt_guard: std::sync::Mutex::default(),
-            memo_owner: Arc::new(()),
+            memo_owner,
             memo_epoch: 0,
             token: Arc::clone(&self.token),
             limits: self.limits.clone(),
-            state: self.state.clone(),
+            state,
         }
     }
 
@@ -1413,6 +1452,11 @@ impl Cas {
         self.checked_in(&self.state, handle, budget)
     }
 
+    /// Compare only store ownership, without consulting the logical index.
+    pub(crate) fn owns_handle_token(&self, handle: &Handle) -> bool {
+        Arc::ptr_eq(&self.token, &handle.token)
+    }
+
     /// Validate an existing reference against the transaction's actual candidate state.
     fn checked_in(
         &self,
@@ -1420,6 +1464,8 @@ impl Cas {
         handle: &Handle,
         budget: &mut Budget,
     ) -> Result<LogicalId, Fault> {
+        #[cfg(test)]
+        CHECKED_IN_CALLS.with(|count| count.set(count.get() + 1));
         if !Arc::ptr_eq(&self.token, &handle.token) {
             return Err(Fault::invalid(
                 InvalidCode::ForeignHandle,
@@ -2246,6 +2292,48 @@ impl Cas {
         state.payload = payload;
         Ok(id)
     }
+
+    /// Reserve a non-reused identity for a cell outside both logical indices.
+    pub(crate) fn local_serial(&self) -> Result<u64, Fault> {
+        self.token.identities.reserve(
+            VertexKind::LocalCell,
+            1,
+            Location::new("local cell identity"),
+        )
+    }
+
+    /// Append a checked local cell without interning, sorting or resolving its weak edges.
+    pub(crate) fn publish_local(
+        &mut self,
+        cell: Arc<crate::local_cell::Cell>,
+        budget: &Budget,
+    ) -> Result<(), Fault> {
+        let at = Location::new("local cell admission");
+        let node_count = size(self.state.graph.node_count(), at)?
+            .checked_add(1)
+            .ok_or_else(|| Fault::capacity(BudgetKind::Vertices, at))?;
+        if node_count >= u64::from(u32::MAX) {
+            return Err(Fault::capacity(BudgetKind::Vertices, at));
+        }
+        for kind in [BudgetKind::Vertices, BudgetKind::StagedVertices] {
+            storage_check(&self.limits, budget, kind, node_count, at)?;
+        }
+        let payload = self
+            .state
+            .payload
+            .checked_add(cell.payload_bytes())
+            .ok_or_else(|| Fault::capacity(BudgetKind::PayloadBytes, at))?;
+        storage_check(&self.limits, budget, BudgetKind::PayloadBytes, payload, at)?;
+        let registered = budget
+            .checked_records
+            .snapshot(&self.memo_owner)
+            .unwrap_or(0)
+            .min(self.state.judgment_bytes);
+        storage_check_staged(&self.limits, budget, payload, registered, at)?;
+        self.state.graph.add_node(Vertex::LocalCell(cell));
+        self.state.payload = payload;
+        Ok(())
+    }
 }
 
 /// Logical owned footprint of a record, shared by admission and visited-record metering.
@@ -2414,6 +2502,12 @@ fn vertex_key_with_charge(
             crate::proof_storage::encode_application(application, &mut out)?;
         }
         Vertex::Proof(application) => encode_id(*application, &mut out)?,
+        Vertex::LocalCell(_) => {
+            return Err(Fault::invalid(
+                InvalidCode::Reference,
+                Location::new("indexed structural key"),
+            ));
+        }
         Vertex::PolicyShortcut {
             proof,
             cost,
@@ -2493,6 +2587,7 @@ const fn vertex_kind(vertex: &Vertex) -> VertexKind {
         | Vertex::Shortcut { .. }
         | Vertex::PolicyShortcut { .. } => VertexKind::Application,
         Vertex::Proof(_) => VertexKind::Proof,
+        Vertex::LocalCell(_) => VertexKind::LocalCell,
         Vertex::Policy(_) => VertexKind::Policy,
     }
 }

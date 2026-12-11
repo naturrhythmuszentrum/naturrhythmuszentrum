@@ -923,26 +923,34 @@ fn component_sorts(operator: &Operator, result: &Sort, children: &[&Expression])
 
 /// Arithmetic retains its existing pointwise sort restrictions for every operand.
 fn arithmetic_sorts(operator: &Operator, result: &Sort, children: &[&Expression]) -> bool {
-    let same = children.iter().all(|child| child.sort == *result);
+    arithmetic_sorts_from(operator, result, children.len(), |index| {
+        children.get(index).map(|child| &child.sort)
+    })
+}
+
+/// Share the closed scalar arithmetic shape with local checked cells.
+pub(crate) fn arithmetic_sorts_from<'a>(
+    operator: &Operator,
+    result: &Sort,
+    count: usize,
+    child: impl Fn(usize) -> Option<&'a Sort>,
+) -> bool {
+    let same = (0..count).all(|index| child(index) == Some(result));
     match operator {
-        Operator::Neg => children.len() == 1 && same && numeric(result),
-        Operator::Add | Operator::Sub | Operator::Mul => {
-            children.len() == 2 && same && numeric(result)
-        }
-        Operator::Div => {
-            children.len() == 2 && same && matches!(result, Sort::Value(AtomicSort::Scalar(_)))
-        }
+        Operator::Neg => count == 1 && same && numeric(result),
+        Operator::Add | Operator::Sub | Operator::Mul => count == 2 && same && numeric(result),
+        Operator::Div => count == 2 && same && matches!(result, Sort::Value(AtomicSort::Scalar(_))),
         Operator::IntegerPower(exponent) => {
-            children.len() == 1
+            count == 1
                 && same
                 && numeric(result)
                 && (*exponent >= 0 || matches!(result, Sort::Value(AtomicSort::Scalar(_))))
         }
         Operator::GeneralPower(_) => {
-            children.len() == 2
-                && children.first().is_some_and(|child| child.sort == *result)
+            count == 2
+                && child(0) == Some(result)
                 && matches!(result, Sort::Value(AtomicSort::Scalar(_)))
-                && children.get(1).is_some_and(|child| numeric(&child.sort))
+                && child(1).is_some_and(numeric)
         }
         _ => false,
     }

@@ -41,12 +41,26 @@ pub(crate) fn describe(cas: &Cas, value: &Entity, budget: &mut Budget) -> Result
 }
 
 /// Candidate-only record description retains graph checks and checked byte sinks.
+#[expect(
+    clippy::too_many_lines,
+    reason = "record description preserves one typed dispatch over existing kinds"
+)]
 pub(crate) fn describe_with_charge(
     cas: &Cas,
     value: &Entity,
     budget: &mut Budget,
     charge_work: bool,
 ) -> Result<Record, Fault> {
+    if matches!(
+        value,
+        Entity::Local(_)
+            | Entity::LocalStatement(_)
+            | Entity::LocalPredicate(_)
+            | Entity::LocalGuard(_)
+            | Entity::LocalConclusion(_)
+    ) {
+        return describe_local(cas, value, budget, charge_work);
+    }
     let series = series_entity(cas, value, budget)?;
     if series {
         return crate::series::portable::describe_with_charge(cas, value, budget, charge_work);
@@ -146,6 +160,208 @@ pub(crate) fn describe_with_charge(
     Ok(record)
 }
 
+/// Adapt graph-owned local cells to the existing canonical record vocabulary.
+#[expect(
+    clippy::too_many_lines,
+    reason = "local record variants share the portable descriptor builder"
+)]
+fn describe_local(
+    cas: &Cas,
+    value: &Entity,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<Record, Fault> {
+    use crate::local_cell::CellContent;
+    let mut out = Encoder::witness(budget, AT);
+    if !charge_work {
+        out = out.for_discovery();
+    }
+    let mut record = Record {
+        tag: 0,
+        layer: Layer::Logic,
+        space: None,
+        payload: Vec::new(),
+        references: Vec::new(),
+        sets: Vec::new(),
+        row_sets: Vec::new(),
+        rule: None,
+    };
+    match value {
+        Entity::Local(handle) => {
+            let cell = cas.local_cell(handle)?;
+            match &cell.content {
+                CellContent::Expression {
+                    operator,
+                    sort,
+                    operands,
+                    ..
+                } => {
+                    record.tag = 3;
+                    record.layer = Layer::Pointwise;
+                    object(&mut out, &mut record.references, cell.header)?;
+                    encoding::scope(&crate::model::Scope::new(), &mut out)?;
+                    out.byte(u8::from(cell.ambient.is_some()))?;
+                    if let Some(ambient) = cell.ambient {
+                        object(&mut out, &mut record.references, ambient)?;
+                    }
+                    encoding::sort(sort, &mut out)?;
+                    encoding::operator(operator, &mut out)?;
+                    encoding::binding(None, &mut out)?;
+                    out.count(operands.len())?;
+                    for operand in operands {
+                        reference(
+                            &mut out,
+                            &mut record.references,
+                            Entity::Local(Box::new(operand.clone())),
+                        )?;
+                    }
+                    out.byte(0)?;
+                    out.byte(0)?;
+                    out.count(0)?;
+                }
+                CellContent::Derivative {
+                    premises, imported, ..
+                } => {
+                    if let Some(witness) = imported {
+                        return describe_with_charge(
+                            cas,
+                            &Entity::Object(witness.proof().logical_id()),
+                            out.budget(),
+                            charge_work,
+                        );
+                    }
+                    record.tag = 11;
+                    record.layer = Layer::Pointwise;
+                    record.rule = Some(crate::rule::Primitive::ChainStep);
+                    crate::wire::index(0, &mut out)?;
+                    reference(
+                        &mut out,
+                        &mut record.references,
+                        Entity::LocalStatement(handle.clone()),
+                    )?;
+                    out.count(premises.len())?;
+                    for premise in premises {
+                        reference(
+                            &mut out,
+                            &mut record.references,
+                            Entity::Local(Box::new(premise.clone())),
+                        )?;
+                    }
+                    out.count(0)?;
+                    let mut cells = Vec::new();
+                    cells
+                        .try_reserve_exact(premises.len())
+                        .map_err(|_| Fault::allocation(AT))?;
+                    cells.resize(
+                        premises.len(),
+                        crate::proof_model::ChainCell { row: 0, column: 0 },
+                    );
+                    crate::statement::certificate(
+                        &crate::proof_model::Certificate::ChainCells(cells),
+                        &mut out,
+                        |_handle, _out| Err(invalid()),
+                    )?;
+                }
+            }
+        }
+        Entity::LocalStatement(handle) => {
+            let cell = cas.local_cell(handle)?;
+            let CellContent::Derivative {
+                function,
+                derivative,
+                coordinate,
+                ..
+            } = &cell.content
+            else {
+                return Err(invalid());
+            };
+            record.tag = 10;
+            record.layer = Layer::Pointwise;
+            let context = cas.checked(&handle.store, out.budget())?;
+            object(&mut out, &mut record.references, context)?;
+            out.byte(12)?;
+            reference(
+                &mut out,
+                &mut record.references,
+                Entity::Local(Box::new(function.clone())),
+            )?;
+            reference(
+                &mut out,
+                &mut record.references,
+                Entity::Local(Box::new(derivative.clone())),
+            )?;
+            out.name(coordinate)?;
+            let region = cas.state.context(context, out.budget())?.admissible;
+            object(&mut out, &mut record.references, region)?;
+        }
+        Entity::LocalPredicate(guard) => {
+            let term = cas.local_cell(&guard.term)?;
+            record.tag = 7;
+            object(&mut out, &mut record.references, term.header)?;
+            encoding::scope(&crate::model::Scope::new(), &mut out)?;
+            encoding::predicate(&guard.kind.predicate(), &mut out)?;
+            out.count(1)?;
+            reference(
+                &mut out,
+                &mut record.references,
+                Entity::Local(Box::new(guard.term.clone())),
+            )?;
+        }
+        Entity::LocalGuard(guard) => {
+            record.tag = 9;
+            record.layer = Layer::Pointwise;
+            let home = cas.checked(&guard.home, out.budget())?;
+            object(&mut out, &mut record.references, home)?;
+            encoding::scope(&crate::model::Scope::new(), &mut out)?;
+            let region = cas.checked(&guard.region, out.budget())?;
+            object(&mut out, &mut record.references, region)?;
+            reference(
+                &mut out,
+                &mut record.references,
+                Entity::LocalPredicate(guard.clone()),
+            )?;
+        }
+        Entity::LocalConclusion(value) => {
+            record.tag = 12;
+            record.layer = Layer::Pointwise;
+            out.byte(1)?;
+            reference(
+                &mut out,
+                &mut record.references,
+                Entity::Local(Box::new(value.proof.clone())),
+            )?;
+            reference(
+                &mut out,
+                &mut record.references,
+                Entity::LocalStatement(Box::new(value.proof.clone())),
+            )?;
+            out.count(value.residuals.len())?;
+            let start = record.references.len();
+            for guard in &value.residuals {
+                let entity = match guard {
+                    crate::local_cell::ExportGuard::Indexed(value) => {
+                        Entity::Guard(Box::new(value.clone()))
+                    }
+                    crate::local_cell::ExportGuard::Local(value) => {
+                        Entity::LocalGuard(Box::new(value.clone()))
+                    }
+                };
+                reference(&mut out, &mut record.references, entity)?;
+            }
+            record.sets.push((start..record.references.len()).collect());
+            out.count(value.hypotheses.len())?;
+            for (context, slot) in &value.hypotheses {
+                let context = cas.checked(context, out.budget())?;
+                object(&mut out, &mut record.references, context)?;
+                out.unsigned(u64::from(*slot))?;
+            }
+        }
+        _ => return Err(invalid()),
+    }
+    record.payload = out.finish();
+    Ok(record)
+}
+
 /// Identify finite-series records without changing ordinary application traversal.
 fn series_entity(cas: &Cas, value: &Entity, budget: &mut Budget) -> Result<bool, Fault> {
     Ok(match value {
@@ -195,7 +411,13 @@ fn describe_entity(
     out: &mut Encoder<'_>,
 ) -> Result<(), Fault> {
     match entity {
-        Entity::SeriesStatement(_) | Entity::SeriesCertificate(_) => Err(invalid()),
+        Entity::SeriesStatement(_)
+        | Entity::SeriesCertificate(_)
+        | Entity::Local(_)
+        | Entity::LocalStatement(_)
+        | Entity::LocalPredicate(_)
+        | Entity::LocalGuard(_)
+        | Entity::LocalConclusion(_) => Err(invalid()),
         Entity::Object(id) => describe_object(cas, *id, record, out),
         Entity::Guard(value) => {
             record.tag = 9;
