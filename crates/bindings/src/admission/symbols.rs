@@ -105,6 +105,22 @@ impl QuantitySymbol {
     pub fn reading(&self) -> Option<&crate::readings::PhysicalReading> {
         self.0.reading.as_ref()
     }
+
+    /// Whether two symbols retain the same exact graph authority.
+    ///
+    /// Equal local handles from separately constructed graphs are not one source.
+    #[must_use]
+    pub fn shares_graph(&self, other: &Self) -> bool {
+        match (&self.0.graph, &other.0.graph) {
+            (graph::Authority::Local(left), graph::Authority::Local(right)) => {
+                Rc::ptr_eq(left, right)
+            }
+            (graph::Authority::Reading(left), graph::Authority::Reading(right)) => {
+                Rc::ptr_eq(left, right)
+            }
+            _ => false,
+        }
+    }
 }
 
 /// Inspection preserves the original graph's borrow discipline without exposing mutation.

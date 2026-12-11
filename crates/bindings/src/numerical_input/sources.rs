@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Ordered original-source images authenticate selected readings across graph owners.
+
+use super::CheckedNumericalInput;
+use crate::{AdmissionError, readings::ReadingSource};
+use nrz_cas::{
+    Cas, Handle, Location,
+    limits::{Budget, BudgetKind},
+    syntax::{AtomicSort, Field, Operator, Sort},
+};
+
+/// Resource location for request-local source correspondence replay.
+const AT: Location = Location::new("bindings numerical input sources");
+
+/// Verify that one declared source image is the exact Real leaf in the original context.
+fn check_original_image(
+    cas: &Cas,
+    original: &Handle,
+    header: &Handle,
+    key: &str,
+    budget: &mut Budget,
+) -> Result<(), AdmissionError> {
+    let syntax = cas.describe_syntax(original, budget)?;
+    let (operator, sort) = cas.expression(original, budget)?;
+    if syntax.header != *header
+        || sort != &Sort::Value(AtomicSort::Scalar(Field::Real))
+        || !matches!(operator, Operator::Free(actual) if actual == key)
+    {
+        return Err(AdmissionError::ValueMismatch);
+    }
+    Ok(())
+}
+
+/// A checked original syntax map whose every leaf has a retained exact reading construction.
+///
+/// The waveform declaration supplies the ordered original-key-to-source join. Each selected
+/// graph may be distinct; this record checks its source definition and original syntax by
+/// congruence, and retains the graph through the input's source symbols. It grants no live
+/// numerical value, version or discrepancy authority.
+#[derive(Debug)]
+pub struct CheckedNumericalInputSources {
+    /// Semantic original and the complete ordered source rows.
+    input: CheckedNumericalInput,
+    /// Exact graph source roots in leaf order, never inferred from equal values.
+    roots: Vec<Handle>,
+}
+
+impl CheckedNumericalInput {
+    /// Upgrade a conditional syntax map after checking every ordered original reading image.
+    ///
+    /// A source must be a selected identity reading with its exact graph definition. Repeated
+    /// original keys reuse one selected source; distinct keys cannot alias one source merely
+    /// because its numerical value or descriptor is equal.
+    /// # Errors
+    /// Refuses unproved, changed, repeated or reordered source construction and exhausted
+    /// request-derived Work or retained bytes.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the ordered original and reading checks seal one correspondence"
+    )]
+    pub fn authenticate_reading_sources(
+        self,
+        budget: &mut Budget,
+    ) -> Result<CheckedNumericalInputSources, AdmissionError> {
+        let count = self.leaves.len();
+        let count_u64 = u64::try_from(count).map_err(|_| AdmissionError::ResourceLimit)?;
+        budget.check(BudgetKind::MatrixEntries, count_u64, AT)?;
+        let key_bytes = self
+            .leaves
+            .iter()
+            .try_fold(0_u64, |sum, leaf| {
+                sum.checked_add(u64::try_from(leaf.original_key.as_ref()?.len()).ok()?)
+            })
+            .ok_or(AdmissionError::ValueMismatch)?;
+        let pairs = count_u64
+            .checked_mul(count_u64.saturating_sub(1))
+            .and_then(|n| n.checked_div(2))
+            .ok_or(AdmissionError::ResourceLimit)?;
+        let work = 1_u64
+            .checked_add(count_u64)
+            .and_then(|n| n.checked_add(pairs))
+            .and_then(|n| n.checked_add(key_bytes.checked_mul(count_u64)?))
+            .and_then(|n| n.checked_add(count_u64.checked_mul(2)?))
+            .ok_or(AdmissionError::ResourceLimit)?;
+        budget.work(work, AT)?;
+        let bytes = size_of::<CheckedNumericalInputSources>()
+            .checked_add(
+                count
+                    .checked_mul(size_of::<Handle>())
+                    .ok_or(AdmissionError::ResourceLimit)?,
+            )
+            .ok_or(AdmissionError::ResourceLimit)?;
+        budget.check(BudgetKind::OutputBytes, bytes as u64, AT)?;
+        let mut roots = Vec::new();
+        roots
+            .try_reserve_exact(count)
+            .map_err(|_| AdmissionError::ResourceLimit)?;
+        let original_cas = self.owner.cas()?;
+        let original_header = original_cas
+            .describe_syntax(&self.original.original().syntax, budget)?
+            .header;
+        for (index, leaf) in self.leaves.iter().enumerate() {
+            let original_node = self
+                .original_leaves
+                .get(index)
+                .and_then(Option::as_ref)
+                .ok_or(AdmissionError::ValueMismatch)?;
+            check_original_image(
+                &original_cas,
+                original_node,
+                &original_header,
+                leaf.original_key
+                    .as_deref()
+                    .ok_or(AdmissionError::ValueMismatch)?,
+                budget,
+            )?;
+            let occurrence = self
+                .declaration
+                .occurrences()
+                .get(leaf.occurrence)
+                .ok_or(AdmissionError::ValueMismatch)?;
+            let position = self
+                .declaration
+                .positions()
+                .get(occurrence.position)
+                .ok_or(AdmissionError::ValueMismatch)?;
+            let value = leaf.symbols.value();
+            let reading = value.reading().ok_or(AdmissionError::ValueMismatch)?;
+            if value.node() != reading.node()
+                || reading.sort() != &Sort::Value(AtomicSort::Scalar(Field::Real))
+                || reading.entries().len() != 1
+                || reading.entries()[0].descriptor() != position.descriptor()
+            {
+                return Err(AdmissionError::ValueMismatch);
+            }
+            let selected = reading.selection().indices();
+            let [index] = selected else {
+                return Err(AdmissionError::ValueMismatch);
+            };
+            let [rows, columns] = reading.family().shape();
+            if index.row >= rows || index.column >= columns {
+                return Err(AdmissionError::ValueMismatch);
+            }
+            let selected =
+                usize::try_from(u64::from(index.column) * u64::from(rows) + u64::from(index.row))
+                    .map_err(|_| AdmissionError::ResourceLimit)?;
+            if selected != leaf.selection {
+                return Err(AdmissionError::ValueMismatch);
+            }
+            let graph = value.cas()?;
+            let source_header = graph.context_header(reading.family().context(), budget)?;
+            for source_node in [
+                reading.family().root(),
+                reading.selected(),
+                reading.symbol(),
+                reading.node(),
+            ] {
+                if graph.describe_syntax(source_node, budget)?.header != source_header {
+                    return Err(AdmissionError::ValueMismatch);
+                }
+            }
+            ReadingSource::new(reading.clone(), budget)
+                .map_err(|_| AdmissionError::ValueMismatch)?;
+            roots.push(reading.family().root().clone());
+        }
+        for (index, left) in self.leaves.iter().enumerate() {
+            for (right_index, right) in self.leaves.iter().enumerate().skip(index + 1) {
+                let same_original = left.original_key == right.original_key;
+                let same_reading = left.symbols.value().shares_graph(right.symbols.value())
+                    && roots[index].logical_id() == roots[right_index].logical_id()
+                    && left.selection == right.selection;
+                if same_original != same_reading {
+                    return Err(AdmissionError::ValueMismatch);
+                }
+            }
+        }
+        let actual_bytes = size_of::<CheckedNumericalInputSources>()
+            .checked_add(
+                roots
+                    .capacity()
+                    .checked_mul(size_of::<Handle>())
+                    .ok_or(AdmissionError::ResourceLimit)?,
+            )
+            .ok_or(AdmissionError::ResourceLimit)?;
+        budget.check(BudgetKind::OutputBytes, actual_bytes as u64, AT)?;
+        drop(original_cas);
+        Ok(CheckedNumericalInputSources { input: self, roots })
+    }
+}
+
+impl CheckedNumericalInputSources {
+    /// Checked original syntax and ordered physical source correspondence.
+    #[must_use]
+    pub const fn input(&self) -> &CheckedNumericalInput {
+        &self.input
+    }
+    /// Number of exact graph sources retained in original leaf order.
+    #[must_use]
+    pub const fn source_count(&self) -> usize {
+        self.roots.len()
+    }
+}

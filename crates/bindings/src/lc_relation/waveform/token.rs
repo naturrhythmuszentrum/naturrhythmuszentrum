@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Sealed comparison of an independently held waveform source inventory.
 
-use super::{AT, LcWaveformBinding, LcWaveformDeclaration, WaveformData};
-use crate::AdmissionError;
+use super::{AT, LcWaveformBinding, LcWaveformDeclaration, LcWaveformRole, WaveformData};
+use crate::{AdmissionError, CheckedExpression};
 use nrz_cas::limits::{Budget, BudgetKind};
+use nrz_cas::{Cas, syntax::Operator};
 use std::rc::Rc;
 
 /// Physical declaration identity and conditional source bindings, without symbol access.
@@ -24,6 +25,69 @@ use std::rc::Rc;
 pub struct LcWaveformDeclarationToken(Rc<WaveformData>);
 
 impl LcWaveformDeclarationToken {
+    /// Check the three original initial-state leaves against one waveform instance.
+    ///
+    /// This compares physical positions and exact declaration keys. It does not
+    /// establish the LC initial-state equation or a live numerical reading.
+    /// # Errors
+    /// Refuses another declaration, missing or ambiguous bound positions, changed
+    /// original expressions, or exhausted request-derived Work.
+    pub fn check_phase_pair(
+        &self,
+        declaration: &LcWaveformDeclaration,
+        cas: &Cas,
+        voltage: &CheckedExpression,
+        ratio: &CheckedExpression,
+        current: &CheckedExpression,
+        budget: &mut Budget,
+    ) -> Result<(), AdmissionError> {
+        let count =
+            u64::try_from(self.0.positions.len()).map_err(|_| AdmissionError::ResourceLimit)?;
+        let rows =
+            u64::try_from(self.0.bindings.len()).map_err(|_| AdmissionError::ResourceLimit)?;
+        let work = 1_u64
+            .checked_add(count)
+            .and_then(|n| n.checked_add(rows.checked_mul(3)?))
+            .ok_or(AdmissionError::ResourceLimit)?;
+        budget.work(work, AT)?;
+        if !Rc::ptr_eq(&self.0, &declaration.0) {
+            return Err(AdmissionError::ValueMismatch);
+        }
+        let requested = [
+            (LcWaveformRole::InitialVoltage, voltage),
+            (LcWaveformRole::ElementRatio, ratio),
+            (LcWaveformRole::InitialCurrent, current),
+        ];
+        let mut instance = None;
+        for (role, expression) in requested {
+            let (operator, _) = cas.expression(&expression.original().syntax, budget)?;
+            let Operator::Free(key) = operator else {
+                return Err(AdmissionError::ValueMismatch);
+            };
+            let mut found = None;
+            for binding in &self.0.bindings {
+                let occurrence = &self.0.occurrences[binding.occurrence];
+                let position = &self.0.positions[occurrence.position];
+                if position.role != role {
+                    continue;
+                }
+                let matches = binding.original_key.as_deref() == Some(key.as_str())
+                    && binding.snapshot.as_ref() == Some(expression.snapshot_id())
+                    && position.descriptor == *expression.descriptor()
+                    && position.source == Some(occurrence.source);
+                if !matches || found.replace(position.instance).is_some() {
+                    return Err(AdmissionError::ValueMismatch);
+                }
+            }
+            let matched = found.ok_or(AdmissionError::ValueMismatch)?;
+            if instance.is_some_and(|prior| prior != matched) {
+                return Err(AdmissionError::ValueMismatch);
+            }
+            instance = Some(matched);
+        }
+        Ok(())
+    }
+
     /// Compare borrowed source rows against the original question and retain its owner.
     /// # Errors
     /// Refuses a substituted, reordered or incomplete source inventory or exhausted Work.
@@ -122,6 +186,7 @@ fn compare(
         .try_fold(1_u64, |sum, count| {
             sum.checked_add(u64::try_from(count).ok()?)
         })
+        .and_then(|sum| sum.checked_add(super::key_bytes(expected).ok()?))
         .ok_or(AdmissionError::ResourceLimit)?;
     budget.work(work, AT)?;
     if original.bindings.len() != expected.len() {
@@ -141,6 +206,7 @@ fn same_binding(
     let identity = retained.occurrence == expected.occurrence
         && retained.selection == expected.selection
         && retained.snapshot == expected.snapshot
+        && retained.original_key == expected.original_key
         && retained.conversion == expected.conversion;
     if !identity || retained.symbols.value() != expected.symbols.value() {
         return Err(AdmissionError::ValueMismatch);

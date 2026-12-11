@@ -185,6 +185,7 @@ fn lc_waveform_sealed_source_comparison() -> TestResult {
         selection: 0,
         symbols: original,
         snapshot: None,
+        original_key: None,
         conversion,
     };
     let before_declaration = budget.usage().work;

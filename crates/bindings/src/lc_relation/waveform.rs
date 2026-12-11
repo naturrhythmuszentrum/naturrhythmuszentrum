@@ -3,7 +3,8 @@
 
 use super::{LcInput, LcInterval, LcQuantity, LcRelation};
 use crate::{
-    AdmissionError, BindingSymbols, Conversion, Descriptor, Kind, Measure, Role, SnapshotId,
+    AdmissionError, BindingSymbols, CheckedExpression, Conversion, Descriptor, Kind, Measure, Role,
+    SnapshotId,
 };
 use nrz_cas::{
     Location,
@@ -66,7 +67,7 @@ pub enum LcWaveformRole {
 
 impl LcWaveformRole {
     /// Coherent descriptor for this physical tag.
-    fn descriptor(self) -> Result<Descriptor, AdmissionError> {
+    pub(crate) fn descriptor(self) -> Result<Descriptor, AdmissionError> {
         let descriptor = match self {
             Self::Inductance => LcQuantity::Inductance.descriptor()?,
             Self::Capacitance => LcQuantity::Capacitance.descriptor()?,
@@ -209,6 +210,8 @@ pub struct LcWaveformBinding {
     pub symbols: BindingSymbols,
     /// Original input declaration revision, when it has a checked expression owner.
     pub snapshot: Option<SnapshotId>,
+    /// Original checked declaration key; absent means the numerical map must refuse.
+    pub original_key: Option<String>,
     /// Exact input-coordinate to coherent-coordinate conversion.
     pub conversion: Conversion,
 }
@@ -241,6 +244,8 @@ struct WaveformData {
     embeddings: Vec<LcWaveformEmbedding>,
     /// Conditional source associations admitted with the original question.
     bindings: Vec<LcWaveformBinding>,
+    /// Ordered requested original expressions, retained before input-map admission.
+    requested: Vec<Rc<CheckedExpression>>,
 }
 
 impl LcWaveformDeclaration {
@@ -258,6 +263,31 @@ impl LcWaveformDeclaration {
         bindings: &[LcWaveformBinding],
         budget: &mut Budget,
     ) -> Result<Self, AdmissionError> {
+        Self::new_with_requested(
+            root,
+            positions,
+            occurrences,
+            embeddings,
+            bindings,
+            &[],
+            budget,
+        )
+    }
+
+    /// Retain the requested original expressions as part of this question allocation.
+    ///
+    /// The numerical input map must answer one of these independently retained roots.
+    /// # Errors
+    /// Refuses invalid inventory or exhausted request-derived Work and retained bytes.
+    pub fn new_with_requested(
+        root: &LcRelation,
+        positions: &[LcWaveformPosition],
+        occurrences: &[LcWaveformOccurrence],
+        embeddings: &[LcWaveformEmbedding],
+        bindings: &[LcWaveformBinding],
+        requested: &[Rc<CheckedExpression>],
+        budget: &mut Budget,
+    ) -> Result<Self, AdmissionError> {
         budget.work(1, AT)?;
         let counts = [
             positions.len(),
@@ -268,28 +298,39 @@ impl LcWaveformDeclaration {
         for count in counts {
             budget.check(BudgetKind::MatrixEntries, count as u64, AT)?;
         }
-        // P + Q + M + 2H + 2T. M includes embeddings and bound rows.
+        budget.check(BudgetKind::MatrixEntries, requested.len() as u64, AT)?;
+        // P + Q + M + J + 2H + 2T. M includes embeddings and bound rows;
+        // J is the copied original declaration key bytes.
         // H reserves the root and four possible source edges per bound row;
         // T reserves the owner and four vector allocations. Expression nodes,
-        // edges and copied metadata bytes are zero in this owner.
+        // edges are zero in this owner.
         let retention = bindings
             .len()
             .checked_mul(4)
             .and_then(|n| n.checked_add(1))
             .ok_or(AdmissionError::ResourceLimit)?;
+        let copied_key_bytes = key_bytes(bindings)?;
+        let requested_work = u64::try_from(requested.len())
+            .map_err(|_| AdmissionError::ResourceLimit)?
+            .checked_mul(3)
+            .and_then(|n| n.checked_add(u64::from(!requested.is_empty()) * 2))
+            .ok_or(AdmissionError::ResourceLimit)?;
         let work = counts
             .into_iter()
             .try_fold(10_u64, |sum, n| sum.checked_add(u64::try_from(n).ok()?))
             .and_then(|n| n.checked_add(u64::try_from(retention).ok()?.checked_mul(2)?))
+            .and_then(|n| n.checked_add(copied_key_bytes))
+            .and_then(|n| n.checked_add(requested_work))
             .ok_or(AdmissionError::ResourceLimit)?;
         budget.work(work, AT)?;
-        let bytes = inventory_bytes(counts)?;
+        let bytes = inventory_bytes(counts, requested.len(), copied_key_bytes)?;
         budget.with_retained_payload(bytes, AT, |budget| {
             validate_inventory(root, positions, occurrences, embeddings, bindings)?;
             let mut owned_positions = Vec::new();
             let mut owned_occurrences = Vec::new();
             let mut owned_embeddings = Vec::new();
             let mut owned_bindings = Vec::new();
+            let mut owned_requested = Vec::new();
             owned_positions
                 .try_reserve_exact(positions.len())
                 .map_err(|_| AdmissionError::ResourceLimit)?;
@@ -302,16 +343,30 @@ impl LcWaveformDeclaration {
             owned_bindings
                 .try_reserve_exact(bindings.len())
                 .map_err(|_| AdmissionError::ResourceLimit)?;
+            owned_requested
+                .try_reserve_exact(requested.len())
+                .map_err(|_| AdmissionError::ResourceLimit)?;
             owned_positions.extend_from_slice(positions);
             owned_occurrences.extend_from_slice(occurrences);
             owned_embeddings.extend_from_slice(embeddings);
             owned_bindings.extend_from_slice(bindings);
-            let actual_bytes = inventory_bytes([
-                owned_positions.capacity(),
-                owned_occurrences.capacity(),
-                owned_embeddings.capacity(),
-                owned_bindings.capacity(),
-            ])?;
+            owned_requested.extend_from_slice(requested);
+            let actual_key_bytes = owned_bindings
+                .iter()
+                .try_fold(0_u64, |sum, row| {
+                    sum.checked_add(row.original_key.as_ref().map_or(0, String::capacity) as u64)
+                })
+                .ok_or(AdmissionError::ResourceLimit)?;
+            let actual_bytes = inventory_bytes(
+                [
+                    owned_positions.capacity(),
+                    owned_occurrences.capacity(),
+                    owned_embeddings.capacity(),
+                    owned_bindings.capacity(),
+                ],
+                owned_requested.capacity(),
+                actual_key_bytes,
+            )?;
             budget.check(BudgetKind::OutputBytes, actual_bytes, AT)?;
             Ok(Self(Rc::new(WaveformData {
                 root: root.clone(),
@@ -319,6 +374,7 @@ impl LcWaveformDeclaration {
                 occurrences: owned_occurrences,
                 embeddings: owned_embeddings,
                 bindings: owned_bindings,
+                requested: owned_requested,
             })))
         })
     }
@@ -343,6 +399,11 @@ impl LcWaveformDeclaration {
     pub fn embeddings(&self) -> &[LcWaveformEmbedding] {
         &self.0.embeddings
     }
+    /// Ordered original expressions requested by this question allocation.
+    #[must_use]
+    pub fn requested(&self) -> &[Rc<CheckedExpression>] {
+        &self.0.requested
+    }
     /// Compare exact question allocation identity.
     #[must_use]
     pub fn shares_allocation(&self, other: &Self) -> bool {
@@ -351,7 +412,11 @@ impl LcWaveformDeclaration {
 }
 
 /// Direct owner and actual vector backing bytes for four ordered inventories.
-fn inventory_bytes(counts: [usize; 4]) -> Result<u64, AdmissionError> {
+fn inventory_bytes(
+    counts: [usize; 4],
+    requested: usize,
+    copied_key_bytes: u64,
+) -> Result<u64, AdmissionError> {
     let fixed = size_of::<WaveformData>()
         .checked_add(size_of::<LcWaveformDeclaration>())
         .and_then(|n| n.checked_add(2 * size_of::<usize>()))
@@ -369,7 +434,28 @@ fn inventory_bytes(counts: [usize; 4]) -> Result<u64, AdmissionError> {
             sum.checked_add(count.checked_mul(size)?)
         })
         .ok_or(AdmissionError::ResourceLimit)?;
-    u64::try_from(bytes).map_err(|_| AdmissionError::ResourceLimit)
+    let bytes = bytes
+        .checked_add(
+            requested
+                .checked_mul(size_of::<Rc<CheckedExpression>>())
+                .ok_or(AdmissionError::ResourceLimit)?,
+        )
+        .ok_or(AdmissionError::ResourceLimit)?;
+    u64::try_from(bytes)
+        .map_err(|_| AdmissionError::ResourceLimit)?
+        .checked_add(copied_key_bytes)
+        .ok_or(AdmissionError::ResourceLimit)
+}
+
+/// Copied original declaration key bytes, retained separately from inline rows.
+fn key_bytes(bindings: &[LcWaveformBinding]) -> Result<u64, AdmissionError> {
+    bindings
+        .iter()
+        .try_fold(0_u64, |sum, row| {
+            let bytes = row.original_key.as_ref().map_or(0, String::len);
+            sum.checked_add(u64::try_from(bytes).ok()?)
+        })
+        .ok_or(AdmissionError::ResourceLimit)
 }
 
 /// Validate explicit coordinate and root occurrence maps before owner publication.
@@ -444,11 +530,18 @@ fn validate_inventory(
         if index > 0 && bindings[index - 1].occurrence >= binding.occurrence {
             return Err(AdmissionError::ValueMismatch);
         }
+        if binding.snapshot.is_some() != binding.original_key.is_some()
+            || binding.original_key.as_ref().is_some_and(String::is_empty)
+        {
+            return Err(AdmissionError::ValueMismatch);
+        }
         binding
             .symbols
             .value()
             .check_descriptor(position.descriptor())?;
-        binding.symbols.check_import()?;
+        if binding.symbols.value().reading().is_none() {
+            binding.symbols.check_import()?;
+        }
         let expected = position
             .descriptor()
             .conversion_to(&position.role.descriptor()?)?;

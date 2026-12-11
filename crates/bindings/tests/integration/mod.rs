@@ -24,6 +24,7 @@ mod lc_coordinates;
 mod lc_relation;
 mod lc_roots;
 mod lc_waveform_declaration;
+mod numerical_input;
 
 mod phasor_blocks;
 

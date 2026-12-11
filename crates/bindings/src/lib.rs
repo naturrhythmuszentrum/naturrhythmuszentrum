@@ -57,6 +57,7 @@ pub use lc_containment::{
 };
 mod lc_omega;
 mod lc_relation;
+mod numerical_input;
 #[doc(hidden)]
 pub use lc_omega::PrepaidCorrespondenceOverlap;
 pub use lc_omega::{
@@ -146,6 +147,9 @@ pub use lc_relation::{
     LcWaveformPosition, LcWaveformRatioCheck, LcWaveformRole, LcWitness, LcZeroTimes,
 };
 pub use measure::{Conversion, Measure, Scale};
+pub use numerical_input::{
+    CheckedNumericalInput, CheckedNumericalInputSources, NumericalInputNode, NumericalInputRequest,
+};
 pub use pairing::{
     EvaluationDescriptor, EvaluationKind, NamedReference, PairingError, PairingKind, PairingSide,
     PairingWitness,

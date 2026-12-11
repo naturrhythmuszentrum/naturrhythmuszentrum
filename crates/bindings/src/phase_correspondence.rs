@@ -14,8 +14,8 @@ use nrz_cas::{Cas, CheckedPhaseSource, Fault, Location, PhaseSource, check_phase
 
 use crate::readings::{PhysicalReading, ReadingError};
 use crate::{
-    CheckedDeclarations, CheckedExpression, Descriptor, Dimension, Kind, Role, SnapshotError,
-    UnitError,
+    AdmissionError, CheckedDeclarations, CheckedExpression, Descriptor, Dimension, Kind,
+    LcWaveformDeclaration, LcWaveformDeclarationToken, Role, SnapshotError, UnitError,
 };
 
 mod native;
@@ -38,6 +38,9 @@ pub enum PhaseCorrespondenceError {
     /// The original consumer expression or physical kind is different.
     #[error("phase consumer relation mismatch")]
     Consumer,
+    /// The original waveform declaration or its finite comparison refused.
+    #[error(transparent)]
+    Waveform(#[from] AdmissionError),
     /// The requested output is not an angle difference.
     #[error("phase result needs an angle difference descriptor")]
     Angle,
@@ -97,6 +100,43 @@ pub struct CheckedPhaseMeaning {
 }
 
 impl CheckedPhaseMeaning {
+    /// Join an oscillation candidate to its exact original waveform positions.
+    ///
+    /// The declaration token checks v0, R and i0 at one instance. The original
+    /// LC initial-state law remains an upstream obligation; this only seals the
+    /// positional source correspondence. The joined declaration is verified at
+    /// this call; `Oscillation` does not retain it for a later comparison.
+    /// # Errors
+    /// Refuses another consumer, declaration, original leaf or exhausted Work.
+    pub fn join_waveform(
+        mut self,
+        cas: &Cas,
+        declaration: &LcWaveformDeclaration,
+        token: &LcWaveformDeclarationToken,
+        budget: &mut Budget,
+    ) -> Result<Self, PhaseCorrespondenceError> {
+        if self.consumer != PhaseConsumer::OscillationCandidate {
+            return Err(PhaseCorrespondenceError::Consumer);
+        }
+        let PhaseCorrespondenceInner::RealPair { owner, a, .. } = &self.correspondence.0 else {
+            return Err(PhaseCorrespondenceError::Consumer);
+        };
+        let scale = self
+            .scale
+            .as_ref()
+            .ok_or(PhaseCorrespondenceError::Consumer)?;
+        let current = self
+            .current
+            .as_ref()
+            .ok_or(PhaseCorrespondenceError::Consumer)?;
+        owner.validate_checked(a)?;
+        owner.validate_checked(scale)?;
+        owner.validate_checked(current)?;
+        token.check_phase_pair(declaration, cas, a, scale, current, budget)?;
+        self.consumer = PhaseConsumer::Oscillation;
+        Ok(self)
+    }
+
     /// Bind the principal theorem to an original voltage and negated product candidate.
     ///
     /// The scale's positivity belongs to the original LC relation and its
@@ -500,8 +540,11 @@ mod tests {
     };
 
     use crate::{
-        BinaryOp, Context, Declaration, Descriptor, Dimension, Evidence, ExponentPolicy, Kind,
-        Limits, Measure, Registry, Role, Scale,
+        BinaryOp, BindingSymbols, CheckedExpression, Context, Declaration, Descriptor, Dimension,
+        Evidence, ExponentPolicy, Kind, LcInterval, LcQuantity, LcRelation, LcWaveformBinding,
+        LcWaveformDeclaration, LcWaveformDeclarationToken, LcWaveformEmbedding,
+        LcWaveformOccurrence, LcWaveformPosition, LcWaveformRole, Limits, Measure, Registry, Role,
+        Scale,
     };
 
     use super::{
@@ -524,6 +567,81 @@ mod tests {
             output_bytes: 65_536,
             ..CasLimits::default()
         })
+    }
+
+    fn waveform_pair(
+        checked: &[Rc<CheckedExpression>],
+        ratio_key: &str,
+    ) -> TestResult<(LcWaveformDeclaration, LcWaveformDeclarationToken)> {
+        let mut budget = budget()?;
+        let root = LcRelation::new("epoch".into(), 0, vec![], &mut budget)?;
+        let roles = [
+            LcWaveformRole::Inductance,
+            LcWaveformRole::Capacitance,
+            LcWaveformRole::InitialVoltage,
+            LcWaveformRole::ElementRatio,
+            LcWaveformRole::InitialCurrent,
+        ];
+        let descriptors = [
+            LcQuantity::Inductance.descriptor()?,
+            LcQuantity::Capacitance.descriptor()?,
+            checked[0].descriptor().clone(),
+            checked[1].descriptor().clone(),
+            checked[2].descriptor().clone(),
+        ];
+        let mut positions = Vec::new();
+        for (index, (role, descriptor)) in roles.iter().copied().zip(descriptors).enumerate() {
+            positions.push(LcWaveformPosition::new(
+                role,
+                0,
+                None,
+                None,
+                (index >= 2).then(|| index - 2),
+                descriptor,
+            )?);
+        }
+        let occurrences = (0..3)
+            .map(|index| LcWaveformOccurrence {
+                position: index + 2,
+                source: index,
+                support: LcInterval::unbounded(),
+            })
+            .collect::<Vec<_>>();
+        let embeddings = [
+            LcWaveformEmbedding {
+                position: 0,
+                quantity: LcQuantity::Inductance,
+                root_input: None,
+            },
+            LcWaveformEmbedding {
+                position: 1,
+                quantity: LcQuantity::Capacitance,
+                root_input: None,
+            },
+        ];
+        let keys = ["v0", ratio_key, "i0"];
+        let mut bindings = Vec::new();
+        for (index, key) in keys.into_iter().enumerate() {
+            let descriptor = positions[index + 2].descriptor();
+            bindings.push(LcWaveformBinding {
+                occurrence: index,
+                selection: 0,
+                symbols: BindingSymbols::declare(descriptor, [1, 1], [false, false], &mut budget)?,
+                snapshot: Some(checked[index].snapshot_id().clone()),
+                original_key: Some(key.into()),
+                conversion: descriptor.conversion_to(&roles[index + 2].descriptor()?)?,
+            });
+        }
+        let declaration = LcWaveformDeclaration::new(
+            &root,
+            &positions,
+            &occurrences,
+            &embeddings,
+            &bindings,
+            &mut budget,
+        )?;
+        let token = LcWaveformDeclarationToken::admit(&declaration, &bindings, &mut budget)?;
+        Ok((declaration, token))
     }
 
     fn term(
@@ -909,6 +1027,23 @@ mod tests {
         assert_eq!(bound.angle(), &angle);
         assert_eq!(bound.consumer(), PhaseConsumer::OscillationCandidate);
         assert!(bound.oscillation_operands().is_some());
+        let (declaration, token) = waveform_pair(&checked, "R")?;
+        let joined = bound
+            .clone()
+            .join_waveform(&cas, &declaration, &token, &mut budget()?)?;
+        assert_eq!(joined.consumer(), PhaseConsumer::Oscillation);
+        let (substituted, substituted_token) = waveform_pair(&checked, "other")?;
+        assert!(
+            bound
+                .clone()
+                .join_waveform(&cas, &substituted, &substituted_token, &mut budget()?)
+                .is_err()
+        );
+        assert!(
+            joined
+                .join_waveform(&cas, &declaration, &token, &mut budget()?)
+                .is_err()
+        );
         let input = CheckedPhaseInputCorrespondence::new(&cas, &bound, &mut budget()?)?;
         let PhaseOriginalMap::RealPair {
             conversions,
