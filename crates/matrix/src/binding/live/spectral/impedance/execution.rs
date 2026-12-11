@@ -67,7 +67,7 @@ impl Heap {
                     plan.definition.clone(),
                 ),
                 sources,
-                dependencies: DependencyPolicy::WholeBase,
+                dependencies: DependencyPolicy::Entries,
                 coverage: [Coverage::DeclaredBounds; 2],
             };
             invariant.validate(self, context)?;
@@ -92,6 +92,7 @@ impl Heap {
 }
 
 /// A previously bound root cannot be overwritten, including after its old numerical evidence retires.
+/// One caller Work prepays the scan bounded by the installed descriptor and group-extent limits.
 fn fresh<P: Scalar>(heap: &Heap, plan: &Plan<P>, budget: &mut Budget) -> Result<(), Error> {
     let root = plan
         .definition

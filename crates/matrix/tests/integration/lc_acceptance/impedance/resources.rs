@@ -19,18 +19,20 @@ fn lc_original_driven_publication_work_boundaries() -> TestResult {
     twins::<f64>(work[1][0])
 }
 
-/// Reused impedance identity pays the entry and one root unit independent of unrelated readers.
+/// Reused impedance identity pays the entry and one root lookup independent of unrelated groups.
 /// ´test:integration:lc-impedance-freshness-work-is-local´
 #[test]
 fn lc_impedance_freshness_work_is_local() -> TestResult {
-    for unrelated in [false, true] {
+    for unrelated in [0, 4] {
         let mut case = setup::<f64>(false)?;
         case.batch
             .execute(&case.heap, &case.context, &mut ledger()?)?;
         let root = case
             .batch
             .result(0, &case.heap, &case.context, &mut ledger()?)?;
-        crate::spectral_testing::unrelated_readings::<f64>(&mut case.heap, unrelated)?;
+        for _ in 0..unrelated {
+            crate::spectral_testing::unrelated_readings::<f64>(&mut case.heap, true)?;
+        }
         case.heap.publish_lc_impedance_reusing(
             &case.outputs[0],
             root,

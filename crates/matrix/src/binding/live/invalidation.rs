@@ -278,6 +278,9 @@ fn affected(
     }
     resources::<bool>(group.states.len(), budget)?;
     if coarse {
+        if matches!(group.reads, ReadDependencies::Operands) {
+            return Ok(Vec::new());
+        }
         return Ok((0..group.states.len()).collect());
     }
     let mut touched = vec![false; group.states.len()];

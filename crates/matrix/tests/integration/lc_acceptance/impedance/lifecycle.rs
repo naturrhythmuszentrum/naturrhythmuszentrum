@@ -82,7 +82,7 @@ fn sources<P: Scalar + 'static>() -> TestResult {
     Ok(())
 }
 
-/// A coarse expanded RHS retires its same-graph row, preserving other rows and the independent root.
+/// A separate RHS retires current while preserving the original L/C impedance rows and root.
 fn rhs<P: Scalar + 'static>() -> TestResult {
     let mut case = setup::<P>(false)?;
     let outputs = produce(
@@ -104,17 +104,56 @@ fn rhs<P: Scalar + 'static>() -> TestResult {
             .reading_entries(&current.readings().bindings()[0])
             .is_err()
     );
-    assert!(
-        case.heap
-            .reading_entries(&outputs[0].readings().bindings()[0])
-            .is_err()
-    );
-    for output in &outputs[1..] {
+    for output in &outputs {
         case.heap
             .reading_entries(&output.readings().bindings()[0])?;
     }
     case.batch
         .result(0, &case.heap, &case.context, &mut ledger()?)?;
+    Ok(())
+}
+
+/// Coarse writes preserve operand provenance outside its source closure and retire its sources.
+/// ´test:integration:lc-impedance-coarse-operand-closure´
+#[test]
+fn lc_impedance_coarse_operand_closure() -> TestResult {
+    for source in [false, true] {
+        let mut case = setup::<f64>(false)?;
+        let outputs = produce(
+            &mut case,
+            &mut crate::phasor_solve_testing::resources::fresh_budget()?,
+        )?;
+        let target = if source {
+            &case.spectrum.inputs()[0]
+        } else {
+            case.rows[0].voltage()
+        };
+        let values = case.heap.reading_entries(target)?;
+        case.heap
+            .replace_reading_entries(target, &values, &mut ledger()?)?;
+        let live = case
+            .heap
+            .reading_entries(&outputs[0].readings().bindings()[0])
+            .is_ok();
+        assert_eq!(live, !source);
+    }
+    Ok(())
+}
+
+/// A coarse write through the impedance's own output invalidates the stored reading.
+/// ´test:integration:lc-impedance-output-write-refuses-read´
+#[test]
+fn lc_impedance_output_write_refuses_read() -> TestResult {
+    let mut case = setup::<f64>(false)?;
+    let outputs = produce(
+        &mut case,
+        &mut crate::phasor_solve_testing::resources::fresh_budget()?,
+    )?;
+    let output = &outputs[0].readings().bindings()[0];
+    let values = case.heap.reading_entries(output)?;
+    case.heap
+        .replace_reading_entries(output, &values, &mut ledger()?)?;
+    assert!(case.heap.reading_entries(output).is_err());
     Ok(())
 }
 
