@@ -356,7 +356,7 @@ fn rebuild_expression(
 }
 
 /// Build the complete expected theorem before accepting the portable witness.
-fn rebuild_judgment(
+pub(super) fn rebuild_judgment(
     graph: &mut Graph<'_>,
     old: &Cas,
     prior: &Judgment,

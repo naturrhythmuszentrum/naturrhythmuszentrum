@@ -163,9 +163,9 @@ pub use registry::{
     BinaryOp, FrequencyDirection, FrequencyRelation, Registry, RegistryLimit, RegistryLimits,
 };
 pub use sensitivity::{
-    CheckedSensitivity, CheckedSymbolicChain, JacobianEntry, JacobianEvidence, SensitivityEntry,
-    SensitivityError, SensitivityKernel, SensitivityObligation, SensitivityRecipe, SensitivityWork,
-    SolveSymbols,
+    CheckedLocalChain, CheckedSensitivity, CheckedSymbolicChain, JacobianEntry, JacobianEvidence,
+    LocalUnaryMember, SensitivityEntry, SensitivityError, SensitivityKernel, SensitivityObligation,
+    SensitivityRecipe, SensitivityWork, SolveSymbols,
 };
 pub use trig_lowering::{
     CheckedTrigAllocation, CheckedTrigLowering, TrigAllocationError, TrigApplication, TrigBuiltin,

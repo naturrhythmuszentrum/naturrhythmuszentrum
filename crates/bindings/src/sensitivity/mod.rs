@@ -17,6 +17,7 @@ mod chain;
 mod evidence;
 mod graph;
 mod implicit;
+mod local_chain;
 mod native;
 mod quantity;
 mod replay;
@@ -33,6 +34,7 @@ pub use chain::CheckedSymbolicChain;
 pub use evidence::{
     CheckedSensitivity, JacobianEntry, JacobianEvidence, SensitivityEntry, SensitivityWork,
 };
+pub use local_chain::{CheckedLocalChain, LocalUnaryMember};
 
 /// The closed native operation families admitted by sensitivity checking.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

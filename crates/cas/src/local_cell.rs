@@ -344,7 +344,84 @@ pub struct LocalChain {
     root_slots: BTreeMap<String, u32>,
 }
 
+/// A checked member layer and its derivative, published together.
+#[derive(Clone, Debug)]
+pub struct LocalMemberStep {
+    /// Checked value of the new layer.
+    pub value: LocalHandle,
+    /// Checked derivative expression of the new layer.
+    pub derivative: LocalHandle,
+    /// Checked one-cell derivative judgment.
+    pub judgment: LocalHandle,
+}
+
+/// Expression builder available only while one member step is being checked.
+#[derive(Debug)]
+pub struct LocalMemberBuilder<'a> {
+    /// Fixed-context authority for candidate expressions.
+    chain: &'a LocalChain,
+    /// Store receiving candidate cells in the enclosing transaction.
+    cas: &'a mut Cas,
+    /// Caller-owned resource allowance for the candidate step.
+    budget: &'a mut Budget,
+}
+
+impl LocalMemberBuilder<'_> {
+    /// Append one checked expression in the candidate member layer.
+    ///
+    /// # Errors
+    /// Refuses an invalid expression, foreign operand or exhausted resource.
+    pub fn expression(
+        &mut self,
+        operator: Operator,
+        operands: &[LocalHandle],
+    ) -> Result<LocalHandle, Fault> {
+        self.chain
+            .append_expression(self.cas, operator, operands, self.budget)
+    }
+}
+
 impl LocalChain {
+    /// Check and publish a complete member layer in one CAS transaction.
+    ///
+    /// The builder can append expressions only. Its result is checked as one
+    /// derivative against the ordered premises before any candidate cell commits.
+    ///
+    /// # Errors
+    /// Refuses a foreign premise, invalid local identity or exhausted resource;
+    /// every candidate cell is rolled back on refusal while spent Work remains.
+    pub fn append_member_step(
+        &self,
+        cas: &mut Cas,
+        coordinate: &str,
+        premises: &[LocalHandle],
+        budget: &mut Budget,
+        build: impl FnOnce(&mut LocalMemberBuilder<'_>) -> Result<(LocalHandle, LocalHandle), Fault>,
+    ) -> Result<LocalMemberStep, Fault> {
+        budget.with_work_phase("cas-local-chain", "local.member", |budget| {
+            cas.transaction(budget, |cas, budget| {
+                let (value, derivative) = build(&mut LocalMemberBuilder {
+                    chain: self,
+                    cas,
+                    budget,
+                })?;
+                let judgment = self.append_derivative_inner(
+                    cas,
+                    &value,
+                    &derivative,
+                    coordinate,
+                    premises,
+                    budget,
+                )?;
+                Ok(LocalMemberStep {
+                    value,
+                    derivative,
+                    judgment,
+                })
+            })
+        })
+    }
+
     /// Authenticate a live cell by chain token, weak upgrade and checked kind only.
     fn checked(&self, handle: &LocalHandle, kind: CellKind) -> Result<Arc<Cell>, Fault> {
         if !Arc::ptr_eq(&self.token, &handle.token)
@@ -793,7 +870,7 @@ impl LocalChain {
         })
     }
 
-    /// Import one checked indexed derivative exactly once at the chain boundary.
+    /// Import one checked indexed derivative or one-cell Jacobian at the chain boundary.
     ///
     /// # Errors
     /// Refuses a foreign or changed claim, unsupported root syntax, or exhausted
@@ -981,14 +1058,46 @@ impl LocalChain {
         if witness.judgment().context != self.context {
             return Err(Fault::invalid(InvalidCode::Context, AT));
         }
-        let Statement::DerivativeOn {
-            function,
-            derivative,
-            coordinate,
-            domain,
-        } = &witness.judgment().statement
-        else {
-            return Err(Fault::invalid(InvalidCode::Rule, AT));
+        let (function, derivative, coordinate, domain) = match &witness.judgment().statement {
+            Statement::DerivativeOn {
+                function,
+                derivative,
+                coordinate,
+                domain,
+            } => (
+                function.clone(),
+                derivative.clone(),
+                coordinate.clone(),
+                domain,
+            ),
+            Statement::Jacobian {
+                input,
+                output,
+                variables,
+                domain,
+            } if variables.len() == 1 => {
+                let shape = Operator::Matrix {
+                    rows: 1,
+                    columns: 1,
+                };
+                if cas.expression(input, budget)?.0 != &shape
+                    || cas.expression(output, budget)?.0 != &shape
+                {
+                    return Err(Fault::invalid(InvalidCode::EndpointMismatch, AT));
+                }
+                let values = cas.operands(input, budget)?;
+                let derivatives = cas.operands(output, budget)?;
+                let (Some(value), Some(derivative)) = (values.first(), derivatives.first()) else {
+                    return Err(Fault::invalid(InvalidCode::EndpointMismatch, AT));
+                };
+                (
+                    value.clone(),
+                    derivative.clone(),
+                    variables[0].clone(),
+                    domain,
+                )
+            }
+            _ => return Err(Fault::invalid(InvalidCode::Rule, AT)),
         };
         if *domain != cas.admissible_region(&self.context, budget)? {
             return Err(Fault::invalid(InvalidCode::Context, AT));
@@ -1040,11 +1149,11 @@ impl LocalChain {
             imported.insert(id, local);
         }
         let function = imported
-            .get(&cas.checked(function, budget)?)
+            .get(&cas.checked(&function, budget)?)
             .cloned()
             .ok_or_else(|| Fault::invalid(InvalidCode::Reference, AT))?;
         let derivative = imported
-            .get(&cas.checked(derivative, budget)?)
+            .get(&cas.checked(&derivative, budget)?)
             .cloned()
             .ok_or_else(|| Fault::invalid(InvalidCode::Reference, AT))?;
         let id = CellId(cas.local_serial()?);
@@ -1070,7 +1179,7 @@ impl LocalChain {
             content: CellContent::Derivative {
                 function,
                 derivative,
-                coordinate: coordinate.clone(),
+                coordinate,
                 premises: Vec::new(),
                 imported: Some(witness.clone()),
             },
