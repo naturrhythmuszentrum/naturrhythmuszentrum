@@ -48,6 +48,20 @@ pub enum InvalidCode {
     Expm1Environment,
     /// A sine/cosine Taylor radius is negative or at least one.
     SincosTaylorRadius,
+    /// A guarded arctangent ratio or reduced radius is outside the checked range.
+    PhaseAtanDomain,
+    /// A guarded arctangent remainder claim is smaller than the checked tail.
+    PhaseAtanTail,
+    /// A guarded phase source does not retain its original Real or Complex shape.
+    PhaseSourceMismatch,
+    /// A guarded phase Defined theorem has the wrong original source or domain.
+    PhaseDomainMismatch,
+    /// A guarded phase sign proof has the wrong original subject, region or chart sign.
+    PhaseChartMismatch,
+    /// A guarded phase normalization proof changes the original pair or positive root.
+    PhaseNormalizationMismatch,
+    /// A guarded phase native transfer inequality or positive-root factor is invalid.
+    PhaseTransfer,
     /// The proposed prepared theorem differs from the complete original claim.
     Expm1Claim,
     /// A well-formed formal-series request exceeds the admitted finite object fragment.
