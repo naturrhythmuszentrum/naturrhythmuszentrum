@@ -17,7 +17,8 @@
     "crates/cas/Cargo.toml",
     "crates/bench/Cargo.toml",
     "crates/compute/Cargo.toml",
-    "crates/engine/Cargo.toml"
+    "crates/engine/Cargo.toml",
+    "crates/physics/Cargo.toml"
   ],
   "labels": [
     "guide:docgen:overview"
@@ -165,6 +166,20 @@
       "name": "nrz",
       "normal_dependencies": [],
       "path": "crates/engine"
+    },
+    {
+      "build_dependencies": [],
+      "description": "Checked physical plans and batch bindings",
+      "development_dependencies": [],
+      "has_readme_template": true,
+      "name": "nrz-physics",
+      "normal_dependencies": [
+        "nrz-bindings",
+        "nrz-matrix",
+        "nrz-scalar",
+        "thiserror"
+      ],
+      "path": "crates/physics"
     }
   ]
 }

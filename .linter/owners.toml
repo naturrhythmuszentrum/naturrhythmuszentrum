@@ -16,12 +16,14 @@ owners = [
   "CAS",
   "BENCH",
   "COMPUTE",
+  "PHYSICS",
   "ORCHESTRATION",
 ]
 
 partitions = [
   { name = "engine", owner = "ENGINE", pattern = '[ %s"templates/" ] %s"crates/engine" [ "/" *VCHAR ]' },
   { name = "compute", owner = "COMPUTE", pattern = '[ %s"templates/" ] %s"crates/compute" [ "/" *VCHAR ]' },
+  { name = "physics", owner = "PHYSICS", pattern = '[ %s"templates/" ] %s"crates/physics" [ "/" *VCHAR ]' },
   { name = "declared-surface", owner = "NRZ", pattern = '%s".linter" [ "/" *VCHAR ]' },
   { name = "root-files", owner = "NRZ", pattern = '( %s".gitignore" / %s"Cargo.lock" / %s"Cargo.toml" / %s"clippy.toml" / %s"LICENSE-CODE" / %s"LICENSE-DOCS" / %s"rust-toolchain.toml" )' },
   { name = "guides", owner = "DOCS", pattern = '( %s"CONTRIBUTING.md" / %s"templates/CONTRIBUTING.md.j2" / %s"README.md" / %s"templates/README.md.j2" )' },
@@ -50,6 +52,12 @@ may_cite = [
   { owner = "COMPUTE", target = "ORCHESTRATION" },
   { owner = "NRZ", target = "COMPUTE" },
   { owner = "DOCS", target = "COMPUTE" },
+  { owner = "DOCS", target = "PHYSICS" },
+  { owner = "NRZ", target = "PHYSICS" },
+  { owner = "PHYSICS", target = "ORCHESTRATION" },
+  { owner = "PHYSICS", target = "BINDINGS" },
+  { owner = "PHYSICS", target = "MATRIX" },
+  { owner = "PHYSICS", target = "SCALAR" },
 
   { owner = "DOCS", target = "BENCH" },
   { owner = "NRZ", target = "BENCH" },

@@ -810,6 +810,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nrz-physics"
+version = "0.1.0"
+dependencies = [
+ "nrz-bindings",
+ "nrz-matrix",
+ "nrz-scalar",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "nrz-scalar"
 version = "0.1.0"
 dependencies = [
