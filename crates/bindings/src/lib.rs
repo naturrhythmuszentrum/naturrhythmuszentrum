@@ -141,7 +141,9 @@ pub use lc_relation::{
     LcSharedClockPhaseParameters, LcSharedMeasurementCover, LcSharedMeasurementParameters,
     LcSharedMeasurementWitness, LcSharedMeasurements, LcSharedPhase, LcSharedTiming,
     LcSharedTimingCover, LcSharedTimingWitness, LcTailOutcome, LcTailStatus, LcTimeBox, LcTimeTail,
-    LcTimingCover, LcTimingOuterCover, LcUnresolvedBranches, LcValues, LcWitness, LcZeroTimes,
+    LcTimingCover, LcTimingOuterCover, LcUnresolvedBranches, LcValues, LcWaveformBinding,
+    LcWaveformDeclaration, LcWaveformDeclarationToken, LcWaveformEmbedding, LcWaveformOccurrence,
+    LcWaveformPosition, LcWaveformRatioCheck, LcWaveformRole, LcWitness, LcZeroTimes,
 };
 pub use measure::{Conversion, Measure, Scale};
 pub use pairing::{
