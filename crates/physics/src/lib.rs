@@ -7,4 +7,6 @@
 
 mod lc;
 
-pub use lc::{LcBoundPlan, LcImpedanceSlot, LcPlan, LcPlanError, LcPlanSlot, LcSlotBinding};
+pub use lc::{
+    LcBoundPlan, LcEnergySlot, LcImpedanceSlot, LcPlan, LcPlanError, LcPlanSlot, LcSlotBinding,
+};

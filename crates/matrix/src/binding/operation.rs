@@ -101,6 +101,35 @@ pub struct CheckedOperation {
 }
 
 impl CheckedOperation {
+    /// Identify one operation of the closed source-free LC energy chain.
+    ///
+    /// This checks the native law, including the exact represented half in the final
+    /// affine step. The producer edges and original physical inputs are checked by
+    /// the binding owner that composes the six operations.
+    #[must_use]
+    pub fn is_lc_energy_step(&self, step: usize) -> bool {
+        let NativeRecipe::Kernel(kernel) = &self.recipe else {
+            return false;
+        };
+        match step {
+            0 | 1 => kernel.kind() == crate::KernelKind::Elementwise(crate::Elementwise::Square),
+            2 | 3 => kernel.kind() == crate::KernelKind::Product,
+            4 => kernel.kind() == crate::KernelKind::Add,
+            5 => matches!(
+                &kernel.recipe,
+                crate::kernels::contract::Recipe::Linear(schedule)
+                    if schedule.coefficients.len() == 1
+                        && matches!(schedule.offsets.as_slice(),
+                            [crate::kernels::lowering::CoefficientValue::Represented(value)]
+                                if value.to_bits() == 0.0_f64.to_bits())
+                        && matches!(schedule.coefficients.first(),
+                            Some(crate::kernels::lowering::CoefficientValue::Represented(value))
+                                if value.to_bits() == 0.5_f64.to_bits())
+            ),
+            _ => false,
+        }
+    }
+
     /// Exact positive reciprocal operator correspondence, when this closed recipe is selected.
     #[must_use]
     pub fn reciprocal_map(&self) -> Option<&nrz_bindings::readings::PositiveReciprocalMap> {
