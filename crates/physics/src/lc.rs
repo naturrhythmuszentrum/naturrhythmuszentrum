@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A checked LC declaration and its first autonomous numerical stratum.
 
-use nrz_bindings::readings::{LcFrequencyDefinition, algebra::Cas};
+use nrz_bindings::readings::{
+    LcFrequencyDefinition, PhasorResidualTransfer,
+    algebra::{Cas, decision::RationalEnclosure},
+};
 use nrz_bindings::{
     Budget, LcDrivenImpedance, LimitsOverride,
     readings::algebra::{Fault, Location, limits::BudgetKind},
 };
 use nrz_matrix::{
-    CheckedOperation, CompanionAdapter, CompanionRef, ConversionContract, CoordinateContract,
-    ExecutionLimits, ForwardChain, ForwardError, ForwardInput, ForwardOperation, ForwardRestore,
-    Heap, LcDrivenError, LcFrequencyDeclaration, LcImpedancePublication, LcSpectralBatch,
+    AxisPhasePlan, CheckedOperation, CompanionAdapter, CompanionRef, ConversionContract,
+    CoordinateContract, ExecutionLimits, ForwardChain, ForwardError, ForwardInput,
+    ForwardOperation, ForwardRestore, Heap, LcDrivenContinuations, LcDrivenError, LcDrivenLimits,
+    LcDrivenPoint, LcFrequencyDeclaration, LcImpedancePublication, LcSpectralBatch,
     LcSpectralBatchLimits, LcSpectralEvaluation, LcSpectralRequest, LcSpectralSchema,
-    LcSpectralStatus, LcStatisticalDeclaration, Outcome, PiConstant, PublishedBundle,
-    PublishedLcFrequency, PublishedLcImpedance, ReadingBinding, ReadingCoverage,
+    LcSpectralStatus, LcStatisticalDeclaration, Outcome, PhasorOperand, PhasorSolveDeclaration,
+    PhasorSolvePublicationDeclaration, PiConstant, PublishedBundle, PublishedLcFrequency,
+    PublishedLcImpedance, PublishedPhasorSolve, ReadingBinding, ReadingCoverage,
     ReciprocalDerivativeContract, SpectralError, ValueBinding,
 };
 use nrz_scalar::{ArithmeticContext, LiteralLimits, Scalar};
@@ -54,6 +59,8 @@ pub struct LcSlotBinding<P: Scalar> {
     lc: [ReadingBinding<P>; 2],
     /// Original written impedance and fresh output declaration, when requested.
     impedance: Option<LcImpedanceSlot>,
+    /// Original current and sign continuation, declared against the impedance output.
+    current: Option<LcCurrentSlot<P>>,
     /// Connected frequency and native statistical request, when requested.
     frequency: Option<LcFrequencySlot<P>>,
     /// Checked restored-state operation chain, when requested.
@@ -67,6 +74,7 @@ impl<P: Scalar> LcSlotBinding<P> {
         Self {
             lc,
             impedance: None,
+            current: None,
             frequency: None,
             energy: None,
         }
@@ -91,6 +99,56 @@ impl<P: Scalar> LcSlotBinding<P> {
     pub fn with_energy(mut self, energy: LcEnergySlot<P>) -> Self {
         self.energy = Some(energy);
         self
+    }
+
+    /// Attach the original current equation and one sign continuation to this point.
+    #[must_use]
+    pub fn with_current(mut self, current: LcCurrentSlot<P>) -> Self {
+        self.current = Some(current);
+        self
+    }
+}
+
+/// A checked current equation, complete output family and exact sign continuation.
+#[derive(Clone, Debug)]
+pub struct LcCurrentSlot<P: Scalar> {
+    /// Original current equation and residual transfer.
+    transfer: PhasorResidualTransfer,
+    /// Live RHS voltage, including every stored copy.
+    voltage: PhasorOperand<P>,
+    /// Complete whole current, vector and scalar copy symbols.
+    coverage: ReadingCoverage<usize>,
+    /// Total and numerical radii for each stored copy.
+    companions: Vec<CompanionAdapter<usize>>,
+    /// Both exact sign alternatives and common pi authority.
+    phase: AxisPhasePlan<P>,
+    /// One explicitly supplied rational sign enclosure.
+    enclosure: RationalEnclosure,
+    /// Finite exact literal conversion policy for the later solve.
+    literals: LiteralLimits,
+}
+
+impl<P: Scalar> LcCurrentSlot<P> {
+    /// Retain the original RHS, metrics, output copies and one declared sign attempt.
+    #[must_use]
+    pub const fn new(
+        transfer: PhasorResidualTransfer,
+        voltage: PhasorOperand<P>,
+        coverage: ReadingCoverage<usize>,
+        companions: Vec<CompanionAdapter<usize>>,
+        phase: AxisPhasePlan<P>,
+        enclosure: RationalEnclosure,
+        literals: LiteralLimits,
+    ) -> Self {
+        Self {
+            transfer,
+            voltage,
+            coverage,
+            companions,
+            phase,
+            enclosure,
+            literals,
+        }
     }
 }
 
@@ -265,6 +323,99 @@ fn check_frequency_outputs<P: Scalar + 'static>(
     Ok(())
 }
 
+/// Keep every declared current writer distinct from prior current, impedance and frequency roles.
+fn check_current_outputs<P: Scalar + 'static>(
+    inputs: &[LcSlotBinding<P>],
+    frequency: &[Option<BoundFrequency<P>>],
+    budget: &mut Budget,
+) -> Result<(), LcPlanError> {
+    for (index, input) in inputs.iter().enumerate() {
+        let Some(current) = &input.current else {
+            continue;
+        };
+        let graph = &input
+            .impedance
+            .as_ref()
+            .ok_or(LcPlanError::NoImpedance)?
+            .graph;
+        let outputs = || {
+            current
+                .coverage
+                .readings()
+                .iter()
+                .map(|adapter| adapter.reading().symbol())
+                .chain(
+                    current
+                        .companions
+                        .iter()
+                        .map(|adapter| adapter.companion().symbol()),
+                )
+        };
+        for other in inputs.iter().filter_map(|pair| pair.impedance.as_ref()) {
+            if Rc::ptr_eq(graph, &other.graph) {
+                for left in outputs() {
+                    for right in other
+                        .coverage
+                        .readings()
+                        .iter()
+                        .map(|adapter| adapter.reading().symbol())
+                        .chain(
+                            other
+                                .companions
+                                .iter()
+                                .map(|adapter| adapter.companion().symbol()),
+                        )
+                    {
+                        budget.work(1, AT)?;
+                        if left == right {
+                            return Err(LcPlanError::OutputConflict);
+                        }
+                    }
+                }
+            }
+        }
+        for prior in &inputs[..index] {
+            if let Some(other) = &prior.current
+                && let Some(other_impedance) = &prior.impedance
+                && Rc::ptr_eq(graph, &other_impedance.graph)
+            {
+                for left in outputs() {
+                    for right in other
+                        .coverage
+                        .readings()
+                        .iter()
+                        .map(|adapter| adapter.reading().symbol())
+                        .chain(
+                            other
+                                .companions
+                                .iter()
+                                .map(|adapter| adapter.companion().symbol()),
+                        )
+                    {
+                        budget.work(1, AT)?;
+                        if left == right {
+                            return Err(LcPlanError::OutputConflict);
+                        }
+                    }
+                }
+            }
+        }
+        for bound in frequency.iter().flatten() {
+            if Rc::ptr_eq(graph, bound.declaration.graph()) {
+                for left in outputs() {
+                    for right in bound.declaration.output_symbols() {
+                        budget.work(1, AT)?;
+                        if left == right {
+                            return Err(LcPlanError::OutputConflict);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Original driven source and output symbols rebound to each fresh L/C pair.
 #[derive(Clone, Debug)]
 pub struct LcImpedanceSlot {
@@ -316,6 +467,9 @@ pub enum LcPlanError {
     /// The point has no driven impedance declaration.
     #[error("LC plan point has no driven impedance declaration")]
     NoImpedance,
+    /// The point has no declared current continuation.
+    #[error("LC plan point has no driven current declaration")]
+    NoCurrent,
     /// The point has no connected-frequency declaration.
     #[error("LC plan point has no connected-frequency declaration")]
     NoFrequency,
@@ -368,6 +522,8 @@ pub struct LcPlan {
     limits: LcSpectralBatchLimits,
     /// One plan-wide checked owner for every restored-state energy operand.
     energy_recipe: Option<Rc<[CheckedOperation; 6]>>,
+    /// Explicit table ceiling for the optional driven continuation strata.
+    driven_limits: Option<LcDrivenLimits>,
 }
 
 impl LcPlan {
@@ -412,6 +568,7 @@ impl LcPlan {
             slots: retained,
             limits,
             energy_recipe: None,
+            driven_limits: None,
         })
     }
 
@@ -466,6 +623,22 @@ impl LcPlan {
             }
         }
         self.energy_recipe = Some(recipe);
+        Ok(self)
+    }
+
+    /// Set the caller's finite table ceiling for original driven rows.
+    /// # Errors
+    /// Refuses a point limit smaller than the declared inventory or spent Work.
+    pub fn with_driven_limits(
+        mut self,
+        limits: LcDrivenLimits,
+        budget: &mut Budget,
+    ) -> Result<Self, LcPlanError> {
+        budget.work(1, AT)?;
+        if limits.points < self.slots.len() {
+            return Err(LcPlanError::Capacity);
+        }
+        self.driven_limits = Some(limits);
         Ok(self)
     }
 
@@ -667,8 +840,60 @@ impl LcPlan {
                 energy.push((row, chain));
             }
         }
+        let any_current = inputs.iter().any(|pair| pair.current.is_some());
+        let mut batch = Some(batch);
+        let driven = if any_current {
+            check_current_outputs(inputs, &frequency, budget)?;
+            let limits = self.driven_limits.ok_or(LcPlanError::Capacity)?;
+            let mut rows = Vec::new();
+            rows.try_reserve_exact(inputs.len())
+                .map_err(|_| LcPlanError::Capacity)?;
+            for (index, (slot, pair)) in self.slots.iter().zip(inputs).enumerate() {
+                budget.work(1, AT)?;
+                let point = if let Some(current) = &pair.current {
+                    let publication = impedance[index].as_ref().ok_or(LcPlanError::NoImpedance)?;
+                    let solve = PhasorSolveDeclaration::new(
+                        publication.clone(),
+                        current.transfer.clone(),
+                        current.voltage.clone(),
+                        current.literals,
+                        budget,
+                    )
+                    .map_err(|cause| LcPlanError::from(LcDrivenError::from(cause)))?;
+                    let declared = PhasorSolvePublicationDeclaration::new(
+                        solve,
+                        current.coverage.clone(),
+                        current.companions.clone(),
+                        budget,
+                    )
+                    .map_err(|cause| LcPlanError::from(LcDrivenError::from(cause)))?;
+                    LcDrivenPoint::declared(
+                        slot.point,
+                        publication.clone(),
+                        declared,
+                        current.phase.clone(),
+                        current.enclosure.clone(),
+                        budget,
+                    )?
+                } else {
+                    LcDrivenPoint::autonomous(slot.point, budget)?
+                };
+                rows.push(point);
+            }
+            Some(LcDrivenContinuations::prepare(
+                batch.take().ok_or(LcPlanError::Capacity)?,
+                rows,
+                heap,
+                context,
+                limits,
+                budget,
+            )?)
+        } else {
+            None
+        };
         Ok(LcBoundPlan {
             batch,
+            driven,
             impedance,
             frequency,
             energy,
@@ -689,7 +914,9 @@ struct BoundFrequency<P: Scalar> {
 #[derive(Debug)]
 pub struct LcBoundPlan<P: Scalar> {
     /// Existing autonomous owner of the only scheduled numerical stratum.
-    batch: LcSpectralBatch<P>,
+    batch: Option<LcSpectralBatch<P>>,
+    /// The same batch consumed by the finite driven continuation owner when requested.
+    driven: Option<LcDrivenContinuations<P>>,
     /// Validated impedance publications aligned with the bounded point-key inventory.
     impedance: Vec<Option<LcImpedancePublication<P>>>,
     /// Validated connected-frequency declarations aligned with the point inventory.
@@ -699,6 +926,44 @@ pub struct LcBoundPlan<P: Scalar> {
 }
 
 impl<P: Scalar + 'static> LcBoundPlan<P> {
+    /// Historical impedance, decision, current and phase outcomes for a declared driven row.
+    #[must_use]
+    pub fn driven_statuses(&self, point: u64) -> Option<[nrz_matrix::LcDrivenStatus; 4]> {
+        let row = self.row_for_point(point, None).ok()??;
+        let driven = self.driven.as_ref()?;
+        let [decision, current, phase] = driven.statuses(row)?;
+        Some([driven.impedance_status(row)?, decision, current, phase])
+    }
+
+    /// Borrow a complete current only while its original impedance and RHS remain live.
+    /// # Errors
+    /// Refuses an undeclared point, absent current, stale readings or caller resources.
+    pub fn current<'a>(
+        &'a self,
+        point: u64,
+        heap: &Heap,
+        context: &ArithmeticContext,
+        budget: &mut Budget,
+    ) -> Result<&'a PublishedPhasorSolve<P>, LcPlanError> {
+        let row = self
+            .row_for_point(point, Some(budget))?
+            .ok_or(LcPlanError::UnknownPoint)?;
+        let driven = self.driven.as_ref().ok_or(LcPlanError::NoCurrent)?;
+        if driven.impedance_status(row) == Some(nrz_matrix::LcDrivenStatus::NotRequested) {
+            return Err(LcPlanError::NoCurrent);
+        }
+        Ok(driven.current(row, heap, context, budget)?)
+    }
+
+    /// The sole retained autonomous owner, either directly or inside the driven table.
+    /// # Panics
+    /// Panics only if internal binding construction drops both owners, which callers cannot arrange.
+    const fn batch(&self) -> &LcSpectralBatch<P> {
+        match &self.driven {
+            Some(driven) => driven.invariants(),
+            None => self.batch.as_ref().expect("bound autonomous owner"),
+        }
+    }
     /// The predeclared native energy output, whether or not its producer has run.
     #[must_use]
     pub fn energy_symbols(
@@ -765,7 +1030,7 @@ impl<P: Scalar + 'static> LcBoundPlan<P> {
         point: u64,
         mut budget: Option<&mut Budget>,
     ) -> Result<Option<usize>, LcPlanError> {
-        for (row, key) in self.batch.point_keys().enumerate() {
+        for (row, key) in self.batch().point_keys().enumerate() {
             if let Some(budget) = budget.as_deref_mut() {
                 budget.work(1, AT)?;
             }
@@ -778,14 +1043,14 @@ impl<P: Scalar + 'static> LcBoundPlan<P> {
 
     /// Stable original point keys; only predeclared slots are returned.
     pub fn point_keys(&self) -> impl ExactSizeIterator<Item = u64> + '_ {
-        self.batch.point_keys()
+        self.batch().point_keys()
     }
 
     /// The historical autonomous-node status for a predeclared point key.
     #[must_use]
     pub fn status(&self, point: u64) -> Option<LcSpectralStatus> {
         let row = self.row_for_point(point, None).ok()??;
-        self.batch.status(row)
+        self.batch().status(row)
     }
 
     /// Drive the plan's numerical strata once on the same ledger.
@@ -795,13 +1060,23 @@ impl<P: Scalar + 'static> LcBoundPlan<P> {
     /// any attempt, then shares this execution boundary.
     /// # Errors
     /// Refuses a second attempt, foreign heap or arithmetic revision.
+    /// # Panics
+    /// Panics only if internal binding construction drops both owners, which callers cannot arrange.
     pub fn execute(
         &mut self,
-        heap: &Heap,
+        heap: &mut Heap,
         context: &ArithmeticContext,
         budget: &mut Budget,
     ) -> Result<(), LcPlanError> {
-        Ok(self.batch.execute(heap, context, budget)?)
+        if let Some(driven) = &mut self.driven {
+            Ok(driven.execute(heap, context, budget)?)
+        } else {
+            Ok(self
+                .batch
+                .as_mut()
+                .expect("bound autonomous owner")
+                .execute(heap, context, budget)?)
+        }
     }
 
     /// Access a point's complete retained root only after batch revalidation.
@@ -818,7 +1093,7 @@ impl<P: Scalar + 'static> LcBoundPlan<P> {
         let row = self
             .row_for_point(point, Some(budget))?
             .ok_or(LcPlanError::UnknownPoint)?;
-        Ok(self.batch.result(row, heap, context, budget)?)
+        Ok(self.batch().result(row, heap, context, budget)?)
     }
 
     /// Publish one requested original-expression impedance after autonomous execution.
@@ -838,10 +1113,15 @@ impl<P: Scalar + 'static> LcBoundPlan<P> {
         let row = self
             .row_for_point(point, Some(budget))?
             .ok_or(LcPlanError::UnknownPoint)?;
+        if let Some(driven) = &self.driven
+            && driven.impedance_status(row) != Some(nrz_matrix::LcDrivenStatus::NotRequested)
+        {
+            return Ok(driven.impedance(row, heap, context, budget)?.clone());
+        }
         let publication = self.impedance[row]
             .as_ref()
             .ok_or(LcPlanError::NoImpedance)?;
-        let invariant = self.batch.result(row, heap, context, budget)?;
+        let invariant = self.batch().result(row, heap, context, budget)?;
         Ok(heap.publish_lc_impedance_reusing(publication, invariant, context, budget)?)
     }
 
@@ -873,7 +1153,7 @@ impl<P: Scalar + 'static> LcBoundPlan<P> {
         let publication =
             bound
                 .declaration
-                .attach(&self.batch, row, heap, &bound.pi, exact, context, budget)?;
+                .attach(self.batch(), row, heap, &bound.pi, exact, context, budget)?;
         let published = heap.publish_lc_frequency(&publication, context, budget)?;
         self.frequency[row] = None;
         Ok(published)

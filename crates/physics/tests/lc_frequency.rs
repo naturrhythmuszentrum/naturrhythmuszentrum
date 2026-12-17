@@ -109,14 +109,17 @@ use nrz_bindings::{
 use nrz_matrix::{
     Axis, AxisEntry, Binding, BlockDraft, CheckedShape, CompanionSetDraft, ConversionContract,
     ConversionMode, CovarianceBlock, EntryDraft, EntryTicket, ExecutionLimits, Heap, JointLimits,
-    JointModel, LcFrequencyDeclaration, LcSpectralBatchLimits, LcSpectralSchema, OperationDraft,
-    Partition, PiConstant, ReadingAdapter, ReadingCoverage, ReciprocalDerivativeContract,
-    ShapeDraft, ShapeLimits, Source, SourceFactor, StructureScope, TargetMap, ValueBinding,
+    JointModel, LcFrequencyDeclaration, LcImpedancePublication, LcSpectralBatchLimits,
+    LcSpectralSchema, OperationDraft, Partition, PiConstant, ReadingAdapter, ReadingCoverage,
+    ReciprocalDerivativeContract, ShapeDraft, ShapeLimits, Source, SourceFactor, StructureScope,
+    TargetMap, ValueBinding,
 };
 use nrz_physics::{
     LcFrequencySlot, LcImpedanceSlot, LcPlan, LcPlanError, LcPlanSlot, LcSlotBinding,
 };
-use nrz_scalar::{ArithmeticContext, Finite, LiteralLimits, PiLimits, Precision, Scalar};
+use nrz_scalar::{
+    ArithmeticContext, Finite, LiteralLimits, NumericLiteral, PiLimits, Precision, Scalar,
+};
 use reading_testing::TestResult;
 use spectral_testing::Fixture;
 use std::rc::Rc;
@@ -380,7 +383,7 @@ fn run<P: Scalar + 'static>() -> TestResult {
     assert!(exact_bytes.usage().work > below.usage().work);
     let mut bound = plan.bind(&heap, &inputs, &context, &mut budget)?;
     assert_eq!(bound.status(1), Some(nrz_matrix::LcSpectralStatus::Pending));
-    bound.execute(&heap, &context, &mut budget)?;
+    bound.execute(&mut heap, &context, &mut budget)?;
     assert!(std::ptr::eq(
         bound.result(1, &heap, &context, &mut budget)?,
         bound.result(2, &heap, &context, &mut budget)?,
@@ -417,7 +420,7 @@ fn run<P: Scalar + 'static>() -> TestResult {
         bound.publish_frequency(1, &mut heap, &pi, &exact_policy(), &context, &mut budget),
         Err(LcPlanError::NoFrequency),
     ));
-    assert!(bound.execute(&heap, &context, &mut budget).is_err());
+    assert!(bound.execute(&mut heap, &context, &mut budget).is_err());
     let repeated = [
         LcSlotBinding::autonomous(pair.clone()).with_frequency(source.clone()),
         LcSlotBinding::autonomous(pair).with_frequency(source),
@@ -542,5 +545,151 @@ fn conflict<P: Scalar + 'static>() -> TestResult {
         plan.bind(&heap, &[binding], &context, &mut budget),
         Err(LcPlanError::OutputConflict)
     ));
+    Ok(())
+}
+
+/// A statistical point publishes the same original impedance as a deterministic peer.
+/// ´test:integration:lc-physics-frequency-impedance-parity´
+#[test]
+fn lc_physics_frequency_impedance_parity() -> TestResult {
+    mixed_parity::<f32>()?;
+    mixed_parity::<f64>()
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "two complete output owners and a foreign-base probe share one retained root"
+)]
+fn mixed_parity<P: Scalar + 'static>() -> TestResult {
+    let mut budget = policy()?;
+    let mut fixture = Fixture::with_store_limits(["5", "1/10", "1/2000"], budget.limits().clone())?;
+    let derivative = derivative(&mut fixture, &mut budget)?;
+    let declarations = Rc::new(
+        Context::with_real_symbols(
+            Registry::with_angle_frequency(ExponentPolicy::Rational)?,
+            Limits::default(),
+            &[],
+        )?
+        .freeze()?,
+    );
+    let output = symbols::prepare(
+        Rc::get_mut(&mut fixture.graph).ok_or("unique frequency graph")?,
+        fixture.law.clone(),
+        &declarations,
+        &mut budget,
+    )?;
+    let context = ArithmeticContext::new()?;
+    let pi = pi::<P>(&context, &mut budget)?;
+    let mut values = Vec::new();
+    for text in ["1/40", "1/100000"] {
+        let decoded =
+            NumericLiteral::new(text, LiteralLimits::new(32, 32, 1024))?.decode::<P>(&context)?;
+        let error = decoded
+            .enclosure()
+            .displacement_from(decoded.center(), &context)?
+            .get();
+        values.push([decoded.center().get(), error, error]);
+    }
+    let (mut heap, pair) = fixture
+        .import_with_budget::<P>(values.try_into().map_err(|_| "two inputs")?, &mut budget)?;
+    let mut inputs = Vec::new();
+    let mut foreign_parts = None;
+    for point in 0..2 {
+        let row = impedance_fixture::Row::<P>::new(&mut heap, -75, &mut budget)
+            .map_err(|error| format!("impedance output row {point}: {error:?}"))?;
+        let output_graph = Rc::clone(&row.graph);
+        let axis = axis_fixture::fixture(1000)?;
+        let association = AxisPhaseImpedance::new(axis.case, row.definition, &mut budget)?;
+        let driven = LcDrivenImpedance::new(
+            fixture.law.clone(),
+            [
+                Rational::parse("1/40", &mut budget)?,
+                Rational::parse("1/100000", &mut budget)?,
+            ],
+            (
+                impedance_meaning(Kind::angular_frequency()?)?,
+                Rational::from_ratio(1000, 1, &mut budget)?,
+            ),
+            impedance_meaning(Kind::Angle)?,
+            association,
+            &mut budget,
+        )?;
+        if point == 0 {
+            foreign_parts = Some((
+                driven.clone(),
+                Rc::clone(&output_graph),
+                row.impedance.clone(),
+                row.radii.clone(),
+            ));
+        }
+        let impedance = LcImpedanceSlot::new(
+            driven,
+            output_graph,
+            row.impedance,
+            row.radii,
+            LiteralLimits::default(),
+        );
+        let binding = LcSlotBinding::autonomous(pair.clone()).with_impedance(impedance);
+        inputs.push(binding);
+    }
+    let companion = joint(&mut heap, &pair, &mut budget)?;
+    let frequency = LcFrequencySlot::new(
+        derivative,
+        companion,
+        output.clone(),
+        ConversionContract::new(
+            shape(&declarations, output.angular().descriptor())?,
+            shape(&declarations, output.descriptor())?,
+            output.map().clone(),
+            LiteralLimits::default(),
+            ConversionMode::Deterministic,
+        )?,
+        pi.clone(),
+    );
+    inputs[0] = inputs[0].clone().with_frequency(frequency);
+    let schema = LcSpectralSchema::new(
+        &fixture.graph,
+        fixture.law.clone(),
+        LiteralLimits::default(),
+        &mut budget,
+    )?;
+    let plan = LcPlan::new(
+        schema,
+        &[LcPlanSlot::new(1), LcPlanSlot::new(2)],
+        LcSpectralBatchLimits {
+            points: 2,
+            bindings: 2,
+            key_bytes: 4096,
+        },
+        &mut budget,
+    )?;
+    let mut bound = plan.bind(&heap, &inputs, &context, &mut budget)?;
+    bound.execute(&mut heap, &context, &mut budget)?;
+    let (definition, graph, coverage, companions) = foreign_parts.ok_or("first output")?;
+    let foreign_base = bound
+        .result(2, &heap, &context, &mut budget)?
+        .plan()
+        .clone();
+    let foreign = LcImpedancePublication::new(
+        foreign_base,
+        definition,
+        graph,
+        coverage,
+        companions,
+        LiteralLimits::default(),
+        &mut budget,
+    )?;
+    let root = bound.result(1, &heap, &context, &mut budget)?;
+    assert!(matches!(
+        heap.publish_lc_impedance_reusing(&foreign, root, &context, &mut budget),
+        Err(nrz_matrix::LcDrivenError::Identity)
+    ));
+    let first = bound.publish_impedance(1, &mut heap, &context, &mut budget)?;
+    let second = bound.publish_impedance(2, &mut heap, &context, &mut budget)?;
+    bound.publish_frequency(1, &mut heap, &pi, &exact_policy(), &context, &mut budget)?;
+    assert_eq!(
+        heap.reading_entries(&first.readings().bindings()[0])?,
+        heap.reading_entries(&second.readings().bindings()[0])?
+    );
     Ok(())
 }

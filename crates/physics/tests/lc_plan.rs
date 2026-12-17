@@ -97,7 +97,7 @@ fn rebinds<P: Scalar + 'static>(fixture: &Fixture, plan: &LcPlan) -> TestResult 
             Err(LcPlanError::Exact(_))
         ));
         assert_eq!(short.usage().work, 0);
-        bound.execute(&heap, &context, &mut budget)?;
+        bound.execute(&mut heap, &context, &mut budget)?;
         assert_eq!(bound.status(7), Some(LcSpectralStatus::Successful));
         assert_eq!(bound.status(19), Some(LcSpectralStatus::Successful));
         assert!(std::ptr::eq(
@@ -112,7 +112,7 @@ fn rebinds<P: Scalar + 'static>(fixture: &Fixture, plan: &LcPlan) -> TestResult 
             let error = root.center.to_f64() - target;
             assert!(error.abs() <= root.total.to_f64());
         }
-        assert!(bound.execute(&heap, &context, &mut budget).is_err());
+        assert!(bound.execute(&mut heap, &context, &mut budget).is_err());
     }
     Ok(())
 }

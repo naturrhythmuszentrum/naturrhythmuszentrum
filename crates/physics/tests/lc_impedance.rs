@@ -79,11 +79,19 @@ mod axis_fixture;
 use nrz_bindings::{
     AxisPhaseImpedance, Budget, Descriptor, Kind, LcDrivenImpedance, Limits, Measure,
     ReferenceDefinition, Role,
-    readings::{EntryMeaning, algebra::Rational},
+    readings::{
+        EntryMeaning,
+        algebra::{FaultKind, Rational, limits::BudgetKind},
+    },
 };
-use nrz_matrix::{LcDrivenError, LcSpectralBatchLimits, LcSpectralSchema};
-use nrz_physics::{LcImpedanceSlot, LcPlan, LcPlanError, LcPlanSlot, LcSlotBinding};
-use nrz_scalar::{ArithmeticContext, LiteralLimits, NumericLiteral, Scalar};
+use nrz_matrix::{
+    AxisPhasePlan, LcDrivenError, LcDrivenLimits, LcDrivenStatus, LcSpectralBatchLimits,
+    LcSpectralSchema, PiConstant,
+};
+use nrz_physics::{LcCurrentSlot, LcImpedanceSlot, LcPlan, LcPlanError, LcPlanSlot, LcSlotBinding};
+use nrz_scalar::{
+    ArithmeticContext, Finite, LiteralLimits, NumericLiteral, PiLimits, Precision, Scalar,
+};
 use reading_testing::TestResult;
 
 fn budget() -> TestResult<Budget> {
@@ -99,6 +107,271 @@ fn meaning(kind: Kind) -> TestResult<EntryMeaning> {
         None,
         &mut budget()?,
     )?)
+}
+
+fn pi<P: Scalar + 'static>(context: &ArithmeticContext) -> TestResult<PiConstant<P>> {
+    let (tolerance, limits) = match P::PRECISION {
+        Precision::F32 => (
+            "0.0000003",
+            PiLimits {
+                work: 668,
+                steps: 5,
+                staged_bytes: 240,
+                output_bytes: 64,
+            },
+        ),
+        Precision::F64 => (
+            "0.0000000000000005",
+            PiLimits {
+                work: 2054,
+                steps: 11,
+                staged_bytes: 256,
+                output_bytes: 80,
+            },
+        ),
+    };
+    Ok(PiConstant::new(
+        Finite::new(P::parse_nearest(tolerance).ok_or("tolerance")?)?,
+        limits,
+        context,
+        &mut budget()?,
+    )?)
+}
+
+/// One bound plan owns the original impedance and current strata in both formats.
+/// ´test:integration:lc-physics-declared-driven-current´
+#[test]
+fn lc_physics_declared_driven_current() -> TestResult {
+    driven::<f32>(false, false)?;
+    driven::<f64>(false, false)
+}
+
+/// A zero-straddling enclosure leaves the successful impedance and one named continuation.
+/// ´test:integration:lc-physics-declared-driven-undecided´
+#[test]
+fn lc_physics_declared_driven_undecided() -> TestResult {
+    driven::<f32>(true, false)?;
+    driven::<f64>(true, false)
+}
+
+/// A point with impedance but no current keeps its separate producer route.
+/// ´test:integration:lc-physics-declared-driven-mixed-peer´
+#[test]
+fn lc_physics_declared_driven_mixed_peer() -> TestResult {
+    driven::<f32>(false, true)?;
+    driven::<f64>(false, true)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the fixture binds three complete original equations before the one numerical attempt"
+)]
+fn driven<P: Scalar + 'static>(widen: bool, mixed: bool) -> TestResult {
+    let context = ArithmeticContext::new()?;
+    let physical = spectral_testing::Fixture::new(["5", "1/10", "1/2000"])?;
+    let mut values = Vec::new();
+    for text in ["1/40", "1/100000"] {
+        let decoded =
+            NumericLiteral::new(text, LiteralLimits::new(32, 32, 1024))?.decode::<P>(&context)?;
+        let error = decoded
+            .enclosure()
+            .displacement_from(decoded.center(), &context)?
+            .get();
+        values.push([decoded.center().get(), error, error]);
+    }
+    let (mut heap, lc) = physical.import(values.try_into().map_err(|_| "two inputs")?)?;
+    let schema = LcSpectralSchema::new(
+        &physical.graph,
+        physical.law.clone(),
+        LiteralLimits::default(),
+        &mut budget()?,
+    )?;
+    let plan = LcPlan::new(
+        schema,
+        &[LcPlanSlot::new(9), LcPlanSlot::new(41), LcPlanSlot::new(73)],
+        LcSpectralBatchLimits {
+            points: 3,
+            bindings: 1,
+            key_bytes: 4096,
+        },
+        &mut budget()?,
+    )?;
+    let driven_limits = LcDrivenLimits {
+        points: 3,
+        table_bytes: 32_768,
+    };
+    let mut limits_below = Budget::new(Limits {
+        work: 0,
+        ..Limits::default()
+    })?;
+    assert!(matches!(
+        plan.clone().with_driven_limits(driven_limits, &mut limits_below),
+        Err(LcPlanError::Exact(fault)) if matches!(fault.kind, FaultKind::Exhausted { budget: BudgetKind::Work, needed: 1, .. })
+    ));
+    let mut limits_exact = Budget::new(Limits {
+        work: 1,
+        ..Limits::default()
+    })?;
+    let plan = plan.with_driven_limits(driven_limits, &mut limits_exact)?;
+    assert_eq!(limits_exact.usage().work, 1);
+    let pi = pi::<P>(&context)?;
+    let mut inputs = Vec::new();
+    let mut voltages = Vec::new();
+    for (frequency, reactance, bounds) in [
+        (1000, -75, ["-76", "-74"]),
+        (2000, 0, ["0", "0"]),
+        (4000, 75, ["74", "76"]),
+    ] {
+        let row = impedance_fixture::Row::<P>::new(
+            &mut heap,
+            reactance,
+            &mut phasor_solve_testing::resources::fresh_budget()?,
+        )?;
+        let original = axis_fixture::fixture(frequency)?;
+        let association = AxisPhaseImpedance::new(
+            original.case.clone(),
+            row.definition.clone(),
+            &mut budget()?,
+        )?;
+        let definition = LcDrivenImpedance::new(
+            physical.law.clone(),
+            [
+                Rational::parse("1/40", &mut budget()?)?,
+                Rational::parse("1/100000", &mut budget()?)?,
+            ],
+            (
+                meaning(Kind::angular_frequency()?)?,
+                Rational::from_ratio(frequency, 1, &mut budget()?)?,
+            ),
+            meaning(Kind::Angle)?,
+            association,
+            &mut budget()?,
+        )?;
+        let phase = AxisPhasePlan::new(
+            original.case.clone(),
+            &pi,
+            LiteralLimits::new(32, 32, 1024),
+            &context,
+            &mut budget()?,
+        )?;
+        let (transfer, voltage, coverage, companions) = row.current_parts(&mut budget()?)?;
+        voltages.push(row.voltage().clone());
+        let declared_bounds = if widen && frequency == 1000 {
+            ["-152", "2"]
+        } else {
+            bounds
+        };
+        let current = LcCurrentSlot::new(
+            transfer,
+            voltage,
+            coverage,
+            companions,
+            phase,
+            axis_fixture::enclosure(&original, declared_bounds[0], declared_bounds[1])?,
+            LiteralLimits::default(),
+        );
+        let impedance = LcImpedanceSlot::new(
+            definition,
+            row.graph,
+            row.impedance,
+            row.radii,
+            LiteralLimits::new(32, 32, 1024),
+        );
+        let binding = LcSlotBinding::autonomous(lc.clone()).with_impedance(impedance);
+        inputs.push(if mixed && frequency == 2000 {
+            binding
+        } else {
+            binding.with_current(current)
+        });
+    }
+    let mut allowance = Budget::new(Limits {
+        work: 10_000_000,
+        ..Limits::default()
+    })?;
+    if !mixed {
+        let duplicated = vec![inputs[0].clone(), inputs[0].clone(), inputs[2].clone()];
+        assert!(matches!(
+            plan.bind(&heap, &duplicated, &context, &mut allowance),
+            Err(LcPlanError::OutputConflict)
+        ));
+    }
+    let mut bound = plan.bind(&heap, &inputs, &context, &mut allowance)?;
+    assert_eq!(bound.driven_statuses(9), Some([LcDrivenStatus::Pending; 4]));
+    bound.execute(&mut heap, &context, &mut allowance)?;
+    let mut access_exact = Budget::new(Limits {
+        work: 6,
+        ..Limits::default()
+    })?;
+    bound.publish_impedance(9, &mut heap, &context, &mut access_exact)?;
+    assert_eq!(access_exact.usage().work, 6);
+    let mut access_below = Budget::new(Limits {
+        work: 5,
+        ..Limits::default()
+    })?;
+    assert!(matches!(
+        bound.publish_impedance(9, &mut heap, &context, &mut access_below),
+        Err(LcPlanError::Impedance(cause)) if matches!(cause.as_ref(), LcDrivenError::Resources(fault)
+            if matches!(fault.kind, nrz_bindings::readings::algebra::FaultKind::Exhausted {
+                budget: nrz_bindings::readings::algebra::limits::BudgetKind::Work, needed: 6, ..
+            }))
+    ));
+    assert_eq!(access_below.usage().work, 5);
+    for point in [9, 41, 73] {
+        assert_eq!(
+            bound.driven_statuses(point).map(|row| row[0]),
+            Some(if mixed && point == 41 {
+                LcDrivenStatus::NotRequested
+            } else {
+                LcDrivenStatus::Successful
+            })
+        );
+        bound.publish_impedance(point, &mut heap, &context, &mut allowance)?;
+    }
+    assert_eq!(
+        bound.driven_statuses(41).map(|row| row[2]),
+        Some(if mixed {
+            LcDrivenStatus::NotRequested
+        } else {
+            LcDrivenStatus::DomainUnavailable
+        })
+    );
+    if mixed {
+        assert!(matches!(
+            bound.current(41, &heap, &context, &mut allowance),
+            Err(LcPlanError::NoCurrent)
+        ));
+    }
+    if widen {
+        assert_eq!(
+            bound.driven_statuses(9).map(|row| row[1]),
+            Some(LcDrivenStatus::Undecided)
+        );
+        assert_eq!(
+            bound.driven_statuses(9).map(|row| row[2]),
+            Some(LcDrivenStatus::Undecided)
+        );
+        assert!(bound.current(9, &heap, &context, &mut allowance).is_err());
+    }
+    for point in if widen { vec![73] } else { vec![9, 73] } {
+        bound.current(point, &heap, &context, &mut allowance)?;
+    }
+    if !widen {
+        let original = heap.reading_entries(&voltages[0])?;
+        heap.replace_reading_entries(&voltages[0], &original, &mut allowance)?;
+        assert!(bound.current(9, &heap, &context, &mut allowance).is_err());
+        bound.publish_impedance(9, &mut heap, &context, &mut allowance)?;
+        bound.current(73, &heap, &context, &mut allowance)?;
+        let original_l = heap.reading_entries(&lc[0])?;
+        heap.replace_reading_entries(&lc[0], &original_l, &mut allowance)?;
+        assert!(
+            bound
+                .publish_impedance(9, &mut heap, &context, &mut allowance)
+                .is_err()
+        );
+        assert!(bound.current(73, &heap, &context, &mut allowance).is_err());
+    }
+    assert!(bound.execute(&mut heap, &context, &mut allowance).is_err());
+    Ok(())
 }
 
 fn case<P: Scalar + 'static>(changed_source: usize, unrelated: usize) -> TestResult<u64> {
@@ -162,7 +435,7 @@ fn case<P: Scalar + 'static>(changed_source: usize, unrelated: usize) -> TestRes
     );
     let binding = LcSlotBinding::autonomous(lc.clone()).with_impedance(input);
     let mut bound = plan.bind(&heap, &[binding], &context, &mut budget()?)?;
-    bound.execute(&heap, &context, &mut budget()?)?;
+    bound.execute(&mut heap, &context, &mut budget()?)?;
     for _ in 0..unrelated {
         spectral_testing::unrelated_readings::<P>(&mut heap, true)?;
     }
@@ -309,7 +582,7 @@ fn shared_lc_points<P: Scalar + 'static>(mismatched: bool) -> TestResult {
         return Ok(());
     }
     let mut bound = plan.bind(&heap, &bindings, &context, &mut budget()?)?;
-    bound.execute(&heap, &context, &mut budget()?)?;
+    bound.execute(&mut heap, &context, &mut budget()?)?;
     for point in [41, 42] {
         let result = bound.publish_impedance(point, &mut heap, &context, &mut budget()?)?;
         heap.reading_entries(&result.readings().bindings()[0])?;
