@@ -23,6 +23,7 @@ use crate::{
             GeneralQualifiedMaskVersion, GeneralRootDescriptor, GeneralState, GeneralTerminal,
             GeneralUseRecord, GroupEntry, Token,
         },
+        retained_sincos::payload::{Detached, MemberInventory, NativeRecords, RetainedPayload},
         vector, words,
     },
     mask::storage::{LayoutRecord, MaskRecord, Native},
@@ -38,6 +39,8 @@ const AT: Location = Location::new("general loan native preflight");
 struct Prepared {
     /// Sole detached owner with its original receipt.
     core: Box<GeneralCore>,
+    /// Detached-only member words covered by Core until terminal destruction.
+    sincos: Option<Detached>,
     /// Root and channel records prepared for one installation.
     group: Box<GeneralGroup>,
     /// Exact descriptor occupations.
@@ -201,6 +204,8 @@ struct Plan {
     revision: u64,
     /// Sole original cleanup identity and entitlements.
     cleanup: CleanupReceipt,
+    /// Additional member occupation in the same permit and Core/Bundle debits.
+    member: Option<MemberInventory>,
 }
 impl Plan {
     /// Pay the request envelope and check native inventory limits before allocation.
@@ -216,16 +221,27 @@ impl Plan {
             .and_then(|total| total.checked_add(1))
             .ok_or(LoanError::CountOverflow)?;
         let debit_count = GeneralHeaderDebit::total(channels)?;
-        let allocations = channels
+        let member = request
+            .sincos
+            .as_ref()
+            .map(crate::loan::retained_sincos::payload::MemberRequest::inventory)
+            .transpose()?;
+        let general_allocations = channels
             .checked_mul(7)
             .and_then(|total| total.checked_add(23))
             .and_then(|total| total.checked_add(usize::from(channels != 0)))
             .and_then(|total| total.checked_add(usize::from(!request.external.is_empty())))
             .ok_or(LoanError::CountOverflow)?;
-        let edges = channels
+        let allocations = general_allocations
+            .checked_add(member.map_or(0, |item| item.allocations))
+            .ok_or(LoanError::CountOverflow)?;
+        let general_edges = channels
             .checked_mul(3)
             .and_then(|total| total.checked_add(request.external.len()))
             .and_then(|total| total.checked_add(2))
+            .ok_or(LoanError::CountOverflow)?;
+        let edges = general_edges
+            .checked_add(member.map_or(0, |item| item.edges))
             .ok_or(LoanError::CountOverflow)?;
         let allowance = add(add(reservations, debit_count)?, add(allocations, edges)?)?;
         charge(budget, add(1, allowance)?)?;
@@ -261,6 +277,7 @@ impl Plan {
                 records: add(reservations, debit_count)?,
                 edges,
             },
+            member,
         };
         charge(budget, heap.resource_work()?)?;
         plan.preflight(
@@ -316,6 +333,12 @@ impl Plan {
                     .checked_mul(8)
                     .ok_or(LoanError::ByteOverflow)?,
             )?;
+        }
+        if let (Some(member), Some(requested)) = (self.member, request.sincos.as_ref()) {
+            retained = add(retained, member.core_bytes)?;
+            retained = add(retained, member.bundle_bytes)?;
+            let index = requested.format.index();
+            elements[index] = add(elements[index], member.elements)?;
         }
         let headers = [
             size_of::<GeneralCore>(),
@@ -463,6 +486,34 @@ fn try_request(
     )?;
     if borrowed.roots.len() != counts[0] || borrowed.selections.len() != counts[3] {
         return Err(LoanError::LayoutMismatch);
+    }
+    if let Some(member) = &borrowed.sincos {
+        member.law.authenticate_account(account)?;
+        let (_, functions, _) = member.law.stage_shape()?;
+        let channels = functions.checked_mul(5).ok_or(LoanError::CountOverflow)?;
+        let expected = borrowed.geometry.len() == channels
+            && borrowed.geometry.iter().all(|geometry| {
+                geometry.format == member.format
+                    && geometry.layout.extent().rows() == member.capacity
+                    && geometry.layout.extent().columns() == member.components
+            });
+        if !expected {
+            return Err(LoanError::LayoutMismatch);
+        }
+        account.ledger.with_work_phase(
+            crate::loan::FAMILY,
+            "general sine cosine law authentication",
+            |budget| {
+                member.operation.authenticate(&member.law, budget)?;
+                let binding = crate::loan::retained_sincos::Binding::of(&member.law)?;
+                crate::loan::retained_sincos::Attachment::prepare_validation(
+                    &member.law,
+                    binding,
+                    heap,
+                    budget,
+                )
+            },
+        )?;
     }
     let plan =
         account
@@ -735,8 +786,26 @@ fn prepare(
         guard.acquired(false)?;
     }
     qualified.resize(request.geometry.len(), None);
+    let mut sincos = if let (Some(member), Some(inventory)) = (request.sincos.as_ref(), plan.member)
+    {
+        charge(budget, inventory.initialization)?;
+        let detached = Detached::new(member.capacity, &mut guard)?;
+        let records = NativeRecords::new(member.format, member.plan, member.capacity, &mut guard)?;
+        let law = Box::new(crate::loan::retained_law::RetainedLawAttachment::empty());
+        guard.acquired(false)?;
+        let retained = Box::new(RetainedPayload {
+            operation: None,
+            law,
+            records,
+        });
+        guard.acquired(false)?;
+        Some((detached, retained))
+    } else {
+        None
+    };
     let bundle = Rc::new(GeneralBundleOwner {
         payload: std::cell::OnceCell::new(),
+        sincos: std::cell::OnceCell::new(),
     });
     guard.acquired(false)?;
     let witness = Rc::new(GeneralLiveness {
@@ -749,16 +818,22 @@ fn prepare(
         AllocationKind::Owner,
         None,
         0,
-        size_of::<GeneralCore>(),
+        add(
+            size_of::<GeneralCore>(),
+            plan.member.map_or(0, |item| item.core_bytes),
+        )?,
         &mut debit_records,
         &plan.debit_slots,
     )?;
     let _bundle_token = debit(
         identity,
         AllocationKind::Owner,
-        None,
-        0,
-        rc_bytes::<GeneralBundleOwner>(),
+        request.sincos.as_ref().map(|member| member.format),
+        plan.member.map_or(0, |item| item.elements),
+        add(
+            rc_bytes::<GeneralBundleOwner>(),
+            plan.member.map_or(0, |item| item.bundle_bytes),
+        )?,
         &mut debit_records,
         &plan.debit_slots,
     )?;
@@ -952,6 +1027,18 @@ fn prepare(
     let request = original_request
         .take()
         .expect("checked preparation owns the request");
+    let sincos = if let Some(member) = request.sincos {
+        let (detached, mut retained) = sincos.take().expect("checked member preflight");
+        retained.operation = Some(member.operation);
+        retained.law.install_sincos(member.law);
+        bundle
+            .sincos
+            .set(retained)
+            .expect("private member destination is empty");
+        Some(detached)
+    } else {
+        None
+    };
     external.extend(
         request
             .external
@@ -987,6 +1074,7 @@ fn prepare(
     );
     Ok(Prepared {
         core,
+        sincos,
         group,
         descriptors,
         layouts,
@@ -1015,5 +1103,6 @@ fn install(heap: &mut Heap, mut prepared: Prepared) -> OwnedGeneralLoan {
     heap.loans.revision = prepared.revision;
     OwnedGeneralLoan {
         core: prepared.core,
+        sincos: prepared.sincos,
     }
 }

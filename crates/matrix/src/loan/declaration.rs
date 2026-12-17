@@ -201,6 +201,8 @@ pub struct GeneralNativeRequest {
     pub(super) external: Vec<GeneralInputUse>,
     /// One target-use/channel selection for every original external incidence.
     pub(super) selections: Vec<ExternalPinSelection>,
+    /// Optional closed masked member, inventoried by the same general admission.
+    pub(super) sincos: Option<super::retained_sincos::payload::MemberRequest>,
 }
 impl GeneralNativeRequest {
     /// The request takes all authority by move; native admission performs the checks.
@@ -220,7 +222,24 @@ impl GeneralNativeRequest {
             roots,
             external,
             selections,
+            sincos: None,
         }
+    }
+
+    /// Attach the privately checked member before the one general preflight.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the masked admission entry point follows this storage route"
+        )
+    )]
+    pub(in crate::loan) fn with_sincos(
+        mut self,
+        member: super::retained_sincos::payload::MemberRequest,
+    ) -> Self {
+        self.sincos = Some(member);
+        self
     }
 }
 
@@ -1193,9 +1212,9 @@ fn loan_general_byte_boundaries() -> Result<(), Box<dyn std::error::Error>> {
     for format in [GeneralScalarFormat::Binary32, GeneralScalarFormat::Binary64] {
         for staged in [false, true] {
             let (required, one_below) = if staged {
-                (19_475, 19_474)
+                (19_483, 19_482)
             } else {
-                (12_474, 12_473)
+                (12_482, 12_481)
             };
             assert_eq!(required - one_below, 1);
             for short in [false, true] {

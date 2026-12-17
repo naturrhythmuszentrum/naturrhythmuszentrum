@@ -13,13 +13,6 @@ enum RetainedLaw {
     /// The original dyadic power use and its exact binding.
     DyadicPower(retained_dyadic_power::Attachment),
     /// The original sine/cosine use and its exact binding.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "general sine cosine admission follows this owner slice"
-        )
-    )]
     Sincos(retained_sincos::Attachment),
 }
 
@@ -76,13 +69,6 @@ impl RetainedLawAttachment {
     }
 
     /// Move the checked sine/cosine use into the preallocated shell.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "general sine cosine admission follows this owner slice"
-        )
-    )]
     pub(in crate::loan) fn install_sincos(&mut self, law: retained_sincos::RetainedSincos) {
         self.law = Some(RetainedLaw::Sincos(retained_sincos::Attachment::prepared(
             law,

@@ -29,6 +29,11 @@ pub(in crate::loan) fn handback(
     mut loan: OwnedGeneralLoan,
     account: &mut ExecutionAccount,
 ) -> GeneralHandbackOutcome {
+    // Publication requires checked destination roles and original target correspondence
+    // beside the shared numerical source map before the member can be installed.
+    if loan.sincos.is_some() {
+        return GeneralHandbackOutcome::Repair(LoanError::UnsupportedContract, loan);
+    }
     if let Err(error) = account.authenticate(loan.core.identity.account) {
         return GeneralHandbackOutcome::Repair(error, loan);
     }

@@ -3,7 +3,13 @@
 
 mod admission;
 mod operation;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "masked execution reads the admitted records")
+)]
+pub(in crate::loan) mod payload;
 mod retention;
+mod stages;
 #[cfg(test)]
 mod tests;
 
@@ -231,6 +237,44 @@ pub struct RetainedSincos {
 }
 
 impl RetainedSincos {
+    /// Authenticate the funded use against the admitting account.
+    /// # Errors
+    /// Refuses a stale use or a foreign account.
+    pub(in crate::loan) fn authenticate_account(
+        &self,
+        account: &crate::ExecutionAccount,
+    ) -> Result<(), LoanError> {
+        account.authenticate(self.owner()?.identity.account)
+    }
+
+    /// Degree, selected function count and complete checked critical-row count.
+    pub(in crate::loan) fn stage_shape(&self) -> Result<(usize, usize, usize), LoanError> {
+        let frozen = self.frozen()?;
+        let (degree, functions) = match &frozen.native {
+            NativeLaw::Binary32(law) => {
+                let (sine, cosine) = law
+                    .program()
+                    .component_targets()
+                    .ok_or(LoanError::WrongLoan)?;
+                (
+                    law.program().degree(),
+                    usize::from(sine.is_some()) + usize::from(cosine.is_some()),
+                )
+            }
+            NativeLaw::Binary64(law) => {
+                let (sine, cosine) = law
+                    .program()
+                    .component_targets()
+                    .ok_or(LoanError::WrongLoan)?;
+                (
+                    law.program().degree(),
+                    usize::from(sine.is_some()) + usize::from(cosine.is_some()),
+                )
+            }
+        };
+        Ok((degree, functions, frozen.critical.rows().len()))
+    }
+
     /// The exact owner associated with this funded use.
     fn owner(&self) -> Result<&PreparedSincosOwner, LoanError> {
         self.record.owner.as_deref().ok_or(LoanError::WrongLoan)
@@ -412,13 +456,6 @@ impl Attachment {
     }
 
     /// Transfer the separately funded use without adding another owner edge.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "general sine cosine admission follows this owner slice"
-        )
-    )]
     pub(in crate::loan) const fn prepared(law: RetainedSincos) -> Self {
         Self { law }
     }

@@ -135,7 +135,7 @@ fn loan_general_native_owner_layout() {
             size_of::<super::reader::GeneralPublishedTile>(),
             size_of::<super::reader::GeneralTileReader<'_>>(),
         ],
-        [344, 344, 248, 160, 112, 16, 264, 8, 8, 16]
+        [344, 352, 248, 160, 112, 16, 264, 8, 8, 16]
     );
 }
 /// A general qualified reader checks original target, version and hole before any load.
@@ -289,6 +289,7 @@ fn general_qualified_reader<P: nrz_scalar::Scalar + From<f32> + PartialEq + 'sta
         .generation -= 1;
     let owner = Rc::new(GeneralBundleOwner {
         payload: std::cell::OnceCell::from(bundle),
+        sincos: std::cell::OnceCell::new(),
     });
     let use_record = Rc::new(GeneralUseRecord {
         identity: 9,
@@ -869,6 +870,8 @@ pub(super) struct GeneralLiveness {
 pub(super) struct GeneralBundleOwner {
     /// Immutable payload, absent only in the private preparation shell.
     pub(super) payload: std::cell::OnceCell<GeneralBundle>,
+    /// Optional retained masked member, grouped with this Bundle debit.
+    pub(super) sincos: std::cell::OnceCell<Box<super::retained_sincos::payload::RetainedPayload>>,
 }
 /// One original channel's published numerical and qualified native owners.
 #[derive(Debug)]

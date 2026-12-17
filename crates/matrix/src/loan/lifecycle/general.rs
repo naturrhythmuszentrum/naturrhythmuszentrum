@@ -50,6 +50,8 @@ pub enum GeneralCancelOutcome {
 /// One detached general bundle; copyable tickets cannot reconstruct this owner.
 #[derive(Debug)]
 pub struct OwnedGeneralLoan {
+    /// Detached demand and readiness words of a masked sine/cosine member.
+    pub(super) sincos: Option<crate::loan::retained_sincos::payload::Detached>,
     /// Every consuming lifecycle operation moves this core unchanged.
     pub(super) core: Box<GeneralCore>,
 }
@@ -110,6 +112,47 @@ pub(super) struct GeneralCore {
     pub(super) witness: Rc<GeneralLiveness>,
 }
 impl OwnedGeneralLoan {
+    /// Inspect the common Bundle debit rather than maintaining a member inventory.
+    #[cfg(test)]
+    pub(in crate::loan) fn sincos_debit(
+        &self,
+        heap: &Heap,
+    ) -> Result<(usize, Option<Format>, usize, usize), LoanError> {
+        use crate::loan::registry::{DebitOwner, GeneralHeaderDebit};
+
+        let group = heap.loans.general_group(self.core.identity)?;
+        let index = GeneralHeaderDebit::Bundle.index(self.core.channels.len())?;
+        let (slot, key) = *group.debits.get(index).ok_or(LoanError::WrongLoan)?;
+        let debit = heap
+            .loans
+            .debits
+            .get(slot)
+            .and_then(Option::as_ref)
+            .filter(|debit| debit.key == key)
+            .ok_or(LoanError::WrongLoan)?;
+        let DebitOwner::General { format, .. } = debit.owner else {
+            return Err(LoanError::WrongLoan);
+        };
+        Ok((group.debits.len(), format, debit.elements, debit.bytes))
+    }
+
+    /// Borrow the detached words and immutable retained member without exposing mutation.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "masked traversal follows this admitted owner")
+    )]
+    pub(in crate::loan) fn sincos_payload(
+        &self,
+    ) -> Option<(
+        &crate::loan::retained_sincos::payload::Detached,
+        &crate::loan::retained_sincos::payload::RetainedPayload,
+    )> {
+        Some((
+            self.sincos.as_ref()?,
+            self.core.bundle.sincos.get()?.as_ref(),
+        ))
+    }
+
     /// Diagnostic locator cannot publish, cancel or regain writable ownership.
     #[must_use]
     pub const fn ticket(&self) -> GeneralLoanTicket {

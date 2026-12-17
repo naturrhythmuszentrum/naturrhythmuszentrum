@@ -58,10 +58,6 @@ impl PreparedSincosOperation {
     /// Recheck the sealed use and original without constructing another expression.
     /// # Errors
     /// Refuses an exchanged funded use or original occurrence before allocation.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "general admission authenticates this seal")
-    )]
     pub(in crate::loan) fn authenticate(
         &self,
         law: &RetainedSincos,
