@@ -78,6 +78,7 @@ pub use endpoint_view::{EndpointReadError, EndpointReading, EndpointTileReader};
 pub use error::LoanError;
 pub use inventory::LoanInventory;
 pub use lifecycle::publication::closure::ExternalPinSelection;
+pub(crate) use lifecycle::publication::closure::ExternalSource;
 pub use lifecycle::{
     CancelOutcome, GeneralCancelOutcome, GeneralHandbackOutcome, GeneralLoanRequest,
     HandbackOutcome, LoanRequest, OwnedGeneralLoan, OwnedLoan,

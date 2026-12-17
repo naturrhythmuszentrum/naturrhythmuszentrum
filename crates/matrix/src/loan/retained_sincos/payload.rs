@@ -110,6 +110,8 @@ pub(in crate::loan) struct RetainedPayload {
     pub(in crate::loan) law: Box<crate::loan::retained_law::RetainedLawAttachment>,
     /// Typed point, alternative, critical and outcome sidecars.
     pub(in crate::loan) records: NativeRecords,
+    /// Application-owned external incidence ordinals retained beside their pins.
+    pub(in crate::loan) mapped: Vec<crate::PublishedNumericalLeaf>,
 }
 
 /// Original member request retained intact on any failed general admission.
@@ -127,6 +129,8 @@ pub(in crate::loan) struct MemberRequest {
     pub(in crate::loan) capacity: usize,
     /// Number of result components in each admitted channel.
     pub(in crate::loan) components: usize,
+    /// Ordered published incidences owned with this application's pins.
+    pub(in crate::loan) mapped: Vec<crate::PublishedNumericalLeaf>,
 }
 
 /// Disjoint addition to the general owner's one common resource permit.
@@ -150,6 +154,10 @@ impl MemberRequest {
     /// Seal member counts to the retained law and its native scalar partition.
     /// # Errors
     /// Refuses a foreign law format or any count outside the finite stage schedule.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the admitted payload carries every independently funded request field"
+    )]
     pub(in crate::loan) fn new(
         law: RetainedSincos,
         operation: PreparedSincosOperation,
@@ -158,6 +166,7 @@ impl MemberRequest {
         support_slots: usize,
         ready: usize,
         source_loads: usize,
+        mapped: Vec<crate::PublishedNumericalLeaf>,
     ) -> Result<Self, LoanError> {
         let format = match law.format()? {
             32 => Format::Binary32,
@@ -186,6 +195,7 @@ impl MemberRequest {
             plan,
             capacity,
             components,
+            mapped,
         })
     }
 
@@ -198,6 +208,13 @@ impl MemberRequest {
         let bundle_bytes = size_of::<RetainedPayload>()
             .checked_add(size_of::<crate::loan::retained_law::RetainedLawAttachment>())
             .and_then(|n| n.checked_add(records))
+            .and_then(|n| {
+                n.checked_add(
+                    self.mapped
+                        .capacity()
+                        .checked_mul(size_of::<crate::PublishedNumericalLeaf>())?,
+                )
+            })
             .ok_or(LoanError::ByteOverflow)?;
         let words = self.capacity.div_ceil(64);
         let allocations = 2
@@ -206,6 +223,9 @@ impl MemberRequest {
             + usize::from(self.plan.points != 0)
             + usize::from(self.plan.alternatives != 0)
             + usize::from(self.plan.critical != 0);
+        let allocations = allocations
+            .checked_add(usize::from(self.mapped.capacity() != 0))
+            .ok_or(LoanError::CountOverflow)?;
         let initialization = words
             .checked_mul(2)
             .and_then(|n| n.checked_add(self.capacity))

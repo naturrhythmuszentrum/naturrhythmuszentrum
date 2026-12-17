@@ -70,7 +70,10 @@ pub use prepared_expm1::{
     PreparedSigmoid, PreparedSigmoidError, SigmoidEvaluation, SigmoidPreparationPolicy,
 };
 pub use prepared_expm1::{PreparedTanh, PreparedTanhError, TanhEvaluation, TanhPreparationPolicy};
-pub use prepared_numerical_input::{NumericalInputFailure, PreparedNumericalInput};
+pub use prepared_numerical_input::{
+    NumericalInputEnvelope, NumericalInputFailure, PreparedNumericalInput,
+    PreparedPublishedNumericalInput, PublishedNumericalLeaf,
+};
 pub use prepared_sincos::{
     PreparedTrigAllocation, PreparedTrigFailure, TrigNativeDomain, TrigSourceRow,
 };

@@ -18,6 +18,9 @@ use crate::loan::{
 };
 use crate::{ExecutionAccount, Heap, HeapLimits, TrigNativeDomain, TrigSourceRow};
 use crate::{Extent, Layout};
+use nrz_bindings::readings::algebra::syntax::{
+    AtomicSort, Declaration as AlgebraDeclaration, Environment, Field, Sort,
+};
 use nrz_bindings::readings::algebra::{
     CriticalIndexRange, FaultKind, Location, SupportInterval, WaveformSupport, limits::BudgetKind,
     pi_bounds::PiBoundCertificate,
@@ -31,6 +34,8 @@ use nrz_scalar::{ArithmeticContext, PiBudget, PiLimits};
 use std::{mem::size_of, rc::Rc};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+mod published;
 
 fn limits() -> Limits {
     Limits {
@@ -58,10 +63,18 @@ fn original() -> TestResult<(
     WaveformSupport,
 )> {
     let radian = Descriptor::new(Kind::Angle, Measure::coherent(), Role::Difference)?;
-    let mut context = Context::with_real_symbols(
+    let mut context = Context::with_cas_limits(
         Registry::new(ExponentPolicy::Rational),
         limits(),
-        &["angle"],
+        Environment {
+            declarations: vec![AlgebraDeclaration {
+                key: "angle".into(),
+                display_name: "angle".into(),
+                sort: Sort::Value(AtomicSort::Scalar(Field::Real)),
+            }],
+            ..Environment::default()
+        },
+        limits(),
     )?;
     context.declare(
         "angle".into(),
@@ -177,7 +190,7 @@ fn retained_sincos_general_payload() -> TestResult {
             ));
             heap.release_retained_sincos(exchanged, &mut account)
                 .map_err(|(error, _)| error)?;
-            let member = MemberRequest::new(law, operation, 1, 1, 1, 1, 0)?;
+            let member = MemberRequest::new(law, operation, 1, 1, 1, 1, 0, Vec::new())?;
             let member_bytes = member.inventory()?.bundle_bytes;
             let mut semantic_budget = Budget::new(limits())?;
             let mut selected = Vec::new();
@@ -481,14 +494,14 @@ fn retained_sincos_pair_inventory() -> TestResult {
                     2
                 };
                 let output_pin = if size_of::<$float>() == 4 {
-                    240_624
+                    240_648
                 } else {
-                    309_744
+                    309_768
                 };
                 let staged_pin = if size_of::<$float>() == 4 {
-                    278_264
+                    278_288
                 } else {
-                    347_384
+                    347_408
                 };
                 let mut account_limits = limits();
                 if let PairLimit::Output(short) = case {
@@ -533,7 +546,7 @@ fn retained_sincos_pair_inventory() -> TestResult {
                     let short = u64::from(matches!(case, PairLimit::Staged(true)));
                     assert_eq!(account.ledger.staged_payload_headroom(), staged_pin - short);
                 }
-                let member = MemberRequest::new(law, operation, cells, 3, 2, cells, 0)?;
+                let member = MemberRequest::new(law, operation, cells, 3, 2, cells, 0, Vec::new())?;
                 assert_eq!(member.plan.points, cells * 15);
                 assert_eq!(member.plan.alternatives, cells * 30);
                 assert_eq!(member.plan.critical, cells * 12);
@@ -847,7 +860,7 @@ fn retained_sincos_owner_and_use() -> TestResult {
                 + evidence
                 + crate::loan::rc_bytes::<super::PreparedSincosUseRecord>()
                 + 2 * std::mem::size_of::<Option<crate::loan::registry::Debit>>();
-            assert_eq!(staged, if $bits == 32 { 56_728 } else { 100_496 });
+            assert_eq!(staged, if $bits == 32 { 56_920 } else { 100_688 });
             for short in [false, true] {
                 let candidate = Heap::new(HeapLimits::default())?;
                 let mut bounded = limits();

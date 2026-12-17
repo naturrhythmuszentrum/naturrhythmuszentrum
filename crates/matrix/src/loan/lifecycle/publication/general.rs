@@ -30,7 +30,8 @@ pub(in crate::loan) fn handback(
     account: &mut ExecutionAccount,
 ) -> GeneralHandbackOutcome {
     // Publication requires checked destination roles and original target correspondence
-    // beside the shared numerical source map before the member can be installed.
+    // beside the shared numerical source map, and masked admission must refuse a
+    // direct-row law before this member can be installed.
     if loan.sincos.is_some() {
         return GeneralHandbackOutcome::Repair(LoanError::UnsupportedContract, loan);
     }

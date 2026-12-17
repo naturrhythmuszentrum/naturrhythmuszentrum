@@ -17,7 +17,10 @@ use super::{
     LoanError,
     registry::{CleanupReceipt, Token},
 };
-use crate::{PreparedTrigAllocation, PreparedTrigFailure, TrigSourceRow, ValueBinding};
+use crate::{
+    NumericalInputEnvelope, PreparedTrigAllocation, PreparedTrigFailure, PublishedNumericalLeaf,
+    TrigSourceRow, ValueBinding,
+};
 use nrz_bindings::readings::algebra::{CriticalRows, WaveformSupport};
 use nrz_bindings::{CheckedDeclarations, CheckedNumericalInputSources, LcWaveformBinding};
 use nrz_scalar::{
@@ -93,6 +96,40 @@ pub enum SincosPreparationSpec<'a> {
         /// Optional cosine width target.
         cosine_target: Option<f64>,
     },
+    /// One checked published-source tile envelope in binary32.
+    Published32 {
+        /// Ordered goals for finite Pi selection.
+        pi_goals: &'a [f32],
+        /// Checked original map definition and source correspondence.
+        semantic: Rc<CheckedNumericalInputSources>,
+        /// Ordered original leaf bindings.
+        bindings: &'a [LcWaveformBinding],
+        /// Uniform physical and pointwise leaf envelopes supplied by the request.
+        envelopes: &'a [NumericalInputEnvelope<f32>],
+        /// Caller degree ceiling.
+        max_degree: usize,
+        /// Optional sine width target.
+        sine_target: Option<f32>,
+        /// Optional cosine width target.
+        cosine_target: Option<f32>,
+    },
+    /// One checked published-source tile envelope in binary64.
+    Published64 {
+        /// Ordered goals for finite Pi selection.
+        pi_goals: &'a [f64],
+        /// Checked original map definition and source correspondence.
+        semantic: Rc<CheckedNumericalInputSources>,
+        /// Ordered original leaf bindings.
+        bindings: &'a [LcWaveformBinding],
+        /// Uniform physical and pointwise leaf envelopes supplied by the request.
+        envelopes: &'a [NumericalInputEnvelope<f64>],
+        /// Caller degree ceiling.
+        max_degree: usize,
+        /// Optional sine width target.
+        sine_target: Option<f64>,
+        /// Optional cosine width target.
+        cosine_target: Option<f64>,
+    },
 }
 
 /// Preparation and managed ownership refusals retain their typed causes.
@@ -157,6 +194,39 @@ impl NativeLaw {
         match self {
             Self::Binary32(law) => Seal::of(law, 32),
             Self::Binary64(law) => Seal::of(law, 64),
+        }
+    }
+
+    /// Authenticate this member's closed published-source form before reservation.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the preflight borrows the common admission inventory and its owned selections"
+    )]
+    fn preflight_published(
+        &self,
+        inventory: &nrz_bindings::ManagedInventory,
+        sources: &[super::lifecycle::publication::closure::ExternalSource],
+        uses: &[super::GeneralInputUse],
+        selections: &[super::lifecycle::publication::closure::ExternalPinSelection],
+        mapped: &[PublishedNumericalLeaf],
+        account: u64,
+        budget: &mut nrz_bindings::Budget,
+    ) -> Result<(), LoanError> {
+        match self {
+            Self::Binary32(law) => law.preflight_published(
+                inventory, sources, uses, selections, mapped, account, budget,
+            ),
+            Self::Binary64(law) => law.preflight_published(
+                inventory, sources, uses, selections, mapped, account, budget,
+            ),
+        }
+    }
+
+    /// Only a published map needs its incidence inventory before the native plan.
+    const fn has_published_map(&self) -> bool {
+        match self {
+            Self::Binary32(law) => law.has_published_map(),
+            Self::Binary64(law) => law.has_published_map(),
         }
     }
 }
@@ -273,6 +343,33 @@ impl RetainedSincos {
             }
         };
         Ok((degree, functions, frozen.critical.rows().len()))
+    }
+
+    /// Authenticate the exact published numerical input bound to this funded law use.
+    /// # Errors
+    /// Refuses a live or absent map, changed source, companion or account.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the preflight borrows the common admission inventory and its owned selections"
+    )]
+    pub(in crate::loan) fn preflight_published(
+        &self,
+        inventory: &nrz_bindings::ManagedInventory,
+        sources: &[super::lifecycle::publication::closure::ExternalSource],
+        uses: &[super::GeneralInputUse],
+        selections: &[super::lifecycle::publication::closure::ExternalPinSelection],
+        mapped: &[PublishedNumericalLeaf],
+        account: u64,
+        budget: &mut nrz_bindings::Budget,
+    ) -> Result<(), LoanError> {
+        self.frozen()?.native.preflight_published(
+            inventory, sources, uses, selections, mapped, account, budget,
+        )
+    }
+
+    /// Whether this funded law seals a published source map.
+    pub(in crate::loan) fn has_published_map(&self) -> Result<bool, LoanError> {
+        Ok(self.frozen()?.native.has_published_map())
     }
 
     /// The exact owner associated with this funded use.

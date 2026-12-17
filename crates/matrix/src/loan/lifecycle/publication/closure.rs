@@ -23,13 +23,13 @@ pub(in crate::loan) enum Requirement {
 
 /// Position of one original external target inside the retained semantic inventory.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::loan) struct ExternalSource {
+pub(crate) struct ExternalSource {
     /// Bundle-local channel whose entry declares the target.
-    pub(in crate::loan) channel: usize,
+    pub(crate) channel: usize,
     /// Original column-ordered entry of that channel.
-    pub(in crate::loan) entry: usize,
+    pub(crate) entry: usize,
     /// Ordered target position within that entry.
-    pub(in crate::loan) target: usize,
+    pub(crate) target: usize,
 }
 /// One external occurrence selects a retained use and its qualified channel.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -47,6 +47,16 @@ impl ExternalPinSelection {
             use_ordinal,
             channel,
         }
+    }
+
+    /// Ordered published use retained in the same request as this selection.
+    pub(crate) const fn use_ordinal(self) -> usize {
+        self.use_ordinal
+    }
+
+    /// Exact fixed or general channel kind selected by the incidence.
+    pub(crate) const fn channel(self) -> GeneralTargetChannel {
+        self.channel
     }
 }
 

@@ -273,6 +273,50 @@ fn mapped_native<P: Scalar + 'static>(
     )?)
 }
 
+/// Select the scalar law from a published tile's uniform pointwise discrepancy.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the original, map and separate ledgers stay explicit"
+)]
+fn published_native<P: Scalar + 'static>(
+    owner: &Rc<CheckedDeclarations>,
+    original: &Rc<CheckedExpression>,
+    sine: &Rc<CheckedTrigLowering>,
+    cosine: &Rc<CheckedTrigLowering>,
+    goals: &[P],
+    map: crate::PreparedPublishedNumericalInput<P>,
+    max_degree: usize,
+    sine_target: Option<P>,
+    cosine_target: Option<P>,
+    pi_budget: &mut PiBudget,
+    context: &ArithmeticContext,
+    budget: &mut Budget,
+) -> Result<PreparedTrigAllocation<P>, RetainedSincosError> {
+    let root = map.coherent_envelope();
+    let input = [SincosInputStratum {
+        magnitude: root.domain.abs().upper().get(),
+        diameter: root.diameter,
+    }];
+    let program = SincosProgram::prepare_allocated_strata(
+        goals,
+        max_degree,
+        &input,
+        sine_target,
+        cosine_target,
+        pi_budget,
+        context,
+    )?;
+    Ok(PreparedTrigAllocation::new_published(
+        Rc::clone(sine),
+        Rc::clone(cosine),
+        owner,
+        original,
+        program,
+        map,
+        budget,
+    )?)
+}
+
 /// Import every checked rational critical bound outward once in the admitted format.
 fn guards<P: Scalar>(
     rows: &CriticalRows,
@@ -424,6 +468,70 @@ impl Heap {
                     &mut account.ledger,
                 )?;
                 NativeLaw::Binary64(mapped_native(
+                    owner,
+                    original,
+                    &sine,
+                    &cosine,
+                    pi_goals,
+                    map,
+                    max_degree,
+                    sine_target,
+                    cosine_target,
+                    pi_budget,
+                    context,
+                    &mut account.ledger,
+                )?)
+            }
+            SincosPreparationSpec::Published32 {
+                pi_goals,
+                semantic,
+                bindings,
+                envelopes,
+                max_degree,
+                sine_target,
+                cosine_target,
+            } => {
+                let map = crate::PreparedPublishedNumericalInput::new(
+                    semantic,
+                    Rc::clone(original),
+                    bindings,
+                    envelopes,
+                    context,
+                    &mut account.ledger,
+                )?;
+                NativeLaw::Binary32(published_native(
+                    owner,
+                    original,
+                    &sine,
+                    &cosine,
+                    pi_goals,
+                    map,
+                    max_degree,
+                    sine_target,
+                    cosine_target,
+                    pi_budget,
+                    context,
+                    &mut account.ledger,
+                )?)
+            }
+            SincosPreparationSpec::Published64 {
+                pi_goals,
+                semantic,
+                bindings,
+                envelopes,
+                max_degree,
+                sine_target,
+                cosine_target,
+            } => {
+                let map = crate::PreparedPublishedNumericalInput::new(
+                    semantic,
+                    Rc::clone(original),
+                    bindings,
+                    envelopes,
+                    context,
+                    &mut account.ledger,
+                )?;
+                NativeLaw::Binary64(published_native(
                     owner,
                     original,
                     &sine,

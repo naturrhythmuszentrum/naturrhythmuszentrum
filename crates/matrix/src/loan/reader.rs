@@ -56,8 +56,45 @@ pub enum GeneralInputUse {
     General(GeneralBundlePin),
 }
 impl GeneralInputUse {
+    /// Original account of the request-owned historical use, without acquiring another edge.
+    pub(crate) fn original_account(&self) -> Result<u64, LoanError> {
+        match self {
+            Self::Fixed32(pin) => pin.record.payload.as_ref().map(|record| record.account),
+            Self::Fixed64(pin) => pin.record.payload.as_ref().map(|record| record.account),
+            Self::General(pin) => Some(pin.record.account),
+        }
+        .ok_or(LoanError::WrongLoan)
+    }
+
+    /// Authenticate the scalar format of one selected published channel.
+    pub(crate) fn selected_format(
+        &self,
+        selected: super::registry::GeneralTargetChannel,
+    ) -> Result<crate::storage::Format, LoanError> {
+        match (self, selected) {
+            (Self::Fixed32(pin), super::registry::GeneralTargetChannel::Fixed(_)) => pin
+                .record
+                .payload
+                .as_ref()
+                .map(|_| crate::storage::Format::Binary32),
+            (Self::Fixed64(pin), super::registry::GeneralTargetChannel::Fixed(_)) => pin
+                .record
+                .payload
+                .as_ref()
+                .map(|_| crate::storage::Format::Binary64),
+            (Self::General(pin), super::registry::GeneralTargetChannel::General(channel)) => pin
+                .record
+                .bundle
+                .payload
+                .get()
+                .and_then(|bundle| bundle.channels.get(channel).map(|item| item.format)),
+            _ => return Err(LoanError::TargetMismatch),
+        }
+        .ok_or(LoanError::WrongLoan)
+    }
+
     /// Authenticate a borrowed original pin without acquiring another use edge.
-    pub(super) fn qualified_external(
+    pub(crate) fn qualified_external(
         &self,
         selected: super::registry::GeneralTargetChannel,
         symbol: &nrz_bindings::ManagedSymbol,

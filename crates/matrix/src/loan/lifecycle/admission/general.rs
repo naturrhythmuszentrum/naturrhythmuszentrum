@@ -89,10 +89,6 @@ pub(in crate::loan) struct Checked {
     /// Contiguous channel-cell rows and reserved closure scratch.
     pub(in crate::loan) rows: ForwardIncidence,
     /// Ordered coordinates used to derive pinned coverage exactly once.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "native admission retains these targets")
-    )]
     pub(in crate::loan) sources: Vec<ExternalSource>,
 }
 
@@ -471,6 +467,10 @@ pub(in crate::loan) fn request(
 }
 
 /// Keep the request available to the refusal branch until preparation succeeds.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one admission preflight retains the request and its resource plan together"
+)]
 fn try_request(
     heap: &mut Heap,
     request: &mut Option<GeneralNativeRequest>,
@@ -515,6 +515,56 @@ fn try_request(
             },
         )?;
     }
+    let requires_published = borrowed
+        .sincos
+        .as_ref()
+        .map(|member| member.law.has_published_map())
+        .transpose()?
+        .unwrap_or(false);
+    let checked = if requires_published {
+        Some(account.ledger.with_work_phase(
+            crate::loan::FAMILY,
+            "general published source preflight",
+            |budget| {
+                let (rows, sources) = ForwardIncidence::from_inventory_prepaid(
+                    borrowed.declaration.inventory(),
+                    counts,
+                    budget,
+                )?;
+                if let Some(member) = &borrowed.sincos {
+                    member.law.preflight_published(
+                        borrowed.declaration.inventory(),
+                        &sources,
+                        &borrowed.external,
+                        &borrowed.selections,
+                        &member.mapped,
+                        account.identity,
+                        budget,
+                    )?;
+                }
+                Ok::<Checked, LoanError>(Checked { rows, sources })
+            },
+        )?)
+    } else {
+        if let Some(member) = &borrowed.sincos {
+            account.ledger.with_work_phase(
+                crate::loan::FAMILY,
+                "general source form authentication",
+                |budget| {
+                    member.law.preflight_published(
+                        borrowed.declaration.inventory(),
+                        &[],
+                        &borrowed.external,
+                        &borrowed.selections,
+                        &member.mapped,
+                        account.identity,
+                        budget,
+                    )
+                },
+            )?;
+        }
+        None
+    };
     let plan =
         account
             .ledger
@@ -525,7 +575,7 @@ fn try_request(
     account.ledger.with_work_phase(
         crate::loan::FAMILY,
         "general native preparation",
-        |budget| prepare(heap, request, account_id, counts, plan, budget),
+        |budget| prepare(heap, request, account_id, counts, checked, plan, budget),
     )
 }
 
@@ -542,6 +592,7 @@ fn prepare(
     original_request: &mut Option<GeneralNativeRequest>,
     account_id: u64,
     counts: [usize; 4],
+    checked: Option<Checked>,
     mut plan: Plan,
     budget: &mut nrz_bindings::Budget,
 ) -> Result<Prepared, LoanError> {
@@ -606,14 +657,26 @@ fn prepare(
     if !request.external.is_empty() {
         guard.acquired(false)?;
     }
-    let checked = rows_and_external_on_budget(
-        &request.declaration,
-        counts,
-        &request.external,
-        &request.selections,
-        &mut coverage,
-        budget,
-    )?;
+    let checked = match checked {
+        Some(checked) => {
+            authenticated_external_coverage(
+                request.declaration.inventory(),
+                &checked.sources,
+                &request.external,
+                &request.selections,
+                &mut coverage,
+            )?;
+            checked
+        }
+        None => rows_and_external_on_budget(
+            &request.declaration,
+            counts,
+            &request.external,
+            &request.selections,
+            &mut coverage,
+            budget,
+        )?,
+    };
     let mut debit_records = vector(plan.debit_count)?;
     guard.acquired(true)?;
     let mut channels = vector(request.geometry.len())?;
@@ -797,8 +860,14 @@ fn prepare(
             operation: None,
             law,
             records,
+            mapped: Vec::new(),
         });
         guard.acquired(false)?;
+        if member.mapped.capacity() != 0 {
+            // The request already owns this backing; successful admission moves it
+            // into the retained payload without allocating a second copy.
+            guard.acquired(false)?;
+        }
         Some((detached, retained))
     } else {
         None
@@ -1031,6 +1100,7 @@ fn prepare(
         let (detached, mut retained) = sincos.take().expect("checked member preflight");
         retained.operation = Some(member.operation);
         retained.law.install_sincos(member.law);
+        retained.mapped = member.mapped;
         bundle
             .sincos
             .set(retained)

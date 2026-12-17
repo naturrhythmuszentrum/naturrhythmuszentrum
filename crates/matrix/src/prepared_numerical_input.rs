@@ -17,6 +17,12 @@ use crate::{
     binding::{InputSnapshot, OperationError},
 };
 
+mod envelope;
+mod published;
+use envelope::FrozenInputEnvelope;
+pub use envelope::NumericalInputEnvelope;
+pub use published::{PreparedPublishedNumericalInput, PublishedNumericalLeaf};
+
 /// Request-owned metadata and native traversal tariff location.
 const AT: Location = Location::new("matrix prepared numerical input");
 

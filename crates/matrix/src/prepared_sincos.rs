@@ -74,6 +74,8 @@ pub struct PreparedTrigAllocation<P: Scalar> {
     search_usage: PiUsage,
     /// One checked live composite construction, absent for direct source rows.
     input_map: Option<crate::PreparedNumericalInput<P>>,
+    /// Published-source map retains incidence ordinals and uniform tile guards.
+    published_map: Option<crate::PreparedPublishedNumericalInput<P>>,
 }
 
 /// Typed refusal of the composed original/native preparation or application.
@@ -132,7 +134,7 @@ impl<P: Scalar + 'static> PreparedTrigAllocation<P> {
         budget: &mut Budget,
     ) -> Result<Self, PreparedTrigFailure> {
         Self::new_inner(
-            sine, cosine, owner, original, program, domains, None, budget,
+            sine, cosine, owner, original, program, domains, None, None, budget,
         )
     }
 
@@ -161,6 +163,37 @@ impl<P: Scalar + 'static> PreparedTrigAllocation<P> {
             program,
             &domains,
             Some(map),
+            None,
+            budget,
+        )
+    }
+
+    /// Bind one published-source tile envelope to the checked original and native law.
+    /// # Errors
+    /// Refuses a foreign map, unmatched original, failed width replay or resources.
+    pub(crate) fn new_published(
+        sine: Rc<CheckedTrigLowering>,
+        cosine: Rc<CheckedTrigLowering>,
+        owner: &Rc<CheckedDeclarations>,
+        original: &Rc<CheckedExpression>,
+        program: SincosProgram<P>,
+        map: crate::PreparedPublishedNumericalInput<P>,
+        budget: &mut Budget,
+    ) -> Result<Self, PreparedTrigFailure> {
+        let root = map.coherent_envelope();
+        let domains = [TrigSourceRow::Represented(TrigNativeDomain {
+            lower: root.domain.lower().get(),
+            upper: root.domain.upper().get(),
+        })];
+        Self::new_inner(
+            sine,
+            cosine,
+            owner,
+            original,
+            program,
+            &domains,
+            None,
+            Some(map),
             budget,
         )
     }
@@ -179,6 +212,7 @@ impl<P: Scalar + 'static> PreparedTrigAllocation<P> {
         program: SincosProgram<P>,
         domains: &[TrigSourceRow<P>],
         input_map: Option<crate::PreparedNumericalInput<P>>,
+        published_map: Option<crate::PreparedPublishedNumericalInput<P>>,
         budget: &mut Budget,
     ) -> Result<Self, PreparedTrigFailure> {
         budget.work(1, AT)?;
@@ -238,7 +272,14 @@ impl<P: Scalar + 'static> PreparedTrigAllocation<P> {
         )?;
         // The direct route requires a free input and exact identity conversion.
         // The composite route already retains its checked coherent-root map.
-        if let Some(map) = &input_map {
+        if input_map.is_some() && published_map.is_some() {
+            return Err(PreparedTrigFailure::InputMapMismatch);
+        }
+        if let Some(map) = &published_map {
+            if domains.len() != 1 || !std::ptr::eq(map.original(), original.as_ref()) {
+                return Err(PreparedTrigFailure::InputMapMismatch);
+            }
+        } else if let Some(map) = &input_map {
             if domains.len() != 1 || !std::ptr::eq(map.original(), original.as_ref()) {
                 return Err(PreparedTrigFailure::InputMapMismatch);
             }
@@ -276,7 +317,14 @@ impl<P: Scalar + 'static> PreparedTrigAllocation<P> {
                 .ok_or(PreparedTrigFailure::ScheduleMismatch)?;
             match domain {
                 TrigSourceRow::Represented(interval) => {
-                    if input_map.is_some() {
+                    if let Some(map) = &published_map {
+                        let point = map.coherent_envelope();
+                        if point.diameter > bounds.diameter
+                            || point.domain.abs().upper().get() > bounds.magnitude
+                        {
+                            return Err(PreparedTrigFailure::InputMapMismatch);
+                        }
+                    } else if input_map.is_some() {
                         program
                             .admits_input(
                                 index,
@@ -338,6 +386,7 @@ impl<P: Scalar + 'static> PreparedTrigAllocation<P> {
             checked_widths,
             search_usage,
             input_map,
+            published_map,
         })
     }
 
@@ -363,10 +412,52 @@ impl<P: Scalar + 'static> PreparedTrigAllocation<P> {
 
     /// Direct map backing retained inside this law's inline map slot.
     pub(crate) fn retained_map_backing_bytes(&self) -> u64 {
-        self.input_map.as_ref().map_or(0, |map| {
+        let live = self.input_map.as_ref().map_or(0, |map| {
             map.direct_bytes()
                 .saturating_sub(size_of::<crate::PreparedNumericalInput<P>>() as u64)
-        })
+        });
+        let published = self.published_map.as_ref().map_or(0, |map| {
+            map.direct_bytes()
+                .saturating_sub(size_of::<crate::PreparedPublishedNumericalInput<P>>() as u64)
+        });
+        live.saturating_add(published)
+    }
+
+    /// Closed source form selected at preparation.
+    pub(crate) const fn has_published_map(&self) -> bool {
+        self.published_map.is_some()
+    }
+
+    /// Authenticate this prepared published map against the request-owned use array.
+    /// # Errors
+    /// Refuses a live or absent source form or a foreign incidence.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the native owner authenticates the common request without copying its pins"
+    )]
+    pub(crate) fn preflight_published(
+        &self,
+        inventory: &nrz_bindings::ManagedInventory,
+        sources: &[crate::loan::ExternalSource],
+        uses: &[crate::loan::GeneralInputUse],
+        selections: &[crate::loan::ExternalPinSelection],
+        mapped: &[crate::PublishedNumericalLeaf],
+        admitting_account: u64,
+        budget: &mut Budget,
+    ) -> Result<(), crate::LoanError> {
+        match (&self.published_map, &self.input_map) {
+            (Some(map), None) => map.preflight(
+                inventory,
+                sources,
+                uses,
+                selections,
+                mapped,
+                admitting_account,
+                budget,
+            ),
+            (None, None) => Ok(()),
+            _ => Err(crate::LoanError::UnsupportedContract),
+        }
     }
 
     /// Apply the retained identity input map and frozen native schedule to one source row.
@@ -383,7 +474,7 @@ impl<P: Scalar + 'static> PreparedTrigAllocation<P> {
         if !Rc::ptr_eq(owner, &self.owner) || !Rc::ptr_eq(original, &self.original) {
             return Err(PreparedTrigFailure::SourceMismatch);
         }
-        if self.input_map.is_some() {
+        if self.input_map.is_some() || self.published_map.is_some() {
             return Err(PreparedTrigFailure::InputMapMismatch);
         }
         let domain = self
