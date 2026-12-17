@@ -2,9 +2,13 @@
 //! Complete immutable point identities and continuation slots precede every execution.
 
 use super::{
-    AT, LcDrivenContinuations, LcDrivenError, LcDrivenInventory, LcDrivenLimits, LcDrivenPoint, Row,
+    AT, CurrentRoute, LcDrivenContinuations, LcDrivenError, LcDrivenInventory, LcDrivenLimits,
+    LcDrivenPoint, Row,
 };
-use crate::{AxisPhasePlan, Heap, HeapError, LcSpectralBatch, PhasorSolvePublication};
+use crate::{
+    AxisPhasePlan, Heap, HeapError, LcImpedancePublication, LcSpectralBatch,
+    PhasorSolvePublication, PhasorSolvePublicationDeclaration,
+};
 use nrz_bindings::{
     AxisPhaseImpedance, Budget,
     readings::algebra::{decision::RationalEnclosure, limits::BudgetKind},
@@ -34,17 +38,63 @@ impl<P: Scalar + 'static> LcDrivenPoint<P> {
         })?;
         Ok(Self {
             point,
-            current,
-            phase,
-            impedance,
-            enclosure,
+            current: Some(CurrentRoute::Attached(current)),
+            phase: Some(phase),
+            impedance: Some(impedance),
+            enclosure: Some(enclosure),
+        })
+    }
+
+    /// Keep a point in the same finite table without a driven declaration.
+    /// # Errors
+    /// Refuses spent caller Work before retaining this point identity.
+    pub fn autonomous(point: u64, budget: &mut Budget) -> Result<Self, LcDrivenError> {
+        budget.work(1, AT)?;
+        Ok(Self {
+            point,
+            current: None,
+            phase: None,
+            impedance: None,
+            enclosure: None,
         })
     }
 
     /// Complete predeclared current inventory remains inspectable even at zero or undecided.
     #[must_use]
-    pub const fn current_publication(&self) -> &PhasorSolvePublication<P> {
-        &self.current
+    pub const fn current_publication(&self) -> Option<&PhasorSolvePublication<P>> {
+        match &self.current {
+            Some(CurrentRoute::Attached(current)) => Some(current),
+            Some(CurrentRoute::Declared { .. }) | None => None,
+        }
+    }
+
+    /// Admit a complete original impedance and current declaration before either output exists.
+    /// # Errors
+    /// Refuses a substituted producer or sign question and exhausted caller resources.
+    pub fn declared(
+        point: u64,
+        impedance: LcImpedancePublication<P>,
+        current: PhasorSolvePublicationDeclaration<P>,
+        phase: AxisPhasePlan<P>,
+        enclosure: RationalEnclosure,
+        budget: &mut Budget,
+    ) -> Result<Self, LcDrivenError> {
+        budget.work(1, AT)?;
+        if !current.solve().impedance().shares_allocation(&impedance)
+            || !phase
+                .case()
+                .shares_allocation(impedance.definition().impedance().case())
+        {
+            return Err(LcDrivenError::Identity);
+        }
+        let association = impedance.definition().impedance().clone();
+        Ok(Self {
+            point,
+            current: Some(CurrentRoute::Declared { impedance, current }),
+            phase: Some(phase),
+            impedance: Some(association),
+            enclosure: Some(enclosure),
+        })
     }
 }
 
@@ -84,24 +134,47 @@ impl<P: Scalar + 'static> LcDrivenContinuations<P> {
             return Err(HeapError::Capacity.into());
         }
         admit(observed, budget)?;
-        for (point, expected) in points.into_iter().zip(invariants.point_keys()) {
+        for (index, (point, expected)) in
+            points.into_iter().zip(invariants.point_keys()).enumerate()
+        {
             budget.work(1, AT)?;
             if point.point != expected {
                 return Err(LcDrivenError::Identity);
             }
-            for operand in point.current.solve().operands() {
-                for reading in std::iter::once(operand.whole()).chain(operand.copies()) {
-                    heap.validate_reading(reading)
-                        .map_err(crate::PhasorError::from)?;
+            match &point.current {
+                Some(CurrentRoute::Attached(current)) => {
+                    for operand in current.solve().operands() {
+                        for reading in std::iter::once(operand.whole()).chain(operand.copies()) {
+                            heap.validate_reading(reading)
+                                .map_err(crate::PhasorError::from)?;
+                        }
+                    }
                 }
+                Some(CurrentRoute::Declared { impedance, current }) => {
+                    if !impedance.spectrum().shares_allocation(
+                        invariants.spectrum(index).ok_or(LcDrivenError::Identity)?,
+                    ) || !current.solve().impedance().shares_allocation(impedance)
+                    {
+                        return Err(LcDrivenError::Identity);
+                    }
+                    impedance.validate_assignment(heap, context, budget)?;
+                    let voltage = current.solve().voltage();
+                    for reading in std::iter::once(voltage.whole()).chain(voltage.copies()) {
+                        heap.validate_reading(reading)
+                            .map_err(crate::PhasorError::from)?;
+                    }
+                }
+                None => {}
             }
             rows.push(Row {
                 plan: point,
-                status: [super::LcDrivenStatus::Pending; 3],
+                status: [super::LcDrivenStatus::Pending; 4],
+                impedance: None,
+                attached_current: None,
                 verdict: None,
                 selection: None,
                 current: None,
-                failure: [None, None, None],
+                failure: [None, None, None, None],
             });
         }
         let inventory = LcDrivenInventory {
@@ -114,7 +187,7 @@ impl<P: Scalar + 'static> LcDrivenContinuations<P> {
             rows,
             next: 0,
             stopped: false,
-            usage: [None; 4],
+            usage: [None; 5],
             inventory,
         })
     }

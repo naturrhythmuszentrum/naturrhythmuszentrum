@@ -19,8 +19,9 @@ pub use parameters::{
 pub use phasor::{
     PhasorAllocation, PhasorAllocationChannel, PhasorAllocationStage, PhasorError,
     PhasorEvaluation, PhasorInventory, PhasorOperand, PhasorProduct, PhasorPublication,
-    PhasorSolve, PhasorSolveCertificate, PhasorSolveEvaluation, PhasorSolvePublication,
-    PhasorTransferBounds, PhasorTransferredResidual, PublishedPhasor, PublishedPhasorSolve,
+    PhasorSolve, PhasorSolveCertificate, PhasorSolveDeclaration, PhasorSolveEvaluation,
+    PhasorSolvePublication, PhasorSolvePublicationDeclaration, PhasorTransferBounds,
+    PhasorTransferredResidual, PublishedPhasor, PublishedPhasorSolve,
 };
 pub use spectral::{
     LcAngularFrequencyParameter, LcAngularFrequencyPublication, LcDrivenContinuations,

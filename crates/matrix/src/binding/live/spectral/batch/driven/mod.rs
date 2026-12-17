@@ -9,7 +9,11 @@ mod statistics;
 pub use statistics::LcDrivenStatistics;
 
 use super::LcSpectralBatch;
-use crate::{AxisPhasePlan, PhasorSolvePublication, PublishedAxisPhase, PublishedPhasorSolve};
+use crate::{
+    AxisPhasePlan, LcImpedancePublication, PhasorSolvePublication,
+    PhasorSolvePublicationDeclaration, PublishedAxisPhase, PublishedLcImpedance,
+    PublishedPhasorSolve,
+};
 pub use failure::LcDrivenError;
 use nrz_bindings::{AxisPhaseImpedance, AxisPhaseOutcome, readings::algebra::limits::BudgetUsage};
 use nrz_scalar::Scalar;
@@ -20,13 +24,27 @@ pub struct LcDrivenPoint<P: Scalar> {
     /// Stable caller identity, matched in order to the autonomous point table.
     point: u64,
     /// Complete original current value and companion slots, including unavailable rows.
-    current: PhasorSolvePublication<P>,
+    current: Option<CurrentRoute<P>>,
     /// Both exact phase alternatives share the original certified pi region.
-    phase: AxisPhasePlan<P>,
+    phase: Option<AxisPhasePlan<P>>,
     /// Original question is authenticated against the actual current equation's impedance.
-    impedance: AxisPhaseImpedance,
+    impedance: Option<AxisPhaseImpedance>,
     /// One declared attempt; no implicit refinement or replacement certificate is permitted.
-    enclosure: nrz_bindings::readings::algebra::decision::RationalEnclosure,
+    enclosure: Option<nrz_bindings::readings::algebra::decision::RationalEnclosure>,
+}
+
+/// A checked producer edge is attached only after its original impedance publishes.
+#[derive(Debug)]
+enum CurrentRoute<P: Scalar> {
+    /// Fixed source already has a live complete publication declaration.
+    Attached(PhasorSolvePublication<P>),
+    /// Original-expression impedance and current are attached in later strata.
+    Declared {
+        /// Checked original producer with the explicit L/C point.
+        impedance: LcImpedancePublication<P>,
+        /// Complete future current equation and output inventory.
+        current: PhasorSolvePublicationDeclaration<P>,
+    },
 }
 
 /// Historical node state; reading a successful value still revalidates its complete closure.
@@ -34,6 +52,8 @@ pub struct LcDrivenPoint<P: Scalar> {
 pub enum LcDrivenStatus {
     /// The declared stratum has not run.
     Pending,
+    /// This point declares no output in the selected driven stratum.
+    NotRequested,
     /// The node completed; this is not a current-version lease.
     Successful,
     /// Proved zero impedance makes current unavailable, never zero.
@@ -57,6 +77,8 @@ pub enum LcDrivenStatus {
 pub enum LcDrivenStratum {
     /// Existing source-free coefficients and shared autonomous roots.
     Invariant,
+    /// Original written impedance, produced once from the retained root.
+    Impedance,
     /// Original fixed-impedance sign questions, one attempt per point.
     Decision,
     /// Selected original physical current publications.
@@ -70,9 +92,10 @@ impl LcDrivenStratum {
     const fn index(self) -> usize {
         match self {
             Self::Invariant => 0,
-            Self::Decision => 1,
-            Self::Current => 2,
-            Self::Phase => 3,
+            Self::Impedance => 1,
+            Self::Decision => 2,
+            Self::Current => 3,
+            Self::Phase => 4,
         }
     }
 }
@@ -108,12 +131,12 @@ pub struct LcDrivenContinuations<P: Scalar> {
     invariants: LcSpectralBatch<P>,
     /// Stable slots include every declared outcome and complete current publication.
     rows: Vec<Row<P>>,
-    /// Next declared stratum; four means the one finite attempt is complete.
+    /// Next declared stratum; five means the one finite attempt is complete.
     next: usize,
     /// A resource refusal blocks the remaining attempt without refreshing any ledger.
     stopped: bool,
     /// Historical complete caller receipts, including attempted failures.
-    usage: [Option<[BudgetUsage; 2]>; 4],
+    usage: [Option<[BudgetUsage; 2]>; 5],
     /// Only this new fixed owner and row allocation; not a whole-attempt memory claim.
     inventory: LcDrivenInventory,
 }
@@ -123,8 +146,12 @@ pub struct LcDrivenContinuations<P: Scalar> {
 struct Row<P: Scalar> {
     /// All inputs, alternatives and output slots were declared before execution.
     plan: LcDrivenPoint<P>,
-    /// Decision, current and phase status, respectively.
-    status: [LcDrivenStatus; 3],
+    /// Impedance, decision, current and phase status, respectively.
+    status: [LcDrivenStatus; 4],
+    /// Original impedance group, when this row declared its producer.
+    impedance: Option<PublishedLcImpedance<P>>,
+    /// Complete live current declaration attached after the impedance stratum.
+    attached_current: Option<PhasorSolvePublication<P>>,
     /// Archived exact outcome; no numerical authority follows from inspecting it.
     verdict: Option<AxisPhaseOutcome>,
     /// Original live attachment is revalidated before each later continuation.
@@ -132,7 +159,7 @@ struct Row<P: Scalar> {
     /// Complete current group exists only after successful atomic publication.
     current: Option<PublishedPhasorSolve<P>>,
     /// Original typed failures, never numerical placeholders.
-    failure: [Option<LcDrivenError>; 3],
+    failure: [Option<LcDrivenError>; 4],
 }
 
 /// New scheduler work has one caller location and never creates a child ledger.

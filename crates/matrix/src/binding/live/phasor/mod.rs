@@ -10,8 +10,9 @@ pub use plan::{PhasorOperand, PhasorProduct};
 pub use publication::{PhasorPublication, PublishedPhasor};
 pub use solve::{
     PhasorAllocation, PhasorAllocationChannel, PhasorAllocationStage, PhasorInventory, PhasorSolve,
-    PhasorSolveCertificate, PhasorSolveEvaluation, PhasorSolvePublication, PhasorTransferBounds,
-    PhasorTransferredResidual, PublishedPhasorSolve,
+    PhasorSolveCertificate, PhasorSolveDeclaration, PhasorSolveEvaluation, PhasorSolvePublication,
+    PhasorSolvePublicationDeclaration, PhasorTransferBounds, PhasorTransferredResidual,
+    PublishedPhasorSolve,
 };
 
 use super::LiveBindingError;

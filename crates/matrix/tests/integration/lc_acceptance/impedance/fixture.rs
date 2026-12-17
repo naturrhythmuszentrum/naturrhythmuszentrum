@@ -11,11 +11,21 @@ use nrz_bindings::{
     },
 };
 use nrz_matrix::{
-    CompanionAdapter, DependencyPolicy, EntryTicket, Extent, Heap, PhasorOperand, PhasorSolve,
-    PhasorSolvePublication, ReadingAdapter, ReadingBinding, ReadingCoverage, ReadingRegion,
+    CompanionAdapter, DependencyPolicy, EntryTicket, Extent, Heap, LcImpedancePublication,
+    PhasorOperand, PhasorSolve, PhasorSolveDeclaration, PhasorSolvePublication,
+    PhasorSolvePublicationDeclaration, ReadingAdapter, ReadingBinding, ReadingCoverage,
+    ReadingRegion,
 };
 use nrz_scalar::{LiteralLimits, Scalar};
 use std::rc::Rc;
+
+/// Original current inputs and outputs reused by the physical-plan control.
+type CurrentParts<P> = (
+    PhasorResidualTransfer,
+    PhasorOperand<P>,
+    ReadingCoverage<usize>,
+    Vec<CompanionAdapter<usize>>,
+);
 
 /// Complete fresh impedance group and future current slot, with an independently imported voltage.
 pub(super) struct Row<P: Scalar> {
@@ -40,6 +50,73 @@ pub(super) struct Row<P: Scalar> {
 }
 
 impl<P: Scalar + 'static> Row<P> {
+    /// Occupy only the whole impedance root, leaving its companion graph untouched.
+    pub(super) fn occupy_impedance_root(&self, heap: &mut Heap, budget: &mut Budget) -> TestResult {
+        let coverage = ReadingCoverage::new(
+            self.impedance.entries().to_vec(),
+            vec![self.impedance.readings()[0].clone()],
+            vec![],
+            budget,
+        )?;
+        heap.import_readings(
+            Rc::clone(&self.graph),
+            coverage,
+            vec![],
+            &[ReadingRegion {
+                extent: Extent::new(2, 2)?,
+                values: vec![P::ZERO; 4],
+            }],
+            DependencyPolicy::Entries,
+            budget,
+        )?;
+        Ok(())
+    }
+    /// The original current declaration components, before the impedance exists.
+    #[allow(
+        dead_code,
+        reason = "the physical-plan integration reuses this shared fixture"
+    )]
+    pub(super) fn current_parts(&self, budget: &mut Budget) -> TestResult<CurrentParts<P>> {
+        let transfer = PhasorResidualTransfer::new(
+            self.definition.clone(),
+            [self.frames[0].clone(), self.frames[1].clone()],
+            PhasorResidualNorm::ComponentEuclidean,
+            budget,
+        )?;
+        Ok((
+            transfer,
+            operand(&self.voltage, budget)?,
+            self.current.clone(),
+            self.current_radii.clone(),
+        ))
+    }
+
+    /// Validate the complete current equation before its declared impedance is produced.
+    pub(super) fn declare_current(
+        &self,
+        impedance: LcImpedancePublication<P>,
+        budget: &mut Budget,
+    ) -> TestResult<PhasorSolvePublicationDeclaration<P>> {
+        let transfer = PhasorResidualTransfer::new(
+            self.definition.clone(),
+            [self.frames[0].clone(), self.frames[1].clone()],
+            PhasorResidualNorm::ComponentEuclidean,
+            budget,
+        )?;
+        let solve = PhasorSolveDeclaration::new(
+            impedance,
+            transfer,
+            operand(&self.voltage, budget)?,
+            LiteralLimits::default(),
+            budget,
+        )?;
+        Ok(PhasorSolvePublicationDeclaration::new(
+            solve,
+            self.current.clone(),
+            self.current_radii.clone(),
+            budget,
+        )?)
+    }
     /// Reuse the exact physical fixtures while reserving the impedance for the actual producer.
     pub(super) fn new(heap: &mut Heap, reactance: i64, budget: &mut Budget) -> TestResult<Self> {
         let before = budget.usage().work;

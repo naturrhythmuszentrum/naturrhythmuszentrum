@@ -67,7 +67,7 @@ impl<P: Scalar + 'static> LcDrivenStatistics<P> {
             {
                 budget.work(1, AT)?;
                 let point = driven.point(rows[side]).ok_or(Error::Identity)?;
-                let current = point.current_publication();
+                let current = point.current_publication().ok_or(Error::Identity)?;
                 if !equation.shares_allocation(current.solve().definition())
                     || target.entries().len() != 1
                     || !current
@@ -84,6 +84,7 @@ impl<P: Scalar + 'static> LcDrivenStatistics<P> {
             .point(rows[0])
             .ok_or(Error::Identity)?
             .current_publication()
+            .ok_or(Error::Identity)?
             .solve()
             .operands()[1]
             .whole();
@@ -91,6 +92,7 @@ impl<P: Scalar + 'static> LcDrivenStatistics<P> {
             .point(rows[1])
             .ok_or(Error::Identity)?
             .current_publication()
+            .ok_or(Error::Identity)?
             .solve()
             .operands()[1]
             .whole();

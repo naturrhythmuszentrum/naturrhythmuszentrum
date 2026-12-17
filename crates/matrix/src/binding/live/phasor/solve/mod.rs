@@ -15,8 +15,10 @@ mod publication;
 mod transfer;
 mod verification;
 pub use numeric::PhasorSolveCertificate;
-pub use plan::PhasorSolve;
-pub use publication::{PhasorSolvePublication, PublishedPhasorSolve};
+pub use plan::{PhasorSolve, PhasorSolveDeclaration};
+pub use publication::{
+    PhasorSolvePublication, PhasorSolvePublicationDeclaration, PublishedPhasorSolve,
+};
 pub use transfer::PhasorTransferBounds;
 
 use super::{AT, PhasorError};

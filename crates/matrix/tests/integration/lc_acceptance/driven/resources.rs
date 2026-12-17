@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Scoped continuation work remains cumulative beside independently retained invariant results.
 
-use super::{Status, Stratum, TestResult, execute, ledger, setup};
+use super::{Status, Stratum, TestResult, execute, ledger, setup, setup_with_table_limit};
 use nrz_bindings::{Budget, readings::algebra::Location};
 use nrz_scalar::Scalar;
 
@@ -53,8 +53,14 @@ fn refusal<P: Scalar + 'static>() -> TestResult {
     let inventory = case.batch.inventory();
     assert_eq!(inventory.points, 3);
     assert!(inventory.observed_capacity_bytes >= inventory.logical_payload_bytes);
-    assert_eq!(inventory.logical_payload_bytes, 7216);
-    assert_eq!(inventory.observed_capacity_bytes, 7216);
+    assert_eq!(inventory.logical_payload_bytes, 10_024);
+    assert_eq!(inventory.observed_capacity_bytes, 10_024);
+    assert!(matches!(
+        setup_with_table_limit::<P>(false, 10_023),
+        Err(refusal) if matches!(refusal.downcast_ref::<nrz_matrix::LcDrivenError>(),
+            Some(nrz_matrix::LcDrivenError::Heap(nrz_matrix::HeapError::Capacity)))
+    ));
+    setup_with_table_limit::<P>(false, 10_024)?;
 
     Ok(())
 }

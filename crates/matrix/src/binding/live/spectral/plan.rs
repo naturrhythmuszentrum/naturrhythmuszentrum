@@ -20,6 +20,14 @@ use std::rc::Rc;
 #[derive(Clone, Debug)]
 pub struct LcSpectrum<P: Scalar>(pub(super) Rc<Plan<P>>);
 
+impl<P: Scalar> LcSpectrum<P> {
+    /// Whether both consumers retain the same authenticated original L/C binding.
+    #[must_use]
+    pub fn shares_allocation(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// Shared immutable law and its three exact positive constant spellings.
 #[derive(Debug)]
 pub(super) struct Plan<P: Scalar> {

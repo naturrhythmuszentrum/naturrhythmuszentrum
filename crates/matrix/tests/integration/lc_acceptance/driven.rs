@@ -36,6 +36,14 @@ struct Case<P: Scalar> {
 
 /// Prepare every fixed source, exact alternative and output slot before numerical execution.
 fn setup<P: Scalar + 'static>(widen: bool) -> TestResult<Case<P>> {
+    setup_with_table_limit(widen, 32_768)
+}
+
+/// Keep the same declared table while measuring its exact admission boundary.
+fn setup_with_table_limit<P: Scalar + 'static>(
+    widen: bool,
+    table_bytes: u64,
+) -> TestResult<Case<P>> {
     let context = ArithmeticContext::new()?;
     let fixture = Fixture::new(["5", "1/10", "1/2000"])?;
     let schema = LcSpectralSchema::new(
@@ -117,7 +125,7 @@ fn setup<P: Scalar + 'static>(widen: bool) -> TestResult<Case<P>> {
         &context,
         LcDrivenLimits {
             points: 3,
-            table_bytes: 32_768,
+            table_bytes,
         },
         &mut ledger()?,
     )?;
@@ -206,6 +214,7 @@ fn nominal<P: Scalar + 'static>() -> TestResult {
     let mut after = None;
     for stratum in [
         Stratum::Invariant,
+        Stratum::Impedance,
         Stratum::Decision,
         Stratum::Current,
         Stratum::Phase,
@@ -214,7 +223,11 @@ fn nominal<P: Scalar + 'static>() -> TestResult {
         if let Some(previous) = after {
             assert_eq!(usage[0], previous);
         }
-        assert!(usage[1].work > usage[0].work);
+        if stratum == Stratum::Impedance {
+            assert_eq!(usage[1].work, usage[0].work);
+        } else {
+            assert!(usage[1].work > usage[0].work);
+        }
         after = Some(usage[1]);
     }
     assert!(execute(&mut case, &mut ledger()?).is_err());

@@ -105,6 +105,11 @@ pub struct AxisPhaseAttempts {
 }
 
 impl AxisPhaseCase {
+    /// Whether both consumers retain the same checked original sign question.
+    #[must_use]
+    pub fn shares_allocation(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
     /// Original question and its retained source/model premises.
     #[must_use]
     pub fn specification(&self) -> &AxisPhaseSpec {

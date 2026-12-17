@@ -83,20 +83,30 @@ impl<P: Scalar> LcImpedancePublication<P> {
     pub fn spectrum(&self) -> &LcSpectrum<P> {
         &self.0.spectrum
     }
+    /// Whether this is the exact original producer cited by another declaration.
+    #[must_use]
+    pub fn shares_allocation(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 /// Complete impedance and all stored-copy radii, including a successful exact zero block.
 #[derive(Clone, Debug)]
 pub struct PublishedLcImpedance<P: Scalar> {
+    /// The exact declaration owner that published this complete group.
+    publication: LcImpedancePublication<P>,
     /// One atomic output group retains all original L/C source ancestors.
     readings: ReadingImport<P>,
-    /// Original exact assignment and expression, shared with the heap's result origin.
-    definition: LcDrivenImpedance,
     /// Actual cumulative caller snapshots around this point-varying consumer.
     usage: [nrz_bindings::readings::algebra::limits::BudgetUsage; 2],
 }
 
 impl<P: Scalar> PublishedLcImpedance<P> {
+    /// Whether this result came from the same declared original-expression producer.
+    #[must_use]
+    pub fn declared_by(&self, publication: &LcImpedancePublication<P>) -> bool {
+        Rc::ptr_eq(&self.publication.0, &publication.0)
+    }
     /// Whole phasor and every component/companion become available together.
     #[must_use]
     pub const fn readings(&self) -> &ReadingImport<P> {
@@ -104,8 +114,8 @@ impl<P: Scalar> PublishedLcImpedance<P> {
     }
     /// Original model, deterministic source point, frequency and complete expression.
     #[must_use]
-    pub const fn definition(&self) -> &LcDrivenImpedance {
-        &self.definition
+    pub fn definition(&self) -> &LcDrivenImpedance {
+        self.publication.definition()
     }
     /// Point-varying work consumes the original caller ledger after the invariant result.
     #[must_use]

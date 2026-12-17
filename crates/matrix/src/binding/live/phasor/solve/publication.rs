@@ -3,7 +3,7 @@
 
 use super::{
     super::{AT, PhasorError, publication},
-    PhasorSolve, PhasorSolveEvaluation,
+    PhasorSolve, PhasorSolveDeclaration, PhasorSolveEvaluation,
 };
 use crate::{CompanionAdapter, DependencyPolicy, Heap, HeapError, ReadingCoverage, ReadingImport};
 use nrz_bindings::{Budget, readings::algebra::limits::BudgetKind};
@@ -14,15 +14,97 @@ use std::rc::Rc;
 #[derive(Clone, Debug)]
 pub struct PhasorSolvePublication<P: Scalar>(Rc<Plan<P>>);
 
+/// Complete current output declaration before the original impedance group exists.
+#[derive(Clone, Debug)]
+pub struct PhasorSolvePublicationDeclaration<P: Scalar>(Rc<Declared<P>>);
+
+/// Complete current output inventory retained before the impedance exists.
+#[derive(Debug)]
+pub(crate) struct Declared<P: Scalar> {
+    /// Original equation and named producer edge.
+    solve: PhasorSolveDeclaration<P>,
+    /// Whole current, vector and scalar copy symbols.
+    inventory: Rc<Inventory>,
+    /// Checked metadata before the later source closure is known.
+    storage_bytes: u64,
+    /// Conservative checked retained metadata allowance.
+    bytes: u64,
+}
+
+/// One checked output inventory shared by declaration and attached plan.
+#[derive(Debug)]
+struct Inventory {
+    /// Declared whole current and scalar-copy output readings.
+    coverage: ReadingCoverage<usize>,
+    /// Declared output radii retained with the shared coverage owner.
+    companions: Vec<CompanionAdapter<usize>>,
+}
+
+impl<P: Scalar> PhasorSolvePublicationDeclaration<P> {
+    /// Validate every output and companion target before the impedance producer runs.
+    /// # Errors
+    /// Refuses incomplete current slots, duplicate targets and caller limits.
+    pub fn new(
+        solve: PhasorSolveDeclaration<P>,
+        coverage: ReadingCoverage<usize>,
+        companions: Vec<CompanionAdapter<usize>>,
+        budget: &mut Budget,
+    ) -> Result<Self, PhasorError> {
+        budget.work(1, AT)?;
+        publication::check::coverage(solve.definition().output(), &coverage, &companions, budget)?;
+        let shell = u64::try_from(
+            size_of::<Declared<P>>() + size_of::<Inventory>() + 2 * size_of::<usize>(),
+        )
+        .map_err(|_| HeapError::ExtentOverflow)?;
+        let storage_bytes = publication::check::storage(&coverage, &companions, 0, budget)?;
+        let bytes = storage_bytes
+            .checked_add(shell)
+            .ok_or(HeapError::ExtentOverflow)?;
+        budget.check(BudgetKind::OutputBytes, bytes, AT)?;
+        Ok(Self(Rc::new(Declared {
+            solve,
+            inventory: Rc::new(Inventory {
+                coverage,
+                companions,
+            }),
+            storage_bytes,
+            bytes,
+        })))
+    }
+
+    /// The original equation and producer authority.
+    #[must_use]
+    pub fn solve(&self) -> &PhasorSolveDeclaration<P> {
+        &self.0.solve
+    }
+
+    /// Scoped retained declaration shell; attachment owns its separate source closure.
+    #[must_use]
+    pub fn retained_payload_bytes(&self) -> u64 {
+        self.0.bytes
+    }
+
+    /// Attach the exact produced impedance and preserve the existing publication transaction.
+    /// # Errors
+    /// Refuses foreign, incomplete or stale produced operands and caller limits.
+    pub fn attach(
+        &self,
+        produced: &crate::PublishedLcImpedance<P>,
+        budget: &mut Budget,
+    ) -> Result<PhasorSolvePublication<P>, PhasorError> {
+        budget.work(1, AT)?;
+        let solve = self.0.solve.attach(produced, budget)?;
+        PhasorSolvePublication::from_declaration(solve, &self.0, budget)
+    }
+}
+
 /// Immutable exact output inventory and flattened original source closure.
 #[derive(Debug)]
 struct Plan<P: Scalar> {
     /// Checked original equation, numerical sources and named residual transfer.
     solve: PhasorSolve<P>,
     /// Complete output block, vector and all four scalar-copy readings.
-    coverage: ReadingCoverage<usize>,
-    /// Separate identity total and numerical-error parameters for every stored copy.
-    companions: Vec<CompanionAdapter<usize>>,
+    inventory: Rc<Inventory>,
     /// Flattened source versions, including all earlier result ancestors.
     sources: Vec<crate::binding::live::selected::SelectedReading>,
     /// Coarse admission stays coarse; fine sources authorize the operand closure.
@@ -67,8 +149,36 @@ impl<P: Scalar> PhasorSolvePublication<P> {
         budget.check(BudgetKind::OutputBytes, bytes, AT)?;
         Ok(Self(Rc::new(Plan {
             solve,
-            coverage,
-            companions,
+            inventory: Rc::new(Inventory {
+                coverage,
+                companions,
+            }),
+            sources: sources.readings,
+            dependencies: sources.dependencies,
+            bytes,
+        })))
+    }
+    /// Attach the already checked output inventory without repeating declaration checks.
+    pub(crate) fn from_declaration(
+        solve: PhasorSolve<P>,
+        declared: &Rc<Declared<P>>,
+        budget: &mut Budget,
+    ) -> Result<Self, PhasorError> {
+        let sources = publication::sources(solve.operands(), budget)?;
+        let ancestors = sources
+            .readings
+            .len()
+            .checked_mul(size_of::<crate::binding::live::selected::SelectedReading>())
+            .ok_or(HeapError::ExtentOverflow)?;
+        let bytes = declared
+            .storage_bytes
+            .checked_add(u64::try_from(ancestors).map_err(|_| HeapError::ExtentOverflow)?)
+            .ok_or(HeapError::ExtentOverflow)?;
+        budget.check(BudgetKind::StagedPayloadBytes, bytes, AT)?;
+        budget.check(BudgetKind::OutputBytes, bytes, AT)?;
+        Ok(Self(Rc::new(Plan {
+            solve,
+            inventory: Rc::clone(&declared.inventory),
             sources: sources.readings,
             dependencies: sources.dependencies,
             bytes,
@@ -82,14 +192,14 @@ impl<P: Scalar> PhasorSolvePublication<P> {
     /// Whole phasor, component vector and all selected scalar-copy declarations.
     #[must_use]
     pub fn coverage(&self) -> &ReadingCoverage<usize> {
-        &self.0.coverage
+        &self.0.inventory.coverage
     }
     /// Every original output parameter and its exact target.
     #[must_use]
     pub fn companions(&self) -> &[CompanionAdapter<usize>] {
-        &self.0.companions
+        &self.0.inventory.companions
     }
-    /// Newly owned metadata, encoded witnesses and source records; the shared solve is charged once.
+    /// Retained output metadata and witnesses shared with the declaration, plus owned source records.
     #[must_use]
     pub fn retained_payload_bytes(&self) -> u64 {
         self.0.bytes
@@ -160,8 +270,8 @@ impl Heap {
             // installs the actual source closure before the atomic import publishes.
             let readings = self.import_readings_with_provenance(
                 Rc::clone(&plan.solve.operands()[0].whole().group.graph),
-                plan.coverage.clone(),
-                plan.companions.clone(),
+                plan.inventory.coverage.clone(),
+                plan.inventory.companions.clone(),
                 regions.values(&run)?,
                 DependencyPolicy::WholeBase,
                 Some(provenance),

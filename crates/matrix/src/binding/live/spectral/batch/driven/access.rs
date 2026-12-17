@@ -5,7 +5,7 @@ use super::{
     LcDrivenContinuations, LcDrivenError, LcDrivenInventory, LcDrivenPoint, LcDrivenStatus,
     LcDrivenStratum,
 };
-use crate::{Heap, LcSpectralBatch, PublishedPhasorSolve};
+use crate::{Heap, LcSpectralBatch, PublishedLcImpedance, PublishedPhasorSolve};
 use nrz_bindings::{AxisPhaseOutcome, Budget, readings::algebra::limits::BudgetUsage};
 use nrz_scalar::{ArithmeticContext, Enclosure, Scalar};
 
@@ -30,7 +30,15 @@ impl<P: Scalar> LcDrivenContinuations<P> {
     /// Historical decision, current and phase statuses, in that order.
     #[must_use]
     pub fn statuses(&self, row: usize) -> Option<[LcDrivenStatus; 3]> {
-        self.rows.get(row).map(|row| row.status)
+        self.rows
+            .get(row)
+            .map(|row| [row.status[1], row.status[2], row.status[3]])
+    }
+
+    /// Historical original-expression impedance producer outcome.
+    #[must_use]
+    pub fn impedance_status(&self, row: usize) -> Option<LcDrivenStatus> {
+        self.rows.get(row).map(|row| row.status[0])
     }
 
     /// Historical exact verdict, separate from a current live attachment.
@@ -69,6 +77,32 @@ impl<P: Scalar> LcDrivenContinuations<P> {
 }
 
 impl<P: Scalar + 'static> LcDrivenContinuations<P> {
+    /// Borrow the original published impedance after revalidating its complete output group.
+    /// # Errors
+    /// Refuses absent, stale or foreign output readings and caller resources.
+    pub fn impedance<'a>(
+        &'a self,
+        row: usize,
+        heap: &Heap,
+        context: &ArithmeticContext,
+        budget: &mut Budget,
+    ) -> Result<&'a PublishedLcImpedance<P>, LcDrivenError> {
+        self.invariants.check_owner(heap, context)?;
+        let output = self
+            .rows
+            .get(row)
+            .ok_or(LcDrivenError::Identity)?
+            .impedance
+            .as_ref()
+            .ok_or(LcDrivenError::Identity)?;
+        for reading in output.readings().bindings() {
+            budget.work(1, super::AT)?;
+            heap.validate_reading(reading)
+                .map_err(crate::PhasorError::from)?;
+        }
+        Ok(output)
+    }
+
     /// Borrow a complete published current only after validating its decision and all outputs.
     /// # Errors
     /// Refuses unavailable rows, stale original inputs/companions, foreign owners and resources.
@@ -108,7 +142,7 @@ impl<P: Scalar + 'static> LcDrivenContinuations<P> {
         self.invariants.check_owner(heap, context)?;
         let row = self.rows.get(row).ok_or(LcDrivenError::Identity)?;
         if !matches!(
-            row.status[2],
+            row.status[3],
             LcDrivenStatus::Successful | LcDrivenStatus::Undefined | LcDrivenStatus::Undecided
         ) {
             return Err(LcDrivenError::Identity);

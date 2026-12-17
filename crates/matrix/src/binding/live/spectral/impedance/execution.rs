@@ -31,7 +31,11 @@ impl Heap {
         let plan = &publication.0;
         let before = budget.usage();
         budget.work(1, super::super::AT)?;
-        if !Rc::ptr_eq(&plan.spectrum.0, &invariant.plan().0) {
+        let root = invariant.plan();
+        let base = root
+            .extension()
+            .map_or(&root.0, |extension| &extension.base.0);
+        if !Rc::ptr_eq(&plan.spectrum.0, base) {
             return Err(Error::Identity);
         }
         invariant.validate(self, context)?;
@@ -84,10 +88,24 @@ impl Heap {
             .map_err(Error::from)
         })?;
         Ok(PublishedLcImpedance {
+            publication: publication.clone(),
             readings,
-            definition: plan.definition.clone(),
             usage: [before, budget.usage()],
         })
+    }
+}
+
+impl<P: Scalar + 'static> LcImpedancePublication<P> {
+    /// Check the explicit L/C point against the bound live inputs before any root attempt.
+    /// # Errors
+    /// Refuses stale, physically uncertain or uncovered coordinates and caller resources.
+    pub fn validate_assignment(
+        &self,
+        heap: &Heap,
+        context: &ArithmeticContext,
+        budget: &mut Budget,
+    ) -> Result<(), Error> {
+        inputs(heap, &self.0, context, budget)
     }
 }
 
