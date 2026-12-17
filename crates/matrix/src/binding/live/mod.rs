@@ -46,7 +46,7 @@ pub use coordinates::{
     CoordinateContract, CoordinateError, CoordinateNorm, CoordinateReading, PiCoordinateContract,
     RestoredSelectionDeclaration,
 };
-mod import;
+pub(crate) mod import;
 pub(crate) mod invalidation;
 pub(crate) mod results;
 pub(crate) mod selected;
@@ -148,7 +148,8 @@ impl<P: Scalar> ReadingBinding<P> {
             | ResultDefinition::LcImpedance(_)
             | ResultDefinition::Coordinate(_)
             | ResultDefinition::AngularFrequency(_)
-            | ResultDefinition::Frequency(_) => None,
+            | ResultDefinition::Frequency(_)
+            | ResultDefinition::Phase(_) => None,
         }
     }
     /// Original checked LC equation, when certified solve publication initialized this family.
@@ -161,7 +162,8 @@ impl<P: Scalar> ReadingBinding<P> {
             | ResultDefinition::LcImpedance(_)
             | ResultDefinition::Coordinate(_)
             | ResultDefinition::AngularFrequency(_)
-            | ResultDefinition::Frequency(_) => None,
+            | ResultDefinition::Frequency(_)
+            | ResultDefinition::Phase(_) => None,
         }
     }
     /// Original complete LC spectral law and all six output views that initialized this family.
@@ -176,7 +178,8 @@ impl<P: Scalar> ReadingBinding<P> {
             | ResultDefinition::LcImpedance(_)
             | ResultDefinition::Coordinate(_)
             | ResultDefinition::AngularFrequency(_)
-            | ResultDefinition::Frequency(_) => None,
+            | ResultDefinition::Frequency(_)
+            | ResultDefinition::Phase(_) => None,
         }
     }
     /// Original sealed angular-frequency recipe that initialized this complete result family.
@@ -191,7 +194,8 @@ impl<P: Scalar> ReadingBinding<P> {
             | ResultDefinition::Spectral(_)
             | ResultDefinition::LcImpedance(_)
             | ResultDefinition::Coordinate(_)
-            | ResultDefinition::Frequency(_) => None,
+            | ResultDefinition::Frequency(_)
+            | ResultDefinition::Phase(_) => None,
         }
     }
     /// Original sealed connected frequency recipe retained by this complete result group.
@@ -204,7 +208,8 @@ impl<P: Scalar> ReadingBinding<P> {
             | ResultDefinition::Solve(_)
             | ResultDefinition::Spectral(_)
             | ResultDefinition::LcImpedance(_)
-            | ResultDefinition::Coordinate(_) => None,
+            | ResultDefinition::Coordinate(_)
+            | ResultDefinition::Phase(_) => None,
         }
     }
     /// Original deterministic L/C assignment and driven expression retained by an impedance producer.
@@ -217,6 +222,21 @@ impl<P: Scalar> ReadingBinding<P> {
             | ResultDefinition::Solve(_)
             | ResultDefinition::Spectral(_)
             | ResultDefinition::Coordinate(_)
+            | ResultDefinition::Frequency(_)
+            | ResultDefinition::Phase(_) => None,
+        }
+    }
+    /// Original exact sign question retained by a selected phase-value publication.
+    #[must_use]
+    pub fn axis_phase_case(&self) -> Option<&nrz_bindings::AxisPhaseCase> {
+        match self.group.result_definition.as_ref()? {
+            ResultDefinition::Phase(case) => Some(case),
+            ResultDefinition::Product(_)
+            | ResultDefinition::Solve(_)
+            | ResultDefinition::Spectral(_)
+            | ResultDefinition::LcImpedance(_)
+            | ResultDefinition::Coordinate(_)
+            | ResultDefinition::AngularFrequency(_)
             | ResultDefinition::Frequency(_) => None,
         }
     }
@@ -292,6 +312,8 @@ pub(crate) struct ProofDependency {
 /// A closed producer retains the exact operation that initialized its output family.
 #[derive(Clone, Debug)]
 pub(crate) enum ResultDefinition {
+    /// Selected original axis-phase case with both exact alternatives.
+    Phase(nrz_bindings::AxisPhaseCase),
     /// Original deterministic L/C point and written driven impedance expression.
     LcImpedance(nrz_bindings::LcDrivenImpedance),
     /// Original restored snapshot, references, companions and numerical source closure.

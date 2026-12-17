@@ -232,6 +232,14 @@ impl<P: Scalar + 'static> Row<P> {
                     }
                     LcDrivenStratum::Phase => {
                         selection.phase(heap, context, budget)?;
+                        if let Some(declaration) = &self.plan.phase_value {
+                            self.phase_value = Some(heap.publish_axis_phase_value(
+                                declaration,
+                                selection,
+                                context,
+                                budget,
+                            )?);
+                        }
                     }
                     LcDrivenStratum::Invariant
                     | LcDrivenStratum::Impedance

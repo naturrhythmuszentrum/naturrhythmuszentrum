@@ -24,6 +24,9 @@ const AT: Location = Location::new("matrix live quotient decision");
 /// Mathematical, numerical and lifetime refusals remain distinct.
 #[derive(Debug, thiserror::Error)]
 pub enum LiveDecisionError {
+    /// Atomic phase-value binding or heap publication refused.
+    #[error("live phase-value binding: {0}")]
+    Binding(#[source] Box<crate::LiveBindingError>),
     /// The snapshot no longer names the same complete current inputs.
     #[error("live decision snapshot: {0}")]
     Snapshot(#[from] DecisionSnapshotError),

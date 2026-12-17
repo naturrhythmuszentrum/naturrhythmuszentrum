@@ -5,7 +5,9 @@ use super::{
     LcDrivenContinuations, LcDrivenError, LcDrivenInventory, LcDrivenPoint, LcDrivenStatus,
     LcDrivenStratum,
 };
-use crate::{Heap, LcSpectralBatch, PublishedLcImpedance, PublishedPhasorSolve};
+use crate::{
+    Heap, LcSpectralBatch, PublishedAxisPhaseValue, PublishedLcImpedance, PublishedPhasorSolve,
+};
 use nrz_bindings::{AxisPhaseOutcome, Budget, readings::algebra::limits::BudgetUsage};
 use nrz_scalar::{ArithmeticContext, Enclosure, Scalar};
 
@@ -77,6 +79,27 @@ impl<P: Scalar> LcDrivenContinuations<P> {
 }
 
 impl<P: Scalar + 'static> LcDrivenContinuations<P> {
+    /// Borrow the selected heap angle group after revalidating its original sign closure.
+    /// # Errors
+    /// Refuses unselected, stale or foreign phase groups and caller resources.
+    pub fn phase_value<'a>(
+        &'a self,
+        row: usize,
+        heap: &Heap,
+        context: &ArithmeticContext,
+        budget: &mut Budget,
+    ) -> Result<&'a PublishedAxisPhaseValue<P>, LcDrivenError> {
+        self.invariants.check_owner(heap, context)?;
+        let output = self
+            .rows
+            .get(row)
+            .ok_or(LcDrivenError::Identity)?
+            .phase_value
+            .as_ref()
+            .ok_or(LcDrivenError::Identity)?;
+        output.phase(heap, context, budget)?;
+        Ok(output)
+    }
     /// Borrow the original published impedance after revalidating its complete output group.
     /// # Errors
     /// Refuses absent, stale or foreign output readings and caller resources.

@@ -10,9 +10,9 @@ pub use statistics::LcDrivenStatistics;
 
 use super::LcSpectralBatch;
 use crate::{
-    AxisPhasePlan, LcImpedancePublication, PhasorSolvePublication,
-    PhasorSolvePublicationDeclaration, PublishedAxisPhase, PublishedLcImpedance,
-    PublishedPhasorSolve,
+    AxisPhasePlan, AxisPhaseValueDeclaration, LcImpedancePublication, PhasorSolvePublication,
+    PhasorSolvePublicationDeclaration, PublishedAxisPhase, PublishedAxisPhaseValue,
+    PublishedLcImpedance, PublishedPhasorSolve,
 };
 pub use failure::LcDrivenError;
 use nrz_bindings::{AxisPhaseImpedance, AxisPhaseOutcome, readings::algebra::limits::BudgetUsage};
@@ -27,6 +27,8 @@ pub struct LcDrivenPoint<P: Scalar> {
     current: Option<CurrentRoute<P>>,
     /// Both exact phase alternatives share the original certified pi region.
     phase: Option<AxisPhasePlan<P>>,
+    /// One selected value and companion group shared by the two exact branches.
+    phase_value: Option<AxisPhaseValueDeclaration<P>>,
     /// Original question is authenticated against the actual current equation's impedance.
     impedance: Option<AxisPhaseImpedance>,
     /// One declared attempt; no implicit refinement or replacement certificate is permitted.
@@ -156,6 +158,8 @@ struct Row<P: Scalar> {
     verdict: Option<AxisPhaseOutcome>,
     /// Original live attachment is revalidated before each later continuation.
     selection: Option<PublishedAxisPhase<P>>,
+    /// Atomically imported selected phase value, absent for undefined or undecided outcomes.
+    phase_value: Option<PublishedAxisPhaseValue<P>>,
     /// Complete current group exists only after successful atomic publication.
     current: Option<PublishedPhasorSolve<P>>,
     /// Original typed failures, never numerical placeholders.

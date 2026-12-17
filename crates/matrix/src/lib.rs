@@ -202,7 +202,8 @@ mod records;
 
 pub use provenance::{ProvenanceId, ProvenanceLimits, ProvenanceUsage, ProvenanceView};
 pub use publication::{
-    AxisPhasePlan, Candidate, FrozenAxisPhaseInput, PreparedAxisPhase, PublishedAxisPhase,
+    AxisPhasePlan, AxisPhaseValueDeclaration, Candidate, FrozenAxisPhaseInput, PreparedAxisPhase,
+    PublishedAxisPhase, PublishedAxisPhaseValue,
 };
 pub use records::{
     BundleTargetMap, CopyEvidence, Dependency, Failure, FailureRecord, OperationRecord, Outcome,

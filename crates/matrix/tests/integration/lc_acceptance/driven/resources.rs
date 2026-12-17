@@ -53,14 +53,14 @@ fn refusal<P: Scalar + 'static>() -> TestResult {
     let inventory = case.batch.inventory();
     assert_eq!(inventory.points, 3);
     assert!(inventory.observed_capacity_bytes >= inventory.logical_payload_bytes);
-    assert_eq!(inventory.logical_payload_bytes, 10_024);
-    assert_eq!(inventory.observed_capacity_bytes, 10_024);
+    assert_eq!(inventory.logical_payload_bytes, 12_280);
+    assert_eq!(inventory.observed_capacity_bytes, 12_280);
     assert!(matches!(
-        setup_with_table_limit::<P>(false, 10_023),
+        setup_with_table_limit::<P>(false, 12_279),
         Err(refusal) if matches!(refusal.downcast_ref::<nrz_matrix::LcDrivenError>(),
             Some(nrz_matrix::LcDrivenError::Heap(nrz_matrix::HeapError::Capacity)))
     ));
-    setup_with_table_limit::<P>(false, 10_024)?;
+    setup_with_table_limit::<P>(false, 12_280)?;
 
     Ok(())
 }

@@ -6,8 +6,8 @@ use super::{
     LcDrivenPoint, Row,
 };
 use crate::{
-    AxisPhasePlan, Heap, HeapError, LcImpedancePublication, LcSpectralBatch,
-    PhasorSolvePublication, PhasorSolvePublicationDeclaration,
+    AxisPhasePlan, AxisPhaseValueDeclaration, Heap, HeapError, LcImpedancePublication,
+    LcSpectralBatch, PhasorSolvePublication, PhasorSolvePublicationDeclaration,
 };
 use nrz_bindings::{
     AxisPhaseImpedance, Budget,
@@ -16,6 +16,25 @@ use nrz_bindings::{
 use nrz_scalar::{ArithmeticContext, Scalar};
 
 impl<P: Scalar + 'static> LcDrivenPoint<P> {
+    /// Add one selected angle group to a checked fixed or declared phase case.
+    /// # Errors
+    /// Refuses a substituted original case before any numerical attempt.
+    pub fn with_phase_value(
+        mut self,
+        value: AxisPhaseValueDeclaration<P>,
+        budget: &mut Budget,
+    ) -> Result<Self, LcDrivenError> {
+        budget.work(1, AT)?;
+        if self
+            .phase
+            .as_ref()
+            .is_none_or(|phase| !phase.case().same_question(value.plan().case()))
+        {
+            return Err(LcDrivenError::Identity);
+        }
+        self.phase_value = Some(value);
+        Ok(self)
+    }
     /// Admit one original equation, sign question, certificate and complete current slot.
     /// # Errors
     /// Refuses mismatched exact impedance/phase targets or exhausted caller resources.
@@ -40,6 +59,7 @@ impl<P: Scalar + 'static> LcDrivenPoint<P> {
             point,
             current: Some(CurrentRoute::Attached(current)),
             phase: Some(phase),
+            phase_value: None,
             impedance: Some(impedance),
             enclosure: Some(enclosure),
         })
@@ -54,6 +74,7 @@ impl<P: Scalar + 'static> LcDrivenPoint<P> {
             point,
             current: None,
             phase: None,
+            phase_value: None,
             impedance: None,
             enclosure: None,
         })
@@ -79,6 +100,21 @@ impl<P: Scalar + 'static> LcDrivenPoint<P> {
         enclosure: RationalEnclosure,
         budget: &mut Budget,
     ) -> Result<Self, LcDrivenError> {
+        Self::declared_with_phase(point, impedance, current, phase, None, enclosure, budget)
+    }
+
+    /// Admit a selected phase group alongside the current output before execution.
+    /// # Errors
+    /// Refuses a foreign phase case or exhausted caller resources.
+    pub fn declared_with_phase(
+        point: u64,
+        impedance: LcImpedancePublication<P>,
+        current: PhasorSolvePublicationDeclaration<P>,
+        phase: AxisPhasePlan<P>,
+        phase_value: Option<AxisPhaseValueDeclaration<P>>,
+        enclosure: RationalEnclosure,
+        budget: &mut Budget,
+    ) -> Result<Self, LcDrivenError> {
         budget.work(1, AT)?;
         if !current.solve().impedance().shares_allocation(&impedance)
             || !phase
@@ -87,11 +123,18 @@ impl<P: Scalar + 'static> LcDrivenPoint<P> {
         {
             return Err(LcDrivenError::Identity);
         }
+        if phase_value
+            .as_ref()
+            .is_some_and(|value| !value.plan().case().same_question(phase.case()))
+        {
+            return Err(LcDrivenError::Identity);
+        }
         let association = impedance.definition().impedance().clone();
         Ok(Self {
             point,
             current: Some(CurrentRoute::Declared { impedance, current }),
             phase: Some(phase),
+            phase_value,
             impedance: Some(association),
             enclosure: Some(enclosure),
         })
@@ -173,6 +216,7 @@ impl<P: Scalar + 'static> LcDrivenContinuations<P> {
                 attached_current: None,
                 verdict: None,
                 selection: None,
+                phase_value: None,
                 current: None,
                 failure: [None, None, None, None],
             });

@@ -12,6 +12,8 @@ pub(super) mod fixture;
 mod lifecycle;
 #[path = "axis_phase/phasor.rs"]
 mod phasor;
+#[path = "axis_phase/value.rs"]
+mod value;
 use crate::kernel_oracle::Rational;
 use fixture::{Fixture, TestResult, enclosure, fixture, ledger};
 use nrz_bindings::{AxisPhaseOutcome, Budget};

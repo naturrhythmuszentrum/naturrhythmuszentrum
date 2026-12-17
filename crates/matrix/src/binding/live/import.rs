@@ -14,15 +14,15 @@ use nrz_scalar::Scalar;
 use std::rc::Rc;
 
 /// Exact operation and complete flattened source closure retained before result publication.
-pub(super) struct ImportProvenance {
+pub(crate) struct ImportProvenance {
     /// Checked actual native operation and fresh output declaration.
-    pub(super) definition: super::ResultDefinition,
+    pub(crate) definition: super::ResultDefinition,
     /// Every original source selection, including earlier result ancestors.
-    pub(super) sources: Vec<super::selected::SelectedReading>,
+    pub(crate) sources: Vec<super::selected::SelectedReading>,
     /// Fine results inherit their actual operand closure; coarse producers retain the fallback.
-    pub(super) dependencies: DependencyPolicy,
+    pub(crate) dependencies: DependencyPolicy,
     /// Original deterministic assurance scopes of the two product operands.
-    pub(super) coverage: [crate::Coverage; 2],
+    pub(crate) coverage: [crate::Coverage; 2],
 }
 
 impl Heap {
@@ -52,7 +52,7 @@ impl Heap {
         clippy::too_many_arguments,
         reason = "same atomic import inputs plus sealed result provenance"
     )]
-    pub(super) fn import_readings_with_provenance<P: Scalar + 'static>(
+    pub(crate) fn import_readings_with_provenance<P: Scalar + 'static>(
         &mut self,
         graph: Rc<Cas>,
         coverage: ReadingCoverage<usize>,

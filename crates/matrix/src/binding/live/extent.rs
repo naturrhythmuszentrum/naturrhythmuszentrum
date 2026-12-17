@@ -343,6 +343,7 @@ impl Measure {
     ) -> Result<(), HeapError> {
         self.add(1)?; // variant member
         match definition {
+            ResultDefinition::Phase(_) => Ok(()),
             ResultDefinition::Coordinate(origin) => {
                 self.add(origin.snapshot.logical_extent(self.limit)?)
             }

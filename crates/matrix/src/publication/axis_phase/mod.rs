@@ -5,8 +5,10 @@ mod arithmetic;
 mod execution;
 mod inputs;
 mod plan;
+mod value;
 pub use inputs::FrozenAxisPhaseInput;
 pub use plan::AxisPhasePlan;
+pub use value::{AxisPhaseValueDeclaration, PublishedAxisPhaseValue};
 
 use crate::{DecisionSnapshotError, Heap, HeapError, LiveDecisionError};
 use nrz_bindings::readings::algebra::Location;
