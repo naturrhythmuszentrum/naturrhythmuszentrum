@@ -30,7 +30,18 @@ pub(super) fn prepare(
     declarations: &CheckedDeclarations,
     budget: &mut Budget,
 ) -> TestResult<LcFrequencyDefinition> {
-    let proposed = proposed(graph, law, declarations, false, budget)?;
+    prepare_named(graph, law, declarations, "", budget)
+}
+
+/// A separate output name set may share one original law and statistical request.
+pub(super) fn prepare_named(
+    graph: &mut Cas,
+    law: LcSpectralLaw,
+    declarations: &CheckedDeclarations,
+    suffix: &str,
+    budget: &mut Budget,
+) -> TestResult<LcFrequencyDefinition> {
+    let proposed = proposed_named(graph, law, declarations, false, suffix, budget)?;
     Ok(LcFrequencyDefinition::new(
         graph,
         proposed.angular,
@@ -49,7 +60,18 @@ pub(super) fn proposed(
     reverse: bool,
     budget: &mut Budget,
 ) -> TestResult<Proposed> {
-    let (context, symbols) = declarations_for(graph, budget)?;
+    proposed_named(graph, law, declarations, reverse, "", budget)
+}
+
+fn proposed_named(
+    graph: &mut Cas,
+    law: LcSpectralLaw,
+    declarations: &CheckedDeclarations,
+    reverse: bool,
+    suffix: &str,
+    budget: &mut Budget,
+) -> TestResult<Proposed> {
+    let (context, symbols) = declarations_for(graph, suffix, budget)?;
     let angular = crate::angular_testing::channel(
         graph,
         &context,
@@ -156,7 +178,11 @@ pub(super) fn descriptor(angular: bool) -> TestResult<Descriptor> {
 }
 
 /// One output context declares all twenty-seven distinct base, view and companion symbols.
-fn declarations_for(graph: &mut Cas, budget: &mut Budget) -> TestResult<(Handle, Vec<Handle>)> {
+fn declarations_for(
+    graph: &mut Cas,
+    suffix: &str,
+    budget: &mut Budget,
+) -> TestResult<(Handle, Vec<Handle>)> {
     let keys = [
         "omega_base",
         "omega",
@@ -185,7 +211,8 @@ fn declarations_for(graph: &mut Cas, budget: &mut Budget) -> TestResult<(Handle,
         "cross_error_source",
         "cross_error_output",
         "cross_error_view",
-    ];
+    ]
+    .map(|key| format!("{key}{suffix}"));
     let sort = |index| {
         if [1, 10, 12, 21, 26].contains(&index) {
             real()
@@ -197,8 +224,8 @@ fn declarations_for(graph: &mut Cas, budget: &mut Budget) -> TestResult<(Handle,
         .iter()
         .enumerate()
         .map(|(index, key)| Declaration {
-            key: (*key).into(),
-            display_name: (*key).into(),
+            key: key.clone(),
+            display_name: key.clone(),
             sort: sort(index),
         })
         .collect();
@@ -230,7 +257,7 @@ fn declarations_for(graph: &mut Cas, budget: &mut Budget) -> TestResult<(Handle,
                     &[Draft::Expression(ExpressionDraft {
                         header: Reference::Existing(nodes[0].clone()),
                         scope: Vec::new(),
-                        operator: Operator::Free(key.into()),
+                        operator: Operator::Free(key),
                         sort: sort(index),
                         operands: Vec::new(),
                         space: None,

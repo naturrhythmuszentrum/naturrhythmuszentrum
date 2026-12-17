@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A checked LC declaration and its first autonomous numerical stratum.
 
-use nrz_bindings::readings::algebra::Cas;
+use nrz_bindings::readings::{LcFrequencyDefinition, algebra::Cas};
 use nrz_bindings::{
-    Budget, LcDrivenImpedance,
+    Budget, LcDrivenImpedance, LimitsOverride,
     readings::algebra::{Fault, Location, limits::BudgetKind},
 };
 use nrz_matrix::{
-    CheckedOperation, CompanionAdapter, CoordinateContract, ExecutionLimits, ForwardChain,
-    ForwardError, ForwardInput, ForwardOperation, ForwardRestore, Heap, LcDrivenError,
-    LcImpedancePublication, LcSpectralBatch, LcSpectralBatchLimits, LcSpectralEvaluation,
-    LcSpectralSchema, LcSpectralStatus, Outcome, PublishedBundle, PublishedLcImpedance,
-    ReadingBinding, ReadingCoverage, SpectralError, ValueBinding,
+    CheckedOperation, CompanionAdapter, CompanionRef, ConversionContract, CoordinateContract,
+    ExecutionLimits, ForwardChain, ForwardError, ForwardInput, ForwardOperation, ForwardRestore,
+    Heap, LcDrivenError, LcFrequencyDeclaration, LcImpedancePublication, LcSpectralBatch,
+    LcSpectralBatchLimits, LcSpectralEvaluation, LcSpectralRequest, LcSpectralSchema,
+    LcSpectralStatus, LcStatisticalDeclaration, Outcome, PiConstant, PublishedBundle,
+    PublishedLcFrequency, PublishedLcImpedance, ReadingBinding, ReadingCoverage,
+    ReciprocalDerivativeContract, SpectralError, ValueBinding,
 };
 use nrz_scalar::{ArithmeticContext, LiteralLimits, Scalar};
 use std::rc::Rc;
@@ -52,6 +54,8 @@ pub struct LcSlotBinding<P: Scalar> {
     lc: [ReadingBinding<P>; 2],
     /// Original written impedance and fresh output declaration, when requested.
     impedance: Option<LcImpedanceSlot>,
+    /// Connected frequency and native statistical request, when requested.
+    frequency: Option<LcFrequencySlot<P>>,
     /// Checked restored-state operation chain, when requested.
     energy: Option<LcEnergySlot<P>>,
 }
@@ -63,6 +67,7 @@ impl<P: Scalar> LcSlotBinding<P> {
         Self {
             lc,
             impedance: None,
+            frequency: None,
             energy: None,
         }
     }
@@ -74,11 +79,73 @@ impl<P: Scalar> LcSlotBinding<P> {
         self
     }
 
+    /// Attach the connected-frequency declaration and its original joint source.
+    #[must_use]
+    pub fn with_frequency(mut self, frequency: LcFrequencySlot<P>) -> Self {
+        self.frequency = Some(frequency);
+        self
+    }
+
     /// Attach an original restored-state energy chain to this point.
     #[must_use]
     pub fn with_energy(mut self, energy: LcEnergySlot<P>) -> Self {
         self.energy = Some(energy);
         self
+    }
+}
+
+/// Connected output meanings and original native statistical source for one point.
+#[derive(Clone, Debug)]
+pub struct LcFrequencySlot<P: Scalar> {
+    /// Clones of one original declaration share a request owner within each bind.
+    identity: Rc<()>,
+    /// Original checked reciprocal derivative program.
+    derivative: ReciprocalDerivativeContract,
+    /// Native joint companion that owns the selected L/C source columns.
+    companion: CompanionRef<P>,
+    /// Complete connected output meanings and symbols.
+    definition: LcFrequencyDefinition,
+    /// Exact full-cycle conversion map and coefficient policy.
+    conversion: ConversionContract,
+    /// Declared source-free numerical pi owner.
+    pi: PiConstant<P>,
+}
+
+impl<P: Scalar> LcFrequencySlot<P> {
+    /// Retain the checked original derivative, joint companion and output roles.
+    #[must_use]
+    pub fn new(
+        derivative: ReciprocalDerivativeContract,
+        companion: CompanionRef<P>,
+        definition: LcFrequencyDefinition,
+        conversion: ConversionContract,
+        pi: PiConstant<P>,
+    ) -> Self {
+        Self {
+            identity: Rc::new(()),
+            derivative,
+            companion,
+            definition,
+            conversion,
+            pi,
+        }
+    }
+
+    /// Declare another connected output under this same original statistical request.
+    #[must_use]
+    pub fn with_output(
+        &self,
+        definition: LcFrequencyDefinition,
+        conversion: ConversionContract,
+    ) -> Self {
+        Self {
+            identity: Rc::clone(&self.identity),
+            derivative: self.derivative.clone(),
+            companion: self.companion,
+            definition,
+            conversion,
+            pi: self.pi.clone(),
+        }
     }
 }
 
@@ -158,6 +225,46 @@ fn energy_operations<P: Scalar>(
         .collect()
 }
 
+/// Frequency output ownership is checked against every declared peer before execution.
+fn check_frequency_outputs<P: Scalar + 'static>(
+    declaration: &LcFrequencyDeclaration<P>,
+    earlier: &[Option<BoundFrequency<P>>],
+    inputs: &[LcSlotBinding<P>],
+    budget: &mut Budget,
+) -> Result<(), LcPlanError> {
+    for previous in earlier.iter().flatten().map(|bound| &bound.declaration) {
+        if Rc::ptr_eq(declaration.graph(), previous.graph()) {
+            for left in declaration.output_symbols() {
+                for right in previous.output_symbols() {
+                    budget.work(1, AT)?;
+                    if left == right {
+                        return Err(LcPlanError::OutputConflict);
+                    }
+                }
+            }
+        }
+    }
+    for impedance in inputs.iter().filter_map(|input| input.impedance.as_ref()) {
+        if Rc::ptr_eq(declaration.graph(), &impedance.graph) {
+            for left in declaration.output_symbols() {
+                for right in impedance.coverage.readings() {
+                    budget.work(1, AT)?;
+                    if left == right.reading().symbol() {
+                        return Err(LcPlanError::OutputConflict);
+                    }
+                }
+                for right in &impedance.companions {
+                    budget.work(1, AT)?;
+                    if left == right.companion().symbol() {
+                        return Err(LcPlanError::OutputConflict);
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Original driven source and output symbols rebound to each fresh L/C pair.
 #[derive(Clone, Debug)]
 pub struct LcImpedanceSlot {
@@ -209,6 +316,12 @@ pub enum LcPlanError {
     /// The point has no driven impedance declaration.
     #[error("LC plan point has no driven impedance declaration")]
     NoImpedance,
+    /// The point has no connected-frequency declaration.
+    #[error("LC plan point has no connected-frequency declaration")]
+    NoFrequency,
+    /// Two requested publications claim the same original output symbol.
+    #[error("LC plan output symbol is claimed by another point")]
+    OutputConflict,
     /// The point has no restored-state energy declaration.
     #[error("LC plan point has no restored-state energy declaration")]
     NoEnergy,
@@ -369,6 +482,10 @@ impl LcPlan {
     /// # Errors
     /// Refuses missing or excess pairs, foreign/stale selections and cumulative
     /// exact or numerical resource exhaustion, retaining all spent caller Work.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the ordered bind barrier validates every per-point declaration before preparing the common batch"
+    )]
     pub fn bind<P: Scalar + 'static>(
         &self,
         heap: &Heap,
@@ -387,15 +504,32 @@ impl LcPlan {
             .ok_or(LcPlanError::Capacity)?;
         budget.check(BudgetKind::OutputBytes, bytes, AT)?;
         let mut points = Vec::new();
+        let mut requests = Vec::new();
         let mut impedance = Vec::new();
+        let mut frequency = Vec::new();
         let mut energy = Vec::new();
+        let any_frequency = inputs.iter().any(|pair| pair.frequency.is_some());
         points
             .try_reserve_exact(inputs.len())
             .map_err(|_| LcPlanError::Capacity)?;
         impedance
             .try_reserve_exact(inputs.len())
             .map_err(|_| LcPlanError::Capacity)?;
-        for (slot, pair) in self.slots.iter().zip(inputs) {
+        if any_frequency {
+            let bytes = inputs
+                .len()
+                .checked_mul(size_of::<Option<BoundFrequency<P>>>())
+                .and_then(|bytes| u64::try_from(bytes).ok())
+                .ok_or(LcPlanError::Capacity)?;
+            budget.check(BudgetKind::OutputBytes, bytes, AT)?;
+            frequency
+                .try_reserve_exact(inputs.len())
+                .map_err(|_| LcPlanError::Capacity)?;
+        }
+        requests
+            .try_reserve_exact(inputs.len())
+            .map_err(|_| LcPlanError::Capacity)?;
+        for (index, (slot, pair)) in self.slots.iter().zip(inputs).enumerate() {
             budget.work(1, AT)?;
             if let Some(energy) = &pair.energy {
                 if self.energy_recipe.is_none() {
@@ -413,10 +547,72 @@ impl LcPlan {
                 }
             }
             let spectrum = self.schema.bind(heap, pair.lc.clone(), budget)?;
+            if let Some(source) = &pair.frequency {
+                if source.pi.arithmetic_revision() != context.revision() {
+                    return Err(LcPlanError::Spectral(SpectralError::Identity));
+                }
+                let mut shared = None;
+                for (earlier, (_, admitted)) in inputs[..index].iter().zip(&requests) {
+                    budget.work(1, AT)?;
+                    if let (Some(prior), LcSpectralRequest::Statistical(request)) =
+                        (&earlier.frequency, admitted)
+                        && Rc::ptr_eq(&prior.identity, &source.identity)
+                        && earlier
+                            .lc
+                            .iter()
+                            .zip(&pair.lc)
+                            .all(|(left, right)| left.shares_allocation(right))
+                    {
+                        shared = Some(Rc::clone(request));
+                        break;
+                    }
+                }
+                let request = match shared {
+                    Some(request) => request,
+                    None => Rc::new(LcStatisticalDeclaration::new(
+                        spectrum.clone(),
+                        heap,
+                        source.derivative.clone(),
+                        source.companion,
+                        context,
+                        budget,
+                    )?),
+                };
+                let declaration = LcFrequencyDeclaration::new(
+                    Rc::clone(&request),
+                    source.definition.clone(),
+                    &source.conversion,
+                    budget,
+                )?;
+                check_frequency_outputs(&declaration, &frequency, inputs, budget)?;
+                frequency.push(Some(BoundFrequency {
+                    declaration,
+                    pi: source.pi.clone(),
+                }));
+                requests.push((slot.point, LcSpectralRequest::Statistical(request)));
+            } else {
+                if any_frequency {
+                    frequency.push(None);
+                }
+                requests.push((
+                    slot.point,
+                    LcSpectralRequest::Deterministic(spectrum.clone()),
+                ));
+            }
             points.push((slot.point, spectrum));
         }
-        let batch =
-            LcSpectralBatch::prepare(&self.schema, heap, &points, self.limits, context, budget)?;
+        let batch = if any_frequency {
+            LcSpectralBatch::prepare_requests(
+                &self.schema,
+                heap,
+                &requests,
+                self.limits,
+                context,
+                budget,
+            )?
+        } else {
+            LcSpectralBatch::prepare(&self.schema, heap, &points, self.limits, context, budget)?
+        };
         for (row, pair) in inputs.iter().enumerate() {
             let publication = pair
                 .impedance
@@ -474,9 +670,19 @@ impl LcPlan {
         Ok(LcBoundPlan {
             batch,
             impedance,
+            frequency,
             energy,
         })
     }
+}
+
+/// Bound frequency declaration and its source-free pi authority.
+#[derive(Clone, Debug)]
+struct BoundFrequency<P: Scalar> {
+    /// Validated connected output and statistical request.
+    declaration: LcFrequencyDeclaration<P>,
+    /// Original source-free pi owner declared before root execution.
+    pi: PiConstant<P>,
 }
 
 /// One actual numerical instance of a checked LC plan.
@@ -486,6 +692,8 @@ pub struct LcBoundPlan<P: Scalar> {
     batch: LcSpectralBatch<P>,
     /// Validated impedance publications aligned with the bounded point-key inventory.
     impedance: Vec<Option<LcImpedancePublication<P>>>,
+    /// Validated connected-frequency declarations aligned with the point inventory.
+    frequency: Vec<Option<BoundFrequency<P>>>,
     /// Sparse checked native chains in declared point order.
     energy: Vec<(usize, ForwardChain<P>)>,
 }
@@ -635,5 +843,39 @@ impl<P: Scalar + 'static> LcBoundPlan<P> {
             .ok_or(LcPlanError::NoImpedance)?;
         let invariant = self.batch.result(row, heap, context, budget)?;
         Ok(heap.publish_lc_impedance_reusing(publication, invariant, context, budget)?)
+    }
+
+    /// Attach the point's retained statistical root and publish its connected frequency.
+    /// # Errors
+    /// Refuses an undeclared point, absent or consumed declaration, unsuccessful root,
+    /// stale statistical evidence, occupied symbols or caller resources.
+    pub fn publish_frequency(
+        &mut self,
+        point: u64,
+        heap: &mut Heap,
+        pi: &PiConstant<P>,
+        exact: &LimitsOverride,
+        context: &ArithmeticContext,
+        budget: &mut Budget,
+    ) -> Result<PublishedLcFrequency<P>, LcPlanError> {
+        let row = self
+            .row_for_point(point, Some(budget))?
+            .ok_or(LcPlanError::UnknownPoint)?;
+        let bound = self
+            .frequency
+            .get(row)
+            .and_then(Option::as_ref)
+            .ok_or(LcPlanError::NoFrequency)?
+            .clone();
+        if !bound.pi.same_region(pi) {
+            return Err(LcPlanError::Spectral(SpectralError::Identity));
+        }
+        let publication =
+            bound
+                .declaration
+                .attach(&self.batch, row, heap, &bound.pi, exact, context, budget)?;
+        let published = heap.publish_lc_frequency(&publication, context, budget)?;
+        self.frequency[row] = None;
+        Ok(published)
     }
 }
