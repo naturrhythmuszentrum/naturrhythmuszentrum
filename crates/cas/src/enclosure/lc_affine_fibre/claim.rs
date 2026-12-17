@@ -21,7 +21,7 @@ const fn undecided() -> Fault {
 
 impl PiAffine {
     /// Add two exact affine pi expressions.
-    pub(super) fn add(&self, other: &Self, b: &mut Budget) -> Result<Self, Fault> {
+    pub(crate) fn add(&self, other: &Self, b: &mut Budget) -> Result<Self, Fault> {
         Ok(Self {
             base: self.base.add(&other.base, b)?,
             pi: self.pi.add(&other.pi, b)?,
@@ -29,7 +29,7 @@ impl PiAffine {
     }
 
     /// Subtract two exact affine pi expressions.
-    pub(super) fn sub(&self, other: &Self, b: &mut Budget) -> Result<Self, Fault> {
+    pub(crate) fn sub(&self, other: &Self, b: &mut Budget) -> Result<Self, Fault> {
         Ok(Self {
             base: self.base.sub(&other.base, b)?,
             pi: self.pi.sub(&other.pi, b)?,
@@ -37,7 +37,7 @@ impl PiAffine {
     }
 
     /// Scale an affine pi expression by an exact rational.
-    pub(super) fn mul(&self, factor: &Rational, b: &mut Budget) -> Result<Self, Fault> {
+    pub(crate) fn mul(&self, factor: &Rational, b: &mut Budget) -> Result<Self, Fault> {
         Ok(Self {
             base: self.base.mul(factor, b)?,
             pi: self.pi.mul(factor, b)?,
@@ -45,7 +45,7 @@ impl PiAffine {
     }
 
     /// Divide an affine pi expression by a nonzero exact rational.
-    pub(super) fn div(&self, factor: &Rational, b: &mut Budget) -> Result<Self, Fault> {
+    pub(crate) fn div(&self, factor: &Rational, b: &mut Budget) -> Result<Self, Fault> {
         Ok(Self {
             base: self.base.div(factor, b)?,
             pi: self.pi.div(factor, b)?,
@@ -84,7 +84,7 @@ impl PiAffine {
     }
 
     /// Compare two exact affine pi expressions.
-    pub(super) fn compare(
+    pub(crate) fn compare(
         &self,
         other: &Self,
         pi: &CheckedPiBounds,

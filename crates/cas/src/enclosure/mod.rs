@@ -43,6 +43,14 @@ mod exp;
 mod interval;
 pub mod lc_affine_fibre;
 pub mod lc_future_ray;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "finite union faces await their authenticated time-piece receipt"
+    )
+)]
+pub(crate) mod lc_future_union;
 #[allow(
     dead_code,
     reason = "no production consumer until the LC relation owner cites the receipt"

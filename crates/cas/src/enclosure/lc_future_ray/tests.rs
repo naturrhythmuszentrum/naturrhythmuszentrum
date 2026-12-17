@@ -4,6 +4,10 @@
 use super::*;
 use crate::budget::{Budget, Limits};
 use crate::enclosure::lc_affine_fibre::{TimingObservation, TimingSourceKind, TimingSourceSlot};
+use crate::enclosure::lc_future_union::{
+    Faces, IdentitySourceInput, IdentitySourceMap, RayPieceInput, WrapRange,
+    authenticated_ray_lines, check_ray_piece, identity_source_lines,
+};
 use crate::pi_bounds::PiBoundCertificate;
 use crate::{Cas, Fault, FaultKind, InvalidCode};
 
@@ -96,6 +100,174 @@ fn request(cas: &Cas) -> Result<FutureRayRequest, Fault> {
             source: FutureRaySource::Timing(source, certificate),
         }],
     })
+}
+
+/// ´test:unit:lc-future-union-authenticated-ray-child´
+#[test]
+fn circular_union_child_binds_to_expected_original_and_store() -> TestResult {
+    let mut cas = Cas::new(Limits::blind_cubic())?;
+    let original = request(&cas)?;
+    let receipt = cas.construct_lc_future_ray(&original, &mut wide()?)?;
+    let pi = pi(&mut wide()?)?.check(&mut wide()?)?;
+    let start = PiAffine::rational(q(1, &mut wide()?)?);
+    let lines = authenticated_ray_lines(
+        &cas,
+        std::slice::from_ref(&original),
+        std::slice::from_ref(&receipt),
+        &start,
+        &pi,
+        &mut wide()?,
+    )?;
+    assert_eq!(lines.len(), 1);
+    let mut changed = original.clone();
+    changed.epoch.push_str(" changed");
+    let fault = authenticated_ray_lines(
+        &cas,
+        &[changed],
+        std::slice::from_ref(&receipt),
+        &start,
+        &pi,
+        &mut wide()?,
+    )
+    .expect_err("changed expected root must refuse");
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    let foreign = Cas::new(Limits::blind_cubic())?;
+    let fault =
+        authenticated_ray_lines(&foreign, &[original], &[receipt], &start, &pi, &mut wide()?)
+            .expect_err("foreign child must refuse");
+    assert_eq!(fault.kind, FaultKind::Invalid(InvalidCode::ForeignHandle));
+    Ok(())
+}
+
+/// ´test:unit:lc-future-union-identity-source-map´
+#[test]
+fn circular_union_identity_source_map_is_checked() -> TestResult {
+    let mut cas = Cas::new(Limits::blind_cubic())?;
+    let root = request(&cas)?;
+    let receipt = cas.construct_lc_future_ray(&root, &mut wide()?)?;
+    let pi = pi(&mut wide()?)?.check(&mut wide()?)?;
+    let start = PiAffine::rational(q(1, &mut wide()?)?);
+    let map = IdentitySourceMap {
+        original: 0,
+        child: 0,
+    };
+    let input = IdentitySourceInput {
+        root: &root,
+        expected_child: &root,
+        receipt: &receipt,
+        map,
+        start: &start,
+    };
+    identity_source_lines(&cas, &input, &pi, &mut wide()?)?;
+    let mut changed = root.clone();
+    let FutureRaySource::Timing(source, _) = &mut changed.branches[0].source else {
+        return Err("expected timing source".into());
+    };
+    source.source_versions[0] += 1;
+    let stale = IdentitySourceInput {
+        root: &changed,
+        ..input
+    };
+    let refusal = identity_source_lines(&cas, &stale, &pi, &mut wide()?)
+        .expect_err("a changed original source cannot use the child receipt");
+    assert_eq!(
+        refusal.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    let mut changed_scope = root.clone();
+    changed_scope.epoch.push_str(" changed");
+    let scoped = IdentitySourceInput {
+        root: &changed_scope,
+        ..input
+    };
+    let refusal = identity_source_lines(&cas, &scoped, &pi, &mut wide()?)
+        .expect_err("a changed original epoch cannot reuse the child map");
+    assert_eq!(
+        refusal.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    let mut changed_branch = root.clone();
+    changed_branch.branches[0].id += 1;
+    let branch = IdentitySourceInput {
+        root: &changed_branch,
+        ..input
+    };
+    let refusal = identity_source_lines(&cas, &branch, &pi, &mut wide()?)
+        .expect_err("a changed original branch identity cannot reuse the child map");
+    assert_eq!(
+        refusal.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    let wrong = IdentitySourceInput {
+        map: IdentitySourceMap {
+            original: 1,
+            child: 0,
+        },
+        ..input
+    };
+    let refusal = identity_source_lines(&cas, &wrong, &pi, &mut wide()?)
+        .expect_err("a missing original branch has no identity map");
+    assert_eq!(
+        refusal.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    let early = PiAffine::rational(q(0, &mut wide()?)?);
+    let too_early = IdentitySourceInput {
+        start: &early,
+        ..input
+    };
+    let refusal = identity_source_lines(&cas, &too_early, &pi, &mut wide()?)
+        .expect_err("the child's later reference does not cover the requested start");
+    assert_eq!(
+        refusal.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+    );
+    Ok(())
+}
+
+/// ´test:unit:lc-future-union-checked-ray-piece´
+#[test]
+fn circular_union_replays_complete_ray_image_on_bounded_piece() -> TestResult {
+    let mut cas = Cas::new(Limits::blind_cubic())?;
+    let original = request(&cas)?;
+    let receipt = cas.construct_lc_future_ray(&original, &mut wide()?)?;
+    let pi = pi(&mut wide()?)?.check(&mut wide()?)?;
+    let start = PiAffine::rational(q(10, &mut wide()?)?);
+    let end = PiAffine::rational(fraction("1001/100", &mut wide()?)?);
+    let wraps = [WrapRange {
+        first: q(1, &mut wide()?)?,
+        last: q(3, &mut wide()?)?,
+    }];
+    let cuts = [start.clone(), end.clone()];
+    let input = RayPieceInput {
+        expected: std::slice::from_ref(&original),
+        children: std::slice::from_ref(&receipt),
+        wraps: &wraps,
+        start: &start,
+        end: &end,
+        cuts: &cuts,
+        max_copies: 3,
+    };
+    let piece = check_ray_piece(&cas, &input, &pi, &mut wide()?)?;
+    assert_eq!(piece.strata.len(), 3);
+    assert_eq!(piece.singleton_gaps, Vec::new());
+    assert!(
+        piece
+            .strata
+            .iter()
+            .all(|face| face.as_ref().is_some_and(Faces::outer_full))
+    );
+    let short = RayPieceInput {
+        max_copies: 2,
+        ..input
+    };
+    let fault = check_ray_piece(&cas, &short, &pi, &mut wide()?)
+        .expect_err("one fewer wrap copy must refuse");
+    assert!(matches!(fault.kind, FaultKind::Exhausted { .. }));
+    Ok(())
 }
 /// Scope and source entries refuse at zero Work; later refusals retain the debit.
 /// ´test:unit:lc-future-ray-entry-work-before-allocations´
