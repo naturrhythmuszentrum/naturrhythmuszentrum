@@ -101,7 +101,7 @@ pub enum PreparedTrigFailure {
     #[error(transparent)]
     Native(#[from] SincosFailure),
     /// Exact replay or caller Work/storage refused.
-    #[error(transparent)]
+    #[error("sine and cosine exact resources: {0}")]
     Exact(#[from] Fault),
     /// Exact decoding of a selected finite binary field refused.
     #[error(transparent)]

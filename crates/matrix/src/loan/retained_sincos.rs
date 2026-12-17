@@ -102,7 +102,7 @@ pub enum RetainedSincosError {
     #[error(transparent)]
     Ownership(#[from] LoanError),
     /// Exact guard import or its caller ledger refused.
-    #[error(transparent)]
+    #[error("retained sine and cosine exact resources: {0}")]
     Exact(#[from] nrz_bindings::readings::algebra::Fault),
     /// The shared native input importer refused a critical bound.
     #[error(transparent)]

@@ -91,7 +91,7 @@ pub enum LcContainmentError {
     #[error("LC endpoints do not enclose the exact image")]
     EnclosurePremise,
     /// Exact rational arithmetic exhausted the caller ledger.
-    #[error(transparent)]
+    #[error("LC containment exact resources: {0}")]
     Exact(#[from] Fault),
 }
 

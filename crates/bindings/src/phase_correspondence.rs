@@ -54,7 +54,7 @@ pub enum PhaseCorrespondenceError {
     #[error(transparent)]
     Reading(#[from] ReadingError),
     /// The mathematical source shape or cumulative exact resources refused.
-    #[error(transparent)]
+    #[error("phase correspondence algebra: {0}")]
     Algebra(#[from] Fault),
     /// The finite native phase schedule refused.
     #[error(transparent)]

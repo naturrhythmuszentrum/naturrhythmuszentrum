@@ -48,7 +48,7 @@ pub enum Failure {
     #[error("invalid original expression syntax: {0:?}")]
     Syntax(nrz_cas::source::SyntaxCode),
     /// Generic expression construction or its resource limits failed.
-    #[error(transparent)]
+    #[error("diagnostic algebra: {0}")]
     Algebra(#[from] Fault),
     /// Expanded or converted coordinates exceeded their construction limits.
     #[error("coordinate construction failed: {0}")]

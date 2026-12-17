@@ -18,7 +18,7 @@ use nrz_matrix::{
     CompanionAdapter, CoordinateContract, DependencyPolicy, EntryTicket, Extent, Heap,
     ReadingAdapter, ReadingCoverage, ReadingImport, ReadingRegion,
 };
-use nrz_scalar::LiteralLimits;
+use nrz_scalar::{LiteralLimits, Scalar};
 use std::rc::Rc;
 
 /// Every exact value, overlap and radius declaration exists before numerical input access.
@@ -255,12 +255,22 @@ pub(crate) fn import_with_budget(
     policy: DependencyPolicy,
     budget: &mut nrz_bindings::Budget,
 ) -> TestResult<ReadingImport<f64>> {
+    import_as(plan, heap, policy, budget)
+}
+
+/// The same exact dyadic state fixture in either native scalar format.
+pub(crate) fn import_as<P: Scalar + 'static>(
+    plan: &Plan,
+    heap: &mut Heap,
+    policy: DependencyPolicy,
+    budget: &mut nrz_bindings::Budget,
+) -> TestResult<ReadingImport<P>> {
     let extent = Extent::new(2, 1)?;
     let regions = [[3.0, 0.25], [0.5, 0.0625], [0.125, 0.015_625]]
         .into_iter()
         .map(|values| ReadingRegion {
             extent,
-            values: values.to_vec(),
+            values: values.into_iter().map(P::from_f64_nearest).collect(),
         })
         .collect::<Vec<_>>();
     Ok(heap.import_readings(

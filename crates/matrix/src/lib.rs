@@ -103,13 +103,15 @@ pub use binding::{
     PublishedLcAngularFrequency, PublishedLcFrequency, PublishedLcImpedance, PublishedLcSpectrum,
     PublishedPhasor, PublishedPhasorSolve, ReadingAdapter, ReadingAdapterError, ReadingBinding,
     ReadingCoverage, ReadingImport, ReadingRegion, ReadingSelection, ReciprocalDerivativeContract,
-    ReciprocalDerivativeError, ReciprocalDerivativeEvaluation, SpectralError, SpectralValue,
+    ReciprocalDerivativeError, ReciprocalDerivativeEvaluation, RestoredSelectionDeclaration,
+    SpectralError, SpectralValue,
 };
 pub use binding::{
     Binding, Bound, CheckedOperation, CompanionSnapshot, ExecutionId, ExecutionLimits,
-    InputSnapshot, InvariantCache, InvariantError, InvariantUse, InvariantValue, NormalizedInputs,
-    NormalizedView, OperationDraft, OperationError, OutputReservation, PhysicalView,
-    RegionContract, SymbolState, ValueBinding,
+    ForwardChain, ForwardError, ForwardInput, ForwardOperation, ForwardRestore, InputSnapshot,
+    InvariantCache, InvariantError, InvariantUse, InvariantValue, NormalizedInputs, NormalizedView,
+    OperationDraft, OperationError, OutputReservation, PhysicalView, RegionContract, SymbolState,
+    ValueBinding,
 };
 
 pub use layout::{Layout, PackedRegion};

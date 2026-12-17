@@ -17,7 +17,7 @@ pub enum ExpressionEnclosureError {
     #[error(transparent)]
     Unsupported(#[from] UnitError),
     /// Exact admission, arithmetic, storage or Work failed.
-    #[error(transparent)]
+    #[error("constant expression exact resources: {0}")]
     Exact(#[from] Fault),
     /// A charged preparation boundary observed interruption.
     #[error("constant enclosure preparation interrupted")]

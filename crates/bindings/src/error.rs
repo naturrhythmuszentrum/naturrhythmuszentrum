@@ -20,7 +20,7 @@ pub enum UnitError {
     #[error("kind relationship depth exceeds 128")]
     KindDepth,
     /// Exact descriptor arithmetic exceeded its finite representation.
-    #[error(transparent)]
+    #[error("bindings arithmetic: {0}")]
     Arithmetic(#[from] Fault),
     /// A dimension exponent exceeds the signed numerator or unsigned denominator range.
     #[error("dimension exponent is outside the signed 64-bit component range")]

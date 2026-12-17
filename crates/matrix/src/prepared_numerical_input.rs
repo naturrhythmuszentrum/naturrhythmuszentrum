@@ -61,7 +61,7 @@ pub enum NumericalInputFailure {
     #[error(transparent)]
     Arithmetic(#[from] ArithmeticFailure),
     /// Caller exact resources refused.
-    #[error(transparent)]
+    #[error("numerical input exact resources: {0}")]
     Exact(#[from] Fault),
 }
 

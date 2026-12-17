@@ -1,0 +1,748 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Exact native-operation edges precede their live numerical operands.
+
+use super::{
+    Binding, CheckedOperation, ExecutionLimits, InputSnapshot, OperationError, RegionContract,
+    ValueBinding,
+};
+use crate::{Heap, Outcome, PublishedBundle, ReadingBinding, RestoredSelectionDeclaration};
+use nrz_bindings::{
+    BindingSymbols, Budget,
+    readings::algebra::{Fault, FaultKind, Location, limits::BudgetKind},
+};
+use nrz_scalar::{ArithmeticContext, Scalar};
+
+/// Caller ledger location for native forward declaration and attachment.
+const AT: Location = Location::new("native forward chain");
+
+/// A checked restored-state producer shared by the declared native operations.
+#[derive(Clone, Debug)]
+pub struct ForwardRestore<P: Scalar> {
+    /// Ordered projections of one restored state.
+    selections: Vec<RestoredSelectionDeclaration<P>>,
+}
+
+impl<P: Scalar> ForwardRestore<P> {
+    /// Retain the already checked projections of one original state and reference map.
+    /// # Errors
+    /// Refuses empty, mixed-source or duplicate output declarations on the caller ledger.
+    pub fn new(
+        selections: Vec<RestoredSelectionDeclaration<P>>,
+        budget: &mut Budget,
+    ) -> Result<Self, ForwardError> {
+        budget.work(1, AT)?;
+        let Some(first) = selections.first() else {
+            return Err(ForwardError::MissingProducer);
+        };
+        let bytes = selections
+            .len()
+            .checked_mul(
+                size_of::<RestoredSelectionDeclaration<P>>() + size_of::<Option<ValueBinding<P>>>(),
+            )
+            .and_then(|value| u64::try_from(value).ok())
+            .ok_or(ForwardError::Capacity)?;
+        budget.check(BudgetKind::OutputBytes, bytes, AT)?;
+        for (index, selection) in selections.iter().enumerate() {
+            budget.work(1, AT)?;
+            if !first.same_source(selection) {
+                return Err(ForwardError::WrongProducer);
+            }
+            for earlier in &selections[..index] {
+                budget.work(1, AT)?;
+                if earlier.symbols().value() == selection.symbols().value() {
+                    return Err(ForwardError::DuplicateOutput);
+                }
+            }
+        }
+        Ok(Self { selections })
+    }
+
+    /// Restore the shared state once and attach each predeclared selection.
+    fn attach(
+        &self,
+        heap: &mut Heap,
+        context: &ArithmeticContext,
+        budget: &mut Budget,
+    ) -> Result<Vec<Option<ValueBinding<P>>>, ForwardError>
+    where
+        P: 'static,
+    {
+        let first = self
+            .selections
+            .first()
+            .ok_or(ForwardError::MissingProducer)?;
+        let normalized =
+            heap.normalize_reading(first.source(), first.contract(), context, budget)?;
+        let restored = heap.restore_reading(&normalized, context, budget)?;
+        let mut attached = Vec::new();
+        attached
+            .try_reserve_exact(self.selections.len())
+            .map_err(|_| ForwardError::Capacity)?;
+        for selection in &self.selections {
+            match heap.attach_restored_selection(selection, &restored, context, budget) {
+                Ok(binding) => attached.push(Some(binding)),
+                Err(error) => {
+                    if let Some(fault) = exhausted_fault(&error) {
+                        return Err(ForwardError::Exact(fault.clone()));
+                    }
+                    attached.push(None);
+                }
+            }
+        }
+        Ok(attached)
+    }
+}
+
+/// The caller's spent cumulative allowance anywhere in a refusal's source chain.
+fn exhausted_fault<'a>(error: &'a (dyn std::error::Error + 'static)) -> Option<&'a Fault> {
+    // Each error layer owns its cause by value, so this chain is finite and acyclic.
+    let mut current = Some(error);
+    while let Some(layer) = current {
+        if let Some(fault) = layer.downcast_ref::<Fault>()
+            && matches!(fault.kind, FaultKind::Exhausted { .. })
+        {
+            return Some(fault);
+        }
+        current = layer.source();
+    }
+    None
+}
+
+/// One declared input role; a future role has no fabricated heap handle.
+#[derive(Clone, Debug)]
+pub enum ForwardInput<P: Scalar> {
+    /// An actual original input whose version is captured during declaration.
+    Existing(ValueBinding<P>),
+    /// An actual selected reading tied to this exact original input declaration.
+    ExistingReading {
+        /// Exact selected value already published in the heap.
+        binding: ValueBinding<P>,
+        /// Original reading that must own that selection.
+        reading: ReadingBinding<P>,
+    },
+    /// A named restored-state selection from the chain's checked restore producer.
+    Restored(usize),
+    /// One output of a strictly earlier checked native operation.
+    Produced {
+        /// Strictly earlier declared operation index.
+        step: usize,
+        /// Output position of that earlier operation.
+        output: usize,
+    },
+}
+
+/// One checked operation and its exact ordered producer edges.
+#[derive(Clone, Debug)]
+pub struct ForwardOperation<P: Scalar> {
+    /// Checked native recipe.
+    operation: CheckedOperation,
+    /// Ordered exact producer roles.
+    inputs: Vec<ForwardInput<P>>,
+    /// Caller supplied finite execution limits.
+    limits: ExecutionLimits,
+}
+
+impl<P: Scalar> ForwardOperation<P> {
+    /// Declare the checked recipe, its ordered operands and its original limits.
+    #[must_use]
+    pub const fn new(
+        operation: CheckedOperation,
+        inputs: Vec<ForwardInput<P>>,
+        limits: ExecutionLimits,
+    ) -> Self {
+        Self {
+            operation,
+            inputs,
+            limits,
+        }
+    }
+}
+
+/// Refusals from exact declaration, restored attachment and native execution.
+#[derive(Clone, Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum ForwardError {
+    /// A named restored or operation producer is absent or not earlier.
+    #[error("native forward declaration lacks a required producer")]
+    MissingProducer,
+    /// The supplied live source differs from the original declared source.
+    #[error("native forward declaration cites a different producer")]
+    WrongProducer,
+    /// Two declarations attempt to own the same exact output symbol.
+    #[error("native forward declaration repeats an output")]
+    DuplicateOutput,
+    /// The producer output disagrees with the consumer's checked operand contract.
+    #[error("native forward declaration has a mismatched operand")]
+    WrongOperand,
+    /// Cumulative exhaustion blocks the remaining schedule.
+    #[error("native forward chain was already attempted or is blocked")]
+    Blocked,
+    /// The named earlier producer refused, so this dependent step is unavailable.
+    #[error("native forward chain depends on refused producer {0}")]
+    BlockedBy(usize),
+    /// The one declared restored-state producer refused on its only attempt.
+    #[error("native forward chain depends on a refused restored-state producer")]
+    BlockedByRestore,
+    /// Finite retained storage or allocation capacity refused.
+    #[error("native forward chain capacity refused")]
+    Capacity,
+    /// Caller cumulative exact Work or byte allowance refused.
+    #[error("native forward exact resources refused: {0:?}")]
+    Exact(#[from] Fault),
+    /// Original coordinate declaration or restoration refused.
+    #[error("native forward coordinate refused: {0:?}")]
+    Coordinate(#[from] crate::CoordinateError),
+    /// Native binding, evaluation or publication refused.
+    #[error("native forward operation refused: {0:?}")]
+    Operation(#[from] OperationError),
+    /// Heap selection or capacity refused.
+    #[error("native forward heap refused: {0:?}")]
+    Heap(#[from] crate::HeapError),
+}
+
+/// Retained exact source of one operation operand.
+#[derive(Clone, Debug)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "inline snapshots keep each retained input inside the fallibly reserved, byte-checked vector"
+)]
+enum DeclaredInput<P: Scalar> {
+    /// Original heap value authenticated at declaration.
+    Existing {
+        /// Live binding to revalidate at attachment.
+        binding: ValueBinding<P>,
+        /// Original shape, precision and provenance snapshot.
+        snapshot: InputSnapshot<P>,
+    },
+    /// Named output of the shared restored-state producer.
+    Restored(usize),
+    /// Named output of an earlier operation in this chain.
+    Produced {
+        /// Earlier operation index.
+        step: usize,
+        /// Output position of that operation.
+        output: usize,
+    },
+}
+
+/// One operation with its checked edges and exact output symbols.
+#[derive(Clone, Debug)]
+struct DeclaredOperation<P: Scalar> {
+    /// Checked native recipe.
+    operation: CheckedOperation,
+    /// Exact producer roles.
+    inputs: Vec<DeclaredInput<P>>,
+    /// Fresh disjoint output symbols.
+    outputs: Vec<BindingSymbols>,
+    /// Declared payload obligations for later named operands.
+    payloads: Vec<Payload>,
+    /// Finite operation limits.
+    limits: ExecutionLimits,
+}
+
+/// One declared value and its complete possible companion payload.
+#[derive(Clone, Copy, Debug)]
+struct Payload {
+    /// Declared logical entries in this value.
+    entries: usize,
+    /// Whether a bound companion can be present.
+    bound: bool,
+    /// Whether an error companion can be present.
+    error: bool,
+    /// Whether source contributions can be present.
+    contributions: bool,
+}
+
+impl Payload {
+    /// Conservative count of value and companion payload entries.
+    fn count(self) -> Result<usize, ForwardError> {
+        self.entries
+            .checked_mul(
+                1 + usize::from(self.bound)
+                    + usize::from(self.error)
+                    + 3 * usize::from(self.contributions),
+            )
+            .ok_or(ForwardError::Capacity)
+    }
+}
+
+/// Finite exact native chain with one-attempt attachment of its produced operands.
+#[derive(Debug)]
+pub struct ForwardChain<P: Scalar> {
+    /// Shared restored-state producer.
+    restore: ForwardRestore<P>,
+    /// Checked native operations in dependency order.
+    operations: Vec<DeclaredOperation<P>>,
+    /// Attached restored values after the producer's one attempt.
+    restored: Option<Vec<Option<ValueBinding<P>>>>,
+    /// Whether restoration has been attempted, including refusal.
+    restore_attempted: bool,
+    /// Published bindings or refusal per attempted operation.
+    results: Vec<Option<Vec<ValueBinding<P>>>>,
+    /// Index of the next operation to attempt.
+    next: usize,
+    /// Whether cumulative exhaustion blocks further attempts.
+    blocked: bool,
+}
+
+impl<P: Scalar + 'static> ForwardChain<P> {
+    /// Check all producer edges, live inputs and exact output symbols before restoration.
+    ///
+    /// No heap descriptor, numerical slab or execution lease is reserved here.
+    /// # Errors
+    /// Refuses missing/cyclic producer edges, mismatched operand contracts, duplicate
+    /// symbols, stale live inputs and caller Work or output-byte exhaustion.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the ordered declaration barrier validates every producer edge and output symbol"
+    )]
+    pub fn declare(
+        heap: &Heap,
+        restore: ForwardRestore<P>,
+        operations: Vec<ForwardOperation<P>>,
+        budget: &mut Budget,
+    ) -> Result<Self, ForwardError> {
+        budget.work(1, AT)?;
+        let bytes = operations.iter().try_fold(0_usize, |total, operation| {
+            let inputs = operation
+                .inputs
+                .len()
+                .checked_mul(size_of::<DeclaredInput<P>>())
+                .ok_or(ForwardError::Capacity)?;
+            let outputs = operation
+                .operation
+                .outputs()
+                .len()
+                .checked_mul(
+                    size_of::<BindingSymbols>()
+                        + size_of::<ValueBinding<P>>()
+                        + size_of::<Payload>(),
+                )
+                .ok_or(ForwardError::Capacity)?;
+            total
+                .checked_add(size_of::<DeclaredOperation<P>>())
+                .and_then(|value| value.checked_add(inputs))
+                .and_then(|value| value.checked_add(outputs))
+                .ok_or(ForwardError::Capacity)
+        })?;
+        let bytes = u64::try_from(bytes).map_err(|_| ForwardError::Capacity)?;
+        budget.check(BudgetKind::OutputBytes, bytes, AT)?;
+        let mut declared: Vec<DeclaredOperation<P>> = Vec::new();
+        declared
+            .try_reserve_exact(operations.len())
+            .map_err(|_| ForwardError::Capacity)?;
+        for (step, request) in operations.into_iter().enumerate() {
+            budget.work(1, AT)?;
+            let super::NativeRecipe::Kernel(kernel) = &request.operation.recipe else {
+                return Err(ForwardError::WrongOperand);
+            };
+            let owner = restore
+                .selections
+                .first()
+                .and_then(|selection| selection.region.as_ref())
+                .ok_or(ForwardError::MissingProducer)?
+                .shape()
+                .declarations();
+            if request
+                .operation
+                .inputs()
+                .iter()
+                .chain(request.operation.outputs())
+                .any(|contract| !std::ptr::eq(contract.shape().declarations(), owner))
+            {
+                return Err(ForwardError::WrongOperand);
+            }
+            if request.inputs.len() != request.operation.inputs().len() {
+                return Err(OperationError::InputCount.into());
+            }
+            let input_count = request.inputs.len();
+            request.limits.check(input_count, kernel.work)?;
+            let mut inputs = Vec::new();
+            let mut input_payloads = Vec::new();
+            inputs
+                .try_reserve_exact(input_count)
+                .map_err(|_| ForwardError::Capacity)?;
+            input_payloads
+                .try_reserve_exact(input_count)
+                .map_err(|_| ForwardError::Capacity)?;
+            for (slot, (role, contract)) in request
+                .inputs
+                .into_iter()
+                .zip(request.operation.inputs())
+                .enumerate()
+            {
+                budget.work(1, AT)?;
+                let (declared_input, payload) = match role {
+                    ForwardInput::Existing(binding) => {
+                        heap.value_by_symbol(binding.symbol(), &binding)?;
+                        let snapshot = InputSnapshot::capture(heap, binding.handle())?;
+                        snapshot.validate(heap, contract, slot)?;
+                        heap.validate_bound_shape(binding.handle(), contract, slot)?;
+                        let payload = Payload {
+                            entries: contract.shape().extent().entries(),
+                            bound: snapshot.carries_bound(),
+                            error: snapshot.carries_evaluation(),
+                            contributions: snapshot.contributions.is_some(),
+                        };
+                        (DeclaredInput::Existing { binding, snapshot }, payload)
+                    }
+                    ForwardInput::ExistingReading { binding, reading } => {
+                        heap.value_by_symbol(binding.symbol(), &binding)?;
+                        heap.validate_reading(&reading)
+                            .map_err(crate::CoordinateError::from)?;
+                        let selected = heap
+                            .symbols
+                            .selection(binding.handle().key)
+                            .ok_or(ForwardError::WrongProducer)?;
+                        if !std::rc::Rc::ptr_eq(&selected.group, &reading.group)
+                            || selected.index != reading.index
+                        {
+                            return Err(ForwardError::WrongProducer);
+                        }
+                        let snapshot = InputSnapshot::capture(heap, binding.handle())?;
+                        snapshot.validate(heap, contract, slot)?;
+                        heap.validate_bound_shape(binding.handle(), contract, slot)?;
+                        let payload = Payload {
+                            entries: contract.shape().extent().entries(),
+                            bound: snapshot.carries_bound(),
+                            error: snapshot.carries_evaluation(),
+                            contributions: snapshot.contributions.is_some(),
+                        };
+                        (DeclaredInput::Existing { binding, snapshot }, payload)
+                    }
+                    ForwardInput::Restored(index) => {
+                        let selection = restore
+                            .selections
+                            .get(index)
+                            .ok_or(ForwardError::MissingProducer)?;
+                        let region = selection
+                            .region
+                            .as_ref()
+                            .ok_or(ForwardError::WrongOperand)?;
+                        if !same_contract(region, contract, budget)? {
+                            return Err(ForwardError::WrongOperand);
+                        }
+                        let symbols = selection.symbols();
+                        let payload = Payload {
+                            entries: region.shape().extent().entries(),
+                            bound: symbols.bound().is_some(),
+                            error: symbols.error().is_some(),
+                            contributions: false,
+                        };
+                        (DeclaredInput::Restored(index), payload)
+                    }
+                    ForwardInput::Produced {
+                        step: producer,
+                        output,
+                    } => {
+                        let prior = declared
+                            .get(producer)
+                            .filter(|_| producer < step)
+                            .ok_or(ForwardError::MissingProducer)?;
+                        let prior_contract = prior
+                            .operation
+                            .outputs()
+                            .get(output)
+                            .ok_or(ForwardError::MissingProducer)?;
+                        if !same_contract(prior_contract, contract, budget)? {
+                            return Err(ForwardError::WrongOperand);
+                        }
+                        (
+                            DeclaredInput::Produced {
+                                step: producer,
+                                output,
+                            },
+                            *prior
+                                .payloads
+                                .get(output)
+                                .ok_or(ForwardError::MissingProducer)?,
+                        )
+                    }
+                };
+                inputs.push(declared_input);
+                input_payloads.push(payload);
+            }
+            let input_entries = input_payloads.iter().try_fold(0_usize, |total, payload| {
+                total
+                    .checked_add(payload.count()?)
+                    .ok_or(ForwardError::Capacity)
+            })?;
+            request.limits.check(input_count, input_entries)?;
+            let mut outputs = Vec::new();
+            let mut payloads = Vec::new();
+            outputs
+                .try_reserve_exact(request.operation.outputs().len())
+                .map_err(|_| ForwardError::Capacity)?;
+            payloads
+                .try_reserve_exact(request.operation.outputs().len())
+                .map_err(|_| ForwardError::Capacity)?;
+            for (slot, output) in request.operation.outputs().iter().enumerate() {
+                budget.work(1, AT)?;
+                let input = input_payloads.get(slot).ok_or(OperationError::InputCount)?;
+                let payload = Payload {
+                    entries: output.shape().extent().entries(),
+                    bound: true,
+                    error: true,
+                    contributions: kernel.kind() == crate::KernelKind::Product
+                        || (kernel.kind() == crate::KernelKind::TransformEntries
+                            && input.contributions),
+                };
+                payloads.push(payload);
+                let symbols = super::symbols::declare(
+                    output.descriptor(),
+                    output.shape().extent(),
+                    [true, true],
+                    budget,
+                )?;
+                for existing in declared.iter().flat_map(|operation| &operation.outputs) {
+                    budget.work(1, AT)?;
+                    if existing.value() == symbols.value() {
+                        return Err(ForwardError::DuplicateOutput);
+                    }
+                }
+                outputs.push(symbols);
+            }
+            let output_entries = payloads.iter().try_fold(0_usize, |total, payload| {
+                total
+                    .checked_add(payload.count()?)
+                    .ok_or(ForwardError::Capacity)
+            })?;
+            request.limits.check(input_count, output_entries)?;
+            declared.push(DeclaredOperation {
+                operation: request.operation,
+                inputs,
+                outputs,
+                payloads,
+                limits: request.limits,
+            });
+        }
+        Ok(Self {
+            restore,
+            operations: declared,
+            restored: None,
+            restore_attempted: false,
+            results: Vec::new(),
+            next: 0,
+            blocked: false,
+        })
+    }
+
+    /// Attach and publish the next checked operation once on the same caller ledger.
+    ///
+    /// A refusal blocks its declared descendants; cumulative exhaustion stops the suffix.
+    /// # Errors
+    /// Refuses a stale or wrong producer, a current live binding failure or exhausted resources.
+    pub fn advance(
+        &mut self,
+        heap: &mut Heap,
+        context: &ArithmeticContext,
+        budget: &mut Budget,
+    ) -> Result<Option<Outcome<Vec<PublishedBundle<P>>>>, ForwardError> {
+        if self.blocked {
+            return Err(ForwardError::Blocked);
+        }
+        if self.next == self.operations.len() {
+            return Ok(None);
+        }
+        let step = self.next;
+        self.next += 1;
+        let outcome = self.attach_step(step, heap, context, budget);
+        if let Err(error) = &outcome {
+            self.results.push(None);
+            self.blocked = cumulative_exhaustion(error);
+        }
+        outcome.map(Some)
+    }
+
+    /// Authenticate and execute one operation using only its declared producers.
+    fn attach_step(
+        &mut self,
+        step: usize,
+        heap: &mut Heap,
+        context: &ArithmeticContext,
+        budget: &mut Budget,
+    ) -> Result<Outcome<Vec<PublishedBundle<P>>>, ForwardError> {
+        let declaration = &self.operations[step];
+        budget.work(1, AT)?;
+        let needs_restore = declaration
+            .inputs
+            .iter()
+            .any(|input| matches!(input, DeclaredInput::Restored(_)));
+        if needs_restore && self.restored.is_none() {
+            if self.restore_attempted {
+                return Err(ForwardError::BlockedByRestore);
+            }
+            self.restore_attempted = true;
+            self.restored = Some(self.restore.attach(heap, context, budget)?);
+        }
+        let mut inputs = Vec::new();
+        inputs
+            .try_reserve_exact(declaration.inputs.len())
+            .map_err(|_| ForwardError::Capacity)?;
+        for (slot, (input, contract)) in declaration
+            .inputs
+            .iter()
+            .zip(declaration.operation.inputs())
+            .enumerate()
+        {
+            budget.work(1, AT)?;
+            let binding = match input {
+                DeclaredInput::Existing { binding, snapshot } => {
+                    snapshot.validate(heap, contract, slot)?;
+                    binding.clone()
+                }
+                DeclaredInput::Restored(index) => self
+                    .restored
+                    .as_ref()
+                    .ok_or(ForwardError::BlockedByRestore)
+                    .and_then(|values| restored_output(values, *index))?
+                    .clone(),
+                DeclaredInput::Produced { step, output } => self
+                    .results
+                    .get(*step)
+                    .and_then(Option::as_ref)
+                    .and_then(|values| values.get(*output))
+                    .ok_or(ForwardError::BlockedBy(*step))?
+                    .clone(),
+            };
+            inputs.push(binding);
+        }
+        let bound =
+            Binding::from_symbols(declaration.operation.clone(), inputs, declaration.limits)
+                .validate_declared(heap, budget, declaration.outputs.clone())?;
+        let bindings = bound.result_bindings().to_vec();
+        let inputs = bound.normalized_inputs()?;
+        let candidate = bound
+            .evaluate(inputs)
+            .map_err(|failure| ForwardError::Operation(failure.cause().clone()))?;
+        let outcome = bound
+            .publish(candidate)
+            .map_err(|failure| ForwardError::Operation(failure.cause().clone()))?;
+        self.results.push(Some(bindings));
+        Ok(outcome)
+    }
+
+    /// A completed native output, with its published state but no exemption from heap checks.
+    #[must_use]
+    pub fn output(&self, step: usize, output: usize) -> Option<&ValueBinding<P>> {
+        self.results.get(step)?.as_ref()?.get(output)
+    }
+
+    /// Exact predeclared value and companions, available before any attachment.
+    #[must_use]
+    pub fn symbols(&self, step: usize, output: usize) -> Option<&BindingSymbols> {
+        self.operations.get(step)?.outputs.get(output)
+    }
+
+    /// The number of operations already attempted, including a refused operation.
+    #[must_use]
+    pub const fn attempted(&self) -> usize {
+        self.next
+    }
+}
+
+/// A refused selection blocks only consumers of that declared output.
+fn restored_output<T>(values: &[Option<T>], index: usize) -> Result<&T, ForwardError> {
+    values
+        .get(index)
+        .and_then(Option::as_ref)
+        .ok_or(ForwardError::BlockedByRestore)
+}
+
+/// Whether this refusal consumed a cumulative caller allowance.
+fn cumulative_exhaustion(error: &ForwardError) -> bool {
+    exhausted_fault(error).is_some()
+}
+
+/// Compare an earlier output's exact checked shape with a later input contract.
+fn same_contract(
+    left: &RegionContract,
+    right: &RegionContract,
+    budget: &mut Budget,
+) -> Result<bool, ForwardError> {
+    let a = left.shape();
+    let b = right.shape();
+    let meaning_matches = left.descriptor() == right.descriptor();
+    let axes_match = a.domain() == b.domain() && a.codomain() == b.codomain();
+    let layout_matches = a.extent() == b.extent()
+        && a.structure_scope() == b.structure_scope()
+        && a.entries().len() == b.entries().len();
+    let authority_matches = std::rc::Rc::ptr_eq(&a.declarations, &b.declarations);
+    let header = meaning_matches && axes_match && layout_matches && authority_matches;
+    if !header {
+        return Ok(false);
+    }
+    for (x, y) in a.entries().iter().zip(b.entries()) {
+        budget.work(1, AT)?;
+        let interpretation_matches = x.pairing() == y.pairing()
+            && x.scalar_descriptor() == y.scalar_descriptor()
+            && x.conversion() == y.conversion();
+        let origin_matches = x.is_zero() == y.is_zero()
+            && x.original() == y.original()
+            && x.checked_expression()
+                .map(nrz_bindings::CheckedExpression::snapshot_id)
+                == y.checked_expression()
+                    .map(nrz_bindings::CheckedExpression::snapshot_id);
+        let matches = interpretation_matches && origin_matches;
+        if !matches {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod restored_output_tests {
+    use super::{AT, ForwardError, OperationError, cumulative_exhaustion, restored_output};
+    use nrz_bindings::{Budget, Limits, readings::ReadingError};
+
+    /// One refused projection does not hide a successful sibling in the retained table.
+    /// ´test:unit:forward-one-refused-selection-preserves-other´
+    #[test]
+    fn one_refused_selection_does_not_hide_another() {
+        let outcomes = [Some(7_u8), None];
+        assert!(matches!(restored_output(&outcomes, 0), Ok(value) if *value == 7));
+        assert!(matches!(
+            restored_output(&outcomes, 1),
+            Err(ForwardError::BlockedByRestore)
+        ));
+    }
+
+    /// An operation's nested reading fault still stops the forward suffix.
+    /// Validation returns caller exhaustion directly; evaluation and publication have no caller budget today.
+    /// ´test:unit:forward-wrapped-operation-exhaustion-stops-suffix´
+    #[test]
+    fn wrapped_operation_exhaustion_stops_suffix() -> Result<(), Box<dyn std::error::Error>> {
+        let mut budget = Budget::new(Limits {
+            work: 0,
+            ..Limits::default()
+        })?;
+        let fault = budget.work(1, AT).err().ok_or("expected exhaustion")?;
+        let refusal =
+            ForwardError::Operation(OperationError::Reading(ReadingError::Algebra(fault)));
+        assert!(cumulative_exhaustion(&refusal));
+        let mut exact = Budget::new(Limits {
+            work: 1,
+            ..Limits::default()
+        })?;
+        exact.work(1, AT)?;
+        assert_eq!(exact.usage().work, 1);
+        Ok(())
+    }
+
+    /// A map's direct fault payload must survive conversion and coordinate wrappers.
+    /// ´test:unit:forward-direct-fault-wrapper-exhaustion-stops-suffix´
+    #[test]
+    fn direct_fault_wrapper_exhaustion_stops_suffix() -> Result<(), Box<dyn std::error::Error>> {
+        let mut budget = Budget::new(Limits {
+            work: 0,
+            ..Limits::default()
+        })?;
+        let fault = budget.work(1, AT).err().ok_or("expected exhaustion")?;
+        let refusal = ForwardError::Coordinate(crate::CoordinateError::Constant(
+            crate::ConversionError::Map(nrz_bindings::MapError::Algebra(fault)),
+        ));
+        assert!(cumulative_exhaustion(&refusal));
+        Ok(())
+    }
+}

@@ -156,7 +156,7 @@ pub enum SensitivityError {
     #[error(transparent)]
     Pairing(#[from] PairingError),
     /// Graph construction or bounded inspection failed.
-    #[error(transparent)]
+    #[error("sensitivity algebra: {0}")]
     Algebra(#[from] Fault),
     /// A request did not produce a complete, discharged replayed theorem.
     #[error("CAS did not prove the requested sensitivity relation")]

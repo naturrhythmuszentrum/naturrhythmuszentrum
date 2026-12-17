@@ -215,6 +215,16 @@ fn binding_checks_structural_zero_scope() -> TestResult {
         }
     }
     let version = heap.value(source.value())?.stamp().version();
+    heap.replace_declared_bounds(source.value(), version, &[1.0], &[0.0])?;
+    let recipe = OperationDraft::copy(vec![crate::binding_testing::zero_shape(
+        StructureScope::WholeFamily,
+    )?])
+    .check(ExecutionLimits::default())?;
+    assert!(matches!(
+        Binding::new(recipe, vec![source.value()], ExecutionLimits::default()).validate(&mut heap),
+        Err(OperationError::StructureMismatch { slot: 0, entry: 0 })
+    ));
+    let version = heap.value(source.value())?.stamp().version();
     heap.replace_declared_bounds(source.value(), version, &[0.0], &[0.0])?;
     let recipe = OperationDraft::copy(vec![crate::binding_testing::zero_shape(
         StructureScope::WholeFamily,

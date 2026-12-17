@@ -34,7 +34,7 @@ pub enum PreparedDyadicPowerError {
     #[error("dyadic power original exponent correspondence failed")]
     ExponentCorrespondence,
     /// Exact decoding, comparison or bounded key framing refused.
-    #[error(transparent)]
+    #[error("dyadic power exact resources: {0}")]
     Exact(#[from] Fault),
 }
 

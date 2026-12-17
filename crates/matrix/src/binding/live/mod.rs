@@ -42,6 +42,7 @@ pub(crate) mod dependencies;
 
 pub use coordinates::{
     CoordinateContract, CoordinateError, CoordinateNorm, CoordinateReading, PiCoordinateContract,
+    RestoredSelectionDeclaration,
 };
 mod import;
 pub(crate) mod invalidation;

@@ -27,6 +27,7 @@
 
 mod adapters;
 mod error;
+mod forward;
 mod imports;
 mod invariant;
 pub use invariant::{InvariantCache, InvariantError, InvariantUse, InvariantValue};
@@ -47,6 +48,7 @@ pub use adapters::{
     ReadingAdapterError, ReadingCoverage,
 };
 pub use error::OperationError;
+pub use forward::{ForwardChain, ForwardError, ForwardInput, ForwardOperation, ForwardRestore};
 pub use lifecycle::{SymbolState, ValueBinding};
 pub use limits::ExecutionLimits;
 pub use live::{
@@ -65,7 +67,7 @@ pub use live::{
     PublishedLcAngularFrequency, PublishedLcFrequency, PublishedLcImpedance, PublishedLcSpectrum,
     PublishedPhasor, PublishedPhasorSolve, ReadingBinding, ReadingImport, ReadingRegion,
     ReadingSelection, ReciprocalDerivativeContract, ReciprocalDerivativeError,
-    ReciprocalDerivativeEvaluation, SpectralError, SpectralValue,
+    ReciprocalDerivativeEvaluation, RestoredSelectionDeclaration, SpectralError, SpectralValue,
 };
 pub(crate) use operation::NativeRecipe;
 pub use operation::{CheckedOperation, OperationDraft, RegionContract};
@@ -138,6 +140,29 @@ impl<P: Scalar + 'static> Binding<P> {
 }
 
 impl<P: Scalar + 'static, Q: Scalar + 'static> Binding<P, Q> {
+    /// Validate a previously declared complete output inventory on the caller's ledger.
+    ///
+    /// The actual operands are authenticated again at attachment. No numerical output
+    /// is allocated by the earlier declaration.
+    /// # Errors
+    /// Refuses stale operands, changed symbols, schema, resource or heap limits.
+    pub fn validate_declared<'h>(
+        self,
+        heap: &'h mut Heap,
+        budget: &mut nrz_bindings::Budget,
+        symbols: Vec<nrz_bindings::BindingSymbols>,
+    ) -> Result<Bound<'h, P, Q>, OperationError> {
+        self.validate_inventory(
+            heap,
+            crate::statistics::PlanBudget::Quantity(budget),
+            Some(symbols),
+            (
+                crate::heap::resources::ResourcePolicy::compatibility(),
+                None,
+            ),
+        )
+    }
+
     /// Freeze actual dependencies and reserve complete fresh disjoint output bundles.
     ///
     /// Dropping the result discards all reservations without publishing any handle.

@@ -7,7 +7,8 @@ use crate::binding::live::{
 };
 use crate::heap::identity::Key;
 use crate::{
-    CompanionAdapter, Coverage, Heap, HeapError, Layout, ReadingAdapter, ReadingCoverage,
+    BlockDraft, CheckedShape, CompanionAdapter, Coverage, EntryDraft, Heap, HeapError, Layout,
+    ReadingAdapter, ReadingCoverage, RegionContract, ShapeDraft, ShapeLimits, StructureScope,
     ValueBinding, ValueId, ValueStamp, ValueVersion,
 };
 use nrz_bindings::{
@@ -85,7 +86,134 @@ pub(crate) struct Plan {
     sources: Vec<SelectedReading>,
 }
 
+/// Exact restored selection prepared before any coordinate arithmetic runs.
+#[derive(Clone, Debug)]
+pub struct RestoredSelectionDeclaration<P: Scalar> {
+    /// Original state reading.
+    source: ReadingBinding<P>,
+    /// Requested state component.
+    selected: ReadingBinding<P>,
+    /// Checked coordinate contract.
+    contract: CoordinateContract,
+    /// Original projection checked under the plan's retained operation owner.
+    pub(crate) region: Option<RegionContract>,
+    /// Ordered source positions.
+    positions: Vec<usize>,
+    /// Exact output symbols reserved by declaration.
+    symbols: BindingSymbols,
+    /// Output coverage.
+    coverage: ReadingCoverage<usize>,
+    /// Original expression graph.
+    graph: Rc<Cas>,
+    /// Flattened producer closure.
+    sources: Vec<SelectedReading>,
+}
+
+impl<P: Scalar> RestoredSelectionDeclaration<P> {
+    /// The exact value and companion symbols that attachment will publish.
+    #[must_use]
+    pub const fn symbols(&self) -> &BindingSymbols {
+        &self.symbols
+    }
+
+    /// Original state reading shared by the declared selections.
+    pub(crate) const fn source(&self) -> &ReadingBinding<P> {
+        &self.source
+    }
+
+    /// Checked coordinate contract of this projection.
+    pub(crate) const fn contract(&self) -> &CoordinateContract {
+        &self.contract
+    }
+
+    /// Whether both projections share the exact original state and map.
+    pub(crate) fn same_source(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.source.group, &other.source.group)
+            && self.source.index == other.source.index
+            && Rc::ptr_eq(&self.contract.0, &other.contract.0)
+    }
+}
+
 impl Heap {
+    /// Validate a restored component's original source and exact output before restoration.
+    ///
+    /// This declaration reserves no heap storage. Attachment rechecks live versions and
+    /// publishes only the selected result of this original source and coordinate contract.
+    /// # Errors
+    /// Refuses foreign, stale or unrelated readings, unsupported coordinates and exact limits.
+    pub fn declare_restored_selection<P: Scalar + 'static>(
+        &self,
+        source: &ReadingBinding<P>,
+        selected: &ReadingBinding<P>,
+        contract: &CoordinateContract,
+        projected: &CheckedShape,
+        budget: &mut Budget,
+    ) -> Result<RestoredSelectionDeclaration<P>, CoordinateError> {
+        budget.work(1, AT)?;
+        self.validate_reading(source)?;
+        self.validate_reading(selected)?;
+        if !Rc::ptr_eq(&source.group, &selected.group) {
+            return Err(CoordinateError::Identity);
+        }
+        super::input::check(source, contract, budget)?;
+        let positions = selected
+            .adapter()
+            .entries()
+            .len()
+            .checked_mul(size_of::<usize>())
+            .ok_or(HeapError::ExtentOverflow)?;
+        let sources = source
+            .group
+            .antecedents
+            .len()
+            .checked_add(1)
+            .and_then(|count| count.checked_mul(size_of::<SelectedReading>()))
+            .ok_or(HeapError::ExtentOverflow)?;
+        let bytes = size_of::<RestoredSelectionDeclaration<P>>()
+            .checked_add(positions)
+            .and_then(|value| value.checked_add(sources))
+            .and_then(|value| u64::try_from(value).ok())
+            .ok_or(HeapError::ExtentOverflow)?;
+        budget.check(BudgetKind::OutputBytes, bytes, AT)?;
+        prepared_selection(source, selected, contract, Some(projected), budget)
+    }
+
+    /// Attach only the restored snapshot of this declaration's original source.
+    /// # Errors
+    /// Refuses a foreign snapshot, changed source, arithmetic or current heap evidence.
+    pub fn attach_restored_selection<P: Scalar + 'static>(
+        &mut self,
+        declaration: &RestoredSelectionDeclaration<P>,
+        restored: &CoordinateReading<P>,
+        context: &ArithmeticContext,
+        budget: &mut Budget,
+    ) -> Result<ValueBinding<P>, CoordinateError> {
+        budget.work(1, AT)?;
+        self.validate_reading(&declaration.source)?;
+        self.validate_reading(&declaration.selected)?;
+        if restored.direction() != nrz_bindings::readings::CoordinateDirection::Restore
+            || restored.0.revision != context.revision()
+            || !Rc::ptr_eq(&restored.source().group, &declaration.source.group)
+            || restored.source().index != declaration.source.index
+            || !Rc::ptr_eq(&restored.contract().0, &declaration.contract.0)
+        {
+            return Err(CoordinateError::Identity);
+        }
+        let mut extent = crate::binding::live::extent::Measure::new(self.limits.group_extent);
+        for source in &restored.source().group.antecedents {
+            extent.add(2)?;
+            extent.add(source.group.local_extent)?;
+        }
+        extent.add(2)?;
+        extent.add(restored.source().group.local_extent)?;
+        let bytes = reservation(restored, &declaration.selected, budget)?;
+        budget.with_retained_payload(bytes, AT, |budget| {
+            let plan = plan(restored, declaration.clone());
+            let channels = channels(restored, &declaration.positions, budget)?;
+            self.publish_coordinate_selection(plan, &channels, budget)
+        })
+    }
+
     /// Publish a restored homogeneous component as an ordinary native value binding.
     ///
     /// The selected reading must be a proved view in the original source group. Restored
@@ -121,9 +249,15 @@ impl Heap {
         extent.add(restored.source().group.local_extent)?;
         let bytes = reservation(restored, selected, budget)?;
         budget.with_retained_payload(bytes, AT, |budget| {
-            let positions = positions(restored.source(), selected, budget)?;
-            let plan = plan(restored, selected, &positions, budget)?;
-            let channels = channels(restored, &positions, budget)?;
+            let declaration = prepared_selection(
+                restored.source(),
+                selected,
+                restored.contract(),
+                None,
+                budget,
+            )?;
+            let channels = channels(restored, &declaration.positions, budget)?;
+            let plan = plan(restored, declaration);
             self.publish_coordinate_selection(plan, &channels, budget)
         })
     }
@@ -219,18 +353,23 @@ fn positions<P: Scalar>(
 }
 
 /// Bindings checks exact projection and derived symbols before any output allocation.
-fn plan<P: Scalar + 'static>(
-    restored: &CoordinateReading<P>,
+fn prepared_selection<P: Scalar + 'static>(
+    source: &ReadingBinding<P>,
     selected: &ReadingBinding<P>,
-    positions: &[usize],
+    contract: &CoordinateContract,
+    projected: Option<&CheckedShape>,
     budget: &mut Budget,
-) -> Result<Plan, CoordinateError> {
+) -> Result<RestoredSelectionDeclaration<P>, CoordinateError> {
+    let positions = positions(source, selected, budget)?;
+    let region = projected
+        .map(|shape| projected_region(selected, contract, &positions, shape, budget))
+        .transpose()?;
     let graph = Rc::clone(&selected.group.graph);
     let symbols = BindingSymbols::restored_reading(
         Rc::clone(&graph),
-        restored.source().reading(),
+        source.reading(),
         selected.reading(),
-        positions,
+        &positions,
         budget,
     )
     .map_err(HeapError::from)?;
@@ -250,17 +389,109 @@ fn plan<P: Scalar + 'static>(
     .map_err(crate::LiveBindingError::from)?;
     let coverage = ReadingCoverage::new(entries, vec![adapter], Vec::new(), budget)
         .map_err(crate::LiveBindingError::from)?;
-    let mut sources = restored.source().group.antecedents.clone();
-    sources.push(restored.source().selected());
-    Ok(Plan {
-        origin: Rc::new(Origin {
-            snapshot: Box::new(restored.clone()),
-        }),
+    let mut sources = source.group.antecedents.clone();
+    sources.push(source.selected());
+    Ok(RestoredSelectionDeclaration {
+        source: source.clone(),
+        selected: selected.clone(),
+        contract: contract.clone(),
+        region,
+        positions,
         symbols,
         coverage,
         graph,
         sources,
     })
+}
+
+/// Check the exact selected meanings and restoration support under the retained shape owner.
+fn projected_region<P: Scalar>(
+    selected: &ReadingBinding<P>,
+    contract: &CoordinateContract,
+    positions: &[usize],
+    template: &CheckedShape,
+    budget: &mut Budget,
+) -> Result<RegionContract, CoordinateError> {
+    let reading = selected.reading();
+    let map = reading.map();
+    let width = usize::try_from(map.inputs()).map_err(|_| CoordinateError::UnsupportedReading)?;
+    let entries = reading.entries();
+    if entries.len() != positions.len() || template.extent().entries() != entries.len() {
+        return Err(CoordinateError::UnsupportedReading);
+    }
+    let image = contract.restoration();
+    let mut drafts = Vec::new();
+    drafts
+        .try_reserve_exact(entries.len())
+        .map_err(|_| CoordinateError::Heap(HeapError::Capacity))?;
+    for (row, (meaning, position)) in entries.iter().zip(positions).enumerate() {
+        let start = row
+            .checked_mul(width)
+            .ok_or(CoordinateError::UnsupportedReading)?;
+        let end = start
+            .checked_add(width)
+            .ok_or(CoordinateError::UnsupportedReading)?;
+        let coefficients = map
+            .coefficients()
+            .get(start..end)
+            .ok_or(CoordinateError::UnsupportedReading)?;
+        let selected_offset = map
+            .offsets()
+            .get(row)
+            .ok_or(CoordinateError::UnsupportedReading)?;
+        let scale = image
+            .scales()
+            .get(*position)
+            .ok_or(CoordinateError::UnsupportedReading)?;
+        let offset = image
+            .offsets()
+            .get(*position)
+            .ok_or(CoordinateError::UnsupportedReading)?;
+        let inspected = u64::try_from(coefficients.len())
+            .map_err(|_| CoordinateError::UnsupportedReading)?
+            .checked_add(1)
+            .ok_or(CoordinateError::UnsupportedReading)?;
+        budget.work(inspected, AT)?;
+        let selected_zero = selected_offset.is_zero()
+            && coefficients
+                .iter()
+                .all(nrz_bindings::readings::algebra::Rational::is_zero);
+        let zero = offset.is_zero() && (scale.is_zero() || selected_zero);
+        drafts.push(if zero {
+            EntryDraft::Zero(meaning.descriptor().clone())
+        } else {
+            EntryDraft::Declared(meaning.descriptor().clone())
+        });
+    }
+    let shape = ShapeDraft::new(
+        template.domain().clone(),
+        template.codomain().clone(),
+        vec![BlockDraft::new(
+            0..template.extent().rows(),
+            0..template.extent().columns(),
+            drafts,
+        )],
+        StructureScope::WholeFamily,
+    )
+    .check(Rc::clone(&template.declarations), ShapeLimits::default())
+    .map_err(|_| CoordinateError::UnsupportedReading)?;
+    RegionContract::check(shape).map_err(|_| CoordinateError::UnsupportedReading)
+}
+
+/// Prepare the exact restored selection without running coordinate arithmetic.
+fn plan<P: Scalar + 'static>(
+    restored: &CoordinateReading<P>,
+    declaration: RestoredSelectionDeclaration<P>,
+) -> Plan {
+    Plan {
+        origin: Rc::new(Origin {
+            snapshot: Box::new(restored.clone()),
+        }),
+        symbols: declaration.symbols,
+        coverage: declaration.coverage,
+        graph: declaration.graph,
+        sources: declaration.sources,
+    }
 }
 
 /// A bounded scatter selects the complete restored channels with no floating arithmetic.

@@ -30,7 +30,7 @@ pub enum DyadicPowerPreparationError {
     #[error("invalid represented dyadic power domain")]
     InvalidRepresentedDomain,
     /// Exact syntax, arithmetic, encoding or bounded Work refused.
-    #[error(transparent)]
+    #[error("dyadic power exact resources: {0}")]
     Exact(#[from] Fault),
     /// A completed CAS attempt had an outcome outside the closed owner allow-list.
     #[error("dyadic power enclosure stopped: {0:?}")]

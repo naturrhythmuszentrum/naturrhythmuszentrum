@@ -12,6 +12,34 @@ use nrz_matrix::{
 
 /// Square both state components, multiply original L/C, add, and apply the exact fixed half.
 pub(super) fn operations(fixture: &Fixture) -> TestResult<Vec<CheckedOperation>> {
+    operations_with_half(fixture, 0.5)
+}
+
+/// A checked alternate coefficient tests the physical owner's exact half guard.
+pub(super) fn operations_with_half(
+    fixture: &Fixture,
+    half: f64,
+) -> TestResult<Vec<CheckedOperation>> {
+    Ok(operations_with_half_and_owner(fixture, half)?.1)
+}
+
+/// Keep the exact owner so a same-owner changed projection can be checked separately.
+pub(super) fn operations_with_owner(
+    fixture: &Fixture,
+) -> TestResult<(
+    std::rc::Rc<nrz_bindings::CheckedDeclarations>,
+    Vec<CheckedOperation>,
+)> {
+    operations_with_half_and_owner(fixture, 0.5)
+}
+
+fn operations_with_half_and_owner(
+    fixture: &Fixture,
+    half: f64,
+) -> TestResult<(
+    std::rc::Rc<nrz_bindings::CheckedDeclarations>,
+    Vec<CheckedOperation>,
+)> {
     let voltage = fixture.law.state().entries()[0].descriptor();
     let current = fixture.law.state().entries()[1].descriptor();
     let inductance = fixture.law.operator().frame().entries()[0].descriptor();
@@ -54,10 +82,10 @@ pub(super) fn operations(fixture: &Fixture) -> TestResult<Vec<CheckedOperation>>
         operations.push(power);
         products.push(product);
     }
-    let suffix = finish(&declarations, &output, &products)?;
+    let suffix = finish(&declarations, &output, &products, half)?;
     operations.extend(products);
     operations.extend(suffix);
-    Ok(operations)
+    Ok((declarations, operations))
 }
 
 /// Physical squaring and element multiplication keep their common contraction axis.
@@ -100,6 +128,7 @@ fn finish(
     declarations: &std::rc::Rc<nrz_bindings::CheckedDeclarations>,
     output: &nrz_matrix::Axis,
     products: &[CheckedOperation],
+    coefficient: f64,
 ) -> TestResult<[CheckedOperation; 2]> {
     let sum = OperationDraft::add(
         products[0].outputs()[0].shape().clone(),
@@ -116,7 +145,10 @@ fn finish(
     let half = LinearMap::new(
         half,
         sum.outputs()[0].shape().clone(),
-        vec![FixedCoefficient::represented(Descriptor::ratio(), 0.5)?],
+        vec![FixedCoefficient::represented(
+            Descriptor::ratio(),
+            coefficient,
+        )?],
         Vec::new(),
         nrz_scalar::LiteralLimits::default(),
         ShapeLimits::default(),

@@ -102,7 +102,7 @@ pub enum TrigLoweringError {
     #[error(transparent)]
     Snapshot(#[from] SnapshotError),
     /// CAS admission or the caller's cumulative resource policy refused.
-    #[error(transparent)]
+    #[error("trigonometric lowering algebra: {0}")]
     Algebra(#[from] Fault),
 }
 
@@ -160,7 +160,7 @@ pub enum TrigAllocationError {
     #[error(transparent)]
     Lowering(#[from] TrigLoweringError),
     /// Exact analytic or native-width checking refused.
-    #[error(transparent)]
+    #[error("trigonometric lowering exact resources: {0}")]
     Exact(#[from] Fault),
 }
 

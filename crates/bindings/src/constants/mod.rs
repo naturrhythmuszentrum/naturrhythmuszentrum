@@ -39,7 +39,7 @@ pub enum MapError {
     #[error(transparent)]
     Units(#[from] UnitError),
     /// Exact descriptor arithmetic or constant export exhausted its bounded ledger.
-    #[error(transparent)]
+    #[error("constant algebra: {0}")]
     Algebra(#[from] nrz_cas::Fault),
     /// Map identity belongs to a different frozen semantic state.
     #[error(transparent)]

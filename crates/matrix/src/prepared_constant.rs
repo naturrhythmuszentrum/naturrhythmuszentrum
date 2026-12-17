@@ -17,7 +17,7 @@ pub enum PreparedConstantError {
     #[error(transparent)]
     Preparation(#[from] ExpressionEnclosureError),
     /// Cumulative exact or storage allowance failed.
-    #[error(transparent)]
+    #[error("constant exact resources: {0}")]
     Exact(#[from] Fault),
     /// Literal conversion or the declared arithmetic environment refused.
     #[error(transparent)]
