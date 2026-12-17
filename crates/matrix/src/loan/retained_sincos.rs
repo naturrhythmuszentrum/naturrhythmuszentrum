@@ -2,6 +2,7 @@
 //! One immutable checked sine/cosine graph is held by separately funded uses.
 
 mod admission;
+mod operation;
 mod retention;
 #[cfg(test)]
 mod tests;
@@ -17,6 +18,8 @@ use nrz_scalar::{
     ArithmeticContext, Scalar, SincosCriticalGuard, SincosFailure, SincosInputStratum, SincosOutput,
 };
 use std::rc::Rc;
+
+pub use operation::PreparedSincosOperation;
 
 /// The first allocated schedule covers 2*12+1 quarter-turn quadrants.
 const CRITICAL_ROWS: usize = 25;

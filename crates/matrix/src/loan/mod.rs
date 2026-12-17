@@ -100,7 +100,9 @@ pub use retained_dyadic_power::{
     RetainedDyadicPower, RetainedDyadicPowerError, RetainedDyadicPowerInventory,
 };
 pub use retained_expm1::{RetainedExpm1, RetainedExpm1Error, RetainedExpm1Inventory};
-pub use retained_sincos::{RetainedSincos, RetainedSincosError, SincosPreparationSpec};
+pub use retained_sincos::{
+    PreparedSincosOperation, RetainedSincos, RetainedSincosError, SincosPreparationSpec,
+};
 pub use scans::{Residence, ScanCursor, ScanOutcome};
 
 use nrz_bindings::{Budget, readings::algebra::Location};

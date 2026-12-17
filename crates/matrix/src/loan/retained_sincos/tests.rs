@@ -144,6 +144,29 @@ fn retained_sincos_owner_and_use() -> TestResult {
             assert_eq!(law.format()?, $bits);
             assert!(Rc::ptr_eq(law.frozen()?.native.graph(), &owner));
             assert_eq!(law.frozen()?.critical.rows().len(), 2);
+            let operation = super::PreparedSincosOperation::new(
+                &law,
+                Rc::clone(&original),
+                &mut account.ledger,
+            )?;
+            assert!(Rc::ptr_eq(operation.original(), &original));
+            assert!(matches!(
+                super::PreparedSincosOperation::new(
+                    &law,
+                    Rc::new((*original).clone()),
+                    &mut account.ledger,
+                ),
+                Err(super::RetainedSincosError::Ownership(
+                    crate::LoanError::TargetMismatch
+                ))
+            ));
+            let exchanged = heap.retain_retained_sincos(&law, &mut account)?;
+            assert!(matches!(
+                operation.authenticate(&exchanged, &mut account.ledger),
+                Err(crate::LoanError::TargetMismatch)
+            ));
+            heap.release_retained_sincos(exchanged, &mut account)
+                .map_err(|(error, _)| error)?;
             match &law.frozen()?.guards {
                 NativeGuards::Binary32(rows) if $bits == 32 => {
                     assert_eq!(rows[0].ok_or("zero guard")?.quadrant(), 0);
