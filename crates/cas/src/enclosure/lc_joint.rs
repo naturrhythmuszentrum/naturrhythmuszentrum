@@ -20,6 +20,16 @@ mod wire;
 
 pub(crate) use original::Question;
 
+/// Authenticate an independently supplied original question for a sibling
+/// enclosure checker using the same closed inventory checks as joint replay.
+pub(crate) fn authenticate_original_question(
+    cas: &Cas,
+    question: &Question,
+    budget: &mut Budget,
+) -> Result<(), Fault> {
+    original::authenticate(cas, question, budget)
+}
+
 /// A checked child is supplied separately from the producer's transcript.
 pub(crate) enum Authority<'a> {
     /// The registered source theorem proves its forward implication only.

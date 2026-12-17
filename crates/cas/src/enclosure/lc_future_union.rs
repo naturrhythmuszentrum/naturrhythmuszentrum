@@ -16,7 +16,10 @@ use crate::pi_bounds::CheckedPiBounds;
 use crate::{Cas, Fault, InvalidCode, Location};
 use std::cmp::Ordering;
 
+mod cover;
 mod faces;
+#[cfg(test)]
+mod fixture;
 
 use faces::{EndpointLine, copy_coefficient, copy_endpoint, invalid};
 #[cfg(test)]
