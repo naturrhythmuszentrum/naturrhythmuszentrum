@@ -108,7 +108,7 @@ fn lc_root_numerical_work_boundaries() -> TestResult {
     )?;
     let deterministic = fixture.plan(case.original.clone(), &mut budget)?;
     let context = ArithmeticContext::new()?;
-    for (available, prior, success) in [(3_065, 0, true), (3_064, 0, false), (3_065, 1, false)] {
+    for (available, prior, success) in [(3_073, 0, true), (3_072, 0, false), (3_073, 1, false)] {
         let before = case.heap.provenance_usage();
         let result = deterministic.clone().with_reciprocal_statistics(
             &case.heap,
@@ -148,7 +148,7 @@ pub(super) fn policy(kind: usize, available: u64, prior: u64) -> TestResult<Budg
 /// ´test:integration:lc-root-publication-cumulative-work-boundary´
 #[test]
 fn lc_root_publication_cumulative_work_boundary() -> TestResult {
-    const REQUIRED: u64 = 3_115_165;
+    const REQUIRED: u64 = 3_115_173;
     for (available, prior, success) in [
         (REQUIRED, 0, true),
         (REQUIRED - 1, 0, false),

@@ -13,13 +13,17 @@ mod execution;
 mod storage;
 pub use storage::LcSpectralBatchInventory;
 
-use super::{Heap, HeapError, LcSpectralEvaluation, LcSpectralSchema, LcSpectrum, SpectralError};
+use super::{
+    Heap, HeapError, LcSpectralEvaluation, LcSpectralSchema, LcSpectrum, LcStatisticalDeclaration,
+    SpectralError,
+};
 use crate::ReadingBinding;
 use nrz_bindings::{
     Budget,
     readings::algebra::{Location, limits::BudgetUsage},
 };
 use nrz_scalar::{ArithmeticContext, Precision, Scalar};
+use std::rc::Rc;
 
 /// Accounting location for this closed scheduler's own lookup and storage work.
 const AT: Location = Location::new("LC spectral batch");
@@ -33,6 +37,15 @@ pub struct LcSpectralBatchLimits {
     pub bindings: usize,
     /// Maximum bytes in the typed common header and retained selected-input keys.
     pub key_bytes: u64,
+}
+
+/// One complete deterministic or sealed native-statistical request for a point row.
+#[derive(Clone, Debug)]
+pub enum LcSpectralRequest<P: Scalar> {
+    /// Deterministic values alone use the original spectral identity.
+    Deterministic(LcSpectrum<P>),
+    /// Native moments and deterministic values share this original request owner.
+    Statistical(Rc<LcStatisticalDeclaration<P>>),
 }
 
 /// Historical node state; current numerical access separately revalidates every dependency.
@@ -96,6 +109,8 @@ struct Header {
 struct Key<P: Scalar> {
     /// Original L/C order is significant.
     inputs: [ReadingBinding<P>; 2],
+    /// Allocation identity of the complete native statistical request, if any.
+    request: Option<Rc<LcStatisticalDeclaration<P>>>,
 }
 
 /// A row contains no copied numerical result or duplicated child resource receipt.
@@ -120,6 +135,8 @@ struct Entry<P: Scalar> {
     result: Option<LcSpectralEvaluation<P>>,
     /// Original bounded failure diagnostic, never an invented numerical result.
     failure: Option<SpectralError>,
+    /// Statistical refusal after a successful retained deterministic root.
+    statistical_failure: Option<SpectralError>,
     /// Earlier common-resource failure explains an unexecuted suffix.
     blocked_by: Option<usize>,
 }
@@ -135,6 +152,16 @@ impl<P: Scalar> LcSpectralBatch<P> {
     pub fn spectrum(&self, row: usize) -> Option<&LcSpectrum<P>> {
         let row = self.rows.get(row)?;
         Some(&self.entries[row.binding].plan)
+    }
+
+    /// Original statistical request owner for this admitted row, if declared.
+    #[must_use]
+    pub fn statistical_request(&self, row: usize) -> Option<&Rc<LcStatisticalDeclaration<P>>> {
+        self.entries
+            .get(self.rows.get(row)?.binding)?
+            .key
+            .request
+            .as_ref()
     }
 
     /// Historical status of one original row; no live value is exposed here.
@@ -154,12 +181,25 @@ impl<P: Scalar> LcSpectralBatch<P> {
     /// Original failure, including the earlier cause of a resource-blocked suffix.
     #[must_use]
     pub fn failure(&self, row: usize) -> Option<&SpectralError> {
-        let entry = self.entries.get(self.rows.get(row)?.binding)?;
-        let entry = entry.blocked_by.map_or(entry, |index| &self.entries[index]);
-        entry
-            .failure
-            .as_ref()
+        let own = self.entries.get(self.rows.get(row)?.binding)?;
+        own.blocked_by
+            .map_or(own.failure.as_ref(), |index| {
+                let cause = &self.entries[index];
+                cause
+                    .failure
+                    .as_ref()
+                    .or(cause.statistical_failure.as_ref())
+            })
             .or(self.coefficients.failure.as_ref())
+    }
+
+    /// Historical statistical refusal after a retained deterministic root, if any.
+    #[must_use]
+    pub fn statistical_failure(&self, row: usize) -> Option<&SpectralError> {
+        self.entries
+            .get(self.rows.get(row)?.binding)?
+            .statistical_failure
+            .as_ref()
     }
 
     /// Historical outcome of the single source-free coefficient producer.

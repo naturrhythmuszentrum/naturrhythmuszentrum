@@ -5,7 +5,7 @@ mod batch;
 pub use batch::{
     LcDrivenContinuations, LcDrivenError, LcDrivenInventory, LcDrivenLimits, LcDrivenPoint,
     LcDrivenStatistics, LcDrivenStatus, LcDrivenStratum, LcSpectralBatch, LcSpectralBatchInventory,
-    LcSpectralBatchLimits, LcSpectralStatus,
+    LcSpectralBatchLimits, LcSpectralRequest, LcSpectralStatus,
 };
 mod schema;
 pub use schema::LcSpectralSchema;
@@ -29,6 +29,7 @@ mod statistics;
 pub use plan::LcSpectrum;
 pub use publication::{LcSpectralPublication, PublishedLcSpectrum};
 pub use sources::{LcSourceBinding, LcSourceStatistics};
+pub use statistics::LcStatisticalDeclaration;
 
 use super::LiveBindingError;
 use crate::{Coverage, Heap, HeapError};

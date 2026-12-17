@@ -27,9 +27,10 @@ pub use spectral::{
     LcDrivenError, LcDrivenInventory, LcDrivenLimits, LcDrivenPoint, LcDrivenStatistics,
     LcDrivenStatus, LcDrivenStratum, LcFrequencyPublication, LcImpedancePublication,
     LcSourceBinding, LcSourceStatistics, LcSpectralBatch, LcSpectralBatchInventory,
-    LcSpectralBatchLimits, LcSpectralEvaluation, LcSpectralPublication, LcSpectralSchema,
-    LcSpectralStatus, LcSpectrum, PublishedLcAngularFrequency, PublishedLcFrequency,
-    PublishedLcImpedance, PublishedLcSpectrum, SpectralError, SpectralValue,
+    LcSpectralBatchLimits, LcSpectralEvaluation, LcSpectralPublication, LcSpectralRequest,
+    LcSpectralSchema, LcSpectralStatus, LcSpectrum, LcStatisticalDeclaration,
+    PublishedLcAngularFrequency, PublishedLcFrequency, PublishedLcImpedance, PublishedLcSpectrum,
+    SpectralError, SpectralValue,
 };
 mod derivatives;
 pub use derivatives::{
@@ -108,6 +109,12 @@ pub struct ReadingBinding<P: Scalar> {
 }
 
 impl<P: Scalar> ReadingBinding<P> {
+    /// Whether both selections name the same original retained group and reading index.
+    #[must_use]
+    pub fn shares_allocation(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.group, &other.group) && self.index == other.index
+    }
+
     /// Exact physical reading, retaining original selections, maps and family.
     #[must_use]
     pub fn reading(&self) -> &PhysicalReading {

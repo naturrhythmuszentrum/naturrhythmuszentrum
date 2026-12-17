@@ -5,9 +5,475 @@ use super::{reciprocal_statistics as shared, root_support as inputs};
 use crate::reading_testing::TestResult;
 use crate::reciprocal_testing::oracle::Rational;
 use crate::spectral_testing::Fixture;
-use nrz_bindings::Budget;
-use nrz_matrix::{Binding, ExecutionLimits, MomentAssurance, ReciprocalDerivativeContract};
-use nrz_scalar::{ArithmeticContext, Scalar};
+use nrz_bindings::{
+    Budget, Limits,
+    readings::algebra::{FaultKind, limits::BudgetKind},
+};
+use nrz_matrix::{
+    Binding, ExecutionLimits, LcSpectralBatch, LcSpectralBatchLimits, LcSpectralRequest,
+    LcSpectralSchema, LcSpectralStatus, LcStatisticalDeclaration, MomentAssurance,
+    ReciprocalDerivativeContract,
+};
+use nrz_scalar::{ArithmeticContext, LiteralLimits, Scalar};
+use std::rc::Rc;
+
+/// Shared rows retain one original statistical request and one root attempt in both formats.
+/// ´test:integration:lc-statistical-batch-shares-sealed-request´
+#[test]
+fn lc_statistical_batch_shares_sealed_request() -> TestResult {
+    let mut budget = shared::policy()?;
+    let mut fixture = Fixture::with_store_limits(["5", "1/10", "1/2000"], budget.limits().clone())?;
+    let contract = shared::derivative(&mut fixture, &mut budget)?;
+    shared_request::<f32>(&fixture, &contract, &mut budget)?;
+    shared_request::<f64>(&fixture, &contract, &mut budget)?;
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one request-sharing fixture checks every original row outcome"
+)]
+fn shared_request<P: Scalar + 'static>(
+    fixture: &Fixture,
+    contract: &ReciprocalDerivativeContract,
+    budget: &mut Budget,
+) -> TestResult {
+    let case = inputs::nominal::<P>(fixture, contract, budget)?;
+    let context = ArithmeticContext::new()?;
+    let schema = LcSpectralSchema::new(
+        &fixture.graph,
+        fixture.law.clone(),
+        LiteralLimits::default(),
+        budget,
+    )?;
+    let base = schema.bind(&case.heap, case.original.clone(), budget)?;
+    let request = Rc::new(LcStatisticalDeclaration::new(
+        base,
+        &case.heap,
+        contract.clone(),
+        case.companion,
+        &context,
+        budget,
+    )?);
+    let distinct = Rc::new(LcStatisticalDeclaration::new(
+        request.spectrum().clone(),
+        &case.heap,
+        contract.clone(),
+        case.companion,
+        &context,
+        budget,
+    )?);
+    let mixed = LcSpectralBatch::prepare_requests(
+        &schema,
+        &case.heap,
+        &[
+            (
+                3,
+                LcSpectralRequest::Deterministic(request.spectrum().clone()),
+            ),
+            (4, LcSpectralRequest::Statistical(Rc::clone(&request))),
+        ],
+        LcSpectralBatchLimits {
+            points: 2,
+            bindings: 2,
+            key_bytes: 4096,
+        },
+        &context,
+        budget,
+    )?;
+    assert_eq!(mixed.bindings(), 2);
+    let separated = LcSpectralBatch::prepare_requests(
+        &schema,
+        &case.heap,
+        &[
+            (1, LcSpectralRequest::Statistical(Rc::clone(&request))),
+            (2, LcSpectralRequest::Statistical(Rc::clone(&distinct))),
+        ],
+        LcSpectralBatchLimits {
+            points: 2,
+            bindings: 2,
+            key_bytes: 4096,
+        },
+        &context,
+        budget,
+    )?;
+    assert_eq!(separated.bindings(), 2);
+    assert!(
+        LcSpectralBatch::prepare_requests(
+            &schema,
+            &case.heap,
+            &[
+                (1, LcSpectralRequest::Statistical(Rc::clone(&request))),
+                (1, LcSpectralRequest::Statistical(Rc::clone(&distinct)))
+            ],
+            LcSpectralBatchLimits {
+                points: 2,
+                bindings: 2,
+                key_bytes: 4096
+            },
+            &context,
+            budget,
+        )
+        .is_err()
+    );
+    let mut batch = LcSpectralBatch::prepare_requests(
+        &schema,
+        &case.heap,
+        &[
+            (1, LcSpectralRequest::Statistical(Rc::clone(&request))),
+            (2, LcSpectralRequest::Statistical(Rc::clone(&request))),
+        ],
+        LcSpectralBatchLimits {
+            points: 2,
+            bindings: 1,
+            key_bytes: 4096,
+        },
+        &context,
+        budget,
+    )?;
+    assert_eq!(batch.bindings(), 1);
+    batch.execute(&case.heap, &context, budget)?;
+    let first = batch.statistical_result(0, &case.heap, &context, budget)?;
+    let second = batch.statistical_result(1, &case.heap, &context, budget)?;
+    assert!(std::ptr::eq(first, second));
+    assert_eq!(
+        first.moment_assurance(),
+        Some(MomentAssurance::LinearizedMoments)
+    );
+    covariance(
+        &first
+            .root_covariance(&case.heap, &context)?
+            .ok_or("retained root covariance")?,
+        &Rational::new(1, 16)?,
+    )?;
+    assert!(batch.execute(&case.heap, &context, budget).is_err());
+    Ok(())
+}
+
+/// A spent statistical suffix leaves the already evaluated deterministic root available.
+/// ´test:integration:lc-statistical-batch-retains-root-on-statistical-refusal´
+#[test]
+fn lc_statistical_batch_retains_root_on_statistical_refusal() -> TestResult {
+    let mut budget = shared::policy()?;
+    let mut fixture = Fixture::with_store_limits(["5", "1/10", "1/2000"], budget.limits().clone())?;
+    let contract = shared::derivative(&mut fixture, &mut budget)?;
+    retained_refusal::<f32>(&fixture, &contract, &mut budget)?;
+    retained_refusal::<f64>(&fixture, &contract, &mut budget)
+}
+
+fn retained_refusal<P: Scalar + 'static>(
+    fixture: &Fixture,
+    contract: &ReciprocalDerivativeContract,
+    setup: &mut Budget,
+) -> TestResult {
+    let case = inputs::nominal::<P>(fixture, contract, setup)?;
+    let context = ArithmeticContext::new()?;
+    let schema = LcSpectralSchema::new(
+        &fixture.graph,
+        fixture.law.clone(),
+        LiteralLimits::default(),
+        setup,
+    )?;
+    let base = schema.bind(&case.heap, case.original.clone(), setup)?;
+    let request = Rc::new(LcStatisticalDeclaration::new(
+        base,
+        &case.heap,
+        contract.clone(),
+        case.companion,
+        &context,
+        setup,
+    )?);
+    let make = |setup: &mut Budget| {
+        LcSpectralBatch::prepare_requests(
+            &schema,
+            &case.heap,
+            &[(1, LcSpectralRequest::Statistical(Rc::clone(&request)))],
+            LcSpectralBatchLimits {
+                points: 1,
+                bindings: 1,
+                key_bytes: 4096,
+            },
+            &context,
+            setup,
+        )
+    };
+    let mut full = make(setup)?;
+    let mut full_budget = Budget::new(Limits::default())?;
+    full.execute(&case.heap, &context, &mut full_budget)?;
+    assert_eq!(full.status(0), Some(LcSpectralStatus::Successful));
+    full.statistical_result(0, &case.heap, &context, setup)?;
+    let required = full_budget.usage().work;
+    assert_eq!(required, 663);
+    let mut short = make(setup)?;
+    let mut short_budget = Budget::new(Limits {
+        work: required - 1,
+        ..Limits::default()
+    })?;
+    short.execute(&case.heap, &context, &mut short_budget)?;
+    assert_eq!(short.status(0), Some(LcSpectralStatus::Successful));
+    assert!(short.statistical_failure(0).is_some());
+    short.result(0, &case.heap, &context, setup)?;
+    assert!(
+        short
+            .statistical_result(0, &case.heap, &context, setup)
+            .is_err()
+    );
+    assert!(short.execute(&case.heap, &context, setup).is_err());
+    assert_eq!(short_budget.usage().work, 619);
+    let distinct = Rc::new(LcStatisticalDeclaration::new(
+        request.spectrum().clone(),
+        &case.heap,
+        contract.clone(),
+        case.companion,
+        &context,
+        setup,
+    )?);
+    let mut suffix = LcSpectralBatch::prepare_requests(
+        &schema,
+        &case.heap,
+        &[
+            (1, LcSpectralRequest::Statistical(Rc::clone(&request))),
+            (2, LcSpectralRequest::Statistical(distinct)),
+        ],
+        LcSpectralBatchLimits {
+            points: 2,
+            bindings: 2,
+            key_bytes: 4096,
+        },
+        &context,
+        setup,
+    )?;
+    let mut suffix_budget = Budget::new(Limits {
+        work: 662,
+        ..Limits::default()
+    })?;
+    suffix.execute(&case.heap, &context, &mut suffix_budget)?;
+    assert_eq!(suffix.status(0), Some(LcSpectralStatus::Successful));
+    assert!(suffix.statistical_failure(0).is_some());
+    assert_eq!(suffix.status(1), Some(LcSpectralStatus::Blocked));
+    Ok(())
+}
+
+/// A checked request attaches its represented derivative only after the declaration barrier.
+/// ´test:integration:lc-statistical-declaration-attaches-both-formats´
+#[test]
+fn lc_statistical_declaration_attaches_both_formats() -> TestResult {
+    let mut budget = shared::policy()?;
+    let mut fixture = Fixture::with_store_limits(["5", "1/10", "1/2000"], budget.limits().clone())?;
+    let contract = shared::derivative(&mut fixture, &mut budget)?;
+    attach_declaration::<f32>(&fixture, &contract, &mut budget)?;
+    attach_declaration::<f64>(&fixture, &contract, &mut budget)?;
+    Ok(())
+}
+
+fn attach_declaration<P: Scalar + 'static>(
+    fixture: &Fixture,
+    contract: &ReciprocalDerivativeContract,
+    budget: &mut Budget,
+) -> TestResult {
+    let case = inputs::nominal::<P>(fixture, contract, budget)?;
+    let base = fixture.plan(case.original.clone(), budget)?;
+    let context = ArithmeticContext::new()?;
+    let foreign = inputs::nominal::<P>(fixture, contract, budget)?;
+    assert!(
+        LcStatisticalDeclaration::new(
+            base.clone(),
+            &case.heap,
+            contract.clone(),
+            foreign.companion,
+            &context,
+            budget,
+        )
+        .is_err()
+    );
+    let declaration = LcStatisticalDeclaration::new(
+        base,
+        &case.heap,
+        contract.clone(),
+        case.companion,
+        &context,
+        budget,
+    )?;
+    assert!(std::ptr::eq(
+        declaration.root_jacobian().operator().native(),
+        contract.exact().native(),
+    ));
+    let plan = declaration.attach(&case.heap, &context, budget)?;
+    let result = case.heap.evaluate_lc_spectrum(&plan, &context, budget)?;
+    assert_eq!(
+        result.moment_assurance(),
+        Some(MomentAssurance::LinearizedMoments)
+    );
+    Ok(())
+}
+
+/// Declaration and sealed batch admission each retain their own exact caller boundary.
+/// ´test:integration:lc-statistical-admission-work-and-bytes´
+#[test]
+fn lc_statistical_admission_work_and_bytes() -> TestResult {
+    let mut setup = shared::policy()?;
+    let mut fixture = Fixture::with_store_limits(["5", "1/10", "1/2000"], setup.limits().clone())?;
+    let contract = shared::derivative(&mut fixture, &mut setup)?;
+    admission::<f32>(&fixture, &contract, &mut setup, 2408)?;
+    admission::<f64>(&fixture, &contract, &mut setup, 2488)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one admission fixture pairs all Work and byte allowance twins"
+)]
+fn admission<P: Scalar + 'static>(
+    fixture: &Fixture,
+    contract: &ReciprocalDerivativeContract,
+    setup: &mut Budget,
+    batch_bytes: u64,
+) -> TestResult {
+    let case = inputs::nominal::<P>(fixture, contract, setup)?;
+    let context = ArithmeticContext::new()?;
+    let schema = LcSpectralSchema::new(
+        &fixture.graph,
+        fixture.law.clone(),
+        LiteralLimits::default(),
+        setup,
+    )?;
+    let base = schema.bind(&case.heap, case.original.clone(), setup)?;
+    let mut declaration_budget = Budget::new(Limits::default())?;
+    let request = Rc::new(LcStatisticalDeclaration::new(
+        base.clone(),
+        &case.heap,
+        contract.clone(),
+        case.companion,
+        &context,
+        &mut declaration_budget,
+    )?);
+    let work = declaration_budget.usage().work;
+    let bytes = u64::try_from(size_of::<LcStatisticalDeclaration<P>>())?
+        + request.root_jacobian().retained_payload_bytes();
+    assert_eq!(work, 3064);
+    assert_eq!(bytes, 720);
+    let mut below_work = Budget::new(Limits {
+        work: work - 1,
+        ..Limits::default()
+    })?;
+    assert!(matches!(LcStatisticalDeclaration::new(
+        base.clone(), &case.heap, contract.clone(), case.companion,
+        &context, &mut below_work,
+    ), Err(nrz_matrix::SpectralError::Exact(fault)) if matches!(fault.kind,
+        FaultKind::Exhausted { budget: BudgetKind::Work, .. })));
+    let mut exact_work = Budget::new(Limits {
+        work,
+        ..Limits::default()
+    })?;
+    LcStatisticalDeclaration::new(
+        base.clone(),
+        &case.heap,
+        contract.clone(),
+        case.companion,
+        &context,
+        &mut exact_work,
+    )?;
+    let mut below_bytes = Budget::new(Limits {
+        output_bytes: bytes - 1,
+        ..Limits::default()
+    })?;
+    assert!(matches!(LcStatisticalDeclaration::new(
+        base.clone(), &case.heap, contract.clone(), case.companion,
+        &context, &mut below_bytes,
+    ), Err(nrz_matrix::SpectralError::Exact(fault)) if matches!(fault.kind,
+        FaultKind::Exhausted { budget: BudgetKind::OutputBytes, needed: 720, .. })));
+    let mut exact_bytes = Budget::new(Limits {
+        output_bytes: bytes,
+        ..Limits::default()
+    })?;
+    LcStatisticalDeclaration::new(
+        base,
+        &case.heap,
+        contract.clone(),
+        case.companion,
+        &context,
+        &mut exact_bytes,
+    )?;
+    let points = [(1, LcSpectralRequest::Statistical(Rc::clone(&request)))];
+    let limits = LcSpectralBatchLimits {
+        points: 1,
+        bindings: 1,
+        key_bytes: 4096,
+    };
+    let mut batch_budget = Budget::new(Limits::default())?;
+    let batch = LcSpectralBatch::prepare_requests(
+        &schema,
+        &case.heap,
+        &points,
+        limits,
+        &context,
+        &mut batch_budget,
+    )?;
+    let batch_work = batch_budget.usage().work;
+    assert_eq!(batch_work, 10);
+    let mut batch_below = Budget::new(Limits {
+        work: batch_work - 1,
+        ..Limits::default()
+    })?;
+    assert!(matches!(LcSpectralBatch::prepare_requests(
+        &schema, &case.heap, &points, limits, &context, &mut batch_below,
+    ), Err(nrz_matrix::SpectralError::Exact(fault)) if matches!(fault.kind,
+        FaultKind::Exhausted { budget: BudgetKind::Work, needed: 10, .. })));
+    let mut batch_exact = Budget::new(Limits {
+        work: batch_work,
+        ..Limits::default()
+    })?;
+    LcSpectralBatch::prepare_requests(
+        &schema,
+        &case.heap,
+        &points,
+        limits,
+        &context,
+        &mut batch_exact,
+    )?;
+    let logical = batch.inventory().logical_payload_bytes;
+    assert_eq!(logical, batch_bytes);
+    let mut bytes_below = Budget::new(Limits {
+        output_bytes: logical - 1,
+        ..Limits::default()
+    })?;
+    assert!(matches!(LcSpectralBatch::prepare_requests(
+        &schema, &case.heap, &points, limits, &context, &mut bytes_below,
+    ), Err(nrz_matrix::SpectralError::Exact(fault)) if matches!(fault.kind,
+        FaultKind::Exhausted { budget: BudgetKind::OutputBytes, needed, .. } if needed == batch_bytes)));
+    let mut bytes_exact = Budget::new(Limits {
+        output_bytes: logical,
+        ..Limits::default()
+    })?;
+    LcSpectralBatch::prepare_requests(
+        &schema,
+        &case.heap,
+        &points,
+        limits,
+        &context,
+        &mut bytes_exact,
+    )?;
+    assert_eq!(batch.inventory().key_bytes, 64);
+    assert!(
+        LcSpectralBatch::prepare_requests(
+            &schema,
+            &case.heap,
+            &points,
+            LcSpectralBatchLimits {
+                key_bytes: 63,
+                ..limits
+            },
+            &context,
+            &mut Budget::new(Limits::default())?,
+        )
+        .is_err()
+    );
+    assert_eq!(batch_below.usage().work + 1, batch_work);
+    assert_eq!(below_bytes.usage().work, work);
+    assert_eq!(bytes_below.usage().work, 1);
+    assert_eq!(batch.inventory().points, 1);
+    assert_eq!(batch.inventory().binding_capacity, 1);
+    Ok(())
+}
 
 /// Both formats enclose all four exact original-box corner covariance targets and the nominal one.
 /// ´test:integration:lc-root-covariance-encloses-original-corners´

@@ -3,7 +3,10 @@
 
 pub(super) mod numeric;
 use super::{AT, Heap, HeapError, LcSpectrum, SpectralError as Error};
-use crate::{CompanionRef, JointLimits, ModelId, ReciprocalDerivativeEvaluation, SourceId};
+use crate::{
+    CompanionRef, JointLimits, ModelId, ReciprocalDerivativeContract,
+    ReciprocalDerivativeEvaluation, SourceId,
+};
 use nrz_bindings::{
     Budget,
     readings::{
@@ -55,6 +58,163 @@ pub(super) struct Moments<P: Scalar> {
     pub(super) variance: Enclosure<P>,
 }
 
+/// Checked original statistical request before any numerical derivative or root executes.
+#[derive(Clone, Debug)]
+pub struct LcStatisticalDeclaration<P: Scalar> {
+    /// Authenticated deterministic spectrum and its original live selections.
+    base: LcSpectrum<P>,
+    /// Checked original reciprocal operator derivative program.
+    derivative: ReciprocalDerivativeContract,
+    /// Original heap-owned native joint companion.
+    companion: CompanionRef<P>,
+    /// Root Jacobian checked against this exact spectral law.
+    exact: LcRootJacobian,
+    /// Original native joint model identity.
+    model: ModelId,
+    /// Ordered L/C source identities.
+    sources: [SourceId; 2],
+    /// Ordered L/C covariance columns.
+    columns: [usize; 2],
+    /// Scalar arithmetic revision captured at declaration.
+    revision: u32,
+}
+
+impl<P: Scalar + 'static> LcStatisticalDeclaration<P> {
+    /// Reauthenticate the sealed request before batch admission or numerical attachment.
+    /// # Errors
+    /// Refuses a changed heap, model selection or arithmetic revision on the caller ledger.
+    pub fn validate(
+        &self,
+        heap: &Heap,
+        context: &ArithmeticContext,
+        budget: &mut Budget,
+    ) -> Result<(), Error> {
+        budget.work(1, AT)?;
+        if self.revision != context.revision() {
+            return Err(Error::Identity);
+        }
+        self.base.validate(heap)?;
+        let (model, sources, columns) =
+            declaration(heap, self.base.inputs(), self.companion, budget)?;
+        if model != self.model || sources != self.sources || columns != self.columns {
+            return Err(Error::Identity);
+        }
+        Ok(())
+    }
+
+    /// Check original law, derivative directions and native joint selection before execution.
+    /// # Errors
+    /// Refuses foreign or stale inputs, incompatible derivatives and cumulative resources.
+    pub fn new(
+        base: LcSpectrum<P>,
+        heap: &Heap,
+        derivative: ReciprocalDerivativeContract,
+        companion: CompanionRef<P>,
+        context: &ArithmeticContext,
+        budget: &mut Budget,
+    ) -> Result<Self, Error> {
+        budget.work(1, AT)?;
+        base.validate(heap)?;
+        if base.extension().is_some() {
+            return Err(Error::Identity);
+        }
+        let exact = LcRootJacobian::new(base.law().clone(), derivative.exact().clone(), budget)?;
+        let (model, sources, columns) = declaration(heap, base.inputs(), companion, budget)?;
+        let bytes = u64::try_from(size_of::<Self>())
+            .map_err(|_| HeapError::ExtentOverflow)?
+            .checked_add(exact.retained_payload_bytes())
+            .ok_or(HeapError::ExtentOverflow)?;
+        budget.check(BudgetKind::OutputBytes, bytes, AT)?;
+        Ok(Self {
+            base,
+            derivative,
+            companion,
+            exact,
+            model,
+            sources,
+            columns,
+            revision: context.revision(),
+        })
+    }
+
+    /// Attach the original represented derivative only after the declaration barrier.
+    /// # Errors
+    /// Refuses stale sources, numerical derivative failure or exhausted caller resources.
+    pub fn attach(
+        self,
+        heap: &Heap,
+        context: &ArithmeticContext,
+        budget: &mut Budget,
+    ) -> Result<LcSpectrum<P>, Error> {
+        self.validate(heap, context, budget)?;
+        let derivative = heap.evaluate_reciprocal_derivative(
+            &self.derivative,
+            self.base.inputs(),
+            context,
+            budget,
+        )?;
+        self.attach_evaluated(heap, derivative, context, budget)
+    }
+
+    /// Retain an evaluated derivative only after matching the sealed exact request.
+    fn attach_evaluated(
+        self,
+        heap: &Heap,
+        derivative: ReciprocalDerivativeEvaluation<P>,
+        context: &ArithmeticContext,
+        budget: &mut Budget,
+    ) -> Result<LcSpectrum<P>, Error> {
+        budget.work(1, AT)?;
+        if self.revision != context.revision()
+            || !std::ptr::eq(
+                self.derivative.exact().native(),
+                derivative.contract().exact().native(),
+            )
+        {
+            return Err(Error::Identity);
+        }
+        self.base.validate(heap)?;
+        let (model, sources, columns) =
+            declaration(heap, self.base.inputs(), self.companion, budget)?;
+        if model != self.model || sources != self.sources || columns != self.columns {
+            return Err(Error::Identity);
+        }
+        let before = budget.usage();
+        derivative.values(heap, context, budget)?;
+        selected(self.base.inputs(), derivative.inputs())?;
+        let bytes = storage(&derivative, &self.exact, self.base.retained_payload_bytes())?;
+        budget.check(BudgetKind::StagedPayloadBytes, bytes, AT)?;
+        budget.check(BudgetKind::OutputBytes, bytes, AT)?;
+        let input = Input {
+            exact: self.exact,
+            derivative,
+            companion: self.companion,
+            model: self.model,
+            sources: self.sources,
+            columns: self.columns,
+            bytes,
+            usage: [before, budget.usage()],
+        };
+        Ok(LcSpectrum::extended(Extension {
+            base: self.base,
+            input: Rc::new(input),
+            moments: None,
+        }))
+    }
+
+    /// Original sealed statistical request identity.
+    #[must_use]
+    pub const fn root_jacobian(&self) -> &LcRootJacobian {
+        &self.exact
+    }
+
+    /// Deterministic original shared by every projection of this request.
+    #[must_use]
+    pub const fn spectrum(&self) -> &LcSpectrum<P> {
+        &self.base
+    }
+}
+
 impl<P: Scalar + 'static> LcSpectrum<P> {
     /// Lend the retained original physical point only after validating its derivative dependencies.
     pub(super) fn statistical_operating_point<'a>(
@@ -87,38 +247,16 @@ impl<P: Scalar + 'static> LcSpectrum<P> {
         companion: CompanionRef<P>,
         budget: &mut Budget,
     ) -> Result<Self, Error> {
-        let before = budget.usage();
-        self.validate(heap)?;
-        if self.extension().is_some() {
-            return Err(Error::Identity);
-        }
         let context = ArithmeticContext::new()?;
-        derivative.values(heap, &context, budget)?;
-        selected(self.inputs(), derivative.inputs())?;
-        let (model, sources, columns) = declaration(heap, self.inputs(), companion, budget)?;
-        let exact = LcRootJacobian::new(
-            self.law().clone(),
-            derivative.contract().exact().clone(),
+        let declaration = LcStatisticalDeclaration::new(
+            self,
+            heap,
+            derivative.contract().clone(),
+            companion,
+            &context,
             budget,
         )?;
-        let bytes = storage(&derivative, &exact, self.retained_payload_bytes())?;
-        budget.check(BudgetKind::StagedPayloadBytes, bytes, AT)?;
-        budget.check(BudgetKind::OutputBytes, bytes, AT)?;
-        let input = Input {
-            exact,
-            derivative,
-            companion,
-            model,
-            sources,
-            columns,
-            bytes,
-            usage: [before, budget.usage()],
-        };
-        Ok(Self::extended(Extension {
-            base: self,
-            input: Rc::new(input),
-            moments: None,
-        }))
+        declaration.attach_evaluated(heap, derivative, &context, budget)
     }
     /// Shared exact root adapter, absent for a deterministic-only spectrum.
     #[must_use]
@@ -233,6 +371,21 @@ pub(super) fn evaluate<P: Scalar + 'static>(
             })
         })
         .transpose()
+}
+
+/// Form native moments from the retained deterministic root without another square root.
+pub(super) fn evaluate_retained<P: Scalar + 'static>(
+    heap: &Heap,
+    plan: &LcSpectrum<P>,
+    constants: &[DecodedLiteral<P>; 3],
+    root: super::SpectralValue<P>,
+    context: &ArithmeticContext,
+    budget: &mut Budget,
+) -> Result<Moments<P>, Error> {
+    let input = &plan.extension().ok_or(Error::Identity)?.input;
+    budget.with_retained_payload(input.bytes, AT, |budget| {
+        numeric::evaluate_retained(heap, input, constants, root, context, budget)
+    })
 }
 
 /// New statistical plan record and boxed extension coexist; deterministic requests own neither.

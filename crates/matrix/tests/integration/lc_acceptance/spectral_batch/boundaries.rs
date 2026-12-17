@@ -11,8 +11,8 @@ use nrz_scalar::{ArithmeticContext, Scalar};
 #[test]
 fn lc_spectral_batch_literal_boundaries() -> TestResult {
     let fixture = Fixture::new(["5", "1/10", "1/2000"])?;
-    boundaries::<f32>(&fixture, [494, 5656, 3160, 4816])?;
-    boundaries::<f64>(&fixture, [494, 5992, 3272, 4928])
+    boundaries::<f32>(&fixture, [494, 5848, 3352, 5008])?;
+    boundaries::<f64>(&fixture, [494, 6184, 3464, 5120])
 }
 
 fn boundaries<P: Scalar + 'static>(fixture: &Fixture, profile: [u64; 4]) -> TestResult {
@@ -22,7 +22,7 @@ fn boundaries<P: Scalar + 'static>(fixture: &Fixture, profile: [u64; 4]) -> Test
     let mut budget = ledger()?;
     let batch = schedule(&schema, &case, &context, &mut budget)?;
     assert_eq!(budget.usage().work, 494);
-    assert_eq!(batch.inventory().key_bytes, 88);
+    assert_eq!(batch.inventory().key_bytes, 104);
     assert_eq!(schema.retained_payload_bytes(), 152);
     assert_eq!(case.plans[0].retained_payload_bytes(), 752);
     assert_eq!(batch.inventory().logical_payload_bytes, profile[2]);

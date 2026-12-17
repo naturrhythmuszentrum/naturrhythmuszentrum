@@ -3,8 +3,8 @@
 
 use super::{
     AT, ArithmeticContext, Budget, Entry, Header, Heap, HeapError, Key, LcSpectralBatch,
-    LcSpectralBatchLimits, LcSpectralSchema, LcSpectralStatus, LcSpectrum, Row, Scalar,
-    SpectralError, coefficients::Coefficients, storage,
+    LcSpectralBatchLimits, LcSpectralRequest, LcSpectralSchema, LcSpectralStatus, LcSpectrum,
+    LcStatisticalDeclaration, Row, Scalar, SpectralError, coefficients::Coefficients, storage,
 };
 use std::rc::Rc;
 
@@ -57,7 +57,72 @@ impl<P: Scalar + 'static> LcSpectralBatch<P> {
             usage: None,
         };
         for (point, plan) in points {
-            owner.admit(heap, *point, plan, capacity, budget)?;
+            owner.admit(heap, *point, plan, None, capacity, budget)?;
+        }
+        Ok(owner)
+    }
+
+    /// Admit sealed native requests without evaluating an operator derivative or root.
+    /// # Errors
+    /// Refuses foreign requests, repeated point keys and finite capacity or caller resources.
+    pub fn prepare_requests(
+        schema: &LcSpectralSchema,
+        heap: &Heap,
+        points: &[(u64, LcSpectralRequest<P>)],
+        limits: LcSpectralBatchLimits,
+        context: &ArithmeticContext,
+        budget: &mut Budget,
+    ) -> Result<Self, SpectralError> {
+        budget.work(1, AT)?;
+        if points.len() > limits.points {
+            return Err(HeapError::Capacity.into());
+        }
+        let capacity = points.len().min(limits.bindings);
+        let mut inventory = storage::planned::<P>(points.len(), capacity, budget)?;
+        if inventory.key_bytes > limits.key_bytes {
+            return Err(HeapError::Capacity.into());
+        }
+        let mut rows = Vec::new();
+        let mut entries = Vec::new();
+        rows.try_reserve_exact(points.len())
+            .map_err(|_| HeapError::Capacity)?;
+        entries
+            .try_reserve_exact(capacity)
+            .map_err(|_| HeapError::Capacity)?;
+        inventory.observed_capacity_bytes = storage::observed(&rows, &entries, budget)?;
+        let header = Header {
+            schema: schema.clone(),
+            scope: heap.scope,
+            precision: P::PRECISION,
+            revision: context.revision(),
+        };
+        let mut owner = Self {
+            header,
+            rows,
+            entries,
+            inventory,
+            coefficients: Coefficients::pending(),
+            attempted: false,
+            usage: None,
+        };
+        for (point, request) in points {
+            budget.work(1, AT)?;
+            match request {
+                LcSpectralRequest::Deterministic(plan) => {
+                    owner.admit(heap, *point, plan, None, capacity, budget)?;
+                }
+                LcSpectralRequest::Statistical(request) => {
+                    request.validate(heap, context, budget)?;
+                    owner.admit(
+                        heap,
+                        *point,
+                        request.spectrum(),
+                        Some(Rc::clone(request)),
+                        capacity,
+                        budget,
+                    )?;
+                }
+            }
         }
         Ok(owner)
     }
@@ -68,6 +133,7 @@ impl<P: Scalar + 'static> LcSpectralBatch<P> {
         heap: &Heap,
         point: u64,
         plan: &LcSpectrum<P>,
+        request: Option<Rc<LcStatisticalDeclaration<P>>>,
         capacity: usize,
         budget: &mut Budget,
     ) -> Result<(), SpectralError> {
@@ -84,7 +150,7 @@ impl<P: Scalar + 'static> LcSpectralBatch<P> {
         }
         for (index, entry) in self.entries.iter().enumerate() {
             budget.work(1, AT)?;
-            if same_inputs(&entry.key, plan, budget)? {
+            if same_inputs(&entry.key, plan, request.as_ref(), budget)? {
                 self.rows.push(Row {
                     point,
                     binding: index,
@@ -99,11 +165,13 @@ impl<P: Scalar + 'static> LcSpectralBatch<P> {
         self.entries.push(Entry {
             key: Key {
                 inputs: plan.inputs().clone(),
+                request,
             },
             plan: plan.clone(),
             status: LcSpectralStatus::Pending,
             result: None,
             failure: None,
+            statistical_failure: None,
             blocked_by: None,
         });
         self.rows.push(Row { point, binding });
@@ -115,6 +183,7 @@ impl<P: Scalar + 'static> LcSpectralBatch<P> {
 fn same_inputs<P: Scalar>(
     key: &Key<P>,
     plan: &LcSpectrum<P>,
+    request: Option<&Rc<LcStatisticalDeclaration<P>>>,
     budget: &mut Budget,
 ) -> Result<bool, SpectralError> {
     for (left, right) in key.inputs.iter().zip(plan.inputs()) {
@@ -123,5 +192,12 @@ fn same_inputs<P: Scalar>(
             return Ok(false);
         }
     }
-    Ok(true)
+    match (&key.request, request) {
+        (None, None) => Ok(true),
+        (Some(left), Some(right)) => {
+            budget.work(1, AT)?;
+            Ok(Rc::ptr_eq(left, right))
+        }
+        _ => Ok(false),
+    }
 }

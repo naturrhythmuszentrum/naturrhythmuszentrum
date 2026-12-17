@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Each admitted invariant executes once; independent successes survive later failure.
 
+use super::super::statistics;
 use super::{
     AT, ArithmeticContext, Budget, Heap, HeapError, LcSpectralBatch, LcSpectralEvaluation,
     LcSpectralStatus as Status, Scalar, SpectralError,
@@ -39,7 +40,9 @@ impl<P: Scalar + 'static> LcSpectralBatch<P> {
             return Ok(());
         }
         for index in 0..self.entries.len() {
+            let request = self.entries[index].key.request.clone();
             let result = budget.with_retained_payload(resident, AT, |budget| {
+                let attempt_start = budget.usage();
                 budget.check(
                     BudgetKind::OutputBytes,
                     self.inventory.observed_capacity_bytes,
@@ -51,17 +54,49 @@ impl<P: Scalar + 'static> LcSpectralBatch<P> {
                     .values
                     .as_ref()
                     .ok_or(SpectralError::Identity)?;
-                heap.evaluate_lc_spectrum_from_constants(
+                let plan = request
+                    .as_ref()
+                    .map(|request| request.as_ref().clone().attach(heap, context, budget))
+                    .transpose()?;
+                let mut value = heap.evaluate_lc_spectrum_from_constants(
                     &self.entries[index].plan,
                     constants,
                     context,
                     budget,
-                )
+                )?;
+                if let Some(plan) = plan {
+                    match statistics::evaluate_retained(
+                        heap,
+                        &plan,
+                        constants,
+                        value.values[0],
+                        context,
+                        budget,
+                    ) {
+                        Ok(moments) => {
+                            value.plan = statistics::evaluated(&plan, Some(moments));
+                            value.usage = [attempt_start, budget.usage()];
+                        }
+                        Err(cause) => return Ok((value, Some(cause))),
+                    }
+                }
+                Ok((value, None))
             });
             match result {
-                Ok(value) => {
+                Ok((value, statistical_failure)) => {
                     self.entries[index].result = Some(value);
                     self.entries[index].status = Status::Successful;
+                    if let Some(cause) = statistical_failure {
+                        let blocked = resource(&cause);
+                        self.entries[index].statistical_failure = Some(cause);
+                        if blocked {
+                            for entry in self.entries.iter_mut().skip(index + 1) {
+                                entry.status = Status::Blocked;
+                                entry.blocked_by = Some(index);
+                            }
+                            break;
+                        }
+                    }
                 }
                 Err(cause) if resource(&cause) => {
                     self.stop(index, cause);
@@ -104,6 +139,35 @@ impl<P: Scalar + 'static> LcSpectralBatch<P> {
             budget.work(2, AT)?;
             result.validate(heap, context)
         })?;
+        Ok(result)
+    }
+
+    /// Return moments only from the same sealed statistical request and retained root.
+    /// # Errors
+    /// Refuses a deterministic request, a statistical failure or stale live dependencies.
+    pub fn statistical_result<'a>(
+        &'a self,
+        row: usize,
+        heap: &Heap,
+        context: &ArithmeticContext,
+        budget: &mut Budget,
+    ) -> Result<&'a LcSpectralEvaluation<P>, SpectralError> {
+        let result = self.result(row, heap, context, budget)?;
+        let entry = self
+            .entries
+            .get(self.rows.get(row).ok_or(SpectralError::Identity)?.binding)
+            .ok_or(SpectralError::Identity)?;
+        if let Some(cause) = &entry.statistical_failure {
+            return Err(cause.clone());
+        }
+        if result
+            .plan
+            .extension()
+            .and_then(|extension| extension.moments)
+            .is_none()
+        {
+            return Err(SpectralError::Identity);
+        }
         Ok(result)
     }
 
