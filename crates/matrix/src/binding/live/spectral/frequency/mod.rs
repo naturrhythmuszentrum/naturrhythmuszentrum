@@ -4,7 +4,7 @@
 mod plan;
 mod publication;
 mod values;
-pub use plan::LcFrequencyPublication;
+pub use plan::{LcFrequencyDeclaration, LcFrequencyPublication};
 pub use publication::PublishedLcFrequency;
 
 use super::{AT, SpectralError as Error, angular};

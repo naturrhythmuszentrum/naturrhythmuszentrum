@@ -3,8 +3,9 @@
 
 use super::{AT, Error};
 use crate::{
-    CompanionAdapter, ConversionContract, EntryTicket, HeapError, LcSpectralEvaluation,
-    OperationError, PiConstant, ReadingAdapter, ReadingCoverage,
+    CompanionAdapter, ConversionContract, EntryTicket, Heap, HeapError, LcSpectralBatch,
+    LcSpectralEvaluation, LcStatisticalDeclaration, OperationError, PiConstant, ReadingAdapter,
+    ReadingCoverage,
 };
 use nrz_bindings::{
     Budget, LimitsOverride,
@@ -19,6 +20,138 @@ use std::rc::Rc;
 /// Prepared connected output consumes an existing native evaluation without evaluating its root again.
 #[derive(Clone, Debug)]
 pub struct LcFrequencyPublication<P: Scalar>(pub(super) Rc<Plan<P>>);
+
+/// Complete connected-frequency meaning before the retained statistical root executes.
+#[derive(Clone, Debug)]
+pub struct LcFrequencyDeclaration<P: Scalar> {
+    /// Original sealed statistical request, never reconstructed from equal values.
+    request: Rc<LcStatisticalDeclaration<P>>,
+    /// Complete angular and cyclic output meanings.
+    definition: LcFrequencyDefinition,
+    /// Checked exact full-cycle conversion retained through attachment.
+    conversion: ConversionContract,
+    /// Original exact graph shared with selected L/C readings.
+    graph: Rc<Cas>,
+    /// Five reading roles in the complete twelve-region group.
+    coverage: ReadingCoverage<usize>,
+    /// Seven companion roles and their original target positions.
+    companions: Vec<CompanionAdapter<usize>>,
+    /// Original source closure for later atomic publication.
+    sources: Vec<crate::binding::live::selected::SelectedReading>,
+    /// Conservative complete publication metadata allowance.
+    bytes: u64,
+}
+
+impl<P: Scalar + 'static> LcFrequencyDeclaration<P> {
+    /// Original graph that owns the declared output symbols.
+    #[must_use]
+    pub const fn graph(&self) -> &Rc<Cas> {
+        &self.graph
+    }
+
+    /// Every declared value and companion output symbol, in inventory order.
+    pub fn output_symbols(&self) -> impl Iterator<Item = &nrz_bindings::readings::algebra::Handle> {
+        self.coverage
+            .readings()
+            .iter()
+            .map(|reading| reading.reading().symbol())
+            .chain(
+                self.companions
+                    .iter()
+                    .map(|companion| companion.companion().symbol()),
+            )
+    }
+
+    /// Validate every connected output role before a numerical root executes.
+    /// # Errors
+    /// Refuses mismatched law, map, symbols, source closure or caller resources.
+    pub fn new(
+        request: Rc<LcStatisticalDeclaration<P>>,
+        definition: LcFrequencyDefinition,
+        conversion: &ConversionContract,
+        budget: &mut Budget,
+    ) -> Result<Self, Error> {
+        budget.work(1, AT)?;
+        let spectrum = request.spectrum();
+        if !spectrum.law().shares_allocation(definition.angular().law())
+            || conversion.map() != definition.map()
+            || conversion.input.shape().extent().entries() != 1
+        {
+            return Err(Error::Identity);
+        }
+        let (coverage, companions) = inventory(&definition, budget)?;
+        for input in spectrum.inputs() {
+            for output in coverage.readings() {
+                budget.work(1, AT)?;
+                if input.reading().family().root() == output.reading().family().root() {
+                    return Err(Error::Identity);
+                }
+            }
+        }
+        let sources = super::super::publication::sources(spectrum.inputs(), budget)?;
+        let bytes = storage::<P>(&coverage, &companions, sources.len(), &definition, budget)?;
+        budget.check(BudgetKind::OutputBytes, bytes, AT)?;
+        let graph = Rc::clone(&spectrum.inputs()[0].group.graph);
+        Ok(Self {
+            request,
+            definition,
+            conversion: conversion.clone(),
+            graph,
+            coverage,
+            companions,
+            sources,
+            bytes,
+        })
+    }
+
+    /// Attach only the completed row admitted under this exact statistical request.
+    /// # Errors
+    /// Refuses foreign rows, stale evidence, uncertified pi or cumulative resources.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the named retained row, pi authority, exact policy and caller ledger are independent attachment inputs"
+    )]
+    pub fn attach(
+        self,
+        batch: &LcSpectralBatch<P>,
+        row: usize,
+        heap: &Heap,
+        pi: &PiConstant<P>,
+        exact: &LimitsOverride,
+        context: &ArithmeticContext,
+        budget: &mut Budget,
+    ) -> Result<LcFrequencyPublication<P>, Error> {
+        budget.work(1, AT)?;
+        let admitted = batch.statistical_request(row).ok_or(Error::Identity)?;
+        if !Rc::ptr_eq(admitted, &self.request) {
+            return Err(Error::Identity);
+        }
+        let evaluation = batch.statistical_result(row, heap, context, budget)?;
+        self.conversion
+            .certify_pi(pi, exact, context, budget)
+            .map_err(OperationError::from)?;
+        let cache = self
+            .conversion
+            .cache
+            .try_borrow()
+            .map_err(|_| Error::Identity)?;
+        budget.work(crate::conversion::cache::ConstantCache::lookup_work(), AT)?;
+        let certified = cache
+            .find_pi(&self.conversion.map, pi, context)
+            .ok_or(Error::Identity)?;
+        Ok(LcFrequencyPublication(Rc::new(Plan {
+            evaluation: evaluation.clone(),
+            definition: self.definition,
+            graph: self.graph,
+            coverage: self.coverage,
+            companions: self.companions,
+            sources: self.sources,
+            map: Rc::clone(&certified.map),
+            pi: certified.pi.clone(),
+            bytes: self.bytes,
+        })))
+    }
+}
 
 /// Shared immutable input proof and complete output layout, with no published output prefix.
 #[derive(Debug)]

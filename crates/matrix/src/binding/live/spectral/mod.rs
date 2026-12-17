@@ -16,7 +16,7 @@ pub use angular::{
 };
 mod frequency;
 pub(crate) use frequency::Origin as FrequencyOrigin;
-pub use frequency::{LcFrequencyPublication, PublishedLcFrequency};
+pub use frequency::{LcFrequencyDeclaration, LcFrequencyPublication, PublishedLcFrequency};
 mod impedance;
 mod input;
 pub use impedance::{LcImpedancePublication, PublishedLcImpedance};
