@@ -514,24 +514,30 @@ impl FutureRayRequest {
             if left.id != right.id || left.shift != right.shift {
                 return Ok(false);
             }
-            let equal = match (&left.source, &right.source) {
-                (FutureRaySource::Timing(a, ac), FutureRaySource::Timing(z, zc)) => {
-                    a.same_charged(z, b)? && ac.to_bytes(b)? == zc.to_bytes(b)?
-                }
-                (FutureRaySource::ClockPhase(a, ac), FutureRaySource::ClockPhase(z, zc)) => {
-                    a.same_charged(z, b)? && ac.to_bytes(b)? == zc.to_bytes(b)?
-                }
-                (
-                    FutureRaySource::TimingClockPhase(a, ac),
-                    FutureRaySource::TimingClockPhase(z, zc),
-                ) => a.same_charged(z, b)? && ac.to_bytes(b)? == zc.to_bytes(b)?,
-                _ => false,
-            };
-            if !equal {
+            if !left.source.same_charged(&right.source, b)? {
                 return Ok(false);
             }
         }
         Ok(true)
+    }
+}
+
+impl FutureRaySource {
+    /// Compare one original branch source and its portable certificate without
+    /// cloning a complete future-ray request around the branch.
+    pub(crate) fn same_charged(&self, other: &Self, b: &mut Budget) -> Result<bool, Fault> {
+        Ok(match (self, other) {
+            (Self::Timing(a, ac), Self::Timing(z, zc)) => {
+                a.same_charged(z, b)? && ac.to_bytes(b)? == zc.to_bytes(b)?
+            }
+            (Self::ClockPhase(a, ac), Self::ClockPhase(z, zc)) => {
+                a.same_charged(z, b)? && ac.to_bytes(b)? == zc.to_bytes(b)?
+            }
+            (Self::TimingClockPhase(a, ac), Self::TimingClockPhase(z, zc)) => {
+                a.same_charged(z, b)? && ac.to_bytes(b)? == zc.to_bytes(b)?
+            }
+            _ => false,
+        })
     }
 }
 
