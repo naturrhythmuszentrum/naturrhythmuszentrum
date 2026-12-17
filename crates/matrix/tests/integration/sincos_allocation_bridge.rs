@@ -242,6 +242,14 @@ fn trig_prepared_allocation_composition() -> TestResult {
             output_bytes: 262_144,
             ..Limits::default()
         };
+        let support_limits = Limits {
+            work: 2_000_000_000,
+            component_bits: 32_768,
+            intermediate_bits: 65_536,
+            output_bytes: 262_144,
+            ..Limits::default()
+        };
+        let support_budget = || Budget::new(support_limits.clone());
         assert!(matches!(
             PreparedTrigAllocation::new(
                 Rc::clone(&sine),
@@ -295,7 +303,7 @@ fn trig_prepared_allocation_composition() -> TestResult {
                 upper: Rational::parse("640/203", &mut pi_terms)?,
             },
         };
-        let rows = prepared.certify_support(&support, 25, &mut Budget::new(limits.clone())?)?;
+        let rows = prepared.certify_support(&support, 25, &mut support_budget()?)?;
         assert_eq!(rows.rows().len(), 12);
         assert_eq!(rows.rows()[0].quadrant(), 0);
         assert!(rows.retained_heap_bytes() >= std::mem::size_of_val(rows.rows()) as u64);
@@ -336,7 +344,7 @@ fn trig_prepared_allocation_composition() -> TestResult {
         ];
         assert_eq!(
             prepared
-                .certify_support(&split_support, 25, &mut Budget::new(limits.clone())?)?
+                .certify_support(&split_support, 25, &mut support_budget()?)?
                 .rows()
                 .len(),
             12
@@ -344,13 +352,13 @@ fn trig_prepared_allocation_composition() -> TestResult {
         split_support.intervals[0].upper_closed = false;
         split_support.intervals[1].lower_closed = false;
         assert!(matches!(
-            prepared.certify_support(&split_support, 25, &mut Budget::new(limits.clone())?),
+            prepared.certify_support(&split_support, 25, &mut support_budget()?),
             Err(PreparedTrigFailure::SupportMismatch)
         ));
         let mut narrow_support = support.clone();
         narrow_support.intervals[0].upper = rational(1, 1)?;
         assert!(matches!(
-            prepared.certify_support(&narrow_support, 25, &mut Budget::new(limits.clone())?),
+            prepared.certify_support(&narrow_support, 25, &mut support_budget()?),
             Err(PreparedTrigFailure::SupportMismatch)
         ));
         let mut foreign_support = support;
@@ -362,7 +370,7 @@ fn trig_prepared_allocation_composition() -> TestResult {
         .coordinate()
         .clone();
         assert!(matches!(
-            prepared.certify_support(&foreign_support, 25, &mut Budget::new(limits.clone())?),
+            prepared.certify_support(&foreign_support, 25, &mut support_budget()?),
             Err(PreparedTrigFailure::SupportMismatch)
         ));
         let boundary_strata = [

@@ -546,6 +546,7 @@ fn point<P: TrigFormat>(milliampere: bool, rational: bool, trig_case: TrigCase) 
             staged_bytes: 4096,
             output_bytes: 8192,
         });
+        let before_residence = heap.residence(&mut account, 1000)?;
         let attempted = heap.prepare_retained_sincos(
             &owner,
             &original,
@@ -566,6 +567,11 @@ fn point<P: TrigFormat>(milliampere: bool, rational: bool, trig_case: TrigCase) 
                     nrz_matrix::PreparedTrigFailure::SupportMismatch
                 ))
             ));
+            let after_residence = heap.residence(&mut account, 1000)?;
+            assert_eq!(
+                format!("{before_residence:?}"),
+                format!("{after_residence:?}")
+            );
             return Ok(());
         }
         let law = attempted?;

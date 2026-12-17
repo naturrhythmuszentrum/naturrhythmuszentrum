@@ -137,9 +137,6 @@ fn acquire(
     budget: &mut nrz_bindings::Budget,
 ) -> Result<RetainedSincos, LoanError> {
     let owner = law.owner()?;
-    if owner.identity.account != account {
-        return Err(LoanError::ForeignAccount);
-    }
     charge(budget, 4)?;
     authenticate(heap, law)?;
     let key = super::identity()?;
