@@ -10,15 +10,15 @@ use nrz_bindings::{
     readings::algebra::{Fault, Location, limits::BudgetKind},
 };
 use nrz_matrix::{
-    AxisPhasePlan, CheckedOperation, CompanionAdapter, CompanionRef, ConversionContract,
-    CoordinateContract, ExecutionLimits, ForwardChain, ForwardError, ForwardInput,
-    ForwardOperation, ForwardRestore, Heap, LcDrivenContinuations, LcDrivenError, LcDrivenLimits,
-    LcDrivenPoint, LcFrequencyDeclaration, LcImpedancePublication, LcSpectralBatch,
+    AxisPhasePlan, AxisPhaseValueDeclaration, CheckedOperation, CompanionAdapter, CompanionRef,
+    ConversionContract, CoordinateContract, ExecutionLimits, ForwardChain, ForwardError,
+    ForwardInput, ForwardOperation, ForwardRestore, Heap, LcDrivenContinuations, LcDrivenError,
+    LcDrivenLimits, LcDrivenPoint, LcFrequencyDeclaration, LcImpedancePublication, LcSpectralBatch,
     LcSpectralBatchLimits, LcSpectralEvaluation, LcSpectralRequest, LcSpectralSchema,
     LcSpectralStatus, LcStatisticalDeclaration, Outcome, PhasorOperand, PhasorSolveDeclaration,
-    PhasorSolvePublicationDeclaration, PiConstant, PublishedBundle, PublishedLcFrequency,
-    PublishedLcImpedance, PublishedPhasorSolve, ReadingBinding, ReadingCoverage,
-    ReciprocalDerivativeContract, SpectralError, ValueBinding,
+    PhasorSolvePublicationDeclaration, PiConstant, PublishedAxisPhaseValue, PublishedBundle,
+    PublishedLcFrequency, PublishedLcImpedance, PublishedPhasorSolve, ReadingBinding,
+    ReadingCoverage, ReciprocalDerivativeContract, SpectralError, ValueBinding,
 };
 use nrz_scalar::{ArithmeticContext, LiteralLimits, Scalar};
 use std::rc::Rc;
@@ -122,6 +122,8 @@ pub struct LcCurrentSlot<P: Scalar> {
     companions: Vec<CompanionAdapter<usize>>,
     /// Both exact sign alternatives and common pi authority.
     phase: AxisPhasePlan<P>,
+    /// One predeclared selected angle group shared by both exact alternatives.
+    phase_value: Option<LcPhaseValueSlot>,
     /// One explicitly supplied rational sign enclosure.
     enclosure: RationalEnclosure,
     /// Finite exact literal conversion policy for the later solve.
@@ -146,9 +148,66 @@ impl<P: Scalar> LcCurrentSlot<P> {
             coverage,
             companions,
             phase,
+            phase_value: None,
             enclosure,
             literals,
         }
+    }
+
+    /// Attach the selected angle group before the original sign attempt.
+    #[must_use]
+    pub fn with_phase_value(mut self, slot: LcPhaseValueSlot) -> Self {
+        self.phase_value = Some(slot);
+        self
+    }
+}
+
+/// Original selected angle output symbols shared by both exact sign branches.
+#[derive(Clone, Debug)]
+pub struct LcPhaseValueSlot {
+    /// Ordered exact positive and negative branch symbols.
+    branches: [nrz_bindings::readings::algebra::Handle; 2],
+    /// Graph that owns the common selected output symbols.
+    graph: Rc<nrz_bindings::readings::algebra::Cas>,
+    /// One angle reading with complete selected entry coverage.
+    coverage: ReadingCoverage<usize>,
+    /// Total and numerical radii of that angle.
+    companions: [CompanionAdapter<usize>; 2],
+}
+
+impl LcPhaseValueSlot {
+    /// Retain the complete common angle group for validation at plan bind.
+    #[must_use]
+    pub const fn new(
+        branches: [nrz_bindings::readings::algebra::Handle; 2],
+        graph: Rc<nrz_bindings::readings::algebra::Cas>,
+        coverage: ReadingCoverage<usize>,
+        companions: [CompanionAdapter<usize>; 2],
+    ) -> Self {
+        Self {
+            branches,
+            graph,
+            coverage,
+            companions,
+        }
+    }
+
+    /// All symbols claimed by this selected group.
+    fn output_symbols(&self) -> impl Iterator<Item = &nrz_bindings::readings::algebra::Handle> {
+        self.coverage
+            .readings()
+            .iter()
+            .map(|reading| reading.reading().symbol())
+            .chain(
+                self.companions
+                    .iter()
+                    .map(|companion| companion.companion().symbol()),
+            )
+    }
+
+    /// Original output symbol owner.
+    const fn graph(&self) -> &Rc<nrz_bindings::readings::algebra::Cas> {
+        &self.graph
     }
 }
 
@@ -403,6 +462,96 @@ fn check_current_outputs<P: Scalar + 'static>(
         for bound in frequency.iter().flatten() {
             if Rc::ptr_eq(graph, bound.declaration.graph()) {
                 for left in outputs() {
+                    for right in bound.declaration.output_symbols() {
+                        budget.work(1, AT)?;
+                        if left == right {
+                            return Err(LcPlanError::OutputConflict);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A selected phase group has one writer and cannot reuse any peer output symbol.
+fn check_phase_outputs<P: Scalar + 'static>(
+    inputs: &[LcSlotBinding<P>],
+    frequency: &[Option<BoundFrequency<P>>],
+    budget: &mut Budget,
+) -> Result<(), LcPlanError> {
+    for (index, input) in inputs.iter().enumerate() {
+        let Some(phase) = input
+            .current
+            .as_ref()
+            .and_then(|current| current.phase_value.as_ref())
+        else {
+            continue;
+        };
+        if input.impedance.is_none() {
+            return Err(LcPlanError::NoImpedance);
+        }
+        for peer in inputs {
+            let Some(other_impedance) = &peer.impedance else {
+                continue;
+            };
+            if !Rc::ptr_eq(phase.graph(), &other_impedance.graph) {
+                continue;
+            }
+            for left in phase.output_symbols() {
+                for right in other_impedance
+                    .coverage
+                    .readings()
+                    .iter()
+                    .map(|adapter| adapter.reading().symbol())
+                    .chain(
+                        other_impedance
+                            .companions
+                            .iter()
+                            .map(|adapter| adapter.companion().symbol()),
+                    )
+                    .chain(peer.current.iter().flat_map(|current| {
+                        current
+                            .coverage
+                            .readings()
+                            .iter()
+                            .map(|adapter| adapter.reading().symbol())
+                            .chain(
+                                current
+                                    .companions
+                                    .iter()
+                                    .map(|adapter| adapter.companion().symbol()),
+                            )
+                    }))
+                {
+                    budget.work(1, AT)?;
+                    if left == right {
+                        return Err(LcPlanError::OutputConflict);
+                    }
+                }
+            }
+        }
+        for earlier in &inputs[..index] {
+            if let Some(other) = earlier
+                .current
+                .as_ref()
+                .and_then(|current| current.phase_value.as_ref())
+                && Rc::ptr_eq(phase.graph(), other.graph())
+            {
+                for left in phase.output_symbols() {
+                    for right in other.output_symbols() {
+                        budget.work(1, AT)?;
+                        if left == right {
+                            return Err(LcPlanError::OutputConflict);
+                        }
+                    }
+                }
+            }
+        }
+        for bound in frequency.iter().flatten() {
+            if Rc::ptr_eq(phase.graph(), bound.declaration.graph()) {
+                for left in phase.output_symbols() {
                     for right in bound.declaration.output_symbols() {
                         budget.work(1, AT)?;
                         if left == right {
@@ -844,6 +993,7 @@ impl LcPlan {
         let mut batch = Some(batch);
         let driven = if any_current {
             check_current_outputs(inputs, &frequency, budget)?;
+            check_phase_outputs(inputs, &frequency, budget)?;
             let limits = self.driven_limits.ok_or(LcPlanError::Capacity)?;
             let mut rows = Vec::new();
             rows.try_reserve_exact(inputs.len())
@@ -867,11 +1017,27 @@ impl LcPlan {
                         budget,
                     )
                     .map_err(|cause| LcPlanError::from(LcDrivenError::from(cause)))?;
-                    LcDrivenPoint::declared(
+                    let phase_value = current
+                        .phase_value
+                        .as_ref()
+                        .map(|slot| {
+                            AxisPhaseValueDeclaration::new(
+                                current.phase.clone(),
+                                &slot.branches,
+                                Rc::clone(&slot.graph),
+                                slot.coverage.clone(),
+                                slot.companions.clone(),
+                                budget,
+                            )
+                        })
+                        .transpose()
+                        .map_err(|cause| LcPlanError::from(LcDrivenError::from(cause)))?;
+                    LcDrivenPoint::declared_with_phase(
                         slot.point,
                         publication.clone(),
                         declared,
                         current.phase.clone(),
+                        phase_value,
                         current.enclosure.clone(),
                         budget,
                     )?
@@ -926,6 +1092,22 @@ pub struct LcBoundPlan<P: Scalar> {
 }
 
 impl<P: Scalar + 'static> LcBoundPlan<P> {
+    /// Borrow the selected phase group while its original impedance and sign remain live.
+    /// # Errors
+    /// Refuses an undeclared point, absent selected value, stale sources or caller resources.
+    pub fn phase_value<'a>(
+        &'a self,
+        point: u64,
+        heap: &Heap,
+        context: &ArithmeticContext,
+        budget: &mut Budget,
+    ) -> Result<&'a PublishedAxisPhaseValue<P>, LcPlanError> {
+        let row = self
+            .row_for_point(point, Some(budget))?
+            .ok_or(LcPlanError::UnknownPoint)?;
+        let driven = self.driven.as_ref().ok_or(LcPlanError::NoCurrent)?;
+        Ok(driven.phase_value(row, heap, context, budget)?)
+    }
     /// Historical impedance, decision, current and phase outcomes for a declared driven row.
     #[must_use]
     pub fn driven_statuses(&self, point: u64) -> Option<[nrz_matrix::LcDrivenStatus; 4]> {

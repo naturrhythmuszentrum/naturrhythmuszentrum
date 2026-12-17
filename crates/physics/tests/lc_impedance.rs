@@ -77,22 +77,120 @@ mod test_api {
 mod axis_fixture;
 
 use nrz_bindings::{
-    AxisPhaseImpedance, Budget, Descriptor, Kind, LcDrivenImpedance, Limits, Measure,
-    ReferenceDefinition, Role,
+    AxisPhaseImpedance, Budget, CompanionKind, Descriptor, Kind, LcDrivenImpedance, Limits,
+    Measure, ReferenceDefinition, Role,
     readings::{
-        EntryMeaning,
+        CompanionParameters, CompanionReading, CompanionReadingKind, CoordinateFamily,
+        EntryMeaning, Representation, RepresentationDefinition,
         algebra::{FaultKind, Rational, limits::BudgetKind},
     },
 };
 use nrz_matrix::{
-    AxisPhasePlan, LcDrivenError, LcDrivenLimits, LcDrivenStatus, LcSpectralBatchLimits,
-    LcSpectralSchema, PiConstant,
+    AxisPhasePlan, CompanionAdapter, EntryTicket, LcDrivenError, LcDrivenLimits, LcDrivenStatus,
+    LcSpectralBatchLimits, LcSpectralSchema, PiConstant, ReadingAdapter, ReadingCoverage,
 };
-use nrz_physics::{LcCurrentSlot, LcImpedanceSlot, LcPlan, LcPlanError, LcPlanSlot, LcSlotBinding};
+use nrz_physics::{
+    LcCurrentSlot, LcImpedanceSlot, LcPhaseValueSlot, LcPlan, LcPlanError, LcPlanSlot,
+    LcSlotBinding,
+};
 use nrz_scalar::{
     ArithmeticContext, Finite, LiteralLimits, NumericLiteral, PiLimits, Precision, Scalar,
 };
 use reading_testing::TestResult;
+
+fn phase_output<P: Scalar + 'static>(
+    plan: &AxisPhasePlan<P>,
+    malformed: bool,
+) -> TestResult<LcPhaseValueSlot> {
+    use nrz_bindings::readings::algebra::readings::{AffineMap, EntryIndex, SelectionSpec};
+    use std::rc::Rc;
+    let mut budget = budget()?;
+    let mut source = reading_testing::Fixture::new(&[
+        ("z", reading_testing::matrix(1, 1)),
+        ("phase", reading_testing::real()),
+        ("selected", reading_testing::real()),
+        ("p", reading_testing::matrix(1, 1)),
+        ("r", reading_testing::matrix(1, 1)),
+        ("e", reading_testing::matrix(1, 1)),
+        ("q", reading_testing::matrix(1, 1)),
+    ])?;
+    let angle = Descriptor::new(Kind::Angle, Measure::coherent(), Role::Difference)?;
+    let meaning = EntryMeaning::new(
+        angle.clone(),
+        ReferenceDefinition::unit("phase", &angle)?,
+        None,
+        &mut budget,
+    )?;
+    let root = source.symbol("z")?;
+    let family = CoordinateFamily::new(
+        &source.cas,
+        &source.context,
+        &root,
+        vec![meaning.clone()],
+        &mut budget,
+    )?;
+    let reading = source.define(
+        &family,
+        "phase",
+        SelectionSpec::Entry(EntryIndex { row: 0, column: 0 }),
+        AffineMap::identity(1, &mut budget)?,
+        vec![meaning],
+    )?;
+    let selected = source.symbol("selected")?;
+    let representation = Representation::prove(
+        &mut source.cas,
+        &reading,
+        RepresentationDefinition::Defined {
+            symbol: selected,
+            expansion: AffineMap::identity(1, &mut budget)?,
+        },
+        &mut budget,
+    )?;
+    let ticket = EntryTicket {
+        region: 0,
+        index: 0,
+    };
+    let adapter = ReadingAdapter::new(representation, vec![ticket.clone()], &mut budget)?;
+    let mut companions = Vec::new();
+    for (region, parameter, output, kind) in [
+        (1, "p", "r", CompanionKind::DeterministicBound),
+        (2, "e", "q", CompanionKind::NumericalError),
+    ] {
+        let parameters = CompanionParameters::new(
+            &source.cas,
+            &source.context,
+            &source.symbol(parameter)?,
+            CompanionReadingKind::Radius(kind),
+            std::slice::from_ref(&reading),
+            &mut budget,
+        )?;
+        let symbol = source.symbol(output)?;
+        let companion = CompanionReading::define(
+            &mut source.cas,
+            &symbol,
+            &parameters,
+            std::slice::from_ref(&reading),
+            &mut budget,
+        )?;
+        companions.push(CompanionAdapter::new(
+            companion,
+            vec![EntryTicket { region, index: 0 }],
+            vec![adapter.clone()],
+            &mut budget,
+        )?);
+    }
+    let coverage = ReadingCoverage::new(vec![ticket], vec![adapter], vec![], &mut budget)?;
+    let mut branches = plan.case().phases().clone();
+    if malformed {
+        branches.swap(0, 1);
+    }
+    Ok(LcPhaseValueSlot::new(
+        branches,
+        Rc::new(source.cas),
+        coverage,
+        companions.try_into().map_err(|_| "phase radii")?,
+    ))
+}
 
 fn budget() -> TestResult<Budget> {
     Ok(Budget::new(Limits::default())?)
@@ -142,31 +240,64 @@ fn pi<P: Scalar + 'static>(context: &ArithmeticContext) -> TestResult<PiConstant
 /// ´test:integration:lc-physics-declared-driven-current´
 #[test]
 fn lc_physics_declared_driven_current() -> TestResult {
-    driven::<f32>(false, false)?;
-    driven::<f64>(false, false)
+    driven::<f32>(false, false, false, false)?;
+    driven::<f64>(false, false, false, false)
 }
 
 /// A zero-straddling enclosure leaves the successful impedance and one named continuation.
 /// ´test:integration:lc-physics-declared-driven-undecided´
 #[test]
 fn lc_physics_declared_driven_undecided() -> TestResult {
-    driven::<f32>(true, false)?;
-    driven::<f64>(true, false)
+    driven::<f32>(true, false, false, false)?;
+    driven::<f64>(true, false, false, false)
 }
 
 /// A point with impedance but no current keeps its separate producer route.
 /// ´test:integration:lc-physics-declared-driven-mixed-peer´
 #[test]
 fn lc_physics_declared_driven_mixed_peer() -> TestResult {
-    driven::<f32>(false, true)?;
-    driven::<f64>(false, true)
+    driven::<f32>(false, true, false, false)?;
+    driven::<f64>(false, true, false, false)
+}
+
+/// Selected phase groups survive an RHS-only write and retire with their original L/C source.
+/// ´test:integration:lc-physics-declared-phase-value-retirement´
+#[test]
+fn lc_physics_declared_phase_value_retirement() -> TestResult {
+    driven::<f32>(false, false, true, false)?;
+    driven::<f64>(false, false, true, false)
+}
+
+/// A substituted exact branch refuses before the autonomous root is attempted.
+/// ´test:integration:lc-physics-phase-alternative-refuses-at-bind´
+#[test]
+fn lc_physics_phase_alternative_refuses_at_bind() -> TestResult {
+    driven::<f32>(false, false, true, true)?;
+    driven::<f64>(false, false, true, true)
+}
+
+/// A refused RHS-dependent current leaves the independently selected angle available.
+/// ´test:integration:lc-physics-phase-survives-current-refusal´
+#[test]
+fn lc_physics_phase_survives_current_refusal() -> TestResult {
+    driven::<f32>(false, true, true, false)?;
+    driven::<f64>(false, true, true, false)
 }
 
 #[expect(
     clippy::too_many_lines,
     reason = "the fixture binds three complete original equations before the one numerical attempt"
 )]
-fn driven<P: Scalar + 'static>(widen: bool, mixed: bool) -> TestResult {
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "four fixture switches isolate independent phase and current refusal controls"
+)]
+fn driven<P: Scalar + 'static>(
+    widen: bool,
+    mixed: bool,
+    phase_value: bool,
+    malformed_phase: bool,
+) -> TestResult {
     let context = ArithmeticContext::new()?;
     let physical = spectral_testing::Fixture::new(["5", "1/10", "1/2000"])?;
     let mut values = Vec::new();
@@ -261,7 +392,10 @@ fn driven<P: Scalar + 'static>(widen: bool, mixed: bool) -> TestResult {
         } else {
             bounds
         };
-        let current = LcCurrentSlot::new(
+        let output = phase_value
+            .then(|| phase_output(&phase, malformed_phase && frequency == 1000))
+            .transpose()?;
+        let mut current = LcCurrentSlot::new(
             transfer,
             voltage,
             coverage,
@@ -270,6 +404,9 @@ fn driven<P: Scalar + 'static>(widen: bool, mixed: bool) -> TestResult {
             axis_fixture::enclosure(&original, declared_bounds[0], declared_bounds[1])?,
             LiteralLimits::default(),
         );
+        if let Some(output) = output {
+            current = current.with_phase_value(output);
+        }
         let impedance = LcImpedanceSlot::new(
             definition,
             row.graph,
@@ -288,6 +425,12 @@ fn driven<P: Scalar + 'static>(widen: bool, mixed: bool) -> TestResult {
         work: 10_000_000,
         ..Limits::default()
     })?;
+    if malformed_phase {
+        let refusal = plan.bind(&heap, &inputs, &context, &mut allowance);
+        assert!(matches!(refusal, Err(LcPlanError::Impedance(cause))
+            if matches!(cause.as_ref(), LcDrivenError::Decision(_))));
+        return Ok(());
+    }
     if !mixed {
         let duplicated = vec![inputs[0].clone(), inputs[0].clone(), inputs[2].clone()];
         assert!(matches!(
@@ -297,6 +440,22 @@ fn driven<P: Scalar + 'static>(widen: bool, mixed: bool) -> TestResult {
     }
     let mut bound = plan.bind(&heap, &inputs, &context, &mut allowance)?;
     assert_eq!(bound.driven_statuses(9), Some([LcDrivenStatus::Pending; 4]));
+    if mixed && phase_value {
+        let original = heap.reading_entries(&voltages[0])?;
+        heap.replace_reading_entries(&voltages[0], &original, &mut allowance)?;
+        bound.execute(&mut heap, &context, &mut allowance)?;
+        assert_eq!(
+            bound.driven_statuses(9).map(|row| row[2]),
+            Some(LcDrivenStatus::BindingRefused)
+        );
+        assert_eq!(
+            bound.driven_statuses(9).map(|row| row[3]),
+            Some(LcDrivenStatus::Successful)
+        );
+        assert!(bound.current(9, &heap, &context, &mut allowance).is_err());
+        bound.phase_value(9, &heap, &context, &mut allowance)?;
+        return Ok(());
+    }
     bound.execute(&mut heap, &context, &mut allowance)?;
     let mut access_exact = Budget::new(Limits {
         work: 6,
@@ -335,6 +494,13 @@ fn driven<P: Scalar + 'static>(widen: bool, mixed: bool) -> TestResult {
             LcDrivenStatus::DomainUnavailable
         })
     );
+    if phase_value {
+        assert!(
+            bound
+                .phase_value(41, &heap, &context, &mut allowance)
+                .is_err()
+        );
+    }
     if mixed {
         assert!(matches!(
             bound.current(41, &heap, &context, &mut allowance),
@@ -354,11 +520,17 @@ fn driven<P: Scalar + 'static>(widen: bool, mixed: bool) -> TestResult {
     }
     for point in if widen { vec![73] } else { vec![9, 73] } {
         bound.current(point, &heap, &context, &mut allowance)?;
+        if phase_value {
+            bound.phase_value(point, &heap, &context, &mut allowance)?;
+        }
     }
     if !widen {
         let original = heap.reading_entries(&voltages[0])?;
         heap.replace_reading_entries(&voltages[0], &original, &mut allowance)?;
         assert!(bound.current(9, &heap, &context, &mut allowance).is_err());
+        if phase_value {
+            bound.phase_value(9, &heap, &context, &mut allowance)?;
+        }
         bound.publish_impedance(9, &mut heap, &context, &mut allowance)?;
         bound.current(73, &heap, &context, &mut allowance)?;
         let original_l = heap.reading_entries(&lc[0])?;
@@ -369,6 +541,13 @@ fn driven<P: Scalar + 'static>(widen: bool, mixed: bool) -> TestResult {
                 .is_err()
         );
         assert!(bound.current(73, &heap, &context, &mut allowance).is_err());
+        if phase_value {
+            assert!(
+                bound
+                    .phase_value(73, &heap, &context, &mut allowance)
+                    .is_err()
+            );
+        }
     }
     assert!(bound.execute(&mut heap, &context, &mut allowance).is_err());
     Ok(())
