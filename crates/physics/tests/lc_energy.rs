@@ -900,51 +900,98 @@ fn stale_projection_retry<P: Scalar + 'static>(
     operations: &[nrz_matrix::CheckedOperation; 6],
     limits: [ExecutionLimits; 6],
 ) -> TestResult {
-    let (mut heap, lc) = fixture.import::<P>(
-        [[0.25, 0.015_625, 0.0], [0.0625, 0.003_906_25, 0.0]]
-            .map(|row| row.map(P::from_f64_nearest)),
-    )?;
-    let state = state_fixture::import_as::<P>(
-        state_plan,
-        &mut heap,
-        DependencyPolicy::Entries,
-        &mut Budget::new(Limits::default())?,
-    )?;
-    let elements = [
-        heap.select_reading(&lc[0], &mut Budget::new(Limits::default())?)?,
-        heap.select_reading(&lc[1], &mut Budget::new(Limits::default())?)?,
-    ];
-    let energy = LcEnergySlot::new(
-        state.bindings()[0].clone(),
-        [state.bindings()[1].clone(), state.bindings()[2].clone()],
-        state_plan.contract.clone(),
-        elements,
-        operations.clone(),
-        limits,
-    );
-    let context = ArithmeticContext::new()?;
-    let mut bound = plan.bind(
-        &heap,
-        &[LcSlotBinding::autonomous(lc.clone()).with_energy(energy)],
-        &context,
-        &mut Budget::new(Limits::default())?,
-    )?;
-    let values = heap.reading_entries(&lc[0])?;
-    heap.replace_reading_entries(&lc[0], &values, &mut Budget::new(Limits::default())?)?;
-    assert!(matches!(
-        bound.advance_energy(7, &mut heap, &context, &mut Budget::new(Limits::default())?),
-        Err(LcPlanError::Energy(error))
-            if matches!(error.as_ref(), nrz_matrix::ForwardError::Coordinate(_))
-    ));
-    let before = format!("{heap:?}");
-    let mut retry_budget = Budget::new(Limits::default())?;
-    assert!(matches!(
-        bound.advance_energy(7, &mut heap, &context, &mut retry_budget),
-        Err(LcPlanError::Energy(error))
-            if matches!(error.as_ref(), nrz_matrix::ForwardError::Blocked)
-    ));
-    assert_eq!(retry_budget.usage().work, 3);
-    assert_eq!(format!("{heap:?}"), before);
+    for (source, companion) in [
+        (0, None),
+        (1, None),
+        (0, Some(0)),
+        (0, Some(1)),
+        (1, Some(2)),
+        (1, Some(3)),
+    ] {
+        for after_success in [false, true] {
+            let (mut heap, lc) = fixture.import::<P>(
+                [[0.25, 0.015_625, 0.0], [0.0625, 0.003_906_25, 0.0]]
+                    .map(|row| row.map(P::from_f64_nearest)),
+            )?;
+            let state = state_fixture::import_as::<P>(
+                state_plan,
+                &mut heap,
+                DependencyPolicy::Entries,
+                &mut Budget::new(Limits::default())?,
+            )?;
+            let elements = [
+                heap.select_reading(&lc[0], &mut Budget::new(Limits::default())?)?,
+                heap.select_reading(&lc[1], &mut Budget::new(Limits::default())?)?,
+            ];
+            let energy = LcEnergySlot::new(
+                state.bindings()[0].clone(),
+                [state.bindings()[1].clone(), state.bindings()[2].clone()],
+                state_plan.contract.clone(),
+                elements,
+                operations.clone(),
+                limits,
+            );
+            let context = ArithmeticContext::new()?;
+            let mut bound = plan.bind(
+                &heap,
+                &[LcSlotBinding::autonomous(lc.clone()).with_energy(energy)],
+                &context,
+                &mut Budget::new(Limits::default())?,
+            )?;
+            let published = if after_success {
+                for _ in 0..6 {
+                    bound.advance_energy(
+                        7,
+                        &mut heap,
+                        &context,
+                        &mut Budget::new(Limits::default())?,
+                    )?;
+                }
+                let binding = bound
+                    .energy_output(7, 5, 0)
+                    .ok_or("published energy")?
+                    .clone();
+                heap.value_by_symbol(binding.symbol(), &binding)?;
+                Some(binding)
+            } else {
+                None
+            };
+            if let Some(companion) = companion {
+                let values = heap.reading_companion_entries(&lc[source], companion)?;
+                heap.replace_reading_companion_entries(
+                    &lc[source],
+                    companion,
+                    &values,
+                    &mut Budget::new(Limits::default())?,
+                )?;
+            } else {
+                let values = heap.reading_entries(&lc[source])?;
+                heap.replace_reading_entries(
+                    &lc[source],
+                    &values,
+                    &mut Budget::new(Limits::default())?,
+                )?;
+            }
+            if let Some(binding) = published {
+                assert!(heap.value_by_symbol(binding.symbol(), &binding).is_err());
+                continue;
+            }
+            assert!(matches!(
+                bound.advance_energy(7, &mut heap, &context, &mut Budget::new(Limits::default())?),
+                Err(LcPlanError::Energy(error))
+                    if matches!(error.as_ref(), nrz_matrix::ForwardError::Coordinate(_))
+            ));
+            let before = format!("{heap:?}");
+            let mut retry_budget = Budget::new(Limits::default())?;
+            assert!(matches!(
+                bound.advance_energy(7, &mut heap, &context, &mut retry_budget),
+                Err(LcPlanError::Energy(error))
+                    if matches!(error.as_ref(), nrz_matrix::ForwardError::Blocked)
+            ));
+            assert_eq!(retry_budget.usage().work, 3);
+            assert_eq!(format!("{heap:?}"), before);
+        }
+    }
     Ok(())
 }
 
