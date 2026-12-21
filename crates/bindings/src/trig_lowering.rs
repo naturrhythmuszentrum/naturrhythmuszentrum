@@ -500,4 +500,4 @@ fn wrapper_charge(
     Ok(())
 }
 mod named_point;
-pub use named_point::{CheckedSincosNamedPoint, NamedPointError};
+pub use named_point::{CheckedSincosInterval, CheckedSincosNamedPoint, NamedPointError};

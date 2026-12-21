@@ -4,11 +4,11 @@
 use std::{mem::size_of, rc::Rc};
 
 use nrz_cas::{
-    Location,
+    Location, Rational,
     limits::{Budget, BudgetKind},
 };
 
-use crate::admission::{NamedPointOrigin, declare_named_point_roles};
+use crate::admission::{NamedPointOrigin, NamedPointSupport, declare_named_point_roles};
 use crate::{
     AdmissionError, CheckedDeclarations, CheckedExpression, CheckedNumericalInputSources,
     Descriptor, LcWaveformBinding, NamedPointTarget, QuantitySymbol, SnapshotError,
@@ -63,6 +63,127 @@ pub struct CheckedSincosNamedPoint {
     retained_bytes: u64,
 }
 
+/// A checked conditional reading over one declared closed coherent interval.
+#[derive(Debug)]
+pub struct CheckedSincosInterval {
+    /// The sealed receiving store and original correspondence.
+    point: CheckedSincosNamedPoint,
+}
+
+impl CheckedSincosInterval {
+    /// Declare conditional roles for one direct scalar source and closed interval.
+    /// # Errors
+    /// Refuses reversed or open bounds, a composite source, foreign identities or resources.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the interval and checked predecessors are separate inputs"
+    )]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the endpoint request is consumed and cloned into exact-capacity retained storage"
+    )]
+    pub fn new(
+        owner: &Rc<CheckedDeclarations>,
+        source: Rc<CheckedNumericalInputSources>,
+        original: &Rc<CheckedExpression>,
+        bindings: &[LcWaveformBinding],
+        functions: &[Rc<CheckedTrigLowering>],
+        shape: [u32; 2],
+        entries: &[(u32, u32)],
+        lower: Rational,
+        upper: Rational,
+        lower_closed: bool,
+        upper_closed: bool,
+        budget: &mut Budget,
+    ) -> Result<Self, NamedPointError> {
+        budget.work(1, AT)?;
+        if !lower_closed
+            || !upper_closed
+            || bindings.len() != 1
+            || !matches!(source.input().nodes(), [crate::NumericalInputNode::Leaf(0)])
+            || lower.compare(&upper, budget)?.is_gt()
+        {
+            return Err(NamedPointError::Correspondence);
+        }
+        let support = NamedPointSupport::DeclaredInterval {
+            lower: lower.clone(),
+            upper: upper.clone(),
+            lower_closed,
+            upper_closed,
+        };
+        let point = CheckedSincosNamedPoint::new_with_support(
+            owner, source, original, bindings, functions, shape, entries, support, budget,
+        )?;
+        Ok(Self { point })
+    }
+
+    /// Borrow the sealed role declaration.
+    #[must_use]
+    pub const fn point(&self) -> &CheckedSincosNamedPoint {
+        &self.point
+    }
+
+    /// Exact conditional support carried by every output role.
+    #[must_use]
+    pub fn support(&self) -> &NamedPointSupport {
+        self.point.origin.support()
+    }
+
+    /// Reauthenticate the interval declaration without treating it as singleton evidence.
+    /// # Errors
+    /// Refuses a foreign owner, original, source, function or entry.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the expected support and checked predecessors are independent inputs"
+    )]
+    pub fn check_expected(
+        &self,
+        owner: &Rc<CheckedDeclarations>,
+        original: &Rc<CheckedExpression>,
+        source: &Rc<CheckedNumericalInputSources>,
+        functions: &[Rc<CheckedTrigLowering>],
+        entries: &[(u32, u32)],
+        expected: &NamedPointSupport,
+        budget: &mut Budget,
+    ) -> Result<(), NamedPointError> {
+        self.point
+            .check_identity(owner, original, source, functions, entries)?;
+        let (
+            NamedPointSupport::DeclaredInterval {
+                lower,
+                upper,
+                lower_closed,
+                upper_closed,
+            },
+            NamedPointSupport::DeclaredInterval {
+                lower: want_lower,
+                upper: want_upper,
+                lower_closed: want_lower_closed,
+                upper_closed: want_upper_closed,
+            },
+        ) = (self.support(), expected)
+        else {
+            return Err(NamedPointError::Correspondence);
+        };
+        if lower_closed != want_lower_closed
+            || upper_closed != want_upper_closed
+            || lower.compare(want_lower, budget)? != std::cmp::Ordering::Equal
+            || upper.compare(want_upper, budget)? != std::cmp::Ordering::Equal
+        {
+            return Err(NamedPointError::Correspondence);
+        }
+        Ok(())
+    }
+
+    /// Portable replay awaits its checked predecessors.
+    /// # Errors
+    /// Always refuses after one bounded entry charge.
+    pub fn replay(budget: &mut Budget) -> Result<Self, NamedPointError> {
+        budget.work(1, AT)?;
+        Err(NamedPointError::ReplayUnavailable)
+    }
+}
+
 impl CheckedSincosNamedPoint {
     /// Refuse portable replay until the checked predecessors expose replay routes.
     /// # Errors
@@ -79,10 +200,6 @@ impl CheckedSincosNamedPoint {
         clippy::too_many_arguments,
         reason = "the checked owners and tile entries are independent inputs"
     )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the constructor authenticates all predecessors before publishing its receiving store"
-    )]
     pub fn new(
         owner: &Rc<CheckedDeclarations>,
         source: Rc<CheckedNumericalInputSources>,
@@ -91,6 +208,39 @@ impl CheckedSincosNamedPoint {
         functions: &[Rc<CheckedTrigLowering>],
         shape: [u32; 2],
         entries: &[(u32, u32)],
+        budget: &mut Budget,
+    ) -> Result<Self, NamedPointError> {
+        Self::new_with_support(
+            owner,
+            source,
+            original,
+            bindings,
+            functions,
+            shape,
+            entries,
+            NamedPointSupport::Singleton,
+            budget,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the sealed support and checked predecessors are separate inputs"
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the constructor seals all checked predecessors before role publication"
+    )]
+    /// Seal the support alternative with the same role and original checks.
+    fn new_with_support(
+        owner: &Rc<CheckedDeclarations>,
+        source: Rc<CheckedNumericalInputSources>,
+        original: &Rc<CheckedExpression>,
+        bindings: &[LcWaveformBinding],
+        functions: &[Rc<CheckedTrigLowering>],
+        shape: [u32; 2],
+        entries: &[(u32, u32)],
+        support: NamedPointSupport,
         budget: &mut Budget,
     ) -> Result<Self, NamedPointError> {
         budget.work(1, AT)?;
@@ -110,6 +260,20 @@ impl CheckedSincosNamedPoint {
             .len()
             .checked_mul(5)
             .ok_or(NamedPointError::Count)?;
+        let interval_backing = match &support {
+            NamedPointSupport::Singleton => 0,
+            NamedPointSupport::DeclaredInterval { lower, upper, .. } => [lower, upper]
+                .into_iter()
+                .try_fold(0_u64, |sum, endpoint| {
+                    let (numerator, denominator) = endpoint.component_bits();
+                    let limbs = numerator
+                        .div_ceil(64)
+                        .checked_add(denominator.div_ceil(64))?;
+                    sum.checked_add(8_u64.checked_mul(limbs)?)
+                })
+                .and_then(|bytes| usize::try_from(bytes).ok())
+                .ok_or(NamedPointError::Count)?,
+        };
         let copied = entries
             .len()
             .checked_mul(2 * size_of::<(u32, u32)>())
@@ -122,6 +286,7 @@ impl CheckedSincosNamedPoint {
                 )
             })
             .and_then(|n| n.checked_add(roles.checked_mul(size_of::<NamedPointTarget>())?))
+            .and_then(|n| n.checked_add(interval_backing))
             .ok_or(NamedPointError::Count)?;
         let wrapper = 1_usize
             .checked_add(bindings.len())
@@ -179,8 +344,9 @@ impl CheckedSincosNamedPoint {
                     .ok_or(NamedPointError::Count)?,
             )
             .and_then(|n| n.checked_add(roles.checked_mul(size_of::<QuantitySymbol>())?))
-            .and_then(|n| n.checked_add(copied))
+            .and_then(|n| n.checked_add(entries.len().checked_mul(size_of::<(u32, u32)>())?))
             .and_then(|n| n.checked_add(backing))
+            .and_then(|n| n.checked_add(interval_backing))
             .ok_or(NamedPointError::Count)?;
         budget.check(
             BudgetKind::OutputBytes,
@@ -204,6 +370,7 @@ impl CheckedSincosNamedPoint {
             entries,
             bindings.len(),
             shape,
+            support,
             budget,
         )?;
         let actual_names = outputs
@@ -242,6 +409,7 @@ impl CheckedSincosNamedPoint {
                 )
             })
             .and_then(|n| n.checked_add(actual_backing))
+            .and_then(|n| n.checked_add(interval_backing))
             .ok_or(NamedPointError::Count)?;
         budget.check(
             BudgetKind::OutputBytes,
@@ -304,6 +472,21 @@ impl CheckedSincosNamedPoint {
     /// # Errors
     /// Refuses changed owners, functions, sources or tile entries.
     pub fn check_expected(
+        &self,
+        owner: &Rc<CheckedDeclarations>,
+        original: &Rc<CheckedExpression>,
+        source: &Rc<CheckedNumericalInputSources>,
+        functions: &[Rc<CheckedTrigLowering>],
+        entries: &[(u32, u32)],
+    ) -> Result<(), NamedPointError> {
+        if !matches!(self.origin.support(), NamedPointSupport::Singleton) {
+            return Err(NamedPointError::Correspondence);
+        }
+        self.check_identity(owner, original, source, functions, entries)
+    }
+
+    /// Compare the sealed receivers and ordered entries without assuming support shape.
+    fn check_identity(
         &self,
         owner: &Rc<CheckedDeclarations>,
         original: &Rc<CheckedExpression>,

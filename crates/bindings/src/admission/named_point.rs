@@ -4,7 +4,29 @@
 use std::{cell::RefCell, mem::size_of, rc::Rc};
 
 use super::graph::{Store, SymbolData};
-use crate::{CheckedDeclarations, CheckedExpression, CheckedSincosNamedPoint, CheckedTrigLowering};
+use crate::{
+    CheckedDeclarations, CheckedExpression, CheckedSincosInterval, CheckedSincosNamedPoint,
+    CheckedTrigLowering,
+};
+use nrz_cas::Rational;
+
+/// Checked support meaning carried by every named trigonometric output.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NamedPointSupport {
+    /// The output belongs to the single named argument.
+    Singleton,
+    /// The output is conditional on the argument lying in this closed interval.
+    DeclaredInterval {
+        /// Exact coherent lower endpoint.
+        lower: Rational,
+        /// Exact coherent upper endpoint.
+        upper: Rational,
+        /// Whether the lower face belongs to the declared domain.
+        lower_closed: bool,
+        /// Whether the upper face belongs to the declared domain.
+        upper_closed: bool,
+    },
+}
 
 /// Closed meaning of one named-point reading channel.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -30,6 +52,8 @@ pub(crate) struct NamedPointOrigin {
     pub(super) original: Rc<CheckedExpression>,
     /// Ordered original closed functions.
     pub(super) lowerings: Vec<Rc<CheckedTrigLowering>>,
+    /// Conditional domain meaning shared by all roles.
+    pub(super) support: NamedPointSupport,
     /// One graph shared by all fresh roles.
     pub(super) receiver: Rc<RefCell<Store>>,
 }
@@ -46,6 +70,10 @@ impl NamedPointOrigin {
     /// Ordered original closed functions.
     pub(crate) fn lowerings(&self) -> &[Rc<CheckedTrigLowering>] {
         &self.lowerings
+    }
+    /// The shared conditional domain meaning.
+    pub(crate) const fn support(&self) -> &NamedPointSupport {
+        &self.support
     }
     /// Direct receiving allocations, excluding the CAS child's own backing.
     pub(crate) fn planned_backing_bytes(
@@ -91,6 +119,12 @@ pub struct NamedPointTarget {
 }
 
 impl NamedPointTarget {
+    /// Conditional support meaning attached to this role. Center and Error
+    /// remain nominal readings even when the interval condition is present.
+    #[must_use]
+    pub fn support(&self) -> &NamedPointSupport {
+        self.origin.support()
+    }
     /// Semantic role of this fresh symbol.
     #[must_use]
     pub const fn role(&self) -> NamedPointRole {
@@ -118,7 +152,16 @@ impl NamedPointTarget {
     /// Compare the retained original, lowering and receiver by shared identity.
     #[must_use]
     pub fn same_origin(&self, point: &CheckedSincosNamedPoint) -> bool {
-        Rc::ptr_eq(&self.origin, point.origin())
+        matches!(self.support(), NamedPointSupport::Singleton)
+            && Rc::ptr_eq(&self.origin, point.origin())
             && Rc::ptr_eq(&self.origin.receiver, &point.origin().receiver)
+    }
+
+    /// Compare a conditional interval receiver by its sealed origin identity.
+    #[must_use]
+    pub fn same_interval_origin(&self, interval: &CheckedSincosInterval) -> bool {
+        matches!(self.support(), NamedPointSupport::DeclaredInterval { .. })
+            && Rc::ptr_eq(&self.origin, interval.point().origin())
+            && Rc::ptr_eq(&self.origin.receiver, &interval.point().origin().receiver)
     }
 }

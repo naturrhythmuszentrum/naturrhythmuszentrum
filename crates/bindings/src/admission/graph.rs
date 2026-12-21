@@ -3,7 +3,7 @@
 
 use super::{
     AdmissionError, BindingSymbols, CompanionKind, NamedPointOrigin, NamedPointRole,
-    NamedPointTarget, QuantitySymbol, SymbolKind, SymbolSchema,
+    NamedPointSupport, NamedPointTarget, QuantitySymbol, SymbolKind, SymbolSchema,
 };
 use crate::{
     CheckedDeclarations, CheckedExpression, CheckedTrigLowering, Descriptor, UncertaintyMode,
@@ -177,6 +177,10 @@ pub(crate) fn declare(
 }
 
 /// Admit all role symbols in one private receiving graph before any symbol escapes.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the checked owners, support and receiver metadata are independent inputs"
+)]
 pub(crate) fn declare_named_point_roles(
     owner: &Rc<CheckedDeclarations>,
     original: &Rc<CheckedExpression>,
@@ -184,6 +188,7 @@ pub(crate) fn declare_named_point_roles(
     entries: &[(u32, u32)],
     source_count: usize,
     shape: [u32; 2],
+    support: NamedPointSupport,
     budget: &mut Budget,
 ) -> Result<(Rc<NamedPointOrigin>, Vec<QuantitySymbol>), AdmissionError> {
     let receiver = Rc::new(RefCell::new(Store {
@@ -199,6 +204,7 @@ pub(crate) fn declare_named_point_roles(
         owner: Rc::clone(owner),
         original: Rc::clone(original),
         lowerings: retained_lowerings,
+        support,
         receiver: Rc::clone(&receiver),
     });
     let entries: Rc<[(u32, u32)]> = Rc::from(entries);

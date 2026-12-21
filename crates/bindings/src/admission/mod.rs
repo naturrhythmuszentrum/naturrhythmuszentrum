@@ -29,7 +29,7 @@ pub use binding::SymbolBinding;
 pub(crate) use graph::declare_named_point_roles;
 pub use inventory::{ManagedChannel, ManagedInventory, ManagedRole, ManagedSymbol, ManagedTarget};
 pub(crate) use named_point::NamedPointOrigin;
-pub use named_point::{NamedPointRole, NamedPointTarget};
+pub use named_point::{NamedPointRole, NamedPointSupport, NamedPointTarget};
 pub use parameters::{ParameterEntry, ParameterSymbol, ParameterTarget};
 pub use recipe::{CopyWitness, HomogeneousRecipe};
 pub use schema::SymbolSchema;

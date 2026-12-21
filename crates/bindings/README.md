@@ -32,6 +32,8 @@ A retained earlier bound cannot turn incomplete width, interruption or exhaustio
 
 `CheckedSincosNamedPoint` declares five fresh ratio reading roles per selected function in one private receiving store for one scalar entry. Its symbol attachments retain the checked original, selected lowerings and ordered witness leaves; published pin selections belong to the later application request. Portable replay refuses while a required predecessor has no replay route.
 
+`CheckedSincosInterval` uses the same receiving store for a direct scalar leaf and an exact closed interval assumption. Every output role exposes `NamedPointSupport::DeclaredInterval`; singleton reauthentication refuses that condition. Interval replay remains unavailable.
+
 ## In the LC target · `sec:bindings:lc-target`
 
 **Observation (LC closing scope)** · `obs:bindings:lc-closing-scope`

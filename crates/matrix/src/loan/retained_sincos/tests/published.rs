@@ -19,8 +19,8 @@ use crate::{
     DependencyPolicy, EntryTicket, ExecutionAccount, Extent, Heap, HeapLimits, Layout,
     NumericalInputEnvelope, PublishedNumericalLeaf, ReadingAdapter, ReadingCoverage, ReadingRegion,
 };
-use nrz_bindings::readings::algebra::Cas;
 use nrz_bindings::readings::algebra::readings::{AffineMap, EntryIndex, SelectionSpec};
+use nrz_bindings::readings::algebra::{Cas, Rational};
 use nrz_bindings::readings::algebra::{FaultKind, Location, limits::BudgetKind};
 use nrz_bindings::readings::{
     CompanionParameters, CompanionReading, CompanionReadingKind, CoordinateFamily, EntryMeaning,
@@ -28,12 +28,13 @@ use nrz_bindings::readings::{
 };
 use nrz_bindings::{
     BindingSymbols, Budget, CheckedDeclarations, CheckedExpression, CheckedNumericalInput,
-    CheckedNumericalInputSources, CheckedSincosNamedPoint, CheckedTrigLowering, CompanionKind,
-    Descriptor, LcQuantity, LcRelation, LcWaveformBinding, LcWaveformDeclaration,
-    LcWaveformDeclarationToken, LcWaveformEmbedding, LcWaveformOccurrence, LcWaveformPosition,
-    LcWaveformRole, ManagedChannel, ManagedInventory, ManagedRole, ManagedSymbol, ManagedTarget,
-    NamedPointError, NamedPointRole, NumericalInputNode, NumericalInputRequest, ParameterEntry,
-    ParameterSymbol, ParameterTarget, ReferenceDefinition, TrigApplication, TrigBuiltin,
+    CheckedNumericalInputSources, CheckedSincosInterval, CheckedSincosNamedPoint,
+    CheckedTrigLowering, CompanionKind, Descriptor, LcQuantity, LcRelation, LcWaveformBinding,
+    LcWaveformDeclaration, LcWaveformDeclarationToken, LcWaveformEmbedding, LcWaveformOccurrence,
+    LcWaveformPosition, LcWaveformRole, ManagedChannel, ManagedInventory, ManagedRole,
+    ManagedSymbol, ManagedTarget, NamedPointError, NamedPointRole, NamedPointSupport,
+    NumericalInputNode, NumericalInputRequest, ParameterEntry, ParameterSymbol, ParameterTarget,
+    ReferenceDefinition, TrigApplication, TrigBuiltin,
 };
 use nrz_scalar::{ArithmeticContext, Enclosure, PiBudget, PiLimits, Scalar, SincosCriticalStatus};
 use std::rc::Rc;
@@ -74,7 +75,7 @@ fn sincos_named_point_receiver() -> TestResult {
         &mut budget,
     )?;
     assert_eq!(budget.usage().work, 15_804);
-    assert_eq!(point.retained_bytes(), 8_428);
+    assert_eq!(point.retained_bytes(), 8_580);
     assert_eq!(point.outputs().len(), 5);
     for (symbol, role) in point.outputs().iter().zip([
         NamedPointRole::Center,
@@ -116,6 +117,224 @@ fn sincos_named_point_receiver() -> TestResult {
         &mut Budget::new(limits())?,
     )?;
     assert_eq!(pair.outputs().len(), 10);
+    let mut rational_budget = Budget::new(limits())?;
+    let lower = Rational::parse("0", &mut rational_budget)?;
+    let upper = Rational::parse("1", &mut rational_budget)?;
+    let mut interval_budget = Budget::new(limits())?;
+    let interval = CheckedSincosInterval::new(
+        &owner,
+        Rc::clone(&source),
+        &original,
+        &bindings,
+        &functions,
+        [1, 1],
+        &[(0, 0)],
+        lower.clone(),
+        upper.clone(),
+        true,
+        true,
+        &mut interval_budget,
+    )?;
+    assert_eq!(interval_budget.usage().work, 15_989);
+    assert_eq!(interval.point().retained_bytes(), 8_604);
+    let mut interval_work_limit = limits();
+    interval_work_limit.work = 15_988;
+    assert!(matches!(
+        CheckedSincosInterval::new(
+            &owner, Rc::clone(&source), &original, &bindings, &functions,
+            [1, 1], &[(0, 0)], lower.clone(), upper.clone(), true, true,
+            &mut Budget::new(interval_work_limit)?,
+        ),
+        Err(NamedPointError::Admission(nrz_bindings::AdmissionError::Algebra(fault))) if matches!(fault.kind, FaultKind::Exhausted { budget: BudgetKind::Work, limit: 15_988, needed: 15_989, .. })
+    ));
+    let mut interval_byte_limit = limits();
+    interval_byte_limit.output_bytes = 8_603;
+    assert!(matches!(
+        CheckedSincosInterval::new(
+            &owner, Rc::clone(&source), &original, &bindings, &functions,
+            [1, 1], &[(0, 0)], lower.clone(), upper.clone(), true, true,
+            &mut Budget::new(interval_byte_limit)?,
+        ),
+        Err(NamedPointError::Algebra(fault)) if matches!(fault.kind, FaultKind::Exhausted { budget: BudgetKind::OutputBytes, .. })
+    ));
+    let mut interval_byte_limit = limits();
+    interval_byte_limit.output_bytes = 8_604;
+    CheckedSincosInterval::new(
+        &owner,
+        Rc::clone(&source),
+        &original,
+        &bindings,
+        &functions,
+        [1, 1],
+        &[(0, 0)],
+        lower.clone(),
+        upper.clone(),
+        true,
+        true,
+        &mut Budget::new(interval_byte_limit)?,
+    )?;
+    assert!(matches!(
+        interval.point().outputs()[0].named_point_target().ok_or("interval target")?.support(),
+        NamedPointSupport::DeclaredInterval { lower: l, upper: u, lower_closed: true, upper_closed: true }
+            if l == &lower && u == &upper
+    ));
+    let interval_target = interval.point().outputs()[0]
+        .named_point_target()
+        .ok_or("interval target")?;
+    assert!(!interval_target.same_origin(interval.point()));
+    assert!(interval_target.same_interval_origin(&interval));
+    assert!(
+        !point.outputs()[0]
+            .named_point_target()
+            .ok_or("singleton target")?
+            .same_interval_origin(&interval)
+    );
+    assert!(matches!(
+        interval
+            .point()
+            .check_expected(&owner, &original, &source, &functions, &[(0, 0)]),
+        Err(NamedPointError::Correspondence)
+    ));
+    interval.check_expected(
+        &owner,
+        &original,
+        &source,
+        &functions,
+        &[(0, 0)],
+        interval.support(),
+        &mut Budget::new(limits())?,
+    )?;
+    let wrong_support = NamedPointSupport::DeclaredInterval {
+        lower: lower.clone(),
+        upper: Rational::parse("2", &mut rational_budget)?,
+        lower_closed: true,
+        upper_closed: true,
+    };
+    assert!(matches!(
+        interval.check_expected(
+            &owner,
+            &original,
+            &source,
+            &functions,
+            &[(0, 0)],
+            &wrong_support,
+            &mut Budget::new(limits())?
+        ),
+        Err(NamedPointError::Correspondence)
+    ));
+    assert!(matches!(
+        CheckedSincosInterval::replay(&mut Budget::new(limits())?),
+        Err(NamedPointError::ReplayUnavailable)
+    ));
+    let (foreign_owner, foreign_original, _) = super::original()?;
+    assert!(matches!(
+        interval.check_expected(
+            &foreign_owner,
+            &foreign_original,
+            &source,
+            &functions,
+            &[(0, 0)],
+            interval.support(),
+            &mut Budget::new(limits())?
+        ),
+        Err(NamedPointError::Correspondence)
+    ));
+    assert!(matches!(
+        CheckedSincosInterval::new(
+            &owner,
+            Rc::clone(&source),
+            &original,
+            &bindings,
+            &functions,
+            [1, 1],
+            &[(0, 0)],
+            upper.clone(),
+            lower.clone(),
+            true,
+            true,
+            &mut Budget::new(limits())?,
+        ),
+        Err(NamedPointError::Correspondence)
+    ));
+    let singleton_interval = CheckedSincosInterval::new(
+        &owner,
+        Rc::clone(&source),
+        &original,
+        &bindings,
+        &functions,
+        [1, 1],
+        &[(0, 0)],
+        upper.clone(),
+        upper.clone(),
+        true,
+        true,
+        &mut Budget::new(limits())?,
+    )?;
+    assert!(
+        matches!(singleton_interval.support(), NamedPointSupport::DeclaredInterval { lower: l, upper: u, .. } if l == u)
+    );
+    let (composite_owner, composite_original, _) = super::original_expression("angle + angle")?;
+    let (composite_binding, composite_source, _, _) = source_with_nodes(
+        &composite_owner,
+        &composite_original,
+        vec![NumericalInputNode::Leaf(0), NumericalInputNode::Add(0, 0)],
+    )?;
+    let composite_sine = Rc::new(CheckedTrigLowering::new(
+        &composite_owner,
+        TrigApplication::builtin(TrigBuiltin::Sine, &composite_original),
+        &mut Budget::new(limits())?,
+    )?);
+    assert!(matches!(
+        CheckedSincosInterval::new(
+            &composite_owner,
+            composite_source,
+            &composite_original,
+            &[composite_binding],
+            &[composite_sine],
+            [1, 1],
+            &[(0, 0)],
+            Rational::parse("0", &mut Budget::new(limits())?)?,
+            Rational::parse("1", &mut Budget::new(limits())?)?,
+            true,
+            true,
+            &mut Budget::new(limits())?,
+        ),
+        Err(NamedPointError::Correspondence)
+    ));
+    assert!(matches!(
+        CheckedSincosInterval::new(
+            &owner,
+            Rc::clone(&source),
+            &original,
+            &bindings,
+            &functions,
+            [1, 1],
+            &[(0, 0)],
+            lower.clone(),
+            upper.clone(),
+            false,
+            true,
+            &mut Budget::new(limits())?,
+        ),
+        Err(NamedPointError::Correspondence)
+    ));
+    assert!(matches!(
+        CheckedSincosInterval::new(
+            &owner,
+            Rc::clone(&source),
+            &original,
+            &bindings,
+            &functions,
+            [1, 1],
+            &[(0, 0)],
+            lower,
+            upper,
+            true,
+            false,
+            &mut Budget::new(limits())?,
+        ),
+        Err(NamedPointError::Correspondence)
+    ));
     for (index, left) in pair.outputs().iter().enumerate() {
         for right in &pair.outputs()[..index] {
             assert_ne!(left.node(), right.node());
@@ -184,7 +403,7 @@ fn sincos_named_point_receiver() -> TestResult {
         "{error:?}"
     );
     let mut short_bytes = limits();
-    short_bytes.output_bytes = 8_427;
+    short_bytes.output_bytes = 8_579;
     let error = CheckedSincosNamedPoint::new(
         &owner,
         source,
@@ -201,6 +420,18 @@ fn sincos_named_point_receiver() -> TestResult {
         matches!(error, NamedPointError::Algebra(fault) if matches!(fault.kind,
         FaultKind::Exhausted { budget: BudgetKind::OutputBytes, .. }))
     );
+    let mut short_bytes = limits();
+    short_bytes.output_bytes = 8_580;
+    CheckedSincosNamedPoint::new(
+        &owner,
+        Rc::clone(point.source()),
+        &original,
+        &bindings,
+        &functions,
+        [1, 1],
+        &[(0, 0)],
+        &mut Budget::new(short_bytes)?,
+    )?;
     let another = CheckedSincosNamedPoint::new(
         &owner,
         Rc::clone(point.source()),
@@ -852,15 +1083,33 @@ fn source(
     source_with_leaves(owner, original, companions_required, 1)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the reading and companion fixture builds one checked source graph"
-)]
 fn source_with_leaves(
     owner: &Rc<CheckedDeclarations>,
     original: &Rc<CheckedExpression>,
     companions_required: bool,
     leaf_count: usize,
+) -> TestResult<SourceFixture> {
+    source_with_leaves_and_nodes(owner, original, companions_required, leaf_count, None)
+}
+
+fn source_with_nodes(
+    owner: &Rc<CheckedDeclarations>,
+    original: &Rc<CheckedExpression>,
+    nodes: Vec<NumericalInputNode>,
+) -> TestResult<SourceFixture> {
+    source_with_leaves_and_nodes(owner, original, true, 1, Some(nodes))
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the reading and companion fixture builds one checked source graph"
+)]
+fn source_with_leaves_and_nodes(
+    owner: &Rc<CheckedDeclarations>,
+    original: &Rc<CheckedExpression>,
+    companions_required: bool,
+    leaf_count: usize,
+    nodes_override: Option<Vec<NumericalInputNode>>,
 ) -> TestResult<SourceFixture> {
     let mut budget = Budget::new(limits())?;
     let quantity = LcQuantity::InitialPhase.descriptor()?;
@@ -1027,7 +1276,7 @@ fn source_with_leaves(
         &mut budget,
     )?);
     let token = LcWaveformDeclarationToken::admit(&declaration, &leaves, &mut budget)?;
-    let nodes = match leaf_count {
+    let nodes = nodes_override.unwrap_or(match leaf_count {
         1 => vec![NumericalInputNode::Leaf(0)],
         3 => vec![
             NumericalInputNode::Leaf(0),
@@ -1037,7 +1286,7 @@ fn source_with_leaves(
             NumericalInputNode::Add(2, 3),
         ],
         _ => return Err("unsupported fixture leaf count".into()),
-    };
+    });
     let semantic = Rc::new(
         CheckedNumericalInput::new(
             NumericalInputRequest {
