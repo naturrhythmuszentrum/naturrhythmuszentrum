@@ -185,7 +185,7 @@ pub(crate) fn identity_source_lines(
 }
 
 /// Compare one root branch with one child branch after their requested scopes.
-fn check_source_identity(
+pub(super) fn check_source_identity(
     root: &FutureRayRequest,
     expected_child: &FutureRayRequest,
     map: IdentitySourceMap,

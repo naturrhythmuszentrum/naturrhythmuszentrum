@@ -30,6 +30,15 @@ pub(crate) fn authenticate_original_question(
     original::authenticate(cas, question, budget)
 }
 
+/// Canonical scope bytes for a sibling checker bound to this same independent question.
+pub(crate) fn original_scope(
+    cas: &Cas,
+    question: &Question,
+    budget: &mut Budget,
+) -> Result<Vec<u8>, Fault> {
+    wire::scope(cas, question, budget)
+}
+
 /// A checked child is supplied separately from the producer's transcript.
 pub(crate) enum Authority<'a> {
     /// The registered source theorem proves its forward implication only.

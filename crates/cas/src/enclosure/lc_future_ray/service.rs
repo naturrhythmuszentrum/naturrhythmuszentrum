@@ -369,6 +369,59 @@ const fn replay_fault(mut fault: Fault) -> Fault {
 }
 
 impl FutureRayReceipt {
+    /// Borrow the already checked root after owner checks, without replaying a theorem.
+    pub(crate) fn checked_parts<'a>(
+        &'a self,
+        cas: &Cas,
+        budget: &mut Budget,
+    ) -> Result<(&'a FutureRayRequest, &'a FutureRayProposal), Fault> {
+        budget.work(1 + self.sources.len() as u64, AT)?;
+        if !Arc::ptr_eq(&self.owner, &cas.memo_owner)
+            || self.sources.iter().any(|source| !match source {
+                SourceReceipt::Timing(receipt) => receipt.same_owner(cas),
+                SourceReceipt::ClockPhase(receipt) => receipt.same_owner(cas),
+                SourceReceipt::TimingClockPhase(receipt) => receipt.same_owner(cas),
+            })
+        {
+            return Err(Fault::invalid(InvalidCode::ForeignHandle, AT));
+        }
+        Ok((&self.original, &self.proposal))
+    }
+    /// Direct allocation residence for one retained clone of this checked ray.
+    pub(crate) fn retained_bytes(&self) -> u64 {
+        storage_inventory(
+            &self.original,
+            &self.proposal,
+            &self.sources,
+            &self.points,
+            self.wire.len(),
+        )
+        .total()
+    }
+
+    /// Heap inventory without the receipt shell embedded in its graph wrapper.
+    pub(crate) fn heap_bytes(&self) -> u64 {
+        self.retained_bytes()
+            .saturating_sub(std::mem::size_of::<Self>() as u64)
+    }
+
+    /// Copy the retained wire after owner authentication, without rechecking the ray theorem.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "receiving-store replay supplies the exported child artifact"
+        )
+    )]
+    pub(crate) fn export_checked(
+        &self,
+        cas: &Cas,
+        budget: &mut Budget,
+    ) -> Result<FutureRayCertificate, Fault> {
+        self.checked_parts(cas, budget)?;
+        FutureRayCertificate::from_bytes(&self.wire, budget)
+    }
+
     /// Registered mathematical statement.
     #[must_use]
     pub const fn formal_schema(&self) -> &'static crate::proof::LemmaSchema {
@@ -554,5 +607,38 @@ impl FutureRayProposal {
             AT,
         )?;
         wire::decode(&bytes, &[], b)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::budget::Limits;
+    use crate::enclosure::lc_future_ray::future_ray_test_request;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    fn budget() -> Result<Budget, Fault> {
+        Budget::new(Limits::blind_cubic())
+    }
+
+    /// ´test:unit:lc-future-ray-nested-source-owner´
+    #[test]
+    fn checked_parts_refuses_foreign_source_receipt() -> TestResult {
+        let mut cas = Cas::new(Limits::blind_cubic())?;
+        let request = future_ray_test_request(&cas)?;
+        let mut receipt = cas.construct_lc_future_ray(&request, &mut budget()?)?;
+        let mut foreign = Cas::new(Limits::blind_cubic())?;
+        let foreign_request = future_ray_test_request(&foreign)?;
+        let foreign_receipt = foreign.construct_lc_future_ray(&foreign_request, &mut budget()?)?;
+        receipt.sources[0] = foreign_receipt.sources[0].clone();
+        let fault = receipt
+            .checked_parts(&cas, &mut budget()?)
+            .expect_err("a foreign nested source cannot borrow a checked ray");
+        assert_eq!(
+            fault.kind,
+            crate::FaultKind::Invalid(InvalidCode::ForeignHandle)
+        );
+        Ok(())
     }
 }

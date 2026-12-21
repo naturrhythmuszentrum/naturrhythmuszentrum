@@ -2,6 +2,9 @@
 //! Checked anonymous judgments use the graph's canonical index and evidence edges.
 
 mod enclosure;
+mod lc_future_fibre_map;
+mod lc_future_ray;
+pub(crate) use lc_future_ray::CheckedFutureRay;
 mod lc_joint;
 mod lc_root;
 mod lc_source_substitution;
@@ -45,6 +48,10 @@ pub(crate) enum AnonymousLemma {
     LcRoot(lc_root::LcRootLemma),
     /// One independently checked implication over an exact original LC question.
     LcJoint(Box<lc_joint::LcJointLemma>),
+    /// One checked original-to-child future-fibre direction and its relation content.
+    LcFutureFibreMap(Box<lc_future_fibre_map::LcFutureFibreMapLemma>),
+    /// One already checked immutable future-ray theorem owned by this graph.
+    LcFutureRay(Box<lc_future_ray::LcFutureRayLemma>),
     /// Checked original-source substitution of a particular published root proof.
     LcSourceSubstitution(Box<lc_source_substitution::LcSourceSubstitutionLemma>),
 }
@@ -60,6 +67,8 @@ impl AnonymousLemma {
             Self::PreparedExpm1(node) => node.inventory.key.len(),
             Self::LcRoot(node) => node.key.len(),
             Self::LcJoint(node) => node.key.len(),
+            Self::LcFutureFibreMap(node) => node.key.len(),
+            Self::LcFutureRay(node) => node.key.len(),
             Self::LcSourceSubstitution(node) => node.key.len(),
             Self::Scalar(node) => node.inventory.key.len(),
             Self::Pi(node) => node
@@ -82,6 +91,8 @@ impl AnonymousLemma {
             Self::PreparedExpm1(node) => Ok(node.inventory.bytes),
             Self::LcRoot(node) => Ok(node.bytes),
             Self::LcJoint(node) => Ok(node.bytes),
+            Self::LcFutureFibreMap(node) => Ok(node.bytes),
+            Self::LcFutureRay(node) => Ok(node.bytes),
             Self::LcSourceSubstitution(node) => Ok(node.bytes),
         }
     }
@@ -95,6 +106,8 @@ impl AnonymousLemma {
             Self::PreparedExpm1(node) => out.raw(&node.inventory.key[1..]),
             Self::LcRoot(node) => out.raw(&node.key[1..]),
             Self::LcJoint(node) => out.raw(&node.key[1..]),
+            Self::LcFutureFibreMap(node) => out.raw(&node.key[1..]),
+            Self::LcFutureRay(node) => out.raw(&node.key[1..]),
             Self::LcSourceSubstitution(node) => out.raw(&node.key[1..]),
             Self::Scalar(node) => {
                 out.byte(1)?;

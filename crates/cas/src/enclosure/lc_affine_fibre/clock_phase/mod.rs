@@ -9,6 +9,14 @@ mod service;
 mod tests;
 mod wire;
 
+/// Canonical original scope without a proof certificate.
+pub(super) fn scope_key(
+    request: &ClockPhaseRequest,
+    budget: &mut crate::budget::Budget,
+) -> Result<Vec<u8>, crate::Fault> {
+    wire::scope(request, budget)
+}
+
 /// Dynamic storage of the cloned original request.
 pub(super) fn clock_phase_request_storage(request: &ClockPhaseRequest) -> u64 {
     service::request_storage_bytes(request)

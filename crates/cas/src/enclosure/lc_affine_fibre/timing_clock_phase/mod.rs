@@ -13,6 +13,14 @@ mod service;
 pub(crate) mod tests;
 mod wire;
 
+/// Canonical original scope without a proof certificate.
+pub(super) fn scope_key(
+    request: &TimingClockPhaseRequest,
+    budget: &mut crate::budget::Budget,
+) -> Result<Vec<u8>, crate::Fault> {
+    wire::scope(request, budget)
+}
+
 use super::{PiAffine, QuotientTimestamp, SignPredicate};
 use crate::{Location, Rational, pi_bounds::PiBoundCertificate};
 /// Dynamic storage of the cloned original request.

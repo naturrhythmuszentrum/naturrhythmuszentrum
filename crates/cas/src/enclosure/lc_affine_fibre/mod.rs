@@ -10,6 +10,30 @@ mod tests;
 mod timing_clock_phase;
 mod wire;
 
+/// Canonical original timing scope without a proof certificate.
+pub(crate) fn timing_scope_key(
+    request: &TimingRequest,
+    budget: &mut crate::budget::Budget,
+) -> Result<Vec<u8>, crate::Fault> {
+    wire::scope(request, budget)
+}
+
+/// Canonical original common-clock scope without a proof certificate.
+pub(crate) fn clock_scope_key(
+    request: &ClockPhaseRequest,
+    budget: &mut crate::budget::Budget,
+) -> Result<Vec<u8>, crate::Fault> {
+    clock_phase::scope_key(request, budget)
+}
+
+/// Canonical original full common-offset scope without a proof certificate.
+pub(crate) fn timing_clock_scope_key(
+    request: &TimingClockPhaseRequest,
+    budget: &mut crate::budget::Budget,
+) -> Result<Vec<u8>, crate::Fault> {
+    timing_clock_phase::scope_key(request, budget)
+}
+
 pub use clock_phase::{
     ClockPhaseCertificate, ClockPhaseEdge, ClockPhaseObservation, ClockPhaseReceipt,
     ClockPhaseRequest, ClockPhaseSourceKind, ClockPhaseSourceSlot, ClockPhaseTopology,

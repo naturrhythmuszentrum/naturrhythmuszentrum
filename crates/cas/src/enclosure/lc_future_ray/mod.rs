@@ -6,7 +6,28 @@ mod claim;
 mod service;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::request as future_ray_test_request;
 mod wire;
+
+/// Canonical graph claim identity of one already checked ray.
+pub(crate) fn claim_key(
+    cas: &crate::Cas,
+    context: &crate::Handle,
+    request: &FutureRayRequest,
+    proposal: &FutureRayProposal,
+    budget: &mut crate::budget::Budget,
+) -> Result<Vec<u8>, crate::Fault> {
+    wire::claim_key(cas, context, request, proposal, budget)
+}
+
+/// Canonical request identity without source certificate payloads.
+pub(crate) fn request_scope(
+    request: &FutureRayRequest,
+    budget: &mut crate::budget::Budget,
+) -> Result<Vec<u8>, crate::Fault> {
+    wire::request_scope(request, budget)
+}
 
 use crate::enclosure::lc_affine_fibre::{
     Certificate as TimingCertificate, ClockPhaseCertificate, ClockPhaseRequest, PiAffine,

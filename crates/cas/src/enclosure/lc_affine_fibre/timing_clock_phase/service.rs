@@ -162,6 +162,10 @@ impl TimingClockPhaseTopology {
 }
 
 impl TimingClockPhaseReceipt {
+    /// Authenticate retained source ownership without rerunning its theorem.
+    pub(crate) fn same_owner(&self, cas: &Cas) -> bool {
+        Arc::ptr_eq(&self.owner, &cas.memo_owner)
+    }
     /// Registered mathematical statement for this exact lifted branch.
     #[must_use]
     pub const fn formal_schema(&self) -> &'static crate::proof::LemmaSchema {

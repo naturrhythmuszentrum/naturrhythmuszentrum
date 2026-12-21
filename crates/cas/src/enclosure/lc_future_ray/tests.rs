@@ -83,7 +83,11 @@ fn timing() -> Result<TimingRequest, Fault> {
         revision: 1,
     })
 }
-fn request(cas: &Cas) -> Result<FutureRayRequest, Fault> {
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "the sibling bridge control reuses this checked child request"
+)]
+pub(crate) fn request(cas: &Cas) -> Result<FutureRayRequest, Fault> {
     let source = timing()?;
     let certificate = cas
         .construct_lc_affine_timing(&source, &mut wide()?)?

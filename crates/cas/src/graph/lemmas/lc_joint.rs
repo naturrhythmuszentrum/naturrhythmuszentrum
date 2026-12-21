@@ -140,7 +140,7 @@ impl Cas {
             }
             return Ok(handle);
         }
-        preflight(self, count, bytes, budget)?;
+        preflight(self, count, bytes, budget, AT)?;
         let mut dependencies = Vec::new();
         dependencies
             .try_reserve_exact(count)
@@ -252,12 +252,18 @@ fn forms_bytes(forms: &[Form]) -> u64 {
 }
 
 /// Reserve graph, edge, payload and judgment bounds before atomic publication.
-fn preflight(cas: &Cas, count: usize, bytes: u64, budget: &mut Budget) -> Result<(), Fault> {
-    let nodes = size(cas.state.graph.node_count(), AT)?.saturating_add(1);
-    let edges = size(cas.state.graph.edge_count(), AT)?
+pub(super) fn preflight(
+    cas: &Cas,
+    count: usize,
+    bytes: u64,
+    budget: &mut Budget,
+    at: Location,
+) -> Result<(), Fault> {
+    let nodes = size(cas.state.graph.node_count(), at)?.saturating_add(1);
+    let edges = size(cas.state.graph.edge_count(), at)?
         .saturating_add(count as u64)
         .saturating_add(1);
-    cas.judgment_reservation(cas.state.judgment_bytes.saturating_add(bytes), budget, AT)?;
+    cas.judgment_reservation(cas.state.judgment_bytes.saturating_add(bytes), budget, at)?;
     for (kind, amount) in [
         (BudgetKind::Vertices, nodes),
         (BudgetKind::StagedVertices, nodes),
@@ -272,10 +278,10 @@ fn preflight(cas: &Cas, count: usize, bytes: u64, budget: &mut Budget) -> Result
             cas.state.judgment_bytes.saturating_add(bytes),
         ),
     ] {
-        storage_check(&cas.limits, budget, kind, amount, AT)?;
+        storage_check(&cas.limits, budget, kind, amount, at)?;
     }
     if nodes >= u64::from(u32::MAX) || edges >= u64::from(u32::MAX) {
-        return Err(Fault::capacity(BudgetKind::Vertices, AT));
+        return Err(Fault::capacity(BudgetKind::Vertices, at));
     }
     Ok(())
 }

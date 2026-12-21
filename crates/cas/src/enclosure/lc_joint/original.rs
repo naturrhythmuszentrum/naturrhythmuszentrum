@@ -33,6 +33,23 @@ pub(crate) struct Question {
 }
 
 impl Question {
+    /// Heap storage for the five owned handle vectors, excluding inline handles.
+    pub(crate) fn heap_bytes(&self) -> u64 {
+        [
+            self.variables.capacity(),
+            self.constraints.capacity(),
+            self.predicates.capacity(),
+            self.denominators.capacity(),
+            self.queries.capacity(),
+        ]
+        .into_iter()
+        .fold(0_u64, |sum, capacity| {
+            sum.saturating_add(
+                (capacity as u64).saturating_mul(std::mem::size_of::<Handle>() as u64),
+            )
+        })
+    }
+
     /// Every retained original reference in canonical positional order.
     pub(crate) fn handles(&self) -> impl Iterator<Item = &Handle> {
         std::iter::once(&self.context)
@@ -138,7 +155,7 @@ pub(super) fn authenticate(
     clippy::too_many_lines,
     reason = "the original support walk checks coordinate keys and every conditional operator"
 )]
-fn expression_support(
+pub(super) fn expression_support(
     cas: &Cas,
     question: &Question,
     root: &Handle,
