@@ -8,6 +8,6 @@
 mod lc;
 
 pub use lc::{
-    LcBoundPlan, LcCurrentSlot, LcEnergySlot, LcFrequencySlot, LcImpedanceSlot, LcPhaseValueSlot,
-    LcPlan, LcPlanError, LcPlanSlot, LcSlotBinding,
+    LcBoundPlan, LcCurrentCovarianceSlot, LcCurrentSlot, LcEnergySlot, LcFrequencySlot,
+    LcImpedanceSlot, LcPhaseValueSlot, LcPlan, LcPlanError, LcPlanSlot, LcSlotBinding,
 };

@@ -79,6 +79,26 @@ fn rebinds<P: Scalar + 'static>(fixture: &Fixture, plan: &LcPlan) -> TestResult 
         assert_eq!(bound.point_keys().collect::<Vec<_>>(), [7, 19]);
         assert_eq!(bound.status(7), Some(LcSpectralStatus::Pending));
         assert_eq!(bound.status(8), None);
+        assert_eq!(bound.current_covariance_absence(), None);
+        let mut no_covariance = Budget::new(Limits {
+            work: 1,
+            ..Limits::default()
+        })?;
+        assert!(matches!(
+            bound.current_covariance(&heap, &context, &mut no_covariance),
+            Err(LcPlanError::NoCurrent)
+        ));
+        assert_eq!(no_covariance.usage().work, 1);
+        let mut covariance_below = Budget::new(Limits {
+            work: 0,
+            ..Limits::default()
+        })?;
+        assert!(
+            matches!(bound.current_covariance(&heap, &context, &mut covariance_below),
+            Err(LcPlanError::Exact(fault)) if matches!(fault.kind, FaultKind::Exhausted {
+                budget: BudgetKind::Work, needed: 1, ..
+            }))
+        );
         let mut missing = Budget::new(Limits {
             work: 1,
             ..Limits::default()

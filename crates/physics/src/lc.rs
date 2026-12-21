@@ -2,7 +2,7 @@
 //! A checked LC declaration and its first autonomous numerical stratum.
 
 use nrz_bindings::readings::{
-    LcFrequencyDefinition, PhasorResidualTransfer,
+    LcFrequencyDefinition, ParameterErrorReading, PhasorResidualTransfer,
     algebra::{Cas, decision::RationalEnclosure},
 };
 use nrz_bindings::{
@@ -13,9 +13,10 @@ use nrz_matrix::{
     AxisPhasePlan, AxisPhaseValueDeclaration, CheckedOperation, CompanionAdapter, CompanionRef,
     ConversionContract, CoordinateContract, ExecutionLimits, ForwardChain, ForwardError,
     ForwardInput, ForwardOperation, ForwardRestore, Heap, LcDrivenContinuations, LcDrivenError,
-    LcDrivenLimits, LcDrivenPoint, LcFrequencyDeclaration, LcImpedancePublication, LcSpectralBatch,
-    LcSpectralBatchLimits, LcSpectralEvaluation, LcSpectralRequest, LcSpectralSchema,
-    LcSpectralStatus, LcStatisticalDeclaration, Outcome, PhasorOperand, PhasorSolveDeclaration,
+    LcDrivenLimits, LcDrivenPoint, LcDrivenStatistics, LcDrivenStatisticsDeclaration,
+    LcFrequencyDeclaration, LcImpedancePublication, LcSpectralBatch, LcSpectralBatchLimits,
+    LcSpectralEvaluation, LcSpectralRequest, LcSpectralSchema, LcSpectralStatus,
+    LcStatisticalDeclaration, Outcome, PhasorOperand, PhasorSolveDeclaration,
     PhasorSolvePublicationDeclaration, PiConstant, PublishedAxisPhaseValue, PublishedBundle,
     PublishedLcFrequency, PublishedLcImpedance, PublishedPhasorSolve, ReadingBinding,
     ReadingCoverage, ReciprocalDerivativeContract, SpectralError, ValueBinding,
@@ -159,6 +160,37 @@ impl<P: Scalar> LcCurrentSlot<P> {
     pub fn with_phase_value(mut self, slot: LcPhaseValueSlot) -> Self {
         self.phase_value = Some(slot);
         self
+    }
+}
+
+/// One shared-voltage covariance family over two declared current point keys.
+#[derive(Clone, Debug)]
+pub struct LcCurrentCovarianceSlot<P: Scalar> {
+    /// Two distinct driven point keys in original left/right order.
+    points: [u64; 2],
+    /// Left variance, cross block and right variance original laws.
+    exact: [Rc<ParameterErrorReading>; 3],
+    /// Shared variance and parameter-error source bindings.
+    sources: [ReadingBinding<P>; 2],
+    /// Finite exact coefficient import policy.
+    literals: LiteralLimits,
+}
+
+impl<P: Scalar> LcCurrentCovarianceSlot<P> {
+    /// Retain the complete original law and source pair for bind-time authentication.
+    #[must_use]
+    pub const fn new(
+        points: [u64; 2],
+        exact: [Rc<ParameterErrorReading>; 3],
+        sources: [ReadingBinding<P>; 2],
+        literals: LiteralLimits,
+    ) -> Self {
+        Self {
+            points,
+            exact,
+            sources,
+            literals,
+        }
     }
 }
 
@@ -804,14 +836,28 @@ impl LcPlan {
     /// # Errors
     /// Refuses missing or excess pairs, foreign/stale selections and cumulative
     /// exact or numerical resource exhaustion, retaining all spent caller Work.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the ordered bind barrier validates every per-point declaration before preparing the common batch"
-    )]
     pub fn bind<P: Scalar + 'static>(
         &self,
         heap: &Heap,
         inputs: &[LcSlotBinding<P>],
+        context: &ArithmeticContext,
+        budget: &mut Budget,
+    ) -> Result<LcBoundPlan<P>, LcPlanError> {
+        self.bind_with_covariance(heap, inputs, None, context, budget)
+    }
+
+    /// Bind one optional shared-voltage covariance family before the driven attempt.
+    /// # Errors
+    /// Refuses wrong point producers, laws, sources, targets or cumulative resources.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the ordered bind barrier validates every per-point declaration before preparing the common batch"
+    )]
+    pub fn bind_with_covariance<P: Scalar + 'static>(
+        &self,
+        heap: &Heap,
+        inputs: &[LcSlotBinding<P>],
+        covariance: Option<&LcCurrentCovarianceSlot<P>>,
         context: &ArithmeticContext,
         budget: &mut Budget,
     ) -> Result<LcBoundPlan<P>, LcPlanError> {
@@ -1057,6 +1103,24 @@ impl LcPlan {
         } else {
             None
         };
+        let driven = if let Some(slot) = covariance {
+            let table = driven.ok_or(LcPlanError::NoCurrent)?;
+            let rows = covariance_rows(&self.slots, slot.points, budget);
+            let [left, right] = rows;
+            let declaration = LcDrivenStatisticsDeclaration::new(
+                &table,
+                slot.exact.clone(),
+                slot.sources.clone(),
+                [left?, right?],
+                slot.literals,
+                budget,
+            )?;
+            Some(BoundDriven::Statistical(
+                LcDrivenStatistics::prepare_declared(table, declaration, budget)?,
+            ))
+        } else {
+            driven.map(BoundDriven::Plain)
+        };
         Ok(LcBoundPlan {
             batch,
             driven,
@@ -1065,6 +1129,23 @@ impl LcPlan {
             energy,
         })
     }
+}
+
+/// Resolve two requested point keys through the plan's finite slot inventory.
+fn covariance_rows(
+    slots: &[LcPlanSlot],
+    points: [u64; 2],
+    budget: &mut Budget,
+) -> [Result<usize, LcPlanError>; 2] {
+    points.map(|point| {
+        for (row, candidate) in slots.iter().enumerate() {
+            budget.work(1, AT)?;
+            if candidate.point == point {
+                return Ok(row);
+            }
+        }
+        Err(LcPlanError::UnknownPoint)
+    })
 }
 
 /// Bound frequency declaration and its source-free pi authority.
@@ -1076,13 +1157,36 @@ struct BoundFrequency<P: Scalar> {
     pi: PiConstant<P>,
 }
 
+/// The driven table, held directly or by its statistical family.
+#[derive(Debug)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "both alternatives directly own the checked driven table under one plan allocation"
+)]
+enum BoundDriven<P: Scalar> {
+    /// Driven table without a requested statistical family.
+    Plain(LcDrivenContinuations<P>),
+    /// Driven table owned by its declared statistical family.
+    Statistical(LcDrivenStatistics<P>),
+}
+
+impl<P: Scalar + 'static> BoundDriven<P> {
+    /// Borrow the sole driven table through either plan owner.
+    const fn driven(&self) -> &LcDrivenContinuations<P> {
+        match self {
+            Self::Plain(driven) => driven,
+            Self::Statistical(statistics) => statistics.driven(),
+        }
+    }
+}
+
 /// One actual numerical instance of a checked LC plan.
 #[derive(Debug)]
 pub struct LcBoundPlan<P: Scalar> {
     /// Existing autonomous owner of the only scheduled numerical stratum.
     batch: Option<LcSpectralBatch<P>>,
     /// The same batch consumed by the finite driven continuation owner when requested.
-    driven: Option<LcDrivenContinuations<P>>,
+    driven: Option<BoundDriven<P>>,
     /// Validated impedance publications aligned with the bounded point-key inventory.
     impedance: Vec<Option<LcImpedancePublication<P>>>,
     /// Validated connected-frequency declarations aligned with the point inventory.
@@ -1105,14 +1209,18 @@ impl<P: Scalar + 'static> LcBoundPlan<P> {
         let row = self
             .row_for_point(point, Some(budget))?
             .ok_or(LcPlanError::UnknownPoint)?;
-        let driven = self.driven.as_ref().ok_or(LcPlanError::NoCurrent)?;
+        let driven = self
+            .driven
+            .as_ref()
+            .map(BoundDriven::driven)
+            .ok_or(LcPlanError::NoCurrent)?;
         Ok(driven.phase_value(row, heap, context, budget)?)
     }
     /// Historical impedance, decision, current and phase outcomes for a declared driven row.
     #[must_use]
     pub fn driven_statuses(&self, point: u64) -> Option<[nrz_matrix::LcDrivenStatus; 4]> {
         let row = self.row_for_point(point, None).ok()??;
-        let driven = self.driven.as_ref()?;
+        let driven = self.driven.as_ref().map(BoundDriven::driven)?;
         let [decision, current, phase] = driven.statuses(row)?;
         Some([driven.impedance_status(row)?, decision, current, phase])
     }
@@ -1130,11 +1238,42 @@ impl<P: Scalar + 'static> LcBoundPlan<P> {
         let row = self
             .row_for_point(point, Some(budget))?
             .ok_or(LcPlanError::UnknownPoint)?;
-        let driven = self.driven.as_ref().ok_or(LcPlanError::NoCurrent)?;
+        let driven = self
+            .driven
+            .as_ref()
+            .map(BoundDriven::driven)
+            .ok_or(LcPlanError::NoCurrent)?;
         if driven.impedance_status(row) == Some(nrz_matrix::LcDrivenStatus::NotRequested) {
             return Err(LcPlanError::NoCurrent);
         }
         Ok(driven.current(row, heap, context, budget)?)
+    }
+
+    /// Borrow the complete shared-voltage covariance family while its sources remain live.
+    /// # Errors
+    /// Refuses absent current rows, stale source or target readings and caller resources.
+    pub fn current_covariance<'a>(
+        &'a self,
+        heap: &Heap,
+        context: &ArithmeticContext,
+        budget: &mut Budget,
+    ) -> Result<&'a nrz_matrix::PhasorStatistics<P>, LcPlanError> {
+        budget.work(1, AT)?;
+        let Some(BoundDriven::Statistical(statistics)) = &self.driven else {
+            return Err(LcPlanError::NoCurrent);
+        };
+        Ok(statistics.statistics(heap, context, budget)?)
+    }
+
+    /// Historical domain absence for the requested covariance family, if one was bound.
+    #[must_use]
+    pub const fn current_covariance_absence(
+        &self,
+    ) -> Option<nrz_matrix::LcDrivenStatisticsAbsence> {
+        match &self.driven {
+            Some(BoundDriven::Statistical(statistics)) => statistics.absence(),
+            _ => None,
+        }
     }
 
     /// The sole retained autonomous owner, either directly or inside the driven table.
@@ -1142,7 +1281,7 @@ impl<P: Scalar + 'static> LcBoundPlan<P> {
     /// Panics only if internal binding construction drops both owners, which callers cannot arrange.
     const fn batch(&self) -> &LcSpectralBatch<P> {
         match &self.driven {
-            Some(driven) => driven.invariants(),
+            Some(driven) => driven.driven().invariants(),
             None => self.batch.as_ref().expect("bound autonomous owner"),
         }
     }
@@ -1251,7 +1390,12 @@ impl<P: Scalar + 'static> LcBoundPlan<P> {
         budget: &mut Budget,
     ) -> Result<(), LcPlanError> {
         if let Some(driven) = &mut self.driven {
-            Ok(driven.execute(heap, context, budget)?)
+            match driven {
+                BoundDriven::Plain(driven) => Ok(driven.execute(heap, context, budget)?),
+                BoundDriven::Statistical(statistics) => {
+                    Ok(statistics.execute(heap, context, budget)?)
+                }
+            }
         } else {
             Ok(self
                 .batch
@@ -1295,7 +1439,7 @@ impl<P: Scalar + 'static> LcBoundPlan<P> {
         let row = self
             .row_for_point(point, Some(budget))?
             .ok_or(LcPlanError::UnknownPoint)?;
-        if let Some(driven) = &self.driven
+        if let Some(driven) = self.driven.as_ref().map(BoundDriven::driven)
             && driven.impedance_status(row) != Some(nrz_matrix::LcDrivenStatus::NotRequested)
         {
             return Ok(driven.impedance(row, heap, context, budget)?.clone());
@@ -1339,5 +1483,40 @@ impl<P: Scalar + 'static> LcBoundPlan<P> {
         let published = heap.publish_lc_frequency(&publication, context, budget)?;
         self.frequency[row] = None;
         Ok(published)
+    }
+}
+
+#[cfg(test)]
+mod covariance_rows_tests {
+    use super::{LcPlanError, LcPlanSlot, covariance_rows};
+    use nrz_bindings::{
+        Budget, Limits,
+        readings::algebra::{FaultKind, limits::BudgetKind},
+    };
+
+    /// Two nonadjacent points visit four admitted keys; an absent point refuses distinctly.
+    /// ´test:unit:lc-plan-covariance-point-lookup-work´
+    #[test]
+    fn lc_plan_covariance_point_lookup_work() -> Result<(), Box<dyn std::error::Error>> {
+        let slots = [41, 57, 73].map(LcPlanSlot::new);
+        let mut below = Budget::new(Limits {
+            work: 3,
+            ..Limits::default()
+        })?;
+        let [first, second] = covariance_rows(&slots, [41, 73], &mut below);
+        assert_eq!(first?, 0);
+        assert!(matches!(second, Err(LcPlanError::Exact(fault))
+            if matches!(fault.kind, FaultKind::Exhausted { budget: BudgetKind::Work, needed: 4, .. })));
+        let mut exact = Budget::new(Limits {
+            work: 4,
+            ..Limits::default()
+        })?;
+        let [first, second] = covariance_rows(&slots, [41, 73], &mut exact);
+        assert_eq!([first?, second?], [0, 2]);
+        assert_eq!(exact.usage().work, 4);
+        let mut unknown = Budget::new(Limits::default())?;
+        let [_, missing] = covariance_rows(&slots, [41, 99], &mut unknown);
+        assert!(matches!(missing, Err(LcPlanError::UnknownPoint)));
+        Ok(())
     }
 }

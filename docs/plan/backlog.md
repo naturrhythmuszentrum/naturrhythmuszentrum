@@ -170,7 +170,7 @@ Closes (`claim:nrz:lc-closing-initial-energy`) only with its full evidence. Gove
 
 **Step (Original driven impedance in the plan)** · `step:nrz:backlog-lc-driven-impedance`
 
-Closes (`claim:nrz:lc-closing-driven-impedance`) only with its full evidence. Governing design: (`rule:nrz:lc-plan-schedule`), (`req:nrz:lc-plan-completion-evidence`). The plan now declares original impedance and current before its driven continuation, preserving independent impedance on current refusal. Remaining work: compose phase and the shared-voltage experiment, then demonstrate the complete rebound below, at and above resonance. Closing evidence: One rebound plan publishes all original below/at/above-resonance rows, preserves zero impedance and retains independent successes.
+Closes (`claim:nrz:lc-closing-driven-impedance`) only with its full evidence. Governing design: (`rule:nrz:lc-plan-schedule`), (`req:nrz:lc-plan-completion-evidence`). The plan now declares original impedance and current before its driven continuation, preserving independent impedance on current refusal. Remaining work: demonstrate the complete shared-voltage rebound below, at and above resonance with phase, current and impedance publications. Closing evidence: One rebound plan publishes all original below/at/above-resonance rows, preserves zero impedance and retains independent successes.
 
 **Step (Phase value publication)** · `step:nrz:backlog-lc-driven-phase`
 
@@ -182,7 +182,7 @@ Closes (`claim:nrz:lc-closing-resonant-domains`) only with its full evidence. Go
 
 **Step (Shared-voltage plan covariance)** · `step:nrz:backlog-lc-driven-voltage-covariance`
 
-Closes (`claim:nrz:lc-closing-driven-voltage-covariance`) only with its full evidence. Governing design: (`rule:nrz:lc-resonance-plan-strata`), (`req:nrz:lc-plan-completion-evidence`). The checked covariance declaration and fixed-row attachment are present with typed absence. Remaining work: compose the family with original-expression current rows and the complete rebound. Closing evidence: Both-format rational means and signed cross-covariance oracles on the same plan, missing resonant-current blocks and source/target mutation twins.
+Closes (`claim:nrz:lc-closing-driven-voltage-covariance`) only with its full evidence. Governing design: (`rule:nrz:lc-resonance-plan-strata`), (`req:nrz:lc-plan-completion-evidence`). The checked covariance declaration and fixed-row attachment are present with typed absence. Two original-expression current rows now publish signed common-voltage covariance. Remaining work: Demonstrate the complete shared-voltage three-row rebound and whole-plan inventory; the outside-family resonant row is already checked. Closing evidence: Both-format rational means and signed cross-covariance oracles on the same plan, missing resonant-current blocks and source/target mutation twins.
 
 **Step (Unresolved driven continuation)** · `step:nrz:backlog-lc-undecided-continuation`
 
@@ -194,7 +194,7 @@ Closes (`claim:nrz:lc-closing-dependency-invalidation`) only with its full evide
 
 **Step (Complete reusable LC plan)** · `step:nrz:backlog-lc-reusable-plan`
 
-Closes (`claim:nrz:lc-closing-reusable-plan`) only with its full evidence. Governing design: (`rule:nrz:lc-plan-schedule`), (`req:nrz:lc-plan-completion-evidence`), (`req:nrz:lc-evaluation-plan-owner`), (`dec:nrz:lc-forward-binding`), (`req:nrz:lc-statistical-forward-controls`). The physical owner checks finite spectrum slots, rebinds the autonomous batch, declares original impedance, current and a selected phase value for its driven continuation, declares connected frequency against the statistical batch, and declares a restored-state energy chain per point. Remaining work: Compose energy publication, covariance and the complete resonant inventory and rebound; owner overlap, whole-attempt limits and the engine walk/flush remain open. Standing evaluation adds the separate stream obligation. Closing evidence: One checked plan rebound to several instances in both formats, all observables and domain slots, eligible invariant reuse, dependent continuations and honest graph drain.
+Closes (`claim:nrz:lc-closing-reusable-plan`) only with its full evidence. Governing design: (`rule:nrz:lc-plan-schedule`), (`req:nrz:lc-plan-completion-evidence`), (`req:nrz:lc-evaluation-plan-owner`), (`dec:nrz:lc-forward-binding`), (`req:nrz:lc-statistical-forward-controls`). The physical owner checks finite spectrum slots, rebinds the autonomous batch, declares original impedance, current and a selected phase value for its driven continuation, declares connected frequency against the statistical batch, and declares a restored-state energy chain per point. Remaining work: Compose energy publication and the complete resonant inventory and rebound around the existing covariance family; owner overlap, whole-attempt limits and the engine walk/flush remain open. Standing evaluation adds the separate stream obligation. Closing evidence: One checked plan rebound to several instances in both formats, all observables and domain slots, eligible invariant reuse, dependent continuations and honest graph drain.
 
 **Step (Standing LC stream answers and decisions)** · `step:nrz:backlog-lc-standing-streams`
 
