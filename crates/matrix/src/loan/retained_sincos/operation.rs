@@ -5,13 +5,23 @@ use super::{Binding, NativeLaw, RetainedSincos, RetainedSincosError};
 use crate::loan::LoanError;
 use nrz_bindings::readings::algebra::Location;
 use nrz_bindings::{
-    Budget, CheckedExpression, CheckedSincosNamedPoint, Descriptor, ManagedInventory, ManagedRole,
-    ManagedSymbol, NamedPointRole, TrigBuiltin,
+    Budget, CheckedExpression, CheckedSincosInterval, CheckedSincosNamedPoint, Descriptor,
+    ManagedInventory, ManagedRole, ManagedSymbol, NamedPointRole, TrigBuiltin,
 };
+use nrz_scalar::{ArithmeticContext, Enclosure};
 use std::rc::Rc;
 
 /// Fixed wrapper Work for matching the retained use and original occurrence.
 const AT: Location = Location::new("masked sine cosine original correspondence");
+
+/// Preparation-imported native enclosures of the declared exact endpoints.
+#[derive(Clone, Copy, Debug)]
+pub enum SincosEndpointPair {
+    /// Ordered lower and upper binary32 imports.
+    Binary32([Enclosure<f32>; 2]),
+    /// Ordered lower and upper binary64 imports.
+    Binary64([Enclosure<f64>; 2]),
+}
 
 /// One checked original operation, sealed to a particular funded native use.
 #[derive(Debug)]
@@ -22,6 +32,10 @@ pub struct PreparedSincosOperation {
     binding: Binding,
     /// One shared receiving declaration for the singleton published route.
     named_point: Option<Rc<CheckedSincosNamedPoint>>,
+    /// Conditional closed interval over the same named source, exclusive with a singleton.
+    interval: Option<Rc<CheckedSincosInterval>>,
+    /// Checked outward imports retained beside the interval identity.
+    endpoints: Option<SincosEndpointPair>,
 }
 
 impl PreparedSincosOperation {
@@ -58,6 +72,8 @@ impl PreparedSincosOperation {
             original,
             binding: Binding::of(law)?,
             named_point: None,
+            interval: None,
+            endpoints: None,
         })
     }
 
@@ -69,10 +85,72 @@ impl PreparedSincosOperation {
         law: &RetainedSincos,
         point: Rc<CheckedSincosNamedPoint>,
     ) -> Result<Self, LoanError> {
+        if self.interval.is_some() {
+            return Err(LoanError::UnsupportedContract);
+        }
+        self.check_point(law, &point)?;
+        self.named_point = Some(point);
+        Ok(self)
+    }
+
+    /// Attach one checked interval and authenticate it within the frozen law support.
+    /// # Errors
+    /// Refuses a foreign source, operation, declared support or exact resources.
+    pub fn with_interval(
+        mut self,
+        law: &RetainedSincos,
+        interval: Rc<CheckedSincosInterval>,
+        endpoints: SincosEndpointPair,
+        context: &ArithmeticContext,
+        budget: &mut Budget,
+    ) -> Result<Self, RetainedSincosError> {
+        if self.named_point.is_some() {
+            return Err(LoanError::UnsupportedContract.into());
+        }
+        self.check_point(law, interval.point())?;
+        let nrz_bindings::NamedPointSupport::DeclaredInterval {
+            lower,
+            upper,
+            lower_closed: true,
+            upper_closed: true,
+        } = interval.support()
+        else {
+            return Err(LoanError::TargetMismatch.into());
+        };
+        let frozen = law.frozen()?;
+        match &frozen.native {
+            NativeLaw::Binary32(native) => {
+                native.check_declared_interval(&frozen.support, lower, upper, budget)?;
+                let SincosEndpointPair::Binary32([left, right]) = endpoints else {
+                    return Err(LoanError::TargetMismatch.into());
+                };
+                native.check_endpoint_import(lower, left, context, budget)?;
+                native.check_endpoint_import(upper, right, context, budget)?;
+            }
+            NativeLaw::Binary64(native) => {
+                native.check_declared_interval(&frozen.support, lower, upper, budget)?;
+                let SincosEndpointPair::Binary64([left, right]) = endpoints else {
+                    return Err(LoanError::TargetMismatch.into());
+                };
+                native.check_endpoint_import(lower, left, context, budget)?;
+                native.check_endpoint_import(upper, right, context, budget)?;
+            }
+        }
+        self.interval = Some(interval);
+        self.endpoints = Some(endpoints);
+        Ok(self)
+    }
+
+    /// Common pointer, original and function-order authentication of one receiver.
+    fn check_point(
+        &self,
+        law: &RetainedSincos,
+        point: &CheckedSincosNamedPoint,
+    ) -> Result<(), LoanError> {
         let frozen = law.frozen()?;
         let matches = match &frozen.native {
-            NativeLaw::Binary32(native) => native.matches_named_point(&point),
-            NativeLaw::Binary64(native) => native.matches_named_point(&point),
+            NativeLaw::Binary32(native) => native.matches_named_point(point),
+            NativeLaw::Binary64(native) => native.matches_named_point(point),
         };
         let (targets, sine, cosine) = match &frozen.native {
             NativeLaw::Binary32(native) => {
@@ -115,13 +193,22 @@ impl PreparedSincosOperation {
         if !matches || !expected || !Rc::ptr_eq(point.original(), &self.original) {
             return Err(LoanError::TargetMismatch);
         }
-        self.named_point = Some(point);
-        Ok(self)
+        Ok(())
     }
 
     /// Named singleton declaration, if this operation carries one.
     pub(in crate::loan) const fn named_point(&self) -> Option<&Rc<CheckedSincosNamedPoint>> {
         self.named_point.as_ref()
+    }
+
+    /// Conditional interval declaration, when this operation carries one.
+    pub(in crate::loan) const fn interval(&self) -> Option<&Rc<CheckedSincosInterval>> {
+        self.interval.as_ref()
+    }
+
+    /// Authenticated endpoint imports of the same conditional declaration.
+    pub(in crate::loan) const fn endpoints(&self) -> Option<SincosEndpointPair> {
+        self.endpoints
     }
 
     /// Authenticate all endpoint and nominal role selections before planning.
@@ -133,7 +220,11 @@ impl PreparedSincosOperation {
         selected: &[ManagedSymbol],
         budget: &mut Budget,
     ) -> Result<(), LoanError> {
-        let Some(point) = self.named_point.as_ref() else {
+        let point = self
+            .named_point
+            .as_deref()
+            .or_else(|| self.interval.as_ref().map(|interval| interval.point()));
+        let Some(point) = point else {
             return Ok(());
         };
         let visits = point
@@ -173,7 +264,10 @@ impl PreparedSincosOperation {
             };
             if expected.node() != actual.node()
                 || !expected.shares_graph(actual)
-                || !target.same_origin(point)
+                || !self.interval.as_ref().map_or_else(
+                    || target.same_origin(point),
+                    |interval| target.same_interval_origin(interval),
+                )
                 || target.role() != role.0
                 || target.function() != index / 5
                 || target.entries() != [(0, 0)]

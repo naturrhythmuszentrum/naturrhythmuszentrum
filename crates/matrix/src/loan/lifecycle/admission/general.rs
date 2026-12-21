@@ -543,7 +543,10 @@ fn try_request(
                     budget,
                 )?;
                 let named_ready = if let Some(member) = &borrowed.sincos {
-                    if member.operation.named_point().is_some() && member.dependencies.is_empty() {
+                    if (member.operation.named_point().is_some()
+                        || member.operation.interval().is_some())
+                        && member.dependencies.is_empty()
+                    {
                         return Err(LoanError::UnsupportedContract);
                     }
                     if member.dependencies.is_empty() {
@@ -916,7 +919,7 @@ fn prepare(
         }
         let mut records =
             NativeRecords::new(member.format, member.plan, member.capacity, &mut guard)?;
-        if member.operation.named_point().is_some() {
+        if member.operation.named_point().is_some() || member.operation.interval().is_some() {
             let points = match &mut records {
                 NativeRecords::Binary32(records) => &mut records.points,
                 NativeRecords::Binary64(records) => &mut records.points,

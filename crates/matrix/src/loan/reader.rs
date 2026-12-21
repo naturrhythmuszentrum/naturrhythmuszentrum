@@ -15,6 +15,7 @@ use crate::{
     Heap,
     heap::resources::{ResourcePlan, ResourcePolicy},
 };
+use nrz_bindings::{ManagedSymbol, NamedPointSupport};
 use nrz_scalar::Scalar;
 use std::{marker::PhantomData, rc::Rc};
 
@@ -245,6 +246,17 @@ impl GeneralPublishedTile {
     }
 }
 impl GeneralTileReader<'_> {
+    /// Borrow the checked conditional support attached to a published channel.
+    /// This metadata read consumes no additional Work or ownership edge.
+    #[must_use]
+    pub fn named_point_support(&self, ordinal: usize) -> Option<&NamedPointSupport> {
+        let ManagedSymbol::Quantity(symbol) = self.bundle.declaration.original().get(ordinal)?
+        else {
+            return None;
+        };
+        Some(symbol.named_point_target()?.support())
+    }
+
     /// Authenticate one channel's exact filled attachment and cell coverage.
     /// # Errors
     /// Refuses a foreign account, changed attachment, out-of-range cell or exhausted Work.

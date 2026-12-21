@@ -10,6 +10,7 @@
 
 use super::{
     Attachment, Binding, NativeGuards, NativeLaw, PreparedSincosOperation, SincosPreparationSpec,
+    critical_image::{Faces, Selection},
 };
 use crate::loan::{
     GeneralLoanRequest, GeneralNativeRequest, GeneralTileDeclaration, ManagedMembershipOutcome,
@@ -34,7 +35,7 @@ use nrz_bindings::{
     Descriptor, Evidence, ExponentPolicy, Kind, Limits, ManagedChannel, ManagedInventory,
     ManagedRole, ManagedSymbol, Measure, Rational, Registry, Role,
 };
-use nrz_scalar::{ArithmeticContext, PiBudget, PiLimits};
+use nrz_scalar::{ArithmeticContext, Enclosure, PiBudget, PiLimits, SincosCriticalStatus};
 use std::{mem::size_of, rc::Rc};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -529,14 +530,14 @@ fn retained_sincos_pair_inventory() -> TestResult {
                     2
                 };
                 let output_pin = if size_of::<$float>() == 4 {
-                    240_744
+                    240_792
                 } else {
-                    309_864
+                    309_912
                 };
                 let staged_pin = if size_of::<$float>() == 4 {
-                    278_384
+                    278_432
                 } else {
-                    347_504
+                    347_552
                 };
                 let mut account_limits = limits();
                 if let PairLimit::Output(short) = case {
@@ -796,7 +797,7 @@ fn retained_sincos_pair_inventory() -> TestResult {
 )]
 fn retained_sincos_owner_and_use() -> TestResult {
     macro_rules! run {
-        ($format:ident, $float:ty, $goal:expr, $bits:expr) => {{
+        ($format:ident, $evaluate:ident, $guards:ident, $float:ty, $goal:expr, $bits:expr) => {{
             let (owner, original, support) = original()?;
             let mut heap = Heap::new(HeapLimits::default())?;
             let mut account = ExecutionAccount::new(Budget::new(limits())?)?;
@@ -829,6 +830,8 @@ fn retained_sincos_owner_and_use() -> TestResult {
             assert_eq!(law.format()?, $bits);
             assert!(Rc::ptr_eq(law.frozen()?.native.graph(), &owner));
             assert_eq!(law.frozen()?.critical.rows().len(), 2);
+            assert_eq!(law.critical_support()?.1.rows().len(), 2);
+            assert_eq!(law.$guards()?[0].ok_or("zero guard")?.quadrant(), 0);
             let operation = super::PreparedSincosOperation::new(
                 &law,
                 Rc::clone(&original),
@@ -865,6 +868,120 @@ fn retained_sincos_owner_and_use() -> TestResult {
                 }
                 _ => panic!("foreign critical guard format"),
             }
+            let zero = Enclosure::new(0.0 as $float, 0.0 as $float)?;
+            let one = Enclosure::new(1.0 as $float, 1.0 as $float)?;
+            let NativeGuards::$format(rows) = &law.frozen()?.guards else {
+                panic!("foreign critical guard format");
+            };
+            let ambiguous = rows[1].ok_or("quarter turn guard")?.argument();
+            assert!(matches!(
+                super::critical_image::classify(
+                    &law.frozen()?.critical,
+                    rows,
+                    ambiguous,
+                    ambiguous,
+                    Faces {
+                        lower_closed: true,
+                        upper_closed: true,
+                    },
+                    Selection {
+                        sine: true,
+                        cosine: false,
+                    },
+                ),
+                Err(super::critical_image::CriticalImageFailure::UnresolvedMembership { row: 1 })
+            ));
+            assert!(
+                super::critical_image::classify(
+                    &law.frozen()?.critical,
+                    rows,
+                    ambiguous,
+                    ambiguous,
+                    Faces {
+                        lower_closed: true,
+                        upper_closed: true,
+                    },
+                    Selection {
+                        sine: false,
+                        cosine: true,
+                    },
+                )
+                .is_ok()
+            );
+            let decisions = super::critical_image::classify(
+                &law.frozen()?.critical,
+                rows,
+                zero,
+                one,
+                Faces {
+                    lower_closed: true,
+                    upper_closed: true,
+                },
+                Selection {
+                    sine: true,
+                    cosine: true,
+                },
+            )?;
+            assert_eq!(
+                decisions.active(),
+                &[
+                    Some(SincosCriticalStatus::Included),
+                    Some(SincosCriticalStatus::Excluded),
+                ]
+            );
+            let image = super::critical_image::image(
+                &law.frozen()?.critical,
+                &decisions,
+                law.$evaluate(0, 0.0 as $float, &arithmetic)?,
+                law.$evaluate(0, 1.0 as $float, &arithmetic)?,
+                Selection {
+                    sine: true,
+                    cosine: true,
+                },
+            )?;
+            assert!(image.sine.ok_or("sine image")?.upper().get() >= 0.8 as $float);
+            assert_eq!(
+                image.cosine.ok_or("cosine image")?.upper().get(),
+                1.0 as $float
+            );
+            // This pure native-stage check uses a wider synthetic interval; the
+            // masked admission will separately authenticate its source endpoints.
+            let three = Enclosure::new(3.0 as $float, 3.0 as $float)?;
+            let wide_decisions = super::critical_image::classify(
+                &law.frozen()?.critical,
+                rows,
+                zero,
+                three,
+                Faces {
+                    lower_closed: true,
+                    upper_closed: true,
+                },
+                Selection {
+                    sine: true,
+                    cosine: false,
+                },
+            )?;
+            let mut wide_lower = law.$evaluate(0, 0.0 as $float, &arithmetic)?;
+            let mut wide_upper = law.$evaluate(0, 1.0 as $float, &arithmetic)?;
+            wide_lower.sine = zero;
+            wide_upper.sine = Enclosure::new(0.1 as $float, 0.2 as $float)?;
+            assert!(wide_lower.sine.upper().get() < 1.0 as $float);
+            assert!(wide_upper.sine.upper().get() < 1.0 as $float);
+            let wide_image = super::critical_image::image(
+                &law.frozen()?.critical,
+                &wide_decisions,
+                wide_lower,
+                wide_upper,
+                Selection {
+                    sine: true,
+                    cosine: false,
+                },
+            )?;
+            assert_eq!(
+                wide_image.sine.ok_or("interior sine image")?.upper().get(),
+                1.0 as $float
+            );
+            assert!(wide_image.cosine.is_none());
             let owner_slot = law.owner()?.token.slot;
             let owner_key = heap.loans.debits[owner_slot]
                 .as_ref()
@@ -1013,8 +1130,8 @@ fn retained_sincos_owner_and_use() -> TestResult {
             ));
         }};
     }
-    run!(Binary32, f32, 0.000_000_3_f32, 32);
-    run!(Binary64, f64, 5e-16_f64, 64);
+    run!(Binary32, evaluate_f32, guards_f32, f32, 0.000_000_3_f32, 32);
+    run!(Binary64, evaluate_f64, guards_f64, f64, 5e-16_f64, 64);
     let (_, _, dyadic) = crate::loan::retained_dyadic_power::tests::fixture::prepare()?;
     let mut foreign = crate::loan::retained_law::RetainedLawAttachment::empty();
     foreign.install_dyadic_power(dyadic);

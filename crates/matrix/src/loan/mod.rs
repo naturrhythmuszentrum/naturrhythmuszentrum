@@ -104,7 +104,8 @@ pub use retained_dyadic_power::{
 pub use retained_expm1::{RetainedExpm1, RetainedExpm1Error, RetainedExpm1Inventory};
 pub(crate) use retained_sincos::SincosPublishedDependency;
 pub use retained_sincos::{
-    PreparedSincosOperation, RetainedSincos, RetainedSincosError, SincosPreparationSpec,
+    PreparedSincosOperation, RetainedSincos, RetainedSincosError, SincosEndpointPair,
+    SincosPreparationSpec,
 };
 pub use scans::{Residence, ScanCursor, ScanOutcome};
 

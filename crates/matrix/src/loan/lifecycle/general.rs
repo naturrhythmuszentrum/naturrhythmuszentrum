@@ -131,6 +131,8 @@ impl OwnedGeneralLoan {
         account: &mut ExecutionAccount,
     ) -> Result<(), LoanError> {
         use crate::loan::retained_sincos::{
+            SincosEndpointPair,
+            critical_image::{self, CriticalImageFailure, Faces, Selection},
             payload::{CellOutcome, NativeRecords, NativeScratch, PointRecord, RefusalStage},
             stages,
         };
@@ -145,6 +147,8 @@ impl OwnedGeneralLoan {
         let operation = payload.operation.as_ref().ok_or(LoanError::WrongLoan)?;
         let named = operation
             .named_point()
+            .map(AsRef::as_ref)
+            .or_else(|| operation.interval().map(|interval| interval.point()))
             .ok_or(LoanError::UnsupportedContract)?;
         if detached.demand.len() != 1
             || detached.ready.len() != 1
@@ -163,7 +167,7 @@ impl OwnedGeneralLoan {
                     stages::prepay_evaluation(payload.plan, budget)?;
                     let map_work = law
                         .published_point_work()?
-                        .checked_mul(3)
+                        .checked_mul(if operation.interval().is_some() { 1 } else { 3 })
                         .ok_or(LoanError::CountOverflow)?;
                     budget.work(map_work, Location::new("named sine cosine point map"))?;
                 } else {
@@ -191,9 +195,13 @@ impl OwnedGeneralLoan {
             records[0] = CellOutcome::MissingInput;
             return Ok(());
         }
-        let expected_points = PointRecord::named(payload.dependencies.len());
+        let expected_points = if operation.interval().is_some() {
+            PointRecord::interval(payload.dependencies.len())
+        } else {
+            PointRecord::named(payload.dependencies.len())
+        };
         macro_rules! evaluate {
-            ($float:ty, $scratch:ident, $records:ident, $guards:ident, $method:ident) => {{
+            ($float:ty, $scratch:ident, $records:ident, $guards:ident, $method:ident, $endpoint:ident, $endpoint_method:ident) => {{
                 let NativeScratch::$scratch(scratch) = &mut detached.scratch else {
                     return Err(LoanError::WrongLoan);
                 };
@@ -212,27 +220,39 @@ impl OwnedGeneralLoan {
                 let mut results = [None; 3];
                 let mut argument = None;
                 for (point_index, slot) in results.iter_mut().enumerate() {
-                    let result = law.$method(context, scratch, |leaf, entry| {
-                        let dependency = payload
-                            .dependencies
-                            .get(leaf)
-                            .ok_or(crate::NumericalInputFailure::Original)?;
-                        let load = |selection: crate::loan::ExternalPinSelection| {
-                            if entry != 0 {
-                                return Err(LoanError::LayoutMismatch);
-                            }
-                            self.core
-                                .external
-                                .get(selection.use_ordinal())
-                                .ok_or(LoanError::TargetMismatch)?
-                                .read_named_point::<$float>(selection.channel(), entry)
-                        };
-                        let value = load(dependency.value)
-                            .map_err(|_| crate::NumericalInputFailure::Original)?;
-                        let error = load(dependency.error)
-                            .map_err(|_| crate::NumericalInputFailure::Original)?;
-                        Ok((value, error))
-                    });
+                    let literal = match (operation.endpoints(), point_index) {
+                        (Some(SincosEndpointPair::$endpoint(values)), 0 | 1) => {
+                            Some(values[point_index])
+                        }
+                        (Some(SincosEndpointPair::$endpoint(_)) | None, _) => None,
+                        _ => return Err(LoanError::WrongLoan),
+                    };
+                    let result = if let Some(endpoint) = literal {
+                        law.$endpoint_method(endpoint, context)
+                            .map(|output| (endpoint, output))
+                    } else {
+                        law.$method(context, scratch, |leaf, entry| {
+                            let dependency = payload
+                                .dependencies
+                                .get(leaf)
+                                .ok_or(crate::NumericalInputFailure::Original)?;
+                            let load = |selection: crate::loan::ExternalPinSelection| {
+                                if entry != 0 {
+                                    return Err(LoanError::LayoutMismatch);
+                                }
+                                self.core
+                                    .external
+                                    .get(selection.use_ordinal())
+                                    .ok_or(LoanError::TargetMismatch)?
+                                    .read_named_point::<$float>(selection.channel(), entry)
+                            };
+                            let value = load(dependency.value)
+                                .map_err(|_| crate::NumericalInputFailure::Original)?;
+                            let error = load(dependency.error)
+                                .map_err(|_| crate::NumericalInputFailure::Original)?;
+                            Ok((value, error))
+                        })
+                    };
                     let (input, output) = match result {
                         Ok(result) => result,
                         Err(error) => {
@@ -261,13 +281,73 @@ impl OwnedGeneralLoan {
                 let input = argument.ok_or(LoanError::WrongLoan)?;
                 let guards = law.$guards()?;
                 let (_, rows) = law.critical_support()?;
-                for (row, guard) in guards.iter().take(rows.rows().len()).enumerate() {
-                    let component = rows.rows()[row].component();
-                    let requested =
-                        named
+                let lower = results[0].ok_or(LoanError::WrongLoan)?;
+                let upper = results[1].ok_or(LoanError::WrongLoan)?;
+                let nominal = results[2].ok_or(LoanError::WrongLoan)?;
+                let interval_image = if let Some(pair) = operation.endpoints() {
+                    let SincosEndpointPair::$endpoint([lower_bound, upper_bound]) = pair else {
+                        return Err(LoanError::WrongLoan);
+                    };
+                    if input.lower().get() < lower_bound.upper().get()
+                        || input.upper().get() > upper_bound.lower().get()
+                    {
+                        records.outcomes[0] = CellOutcome::Refused {
+                            component: 0,
+                            stage: RefusalStage::Point,
+                            cause: None,
+                            critical_row: None,
+                        };
+                        return Ok(());
+                    }
+                    let selection = Selection {
+                        sine: named
                             .functions()
                             .iter()
-                            .any(|lowering| match lowering.builtin() {
+                            .any(|function| function.builtin() == TrigBuiltin::Sine),
+                        cosine: named
+                            .functions()
+                            .iter()
+                            .any(|function| function.builtin() == TrigBuiltin::Cosine),
+                    };
+                    let decisions = match critical_image::classify(
+                        rows,
+                        guards,
+                        lower_bound,
+                        upper_bound,
+                        Faces {
+                            lower_closed: true,
+                            upper_closed: true,
+                        },
+                        selection,
+                    ) {
+                        Ok(decisions) => decisions,
+                        Err(CriticalImageFailure::UnresolvedMembership { row }) => {
+                            records.outcomes[0] = CellOutcome::Refused {
+                                component: 0,
+                                stage: RefusalStage::Critical,
+                                cause: None,
+                                critical_row: Some(row),
+                            };
+                            return Ok(());
+                        }
+                        Err(_) => return Err(LoanError::WrongLoan),
+                    };
+                    for (row, status) in decisions.active().iter().enumerate() {
+                        if let Some(status) = status {
+                            records.critical[row].row = row;
+                            records.critical[row].active = true;
+                            records.critical[row].status = *status;
+                        }
+                    }
+                    Some(
+                        critical_image::image(rows, &decisions, lower, upper, selection)
+                            .map_err(|_| LoanError::WrongLoan)?,
+                    )
+                } else {
+                    for (row, guard) in guards.iter().take(rows.rows().len()).enumerate() {
+                        let component = rows.rows()[row].component();
+                        let requested = named.functions().iter().any(|lowering| {
+                            match lowering.builtin() {
                                 TrigBuiltin::Sine => {
                                     component
                                         == nrz_bindings::readings::algebra::CriticalComponent::Sine
@@ -275,30 +355,30 @@ impl OwnedGeneralLoan {
                                 TrigBuiltin::Cosine => component
                                     == nrz_bindings::readings::algebra::CriticalComponent::Cosine,
                                 TrigBuiltin::Arctangent => false,
-                            });
-                    if !requested {
-                        continue;
+                            }
+                        });
+                        if !requested {
+                            continue;
+                        }
+                        let status = guard
+                            .as_ref()
+                            .ok_or(LoanError::WrongLoan)?
+                            .classify(input, input, true, true);
+                        records.critical[row].row = row;
+                        records.critical[row].active = true;
+                        records.critical[row].status = status;
+                        if status == SincosCriticalStatus::Unresolved {
+                            records.outcomes[0] = CellOutcome::Refused {
+                                component: 0,
+                                stage: RefusalStage::Critical,
+                                cause: None,
+                                critical_row: Some(row),
+                            };
+                            return Ok(());
+                        }
                     }
-                    let status = guard
-                        .as_ref()
-                        .ok_or(LoanError::WrongLoan)?
-                        .classify(input, input, true, true);
-                    records.critical[row].row = row;
-                    records.critical[row].active = true;
-                    records.critical[row].status = status;
-                    if status == SincosCriticalStatus::Unresolved {
-                        records.outcomes[0] = CellOutcome::Refused {
-                            component: 0,
-                            stage: RefusalStage::Critical,
-                            cause: None,
-                            critical_row: Some(row),
-                        };
-                        return Ok(());
-                    }
-                }
-                let lower = results[0].ok_or(LoanError::WrongLoan)?;
-                let upper = results[1].ok_or(LoanError::WrongLoan)?;
-                let nominal = results[2].ok_or(LoanError::WrongLoan)?;
+                    None
+                };
                 for (function, lowering) in named.functions().iter().enumerate() {
                     let select = |output: nrz_scalar::SincosOutput<$float>| match lowering.builtin()
                     {
@@ -306,8 +386,17 @@ impl OwnedGeneralLoan {
                         TrigBuiltin::Cosine => Ok(output.cosine),
                         TrigBuiltin::Arctangent => Err(LoanError::UnsupportedContract),
                     };
-                    let lower = select(lower)?.lower();
-                    let upper = select(upper)?.upper();
+                    let (lower, upper) = if let Some(image) = interval_image {
+                        let enclosure = match lowering.builtin() {
+                            TrigBuiltin::Sine => image.sine,
+                            TrigBuiltin::Cosine => image.cosine,
+                            TrigBuiltin::Arctangent => None,
+                        }
+                        .ok_or(LoanError::WrongLoan)?;
+                        (enclosure.lower(), enclosure.upper())
+                    } else {
+                        (select(lower)?.lower(), select(upper)?.upper())
+                    };
                     let nominal = select(nominal)?;
                     let a = nominal.lower().get();
                     let b = nominal.upper().get();
@@ -368,10 +457,26 @@ impl OwnedGeneralLoan {
         };
         match format {
             Format::Binary32 => {
-                evaluate!(f32, Binary32, Binary32, guards_f32, evaluate_published_f32)
+                evaluate!(
+                    f32,
+                    Binary32,
+                    Binary32,
+                    guards_f32,
+                    evaluate_published_f32,
+                    Binary32,
+                    evaluate_endpoint_f32
+                )
             }
             Format::Binary64 => {
-                evaluate!(f64, Binary64, Binary64, guards_f64, evaluate_published_f64)
+                evaluate!(
+                    f64,
+                    Binary64,
+                    Binary64,
+                    guards_f64,
+                    evaluate_published_f64,
+                    Binary64,
+                    evaluate_endpoint_f64
+                )
             }
         }
     }

@@ -10,14 +10,15 @@ use crate::loan::{
     lifecycle::publication::closure::ExternalPinSelection,
     registry::GeneralTargetChannel,
     retained_sincos::{
-        PreparedSincosOperation, SincosPreparationSpec, SincosPublishedDependency,
-        payload::MemberRequest,
+        PreparedSincosOperation, SincosEndpointPair, SincosPreparationSpec,
+        SincosPublishedDependency, payload::MemberRequest,
     },
 };
 use crate::reading_testing::{Fixture, matrix, real};
 use crate::{
     DependencyPolicy, EntryTicket, ExecutionAccount, Extent, Heap, HeapLimits, Layout,
-    NumericalInputEnvelope, PublishedNumericalLeaf, ReadingAdapter, ReadingCoverage, ReadingRegion,
+    NumericalInputEnvelope, PreparedTrigFailure, PublishedNumericalLeaf, ReadingAdapter,
+    ReadingCoverage, ReadingRegion,
 };
 use nrz_bindings::readings::algebra::readings::{AffineMap, EntryIndex, SelectionSpec};
 use nrz_bindings::readings::algebra::{Cas, Rational};
@@ -477,10 +478,18 @@ fn sincos_named_point_receiver() -> TestResult {
     clippy::too_many_lines,
     reason = "both formats share one complete named-point admission fixture"
 )]
+#[expect(
+    clippy::approx_constant,
+    reason = "the outward decimal bounds deliberately bracket the independent rational face"
+)]
 fn retained_sincos_named_dependencies() -> TestResult {
     macro_rules! run {
         ($float:ty, $other:ty, $variant:ident, $format:ident, $goal:expr, $write:ident, $read:ident, $to32:expr, $to64:expr) => {{
-            for case in 0..101 {
+            let mut sweep_done = false;
+            for case in 0..112 {
+                if sweep_done && (16..101).contains(&case) {
+                    continue;
+                }
                 let paired = (11..=13).contains(&case);
                 let leaf_count = if matches!(case, 6 | 7 | 10) { 3 } else { 1 };
                 let (owner, original, mut support) = if leaf_count == 3 {
@@ -490,6 +499,20 @@ fn retained_sincos_named_dependencies() -> TestResult {
                 };
                 if case == 15 {
                     support.intervals[0].upper = super::exact(2, 1)?;
+                }
+                if matches!(case, 101 | 102 | 103 | 107) {
+                    support.intervals[0].upper = super::exact(2, 1)?;
+                    support.sine[0].last = super::exact(1, 1)?;
+                }
+                if matches!(case, 105 | 110) {
+                    support.intervals[0].upper = super::exact(2, 1)?;
+                }
+                if case == 110 {
+                    support.sine[0].last = super::exact(1, 1)?;
+                }
+                if matches!(case, 108 | 111) {
+                    support.intervals[0].upper = super::exact(4, 1)?;
+                    support.cosine[0].last = super::exact(1, 1)?;
                 }
                 let (binding, semantic, _, _) = source_with_leaves(&owner, &original, true, leaf_count)?;
                 let bindings = (0..leaf_count).map(|occurrence| {
@@ -501,11 +524,11 @@ fn retained_sincos_named_dependencies() -> TestResult {
                 let mut account_limits = limits();
                 if (12..=13).contains(&case) {
                     account_limits.staged_payload_bytes = if std::mem::size_of::<$float>() == 4 {
-                        if case == 12 { 384_557 } else { 384_558 }
+                        if case == 12 { 384_605 } else { 384_606 }
                     } else if case == 12 {
-                        384_765
+                        384_813
                     } else {
-                        384_766
+                        384_814
                     };
                 }
                 let mut account = ExecutionAccount::new(Budget::new(account_limits)?)?;
@@ -523,7 +546,7 @@ fn retained_sincos_named_dependencies() -> TestResult {
                 };
                 let arithmetic = ArithmeticContext::new()?;
                 let envelopes = vec![NumericalInputEnvelope {
-                    domain: Enclosure::new(0.0 as $float, if case == 15 { 2.0 as $float } else if leaf_count == 3 { 0.2 as $float } else { 1.0 as $float })?,
+                    domain: Enclosure::new(0.0 as $float, if matches!(case, 108 | 111) { 4.0 as $float } else if matches!(case, 15 | 101 | 102 | 103 | 105 | 107 | 110) { 2.0 as $float } else if leaf_count == 3 { 0.2 as $float } else { 1.0 as $float })?,
                     diameter: 0.01 as $float,
                 }; leaf_count];
                 let mut pi_budget = PiBudget::new(PiLimits {
@@ -542,14 +565,91 @@ fn retained_sincos_named_dependencies() -> TestResult {
                         bindings: &bindings,
                         envelopes: &envelopes,
                         max_degree: 12,
-                        sine_target: (case != 15).then_some(1.0 as $float),
-                        cosine_target: (paired || case == 15).then_some(1.0 as $float),
+                        sine_target: (!matches!(case, 15 | 108 | 111)).then_some(1.0 as $float),
+                        cosine_target: (paired || matches!(case, 15 | 108 | 111)).then_some(1.0 as $float),
                     },
                     &mut pi_budget,
                     &arithmetic,
                     &mut account,
                 )?;
-                let source_pin = if case == 15 {
+                if case == 0 {
+                    let super::NativeLaw::$format(native) = &law.frozen()?.native else {
+                        return Err("endpoint format".into());
+                    };
+                    let (support, _) = law.critical_support()?;
+                    native.check_declared_interval(
+                        support,
+                        &super::exact(0, 1)?,
+                        &super::exact(1, 1)?,
+                        &mut Budget::new(limits())?,
+                    )?;
+                    assert!(matches!(
+                        native.check_declared_interval(
+                            support,
+                            &super::exact(0, 1)?,
+                            &super::exact(2, 1)?,
+                            &mut Budget::new(limits())?,
+                        ),
+                        Err(PreparedTrigFailure::SupportMismatch)
+                    ));
+                    let mut gapped = support.clone();
+                    gapped.intervals.push(nrz_bindings::readings::algebra::SupportInterval {
+                        lower: super::exact(2, 1)?,
+                        upper: super::exact(3, 1)?,
+                        lower_closed: true,
+                        upper_closed: true,
+                    });
+                    assert!(matches!(
+                        native.check_declared_interval(
+                            &gapped,
+                            &super::exact(0, 1)?,
+                            &super::exact(3, 1)?,
+                            &mut Budget::new(limits())?,
+                        ),
+                        Err(PreparedTrigFailure::SupportMismatch)
+                    ));
+                    let mut open_upper = support.clone();
+                    open_upper.intervals[0].upper_closed = false;
+                    assert!(matches!(
+                        native.check_declared_interval(
+                            &open_upper,
+                            &super::exact(0, 1)?,
+                            &super::exact(1, 1)?,
+                            &mut Budget::new(limits())?,
+                        ),
+                        Err(PreparedTrigFailure::SupportMismatch)
+                    ));
+                    gapped.intervals[0].lower_closed = false;
+                    assert!(matches!(
+                        native.check_declared_interval(
+                            &gapped,
+                            &super::exact(0, 1)?,
+                            &super::exact(0, 1)?,
+                            &mut Budget::new(limits())?,
+                        ),
+                        Err(PreparedTrigFailure::SupportMismatch)
+                    ));
+                    let at_zero = native.apply_endpoint(
+                        Enclosure::new(0.0 as $float, 0.0 as $float)?,
+                        &arithmetic,
+                    )?;
+                    assert!(at_zero.sine.lower().get() <= 0.0 as $float);
+                    assert!(at_zero.sine.upper().get() >= 0.0 as $float);
+                    assert!(native.apply_endpoint(
+                        Enclosure::new(100.0 as $float, 100.0 as $float)?,
+                        &arithmetic,
+                    ).is_err());
+                }
+                let source_pin = if case == 109 {
+                    drop(source_pin);
+                    pin_value::<$float>(&mut heap, &mut account, &binding.symbols, true, ($to32)(0.0), ($to64)(0.0))?
+                } else if case == 105 {
+                    drop(source_pin);
+                    pin_value::<$float>(&mut heap, &mut account, &binding.symbols, true, ($to32)(2.0), ($to64)(2.0))?
+                } else if case == 106 {
+                    drop(source_pin);
+                    pin::<$float>(&mut heap, &mut account, &binding.symbols, false)?
+                } else if case == 15 {
                     let super::NativeGuards::$format(guards) = &law.frozen()?.guards else {
                         return Err("critical guard format".into());
                     };
@@ -575,11 +675,152 @@ fn retained_sincos_named_dependencies() -> TestResult {
                 let (sine, cosine) = law.checked_functions()?;
                 let functions = if paired {
                     vec![Rc::clone(sine), Rc::clone(cosine)]
-                } else if case == 15 {
+                } else if matches!(case, 15 | 108 | 111) {
                     vec![Rc::clone(cosine)]
                 } else {
                     vec![Rc::clone(sine)]
                 };
+                if case == 0 {
+                    let interval = Rc::new(CheckedSincosInterval::new(
+                        &owner,
+                        Rc::clone(&semantic),
+                        &original,
+                        &bindings,
+                        &functions,
+                        [1, 1],
+                        &[(0, 0)],
+                        super::exact(0, 1)?,
+                        super::exact(1, 1)?,
+                        true,
+                        true,
+                        &mut Budget::new(limits())?,
+                    )?);
+                    let fresh = || PreparedSincosOperation::new(
+                        &law, Rc::clone(&original), &mut Budget::new(limits())?,
+                    );
+                    let mut operation_budget = Budget::new(limits())?;
+                    let operation = PreparedSincosOperation::new(
+                        &law, Rc::clone(&original), &mut Budget::new(limits())?,
+                    )?.with_interval(
+                        &law, Rc::clone(&interval),
+                        SincosEndpointPair::$format([
+                            Enclosure::new(0.0 as $float, 0.0 as $float)?,
+                            Enclosure::new(1.0 as $float, 1.0 as $float)?,
+                        ]),
+                        &arithmetic,
+                        &mut operation_budget,
+                    )?;
+                    assert_eq!(operation_budget.usage().work, 256_707);
+                    let super::NativeLaw::$format(native) = &law.frozen()?.native else {
+                        return Err("interval tariff format".into());
+                    };
+                    let (support, _) = law.critical_support()?;
+                    let mut tariff = Budget::new(limits())?;
+                    native.check_declared_interval(
+                        support, &super::exact(0, 1)?, &super::exact(1, 1)?, &mut tariff,
+                    )?;
+                    let support_work = tariff.usage().work;
+                    native.check_endpoint_import(
+                        &super::exact(0, 1)?, Enclosure::new(0.0 as $float, 0.0 as $float)?,
+                        &arithmetic, &mut tariff,
+                    )?;
+                    let lower_work = tariff.usage().work - support_work;
+                    native.check_endpoint_import(
+                        &super::exact(1, 1)?, Enclosure::new(1.0 as $float, 1.0 as $float)?,
+                        &arithmetic, &mut tariff,
+                    )?;
+                    let upper_work = tariff.usage().work - support_work - lower_work;
+                    assert_eq!((support_work, lower_work, upper_work), (769, 244_353, 11_585));
+                    assert_eq!(support_work + lower_work + upper_work, operation_budget.usage().work);
+                    let mut short_operation = limits();
+                    short_operation.work = 256_706;
+                    assert!(matches!(
+                        fresh()?.with_interval(
+                            &law, Rc::clone(&interval),
+                            SincosEndpointPair::$format([
+                                Enclosure::new(0.0 as $float, 0.0 as $float)?,
+                                Enclosure::new(1.0 as $float, 1.0 as $float)?,
+                            ]),
+                            &arithmetic, &mut Budget::new(short_operation)?,
+                        ),
+                        Err(crate::loan::RetainedSincosError::Prepared(PreparedTrigFailure::Exact(fault)))
+                            if matches!(fault.kind, FaultKind::Exhausted { budget: BudgetKind::Work, .. })
+                    ));
+                    assert!(operation.interval().is_some());
+                    assert!(operation.endpoints().is_some());
+                    assert!(matches!(
+                        fresh()?.with_interval(
+                            &law, Rc::clone(&interval),
+                            SincosEndpointPair::$format([
+                                Enclosure::new(0.5 as $float, 0.5 as $float)?,
+                                Enclosure::new(1.0 as $float, 1.0 as $float)?,
+                            ]),
+                            &arithmetic, &mut Budget::new(limits())?,
+                        ),
+                        Err(crate::loan::RetainedSincosError::Prepared(PreparedTrigFailure::InputMapMismatch))
+                    ));
+                    assert!(matches!(
+                        fresh()?.with_interval(
+                            &law, Rc::clone(&interval),
+                            SincosEndpointPair::$format([
+                                Enclosure::new(0.0 as $float, 0.0 as $float)?,
+                                Enclosure::new(0.5 as $float, 0.5 as $float)?,
+                            ]),
+                            &arithmetic, &mut Budget::new(limits())?,
+                        ),
+                        Err(crate::loan::RetainedSincosError::Prepared(PreparedTrigFailure::InputMapMismatch))
+                    ));
+                    let foreign_format = if std::mem::size_of::<$float>() == 4 {
+                        SincosEndpointPair::Binary64([
+                            Enclosure::new(0.0_f64, 0.0_f64)?,
+                            Enclosure::new(1.0_f64, 1.0_f64)?,
+                        ])
+                    } else {
+                        SincosEndpointPair::Binary32([
+                            Enclosure::new(0.0_f32, 0.0_f32)?,
+                            Enclosure::new(1.0_f32, 1.0_f32)?,
+                        ])
+                    };
+                    assert!(matches!(
+                        fresh()?.with_interval(&law, Rc::clone(&interval), foreign_format,
+                            &arithmetic, &mut Budget::new(limits())?),
+                        Err(crate::loan::RetainedSincosError::Ownership(LoanError::TargetMismatch))
+                    ));
+                    let singleton = Rc::new(CheckedSincosNamedPoint::new(
+                        &owner, Rc::clone(&semantic), &original, &bindings, &functions,
+                        [1, 1], &[(0, 0)], &mut Budget::new(limits())?,
+                    )?);
+                    assert!(matches!(
+                        fresh()?.with_named_point(&law, Rc::clone(&singleton))?
+                            .with_interval(&law, Rc::clone(&interval),
+                                SincosEndpointPair::$format([
+                                    Enclosure::new(0.0 as $float, 0.0 as $float)?,
+                                    Enclosure::new(1.0 as $float, 1.0 as $float)?,
+                                ]), &arithmetic, &mut Budget::new(limits())?),
+                        Err(crate::loan::RetainedSincosError::Ownership(LoanError::UnsupportedContract))
+                    ));
+                    assert!(matches!(
+                        operation.with_named_point(&law, singleton),
+                        Err(LoanError::UnsupportedContract)
+                    ));
+                    let outside = Rc::new(CheckedSincosInterval::new(
+                        &owner, Rc::clone(&semantic), &original, &bindings, &functions,
+                        [1, 1], &[(0, 0)], super::exact(0, 1)?, super::exact(2, 1)?,
+                        true, true, &mut Budget::new(limits())?,
+                    )?);
+                    assert!(matches!(
+                        PreparedSincosOperation::new(&law, Rc::clone(&original), &mut Budget::new(limits())?)?
+                            .with_interval(
+                                &law, outside,
+                                SincosEndpointPair::$format([
+                                    Enclosure::new(0.0 as $float, 0.0 as $float)?,
+                                    Enclosure::new(2.0 as $float, 2.0 as $float)?,
+                                ]),
+                                &arithmetic, &mut Budget::new(limits())?,
+                            ),
+                        Err(crate::loan::RetainedSincosError::Prepared(PreparedTrigFailure::SupportMismatch))
+                    ));
+                }
                 let named = Rc::new(CheckedSincosNamedPoint::new(
                     &owner,
                     Rc::clone(&semantic),
@@ -590,9 +831,38 @@ fn retained_sincos_named_dependencies() -> TestResult {
                     &[(0, 0)],
                     &mut Budget::new(limits())?,
                 )?);
+                let interval = if case >= 101 {
+                    Some(Rc::new(CheckedSincosInterval::new(
+                        &owner, Rc::clone(&semantic), &original, &bindings, &functions,
+                        [1, 1], &[(0, 0)], super::exact(if case == 110 { 1 } else { 0 }, 1)?, if case == 107 {
+                            super::exact(15_707_963_267_948_966, 10_000_000_000_000_000)?
+                        } else {
+                            super::exact(if case == 109 { 0 } else if matches!(case, 108 | 111) { 4 } else if matches!(case, 101..=103 | 110) { 2 } else { 1 }, 1)?
+                        },
+                        true, true, &mut account.ledger,
+                    )?))
+                } else {
+                    None
+                };
                 let operation =
                     PreparedSincosOperation::new(&law, Rc::clone(&original), &mut account.ledger)?;
-                let operation = if case >= 4 {
+                let operation = if let Some(interval) = &interval {
+                    let upper_endpoint = if case == 107 {
+                        Enclosure::new(1.570_796_3 as $float, 1.570_796_4 as $float)?
+                    } else {
+                        let upper = if case == 109 { 0.0 as $float } else if matches!(case, 108 | 111) { 4.0 as $float } else if matches!(case, 101..=103 | 110) { 2.0 as $float } else { 1.0 as $float };
+                        Enclosure::new(upper, upper)?
+                    };
+                    operation.with_interval(
+                        &law, Rc::clone(interval),
+                        SincosEndpointPair::$format([
+                            Enclosure::new(if case == 110 { 1.0 as $float } else { 0.0 as $float }, if case == 110 { 1.0 as $float } else { 0.0 as $float })?,
+                            upper_endpoint,
+                        ]),
+                        &arithmetic,
+                        &mut account.ledger,
+                    )?
+                } else if case >= 4 {
                     operation.with_named_point(&law, Rc::clone(&named))?
                 } else {
                     operation
@@ -605,7 +875,8 @@ fn retained_sincos_named_dependencies() -> TestResult {
                 let mut semantic_budget = Budget::new(limits())?;
                 let mut channels = Vec::new();
                 let mut selected = Vec::new();
-                for (ordinal, symbol) in named.outputs().iter().enumerate() {
+                let outputs = interval.as_ref().map_or(named.outputs(), |interval| interval.point().outputs());
+                for (ordinal, symbol) in outputs.iter().enumerate() {
                     let role = match ordinal % 5 {
                         1 => ManagedRole::DeterministicBound,
                         2 => ManagedRole::NumericalError,
@@ -624,6 +895,16 @@ fn retained_sincos_named_dependencies() -> TestResult {
                     selected.push(managed);
                 }
                 let inventory = ManagedInventory::check(channels, &mut semantic_budget)?;
+                if case == 101 {
+                    let singleton_symbols = named.outputs().iter()
+                        .cloned().map(ManagedSymbol::Quantity).collect::<Vec<_>>();
+                    assert!(matches!(
+                        member.operation.authenticate_named_point(
+                            &inventory, &singleton_symbols, &mut Budget::new(limits())?,
+                        ),
+                        Err(LoanError::TargetMismatch)
+                    ));
+                }
                 let validation_inventory = (case == 14).then(|| inventory.clone());
                 let validation_selected = (case == 14).then(|| selected.clone());
                 let membership = match heap.prepare_managed_membership(
@@ -667,7 +948,7 @@ fn retained_sincos_named_dependencies() -> TestResult {
                     let mut loan = match heap.request_general_loan(request, &mut account) {
                         GeneralLoanRequest::Granted(loan) => loan,
                         GeneralLoanRequest::Refused(LoanError::Heap(crate::HeapError::ResourceBytes { staged: true, used, limit }), returned) if case == 12 => {
-                            let expected = if std::mem::size_of::<$float>() == 4 { 384_430 } else { 384_638 };
+                            let expected = if std::mem::size_of::<$float>() == 4 { 384_478 } else { 384_686 };
                             assert_eq!((used, limit), (expected, expected - 1));
                             assert_eq!(returned.external.len(), 513);
                             assert!(returned.sincos.is_some());
@@ -791,7 +1072,7 @@ fn retained_sincos_named_dependencies() -> TestResult {
                     drop(returned.external.pop().ok_or("repeated use")?);
                     request = returned;
                 }
-                if case >= 4 {
+                if (4..101).contains(&case) {
                     request.sincos.as_mut().ok_or("member request")?.point_selections[0].role =
                         crate::loan::retained_sincos::payload::PointRole::Upper;
                     let GeneralLoanRequest::Refused(LoanError::TargetMismatch, returned) =
@@ -879,6 +1160,137 @@ fn retained_sincos_named_dependencies() -> TestResult {
                     assert_eq!(returned.external.len(), 1);
                     continue;
                 }
+                if case >= 101 {
+                    if case == 101 {
+                        request.sincos.as_mut().ok_or("interval member")?.point_selections[0].role =
+                            crate::loan::retained_sincos::payload::PointRole::LiteralUpper;
+                        let GeneralLoanRequest::Refused(LoanError::TargetMismatch, mut returned) =
+                            heap.request_general_loan(request, &mut account)
+                        else {
+                            return Err("swapped interval selector admitted".into());
+                        };
+                        returned.sincos.as_mut().ok_or("interval member")?.point_selections[0].role =
+                            crate::loan::retained_sincos::payload::PointRole::LiteralLower;
+                        request = returned;
+                    }
+                    if case == 102 {
+                        let remaining = account.ledger.limits().work - account.ledger.usage().work;
+                        account.ledger.work(remaining - 424, Location::new("interval admission one below"))?;
+                        let before = account.ledger.usage().work;
+                        let GeneralLoanRequest::Refused(LoanError::Budget(fault), returned) =
+                            heap.request_general_loan(request, &mut account)
+                        else {
+                            return Err("interval one-below admitted".into());
+                        };
+                        assert!(matches!(fault.kind, FaultKind::Exhausted { budget: BudgetKind::Work, .. }));
+                        assert_eq!(account.ledger.usage().work - before, 410);
+                        assert!(returned.sincos.is_some());
+                        continue;
+                    }
+                    let before = account.ledger.usage().work;
+                    let loan = match heap.request_general_loan(request, &mut account) {
+                        GeneralLoanRequest::Granted(loan) => loan,
+                        GeneralLoanRequest::Refused(cause, _) => return Err(format!("interval admission: {cause:?}").into()),
+                    };
+                    if matches!(case, 101 | 103 | 108 | 111) {
+                        assert_eq!(account.ledger.usage().work - before, 425);
+                    }
+                    let mut loan = loan;
+                    if matches!(case, 103 | 111) {
+                        let remaining = account.ledger.limits().work - account.ledger.usage().work;
+                        account.ledger.work(remaining - 5_658, Location::new("interval traversal one below"))?;
+                        let before_eval = account.ledger.usage().work;
+                        let Err(LoanError::Budget(fault)) = loan.evaluate_named_point_sincos(&arithmetic, &mut account) else {
+                            return Err("interval traversal one-below succeeded".into());
+                        };
+                        assert!(matches!(fault.kind, FaultKind::Exhausted { budget: BudgetKind::Work, .. }));
+                        assert_eq!(account.ledger.usage().work - before_eval, 5_656);
+                        assert!(matches!(heap.cancel_general_loan(loan, &mut account), crate::loan::GeneralCancelOutcome::Cancelled(_)));
+                        continue;
+                    }
+                    let before_eval = account.ledger.usage().work;
+                    loan.evaluate_named_point_sincos(&arithmetic, &mut account)?;
+                    if matches!(case, 105 | 110) {
+                        let (_, retained) = loan.sincos_payload().ok_or("outside nominal payload")?;
+                        let record_set = retained.records.borrow();
+                        let refused = match &*record_set {
+                            crate::loan::retained_sincos::payload::NativeRecords::Binary32(records) => &records.outcomes[0],
+                            crate::loan::retained_sincos::payload::NativeRecords::Binary64(records) => &records.outcomes[0],
+                        };
+                        assert!(matches!(refused, crate::loan::retained_sincos::payload::CellOutcome::Refused { stage: crate::loan::retained_sincos::payload::RefusalStage::Point, .. }));
+                        drop(record_set);
+                        assert!(matches!(heap.cancel_general_loan(loan, &mut account), crate::loan::GeneralCancelOutcome::Cancelled(_)));
+                        continue;
+                    }
+                    if case == 106 {
+                        let (_, retained) = loan.sincos_payload().ok_or("missing nominal payload")?;
+                        let record_set = retained.records.borrow();
+                        let missing = match &*record_set {
+                            crate::loan::retained_sincos::payload::NativeRecords::Binary32(records) => &records.outcomes[0],
+                            crate::loan::retained_sincos::payload::NativeRecords::Binary64(records) => &records.outcomes[0],
+                        };
+                        assert_eq!(*missing, crate::loan::retained_sincos::payload::CellOutcome::MissingInput);
+                        drop(record_set);
+                        assert!(matches!(heap.cancel_general_loan(loan, &mut account), crate::loan::GeneralCancelOutcome::Cancelled(_)));
+                        continue;
+                    }
+                    if case == 107 {
+                        let (_, retained) = loan.sincos_payload().ok_or("boundary payload")?;
+                        let record_set = retained.records.borrow();
+                        let refused = match &*record_set {
+                            crate::loan::retained_sincos::payload::NativeRecords::Binary32(records) => &records.outcomes[0],
+                            crate::loan::retained_sincos::payload::NativeRecords::Binary64(records) => &records.outcomes[0],
+                        };
+                        assert!(matches!(refused, crate::loan::retained_sincos::payload::CellOutcome::Refused { stage: crate::loan::retained_sincos::payload::RefusalStage::Critical, .. }));
+                        drop(record_set);
+                        assert!(matches!(heap.cancel_general_loan(loan, &mut account), crate::loan::GeneralCancelOutcome::Cancelled(_)));
+                        continue;
+                    }
+                    if matches!(case, 101 | 108) {
+                        assert_eq!(account.ledger.usage().work - before_eval, 5_659);
+                    }
+                    let (_, retained) = loan.sincos_payload().ok_or("interval payload")?;
+                    let record_set = retained.records.borrow();
+                    match &*record_set {
+                        crate::loan::retained_sincos::payload::NativeRecords::Binary32(records) => assert_eq!(records.outcomes[0], crate::loan::retained_sincos::payload::CellOutcome::Completed),
+                        crate::loan::retained_sincos::payload::NativeRecords::Binary64(records) => assert_eq!(records.outcomes[0], crate::loan::retained_sincos::payload::CellOutcome::Completed),
+                    }
+                    drop(record_set);
+                    match heap.handback_general_loan(loan, &mut account) {
+                        GeneralHandbackOutcome::Published(tile) => {
+                            let bundle = tile.pin().record.bundle.payload.get().ok_or("published interval bundle")?;
+                            for selected in bundle.declaration.original() {
+                                let ManagedSymbol::Quantity(symbol) = selected else {
+                                    return Err("published interval symbol form".into());
+                                };
+                                let target = symbol.named_point_target().ok_or("published interval target")?;
+                                assert!(matches!(target.support(), NamedPointSupport::DeclaredInterval { .. }));
+                            }
+                            let reader = tile.pin().historical_reader(&mut account)?;
+                            if matches!(case, 101 | 108) {
+                                assert!(matches!(reader.named_point_support(0), Some(NamedPointSupport::DeclaredInterval { lower_closed: true, upper_closed: true, .. })));
+                            }
+                            let upper = reader.$read(4, 0, 0, &mut account)?;
+                            if case == 108 {
+                                let lower = reader.$read(3, 0, 0, &mut account)?;
+                                assert_eq!(lower, -1.0 as $float);
+                                assert_eq!(upper, 1.0 as $float);
+                            } else if case == 109 {
+                                let lower = reader.$read(3, 0, 0, &mut account)?;
+                                assert!(lower <= 0.0 as $float && upper >= 0.0 as $float);
+                            } else if case == 104 {
+                                assert!(upper >= 0.84 as $float && upper <= 1.0 as $float, "{upper:?}");
+                            } else {
+                                assert_eq!(upper, 1.0 as $float);
+                            }
+                        },
+                        GeneralHandbackOutcome::Repair(cause, loan) => {
+                            drop(heap.cancel_general_loan(loan, &mut account));
+                            return Err(format!("interval publication: {cause:?}").into());
+                        }
+                    }
+                    continue;
+                }
                 if case >= 16 {
                     let after = case - 16;
                     let resident = heap.loans.groups.iter().filter(|group| group.is_some()).count();
@@ -901,7 +1313,8 @@ fn retained_sincos_named_dependencies() -> TestResult {
                             assert!(after > 0, "allocation sweep reached no injected boundary");
                             assert_eq!(attempts, after);
                             assert!(matches!(heap.cancel_general_loan(loan, &mut account), crate::loan::GeneralCancelOutcome::Cancelled(_)));
-                            break;
+                            sweep_done = true;
+                            continue;
                         }
                     }
                     if case == 100 {

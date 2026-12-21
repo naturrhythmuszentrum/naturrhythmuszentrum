@@ -471,6 +471,69 @@ impl<P: Scalar + 'static> PreparedTrigAllocation<P> {
         ))
     }
 
+    /// Apply one preparation-imported exact endpoint through the frozen first stratum.
+    ///
+    /// The caller retains the rational endpoint and its outward enclosure as one
+    /// checked attachment. This method checks the numerical envelope again but
+    /// does not infer a physical support claim from the endpoint value.
+    /// # Errors
+    /// Refuses a changed stratum, reduction guard, arithmetic environment or target.
+    pub(crate) fn apply_endpoint(
+        &self,
+        endpoint: Enclosure<P>,
+        context: &ArithmeticContext,
+    ) -> Result<SincosOutput<P>, PreparedTrigFailure> {
+        if self.published_map.is_none() || self.input_map.is_some() {
+            return Err(PreparedTrigFailure::InputMapMismatch);
+        }
+        self.program.admits_input(0, endpoint, context)?;
+        Ok(self
+            .program
+            .evaluate_stratum_prepared(0, endpoint, &self.coefficients, context)?)
+    }
+
+    /// Authenticate a declared closed coherent interval against the frozen support.
+    /// # Errors
+    /// Refuses a foreign argument, an uncovered interval or exhausted exact Work.
+    pub(crate) fn check_declared_interval(
+        &self,
+        support: &WaveformSupport,
+        lower: &Rational,
+        upper: &Rational,
+        budget: &mut Budget,
+    ) -> Result<(), PreparedTrigFailure> {
+        budget.work(1, AT)?;
+        if support.argument != *self.sine.coordinate()
+            || self.sine.coordinate() != self.cosine.coordinate()
+            || !inside_support_union(lower, upper, &support.intervals, budget)?
+        {
+            return Err(PreparedTrigFailure::SupportMismatch);
+        }
+        Ok(())
+    }
+
+    /// Authenticate one outward native import of an exact declared endpoint.
+    /// # Errors
+    /// Refuses an enclosure that omits its rational source or exceeds the frozen stratum.
+    pub(crate) fn check_endpoint_import(
+        &self,
+        source: &Rational,
+        enclosure: Enclosure<P>,
+        context: &ArithmeticContext,
+        budget: &mut Budget,
+    ) -> Result<(), PreparedTrigFailure> {
+        budget.work(1, AT)?;
+        let lower = exact(enclosure.lower().get(), budget)?;
+        let upper = exact(enclosure.upper().get(), budget)?;
+        if lower.compare(source, budget)? == Ordering::Greater
+            || source.compare(&upper, budget)? == Ordering::Greater
+        {
+            return Err(PreparedTrigFailure::InputMapMismatch);
+        }
+        self.program.admits_input(0, enclosure, context)?;
+        Ok(())
+    }
+
     /// Match a named declaration to this immutable published source and original.
     pub(crate) fn matches_named_point(
         &self,

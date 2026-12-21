@@ -2,6 +2,7 @@
 //! One immutable checked sine/cosine graph is held by separately funded uses.
 
 mod admission;
+pub(in crate::loan) mod critical_image;
 mod operation;
 #[cfg_attr(
     not(test),
@@ -36,7 +37,7 @@ use nrz_scalar::{
 };
 use std::rc::Rc;
 
-pub use operation::PreparedSincosOperation;
+pub use operation::{PreparedSincosOperation, SincosEndpointPair};
 pub(crate) use payload::SincosPublishedDependency;
 
 /// Authenticate the sealed singleton member before general publication moves it.
@@ -59,9 +60,9 @@ pub(in crate::loan) fn validate_named_point_publication(
     budget: &mut nrz_bindings::Budget,
 ) -> Result<(), LoanError> {
     let operation = payload.operation.as_ref().ok_or(LoanError::WrongLoan)?;
-    let _named = operation
-        .named_point()
-        .ok_or(LoanError::UnsupportedContract)?;
+    if operation.named_point().is_none() && operation.interval().is_none() {
+        return Err(LoanError::UnsupportedContract);
+    }
     if !demanded || !ready || !components_complete {
         return Err(LoanError::CoverageMismatch);
     }
@@ -77,7 +78,11 @@ pub(in crate::loan) fn validate_named_point_publication(
         .records
         .try_borrow()
         .map_err(|_| LoanError::WrongLoan)?;
-    let expected_points = payload::PointRecord::named(payload.dependencies.len());
+    let expected_points = if operation.interval().is_some() {
+        payload::PointRecord::interval(payload.dependencies.len())
+    } else {
+        payload::PointRecord::named(payload.dependencies.len())
+    };
     let completed = match &*records {
         payload::NativeRecords::Binary32(records) => {
             records.outcomes.first() == Some(&payload::CellOutcome::Completed)
@@ -610,6 +615,42 @@ impl RetainedSincos {
             return Err(PreparedTrigFailure::ScheduleMismatch);
         };
         law.apply_published_point(context, scratch, load)
+    }
+
+    /// Apply one authenticated preparation-imported binary32 endpoint.
+    /// # Errors
+    /// Refuses a foreign format or frozen native guard.
+    pub(in crate::loan) fn evaluate_endpoint_f32(
+        &self,
+        endpoint: Enclosure<f32>,
+        context: &ArithmeticContext,
+    ) -> Result<SincosOutput<f32>, PreparedTrigFailure> {
+        let NativeLaw::Binary32(law) = &self
+            .frozen()
+            .map_err(|_| PreparedTrigFailure::ScheduleMismatch)?
+            .native
+        else {
+            return Err(PreparedTrigFailure::ScheduleMismatch);
+        };
+        law.apply_endpoint(endpoint, context)
+    }
+
+    /// Apply one authenticated preparation-imported binary64 endpoint.
+    /// # Errors
+    /// Refuses a foreign format or frozen native guard.
+    pub(in crate::loan) fn evaluate_endpoint_f64(
+        &self,
+        endpoint: Enclosure<f64>,
+        context: &ArithmeticContext,
+    ) -> Result<SincosOutput<f64>, PreparedTrigFailure> {
+        let NativeLaw::Binary64(law) = &self
+            .frozen()
+            .map_err(|_| PreparedTrigFailure::ScheduleMismatch)?
+            .native
+        else {
+            return Err(PreparedTrigFailure::ScheduleMismatch);
+        };
+        law.apply_endpoint(endpoint, context)
     }
 
     /// The exact owner associated with this funded use.

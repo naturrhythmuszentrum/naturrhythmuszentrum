@@ -59,8 +59,12 @@ pub(in crate::loan) enum PointRole {
     Inactive,
     /// Closed lower support face.
     Lower,
+    /// Preparation-imported exact lower endpoint, with no external incidence.
+    LiteralLower,
     /// Closed upper support face.
     Upper,
+    /// Preparation-imported exact upper endpoint, with no external incidence.
+    LiteralUpper,
     /// Nominal reading of the same original.
     Nominal,
 }
@@ -83,6 +87,23 @@ pub(in crate::loan) struct PointRecord {
 }
 
 impl PointRecord {
+    /// Two literal endpoints and one published nominal point.
+    pub(in crate::loan) const fn interval(dependencies: usize) -> [Self; 3] {
+        [
+            Self {
+                role: PointRole::LiteralLower,
+                ..Self::selected(0)
+            },
+            Self {
+                role: PointRole::LiteralUpper,
+                ..Self::selected(0)
+            },
+            Self {
+                role: PointRole::Nominal,
+                ..Self::selected(dependencies)
+            },
+        ]
+    }
     /// Three roles cite one source map and one indexed prepared stratum.
     pub(in crate::loan) const fn named(dependencies: usize) -> [Self; 3] {
         [
@@ -293,7 +314,11 @@ impl MemberRequest {
         }
         let loads = dependencies
             .len()
-            .checked_mul(6)
+            .checked_mul(if self.operation.interval().is_some() {
+                2
+            } else {
+                6
+            })
             .ok_or(LoanError::CountOverflow)?;
         let (degree, functions, critical_rows) = self.law.stage_shape()?;
         self.plan = super::stages::plan(
@@ -312,8 +337,12 @@ impl MemberRequest {
             },
         )?;
         self.dependencies = dependencies;
-        self.point_selections = PointRecord::named(self.dependencies.len());
-        if self.operation.named_point().is_some() {
+        self.point_selections = if self.operation.interval().is_some() {
+            PointRecord::interval(self.dependencies.len())
+        } else {
+            PointRecord::named(self.dependencies.len())
+        };
+        if self.operation.named_point().is_some() || self.operation.interval().is_some() {
             self.scratch_slots = self.law.published_point_scratch_slots()?;
         }
         Ok(self)
@@ -323,11 +352,16 @@ impl MemberRequest {
     /// # Errors
     /// Refuses a substituted role, inactive slot, source map or indexed stratum.
     pub(in crate::loan) fn authenticate_point_selections(&self) -> Result<(), LoanError> {
-        if self.operation.named_point().is_some()
+        let expected = if self.operation.interval().is_some() {
+            PointRecord::interval(self.dependencies.len())
+        } else {
+            PointRecord::named(self.dependencies.len())
+        };
+        if (self.operation.named_point().is_some() || self.operation.interval().is_some())
             && !self
                 .point_selections
                 .iter()
-                .zip(PointRecord::named(self.dependencies.len()))
+                .zip(expected)
                 .all(|(actual, expected)| actual.matches_selection(&expected) && actual.active == 0)
         {
             return Err(LoanError::TargetMismatch);
