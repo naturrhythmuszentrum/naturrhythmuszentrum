@@ -23,8 +23,11 @@ pub(super) struct Fixture {
     pub(super) context: Handle,
     pub(super) domain: Handle,
     pub(super) k: Handle,
+    pub(super) minus_one: Rational,
     pub(super) zero_expression: Handle,
     pub(super) foreign_expression: Handle,
+    pub(super) negative_equality: Handle,
+    pub(super) zero_equality: Handle,
     pub(super) nodes: [Node; 3],
     pub(super) bounds: VerifiedWitness,
     pub(super) cover: VerifiedWitness,
@@ -144,7 +147,7 @@ pub(super) fn fixture() -> TestResult<Fixture> {
             ambient: AmbientDomain::Integer("k".into()),
             expression: RegionExpr::GuardTrue {
                 base: Reference::Existing(ambient.clone()),
-                predicate: Reference::Existing(negative_equality),
+                predicate: Reference::Existing(negative_equality.clone()),
             },
         }),
     )?;
@@ -156,7 +159,7 @@ pub(super) fn fixture() -> TestResult<Fixture> {
             ambient: AmbientDomain::Integer("k".into()),
             expression: RegionExpr::GuardTrue {
                 base: Reference::Existing(ambient),
-                predicate: Reference::Existing(zero_equality),
+                predicate: Reference::Existing(zero_equality.clone()),
             },
         }),
     )?;
@@ -261,7 +264,7 @@ pub(super) fn fixture() -> TestResult<Fixture> {
             constraints: Vec::new(),
             form: Form::IntegerCells {
                 binder: k.clone(),
-                lower: minus_one,
+                lower: minus_one.clone(),
                 upper: zero,
                 bounds: 0,
                 cover: 1,
@@ -299,8 +302,11 @@ pub(super) fn fixture() -> TestResult<Fixture> {
         context,
         domain,
         k,
+        minus_one,
         zero_expression,
         foreign_expression,
+        negative_equality,
+        zero_equality,
         nodes,
         bounds,
         cover,

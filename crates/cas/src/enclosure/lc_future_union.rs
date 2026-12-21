@@ -11,7 +11,8 @@
 
 use crate::budget::{Budget, BudgetKind};
 use crate::enclosure::lc_affine_fibre::PiAffine;
-use crate::enclosure::lc_future_ray::{FutureRayReceipt, FutureRayRequest};
+use crate::enclosure::lc_future_ray::FutureRayRequest;
+use crate::graph::CheckedFutureRay;
 use crate::pi_bounds::CheckedPiBounds;
 use crate::{Cas, Fault, InvalidCode, Location};
 use std::cmp::Ordering;
@@ -20,6 +21,7 @@ mod cover;
 mod faces;
 #[cfg(test)]
 mod fixture;
+mod inventory;
 
 use faces::{EndpointLine, copy_coefficient, copy_endpoint, invalid};
 #[cfg(test)]
@@ -37,7 +39,7 @@ pub(crate) struct RayPieceInput<'a> {
     /// Independently expected complete child inventory.
     pub(crate) expected: &'a [FutureRayRequest],
     /// Checked revision-one children in the same order.
-    pub(crate) children: &'a [FutureRayReceipt],
+    pub(crate) children: &'a [CheckedFutureRay],
     /// Proposed outward wrap ranges for those children.
     pub(crate) wraps: &'a [WrapRange],
     /// Exact time-piece start in the original coordinate.
@@ -69,7 +71,7 @@ pub(crate) struct IdentitySourceInput<'a> {
     /// Independently expected child request.
     pub(crate) expected_child: &'a FutureRayRequest,
     /// Checked revision-one child theorem.
-    pub(crate) receipt: &'a FutureRayReceipt,
+    pub(crate) receipt: &'a CheckedFutureRay,
     /// Exact positions of the original and child source.
     pub(crate) map: IdentitySourceMap,
     /// First requested original time.
@@ -87,7 +89,7 @@ pub(crate) struct IdentitySourceInput<'a> {
 pub(crate) fn authenticated_ray_lines(
     cas: &Cas,
     expected: &[FutureRayRequest],
-    children: &[FutureRayReceipt],
+    children: &[CheckedFutureRay],
     start: &PiAffine,
     pi: &CheckedPiBounds,
     budget: &mut Budget,
@@ -109,7 +111,7 @@ pub(crate) fn authenticated_ray_lines(
     lines
         .try_reserve_exact(expected.len())
         .map_err(|_| Fault::allocation(AT))?;
-    for (question, receipt) in expected.iter().zip(children) {
+    for (question, checked) in expected.iter().zip(children) {
         budget.work(
             (first.epoch.len() as u64)
                 .checked_add(question.epoch.len() as u64)
@@ -119,15 +121,14 @@ pub(crate) fn authenticated_ray_lines(
         if question.form != first.form || question.epoch != first.epoch {
             return Err(invalid());
         }
-        let child_original = receipt.original(cas, budget)?;
-        if receipt.formal_schema().version != 1 || !question.same_charged(child_original, budget)? {
+        let (_, child_original, proposal, _) = cas.checked_future_ray(checked, budget)?;
+        if !question.same_charged(child_original, budget)? {
             return Err(invalid());
         }
         let reference = PiAffine::rational(copy_coefficient(&question.reference, budget)?);
         if reference.compare(start, pi, budget)? == Ordering::Greater {
             return Err(invalid());
         }
-        let proposal = receipt.proposal(cas, budget)?;
         let mut pair = Vec::new();
         budget.work(2, AT)?;
         pair.try_reserve_exact(2)

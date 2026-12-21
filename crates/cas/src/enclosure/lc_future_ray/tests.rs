@@ -3,17 +3,45 @@
 
 use super::*;
 use crate::budget::{Budget, Limits};
+use crate::domain_model::{AmbientDomain, ContextDraft, HeaderDraft, RegionDraft, RegionExpr};
 use crate::enclosure::lc_affine_fibre::{TimingObservation, TimingSourceKind, TimingSourceSlot};
 use crate::enclosure::lc_future_union::{
     Faces, IdentitySourceInput, IdentitySourceMap, RayPieceInput, WrapRange,
     authenticated_ray_lines, check_ray_piece, identity_source_lines,
 };
+use crate::graph::{Draft, Reference};
+use crate::model::Environment;
 use crate::pi_bounds::PiBoundCertificate;
 use crate::{Cas, Fault, FaultKind, InvalidCode};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 fn wide() -> Result<Budget, Fault> {
     Budget::new(Limits::blind_cubic())
+}
+fn checked(
+    cas: &mut Cas,
+    request: &FutureRayRequest,
+) -> Result<crate::graph::CheckedFutureRay, Box<dyn std::error::Error>> {
+    let handles = cas.admit(
+        &[
+            Draft::Header(HeaderDraft::Core(Environment::default())),
+            Draft::Region(RegionDraft {
+                header: Reference::Local(0),
+                scope: Vec::new(),
+                ambient: AmbientDomain::Assignments,
+                expression: RegionExpr::Ambient,
+            }),
+            Draft::Context(ContextDraft::Root {
+                header: Reference::Local(0),
+                admissible: Reference::Local(1),
+                assumptions: Vec::new(),
+            }),
+        ],
+        &mut wide()?,
+    )?;
+    let context = &handles[2];
+    let receipt = cas.construct_lc_future_ray(request, &mut wide()?)?;
+    Ok(cas.retain_checked_future_ray(receipt, context, &mut wide()?)?)
 }
 fn q(n: i64, b: &mut Budget) -> Result<Rational, Fault> {
     Rational::from_ratio(n, 1, b)
@@ -85,7 +113,7 @@ fn timing() -> Result<TimingRequest, Fault> {
 }
 #[expect(
     clippy::redundant_pub_crate,
-    reason = "the sibling bridge control reuses this checked child request"
+    reason = "the sibling union inventory fixture reuses this checked child request"
 )]
 pub(crate) fn request(cas: &Cas) -> Result<FutureRayRequest, Fault> {
     let source = timing()?;
@@ -111,7 +139,7 @@ pub(crate) fn request(cas: &Cas) -> Result<FutureRayRequest, Fault> {
 fn circular_union_child_binds_to_expected_original_and_store() -> TestResult {
     let mut cas = Cas::new(Limits::blind_cubic())?;
     let original = request(&cas)?;
-    let receipt = cas.construct_lc_future_ray(&original, &mut wide()?)?;
+    let receipt = checked(&mut cas, &original)?;
     let pi = pi(&mut wide()?)?.check(&mut wide()?)?;
     let start = PiAffine::rational(q(1, &mut wide()?)?);
     let lines = authenticated_ray_lines(
@@ -142,7 +170,7 @@ fn circular_union_child_binds_to_expected_original_and_store() -> TestResult {
     let fault =
         authenticated_ray_lines(&foreign, &[original], &[receipt], &start, &pi, &mut wide()?)
             .expect_err("foreign child must refuse");
-    assert_eq!(fault.kind, FaultKind::Invalid(InvalidCode::ForeignHandle));
+    assert_eq!(fault.kind, FaultKind::Invalid(InvalidCode::Reference));
     Ok(())
 }
 
@@ -151,7 +179,7 @@ fn circular_union_child_binds_to_expected_original_and_store() -> TestResult {
 fn circular_union_identity_source_map_is_checked() -> TestResult {
     let mut cas = Cas::new(Limits::blind_cubic())?;
     let root = request(&cas)?;
-    let receipt = cas.construct_lc_future_ray(&root, &mut wide()?)?;
+    let receipt = checked(&mut cas, &root)?;
     let pi = pi(&mut wide()?)?.check(&mut wide()?)?;
     let start = PiAffine::rational(q(1, &mut wide()?)?);
     let map = IdentitySourceMap {
@@ -237,7 +265,7 @@ fn circular_union_identity_source_map_is_checked() -> TestResult {
 fn circular_union_replays_complete_ray_image_on_bounded_piece() -> TestResult {
     let mut cas = Cas::new(Limits::blind_cubic())?;
     let original = request(&cas)?;
-    let receipt = cas.construct_lc_future_ray(&original, &mut wide()?)?;
+    let receipt = checked(&mut cas, &original)?;
     let pi = pi(&mut wide()?)?.check(&mut wide()?)?;
     let start = PiAffine::rational(q(10, &mut wide()?)?);
     let end = PiAffine::rational(fraction("1001/100", &mut wide()?)?);

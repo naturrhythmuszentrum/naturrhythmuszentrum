@@ -39,6 +39,17 @@ pub(crate) fn original_scope(
     wire::scope(cas, question, budget)
 }
 
+/// Check an arbitrary expression against the independently expected original
+/// variable inventory and its recorded nonzero obligations.
+pub(crate) fn authenticate_original_expression(
+    cas: &Cas,
+    question: &Question,
+    expression: &Handle,
+    budget: &mut Budget,
+) -> Result<(), Fault> {
+    original::expression_support(cas, question, expression, false, &[], budget)
+}
+
 /// A checked child is supplied separately from the producer's transcript.
 pub(crate) enum Authority<'a> {
     /// The registered source theorem proves its forward implication only.
