@@ -34,17 +34,16 @@ mod blocks;
     reason = "shared fixture supports other matrix tests"
 )]
 mod fixture;
-#[path = "../../matrix/tests/integration/lc_acceptance/impedance/fixture.rs"]
-#[allow(
-    dead_code,
-    unused_imports,
-    reason = "shared fixture supports other matrix tests"
-)]
+#[path = "../../matrix/src/testing/kernel_oracle.rs"]
 #[expect(
     clippy::redundant_pub_crate,
-    reason = "shared matrix fixture has crate-scoped items"
+    reason = "the shared oracle also serves matrix crate tests"
 )]
-mod impedance_fixture;
+#[allow(
+    dead_code,
+    reason = "the independent pi oracle uses only ordered fractions"
+)]
+mod kernel_oracle;
 #[allow(
     clippy::redundant_pub_crate,
     reason = "shared matrix fixture has crate-scoped items"
@@ -56,6 +55,13 @@ mod impedance_fixture;
     reason = "independent rational oracle has other consumers"
 )]
 mod oracle;
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "the shared conversion fixture keeps its crate-scoped import"
+)]
+mod conversion_testing {
+    pub(crate) use super::reading_testing::TestResult;
+}
 #[allow(
     clippy::redundant_pub_crate,
     reason = "shared matrix fixture has crate-scoped items"
@@ -67,6 +73,12 @@ mod oracle;
     reason = "shared fixture supports other matrix tests"
 )]
 mod parameters;
+#[path = "support/phase_output.rs"]
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "the helper is included by two public integration tests"
+)]
+mod phase_output;
 #[allow(
     clippy::redundant_pub_crate,
     reason = "shared matrix fixture has crate-scoped items"
@@ -89,6 +101,13 @@ mod phasor_solve_testing;
     reason = "shared fixture supports other matrix tests"
 )]
 mod phasor_testing;
+#[path = "../../matrix/tests/integration/pi_conversion/oracle.rs"]
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "the shared oracle also serves matrix crate tests"
+)]
+#[allow(dead_code, reason = "the rebound checks one independent pi projection")]
+mod pi_oracle;
 #[allow(
     clippy::redundant_pub_crate,
     reason = "shared matrix fixture has crate-scoped items"
@@ -121,13 +140,17 @@ mod test_api {
 }
 
 use nrz_bindings::{
-    AxisPhaseImpedance, Budget, Descriptor, Kind, LcDrivenImpedance, Limits, Measure,
-    ReferenceDefinition, Role,
-    readings::{EntryMeaning, algebra::Rational},
+    AdmissionError, AxisPhaseImpedance, Budget, Descriptor, Kind, LcDrivenImpedance, Limits,
+    Measure, ReferenceDefinition, Role,
+    readings::{
+        EntryMeaning,
+        algebra::{FaultKind, Rational, limits::BudgetKind},
+    },
 };
 use nrz_matrix::{
-    AxisPhasePlan, LcDrivenError, LcDrivenLimits, LcDrivenStatisticsAbsence, LcDrivenStatus,
-    LcSpectralBatchLimits, LcSpectralSchema, PiConstant,
+    AxisPhasePlan, HeapError, LcDrivenError, LcDrivenLimits, LcDrivenStatisticsAbsence,
+    LcDrivenStatus, LcDrivenStratum, LcSpectralBatchLimits, LcSpectralSchema, LcSpectralStatus,
+    LiveBindingError, LiveDecisionError, PiConstant,
 };
 use nrz_physics::{
     LcCurrentCovarianceSlot, LcCurrentSlot, LcImpedanceSlot, LcPlan, LcPlanError, LcPlanSlot,
@@ -222,24 +245,62 @@ fn lc_physics_original_current_covariance_voltage_identity() -> TestResult {
     exercise::<f64>(Mode::Nominal, None, true, false)
 }
 
-/// A proved zero current belongs outside the family over the two other point keys.
-/// ´test:integration:lc-physics-original-current-covariance-resonant-peer´
+/// One shared-voltage three-row rebound retains zero impedance and both outer current laws.
+/// ´test:integration:lc-physics-shared-voltage-three-row-rebound´
 #[test]
-fn lc_physics_original_current_covariance_resonant_peer() -> TestResult {
+fn lc_physics_shared_voltage_three_row_rebound() -> TestResult {
     exercise::<f32>(Mode::Nominal, None, false, true)?;
     exercise::<f64>(Mode::Nominal, None, false, true)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one original-expression fixture keeps its source mutation and result checks together"
-)]
+/// Equal-value source and either mean-target writes retire only the shared covariance family.
+/// ´test:integration:lc-physics-shared-voltage-rebound-retirement´
+#[test]
+fn lc_physics_shared_voltage_rebound_retirement() -> TestResult {
+    for source in 0..7 {
+        exercise::<f32>(Mode::Nominal, Some(source), false, true)?;
+        exercise::<f64>(Mode::Nominal, Some(source), false, true)?;
+    }
+    Ok(())
+}
+
+/// A consumed caller prefix refuses the late selected phase while preserving prior outputs.
+/// ´test:integration:lc-physics-shared-voltage-rebound-late-phase-refusal´
+#[test]
+fn lc_physics_shared_voltage_rebound_late_phase_refusal() -> TestResult {
+    for (binary32, binary64) in [(596_329, 596_473), (596_328, 596_472)] {
+        assert_eq!(
+            exercise_with_late_phase::<f32>(Mode::Nominal, None, false, true, Some(binary32))?,
+            binary32
+        );
+        assert_eq!(
+            exercise_with_late_phase::<f64>(Mode::Nominal, None, false, true, Some(binary64))?,
+            binary64
+        );
+    }
+    Ok(())
+}
+
 fn exercise<P: Scalar + 'static>(
     mode: Mode,
     mutation: Option<usize>,
     foreign_voltage: bool,
     resonant_peer: bool,
 ) -> TestResult {
+    exercise_with_late_phase::<P>(mode, mutation, foreign_voltage, resonant_peer, None).map(|_| ())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the rebound keeps declaration, one attempt and its exact inventory together"
+)]
+fn exercise_with_late_phase<P: Scalar + 'static>(
+    mode: Mode,
+    mutation: Option<usize>,
+    foreign_voltage: bool,
+    resonant_peer: bool,
+    late_phase: Option<u64>,
+) -> TestResult<u64> {
     let context = ArithmeticContext::new()?;
     let physical = spectral_testing::Fixture::new(["5", "1/10", "1/2000"])?;
     let mut values = Vec::new();
@@ -252,7 +313,11 @@ fn exercise<P: Scalar + 'static>(
             .get();
         values.push([decoded.center().get(), error, error]);
     }
-    let mut shared = fixture::forward_case::<P>()?;
+    let mut shared = if resonant_peer {
+        fixture::rebound_case::<P>()?
+    } else {
+        fixture::forward_case::<P>()?
+    };
     let substituted_voltage = foreign_voltage
         .then(|| shared.duplicate_voltage(&mut ledger()?))
         .transpose()?;
@@ -307,25 +372,21 @@ fn exercise<P: Scalar + 'static>(
     };
     for (index, (frequency, bounds)) in rows.into_iter().enumerate() {
         let original = axis_fixture::fixture(frequency)?;
-        let shared_index = if resonant_peer && index == 2 {
-            1
+        let shared_index = if resonant_peer {
+            [0, 2, 1][index]
         } else {
             index
         };
-        let middle = resonant_peer && index == 1;
-        let mut construction = Budget::new(Limits {
-            work: 10_000_000,
-            ..Limits::default()
-        })?;
-        let separate = middle
-            .then(|| impedance_fixture::Row::<P>::new(&mut shared.heap, 0, &mut construction))
-            .transpose()?;
         let association = AxisPhaseImpedance::new(
             original.case.clone(),
-            separate.as_ref().map_or_else(
-                || shared.definitions[shared_index].clone(),
-                |row| row.definition.clone(),
-            ),
+            if shared_index == 2 {
+                shared
+                    .resonant_definition()
+                    .ok_or("resonant equation")?
+                    .clone()
+            } else {
+                shared.definitions[shared_index].clone()
+            },
             &mut ledger()?,
         )?;
         let definition = LcDrivenImpedance::new(
@@ -349,13 +410,9 @@ fn exercise<P: Scalar + 'static>(
             &context,
             &mut ledger()?,
         )?;
-        let (transfer, mut voltage, coverage, companions) = if let Some(row) = &separate {
-            row.current_parts(&mut ledger()?)?
-        } else {
-            shared.current_parts(shared_index, &mut ledger()?)?
-        };
+        let (transfer, mut voltage, coverage, companions) =
+            shared.current_parts(shared_index, &mut ledger()?)?;
         if shared_index == 1
-            && !middle
             && let Some(substituted) = &substituted_voltage
         {
             voltage = substituted.clone();
@@ -373,22 +430,19 @@ fn exercise<P: Scalar + 'static>(
             voltage.whole().adapter().representation().reconstruction(),
             transfer.definition().voltage().reconstruction()
         );
-        let (impedance_graph, impedance_coverage, impedance_companions) = if let Some(row) =
-            &separate
-        {
-            (row.graph.clone(), row.impedance.clone(), row.radii.clone())
-        } else {
-            let (coverage, companions) = shared.impedance_parts(shared_index, &mut ledger()?)?;
-            (shared.graph.clone(), coverage, companions)
-        };
+        let (impedance_coverage, impedance_companions) =
+            shared.impedance_parts(shared_index, &mut ledger()?)?;
         let impedance = LcImpedanceSlot::new(
             definition,
-            impedance_graph,
+            shared.graph.clone(),
             impedance_coverage,
             impedance_companions,
             LiteralLimits::new(32, 32, 1024),
         );
-        let current = LcCurrentSlot::new(
+        let phase_value = resonant_peer
+            .then(|| phase_output::phase_output(&phase, false))
+            .transpose()?;
+        let mut current = LcCurrentSlot::new(
             transfer,
             voltage,
             coverage,
@@ -397,6 +451,9 @@ fn exercise<P: Scalar + 'static>(
             axis_fixture::enclosure(&original, bounds[0], bounds[1])?,
             LiteralLimits::default(),
         );
+        if let Some(output) = phase_value {
+            current = current.with_phase_value(output);
+        }
         inputs.push(
             LcSlotBinding::autonomous(lc.clone())
                 .with_impedance(impedance)
@@ -410,7 +467,8 @@ fn exercise<P: Scalar + 'static>(
         LiteralLimits::default(),
     );
     let mut budget = Budget::new(Limits {
-        work: 10_000_000,
+        work: late_phase.unwrap_or(10_000_000),
+        output_bytes: 4_194_304,
         ..Limits::default()
     })?;
     let autonomous_bind = plan.bind(&shared.heap, &inputs, &context, &mut ledger()?);
@@ -452,7 +510,7 @@ fn exercise<P: Scalar + 'static>(
         assert!(matches!(refusal, Err(LcPlanError::Impedance(cause))
             if matches!(cause.as_ref(), LcDrivenError::Identity)));
         assert_eq!(format!("{:?}", shared.heap), before);
-        return Ok(());
+        return Ok(0);
     }
     let mut bound = plan.bind_with_covariance(
         &shared.heap,
@@ -462,7 +520,123 @@ fn exercise<P: Scalar + 'static>(
         &mut budget,
     )?;
     bound.execute(&mut shared.heap, &context, &mut budget)?;
+    let execution_work = budget.usage().work;
+    if let Some(limit) = late_phase {
+        let phase_exact = match P::PRECISION {
+            Precision::F32 => 596_329,
+            Precision::F64 => 596_473,
+        };
+        assert!(limit == phase_exact || limit + 1 == phase_exact);
+        let expected = if limit == phase_exact {
+            LcDrivenStatus::Successful
+        } else {
+            LcDrivenStatus::ResourceRefused
+        };
+        assert_eq!(bound.driven_statuses(73).ok_or("last row")?[3], expected);
+        assert_eq!(
+            bound.current_covariance_absence(),
+            if limit == phase_exact {
+                None
+            } else {
+                Some(LcDrivenStatisticsAbsence::DrivenStopped)
+            }
+        );
+        if limit == phase_exact {
+            assert!(
+                bound
+                    .current_covariance(&shared.heap, &context, &mut budget)
+                    .is_err()
+            );
+        }
+        if limit != phase_exact {
+            let mut exact_lookup = Budget::new(Limits {
+                work: 3,
+                ..Limits::default()
+            })?;
+            let refusal = bound
+                .driven_failure(73, LcDrivenStratum::Phase, &mut exact_lookup)?
+                .ok_or("phase failure")?;
+            let LcDrivenError::Decision(cause) = refusal else {
+                return Err("phase refusal category".into());
+            };
+            let LiveDecisionError::Binding(cause) = cause.as_ref() else {
+                return Err("phase binding cause".into());
+            };
+            let LiveBindingError::Heap(HeapError::Symbols(AdmissionError::Algebra(fault))) =
+                cause.as_ref()
+            else {
+                return Err("phase exact cause".into());
+            };
+            assert!(matches!(fault.kind, FaultKind::Exhausted {
+                budget: BudgetKind::Work, needed, ..
+            } if needed == phase_exact));
+            assert_eq!(exact_lookup.usage().work, 3);
+            let mut below_lookup = Budget::new(Limits {
+                work: 2,
+                ..Limits::default()
+            })?;
+            assert!(matches!(
+                bound.driven_failure(73, LcDrivenStratum::Phase, &mut below_lookup),
+                Err(LcPlanError::Exact(fault)) if matches!(fault.kind, FaultKind::Exhausted {
+                    budget: BudgetKind::Work, needed: 3, ..
+                })
+            ));
+        }
+        assert_eq!(
+            bound.driven_statuses(41).ok_or("first row")?[3],
+            LcDrivenStatus::Successful
+        );
+        bound.phase_value(41, &shared.heap, &context, &mut ledger()?)?;
+        assert_eq!(
+            bound
+                .phase_value(73, &shared.heap, &context, &mut ledger()?)
+                .is_ok(),
+            limit == phase_exact
+        );
+        for point in [41, 73] {
+            bound.current(point, &shared.heap, &context, &mut ledger()?)?;
+            bound.publish_impedance(point, &mut shared.heap, &context, &mut ledger()?)?;
+        }
+        return Ok(execution_work);
+    }
     if resonant_peer {
+        assert_eq!(bound.point_keys().collect::<Vec<_>>(), [41, 57, 73]);
+        for point in [41, 57, 73] {
+            assert_eq!(bound.status(point), Some(LcSpectralStatus::Successful));
+            assert!(bound.energy_symbols(point, 0, 0).is_none());
+        }
+        for point in [41, 73] {
+            assert_eq!(
+                bound.driven_statuses(point),
+                Some([LcDrivenStatus::Successful; 4])
+            );
+        }
+        assert_eq!(
+            bound.driven_statuses(57),
+            Some([
+                LcDrivenStatus::Successful,
+                LcDrivenStatus::Successful,
+                LcDrivenStatus::DomainUnavailable,
+                LcDrivenStatus::Undefined,
+            ])
+        );
+        for (point, negative) in [(41, true), (73, false)] {
+            let selected = bound.phase_value(point, &shared.heap, &context, &mut budget)?;
+            let readings = selected.readings().bindings();
+            assert_eq!(readings.len(), 1);
+            assert_eq!(readings[0].companions().len(), 2);
+            let entry = &readings[0].reading().entries()[0];
+            assert_eq!(entry.descriptor().kind(), &Kind::Angle);
+            assert_eq!(entry.descriptor().role(), Role::Difference);
+            let value = selected.phase(&shared.heap, &context, &mut budget)?;
+            let positive = if negative { value.negated() } else { value };
+            assert!(positive.lower().get() > P::ZERO);
+            let oracle = pi_oracle::factor(1, 2, false, 56)?;
+            let lower = kernel_oracle::Rational::binary(positive.lower().get().to_f64())?;
+            let upper = kernel_oracle::Rational::binary(positive.upper().get().to_f64())?;
+            assert!(lower.at_most(oracle[0])?);
+            assert!(oracle[1].at_most(upper)?);
+        }
         assert_eq!(
             bound.driven_statuses(57).ok_or("resonant row")?[0],
             LcDrivenStatus::Successful
@@ -476,6 +650,32 @@ fn exercise<P: Scalar + 'static>(
                 .current(57, &shared.heap, &context, &mut budget)
                 .is_err()
         );
+        assert_eq!(
+            bound.driven_statuses(57).ok_or("resonant row")?[3],
+            LcDrivenStatus::Undefined
+        );
+        assert!(
+            bound
+                .phase_value(57, &shared.heap, &context, &mut budget)
+                .is_err()
+        );
+        for (point, expected) in [(41, -75), (57, 0), (73, 75)] {
+            let output = bound.publish_impedance(point, &mut shared.heap, &context, &mut budget)?;
+            let readings = output.readings().bindings();
+            let values = shared.heap.reading_entries(&readings[0])?;
+            let radius = shared.heap.reading_companion_entries(&readings[2], 1)?;
+            assert!(
+                kernel_oracle::Rational::new(expected, 1)?
+                    .covered(values[1].to_f64(), radius[0].to_f64())?
+            );
+            if expected == 0 {
+                assert_eq!(values, [P::ZERO; 4]);
+            } else {
+                let current = bound.current(point, &shared.heap, &context, &mut budget)?;
+                assert_eq!(current.readings().bindings().len(), 6);
+                assert_eq!(current.readings().bindings()[0].companions().len(), 8);
+            }
+        }
         assert_eq!(bound.current_covariance_absence(), None);
     }
     if mode != Mode::Nominal {
@@ -492,16 +692,39 @@ fn exercise<P: Scalar + 'static>(
                 .current_covariance(&shared.heap, &context, &mut budget)
                 .is_err()
         );
-        return Ok(());
+        return Ok(execution_work);
     }
     let family = bound.current_covariance(&shared.heap, &context, &mut budget)?;
     let detached = (*family).clone();
+    let means = family.means(&shared.heap, &context)?;
+    for ((mean, numerator), point) in means.into_iter().zip([1, -1]).zip([41, 73]) {
+        let current = bound.current(point, &shared.heap, &context, &mut budget)?;
+        let radius = shared
+            .heap
+            .reading_companion_entries(&current.readings().bindings()[2], 2)?;
+        assert!(oracle::Rational::new(numerator, 25)?.covered(mean.to_f64(), radius[0].to_f64(),)?);
+    }
     let values = family.moments(&shared.heap, &context)?;
     let errors = family.parameter_errors(&shared.heap, &context)?;
     for ((value, error), numerator) in values.into_iter().zip(errors).zip([1, -1, 1]) {
         assert!(oracle::Rational::new(numerator, 22_500)?.covered(value.to_f64(), error.to_f64())?);
     }
     assert!(values[1] < P::ZERO);
+    if resonant_peer && mutation.is_none() {
+        let selected = bound.phase_value(41, &shared.heap, &context, &mut budget)?;
+        let reading = selected.readings().bindings()[0].clone();
+        let original = shared.heap.reading_entries(&reading)?;
+        shared
+            .heap
+            .replace_reading_entries(&reading, &original, &mut budget)?;
+        assert!(
+            bound
+                .phase_value(41, &shared.heap, &context, &mut budget)
+                .is_err()
+        );
+        bound.phase_value(73, &shared.heap, &context, &mut budget)?;
+        bound.current_covariance(&shared.heap, &context, &mut budget)?;
+    }
     if let Some(source) = mutation {
         let selected = match source {
             0 => shared.voltage[0].clone(),
@@ -511,6 +734,11 @@ fn exercise<P: Scalar + 'static>(
             4 => lc[1].clone(),
             5 => bound
                 .current(41, &shared.heap, &context, &mut budget)?
+                .readings()
+                .bindings()[0]
+                .clone(),
+            6 => bound
+                .current(73, &shared.heap, &context, &mut budget)?
                 .readings()
                 .bindings()[0]
                 .clone(),
@@ -526,6 +754,30 @@ fn exercise<P: Scalar + 'static>(
                 .current_covariance(&shared.heap, &context, &mut budget)
                 .is_err()
         );
+        if resonant_peer {
+            for point in [41, 73] {
+                let observed = bound
+                    .current(point, &shared.heap, &context, &mut budget)
+                    .map(|_| ());
+                assert!(
+                    observed.is_err(),
+                    "source {source}, point {point}: {observed:?}"
+                );
+                let source_stale = matches!(source, 3 | 4);
+                assert_eq!(
+                    bound
+                        .phase_value(point, &shared.heap, &context, &mut budget)
+                        .is_ok(),
+                    !source_stale
+                );
+                assert_eq!(
+                    bound
+                        .publish_impedance(point, &mut shared.heap, &context, &mut budget)
+                        .is_ok(),
+                    !source_stale
+                );
+            }
+        }
     } else {
         drop(bound);
         detached.moments(&shared.heap, &context)?;
@@ -536,5 +788,5 @@ fn exercise<P: Scalar + 'static>(
             .replace_reading_entries(&source, &values, &mut ledger()?)?;
         assert!(detached.moments(&shared.heap, &context).is_err());
     }
-    Ok(())
+    Ok(execution_work)
 }

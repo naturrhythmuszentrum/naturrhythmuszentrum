@@ -3,7 +3,10 @@
 
 use super::LcDrivenStatus;
 use crate::{HeapError, LiveDecisionError, PhasorError, SolveError, SpectralError};
-use nrz_bindings::readings::algebra::{Fault, FaultKind};
+use nrz_bindings::{
+    AdmissionError,
+    readings::algebra::{Fault, FaultKind},
+};
 use std::error::Error;
 
 /// A continuation admission or execution refusal, preserving its original child cause.
@@ -63,8 +66,17 @@ impl LcDrivenError {
                     HeapError::Capacity | HeapError::ExtentOverflow | HeapError::WorkLimit
                 )
             });
+            // Heap symbol admission retains this exact cause without exposing it through source().
+            let symbol_exhaustion = error.downcast_ref::<HeapError>().is_some_and(|fault| {
+                matches!(fault, HeapError::Symbols(AdmissionError::Algebra(cause))
+                    if matches!(cause.kind, FaultKind::Exhausted { .. }))
+            });
             let solve = error.downcast_ref::<SolveError>();
-            if exhausted || capacity || matches!(solve, Some(SolveError::ResourceLimit)) {
+            if exhausted
+                || capacity
+                || symbol_exhaustion
+                || matches!(solve, Some(SolveError::ResourceLimit))
+            {
                 return LcDrivenStatus::ResourceRefused;
             }
             numerical |= error.is::<nrz_scalar::ArithmeticFailure>() || solve.is_some();

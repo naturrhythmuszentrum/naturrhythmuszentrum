@@ -60,6 +60,8 @@ pub(super) struct ForwardCase<P: Scalar> {
     pub(super) sources: [ReadingBinding<P>; 2],
     /// Exact variance, cross and variance laws.
     pub(super) exact: [Rc<ParameterErrorReading>; 3],
+    /// Optional zero-reactance equation on the same voltage and exact graph.
+    resonant: Option<(PhasorSolveDefinition, blocks::Block, blocks::Block)>,
 }
 
 /// One declared current route's source and output pieces.
@@ -80,7 +82,11 @@ impl<P: Scalar + 'static> ForwardCase<P> {
         ReadingCoverage<usize>,
         Vec<nrz_matrix::CompanionAdapter<usize>>,
     )> {
-        let block = &self.impedance[index];
+        let block = if index == 2 {
+            &self.resonant.as_ref().ok_or("resonant row")?.1
+        } else {
+            &self.impedance[index]
+        };
         let readings = block
             .adapters
             .iter()
@@ -129,8 +135,14 @@ impl<P: Scalar + 'static> ForwardCase<P> {
         index: usize,
         budget: &mut Budget,
     ) -> TestResult<CurrentParts<P>> {
+        let (definition, output) = if index == 2 {
+            let (definition, _, output) = self.resonant.as_ref().ok_or("resonant row")?;
+            (definition, output)
+        } else {
+            (&self.definitions[index], &self.outputs[index])
+        };
         let transfer = PhasorResidualTransfer::new(
-            self.definitions[index].clone(),
+            definition.clone(),
             self.frames.clone(),
             PhasorResidualNorm::ComponentEuclidean,
             budget,
@@ -138,9 +150,18 @@ impl<P: Scalar + 'static> ForwardCase<P> {
         Ok((
             transfer,
             operand(&self.voltage, 0, budget)?,
-            self.outputs[index].coverage()?,
-            self.outputs[index].companions.clone(),
+            output.coverage()?,
+            output.companions.clone(),
         ))
+    }
+
+    /// The zero-reactance equation, when the shared-voltage rebound declared it.
+    #[allow(
+        dead_code,
+        reason = "the resonant point is used by the physics rebound fixture"
+    )]
+    pub(super) fn resonant_definition(&self) -> Option<&PhasorSolveDefinition> {
+        self.resonant.as_ref().map(|(definition, _, _)| definition)
     }
 
     /// Import an equal-looking voltage into a distinct heap group for identity controls.
@@ -279,8 +300,22 @@ pub(super) fn axis_case_rebuilt_equations<P: Scalar + 'static>() -> TestResult<C
 
 /// Keep both original impedance groups free while admitting the one common voltage source.
 pub(super) fn forward_case<P: Scalar + 'static>() -> TestResult<ForwardCase<P>> {
+    forward_case_with_resonance(false)
+}
+
+/// Add a zero-reactance equation to the original two-row shared-voltage fixture.
+#[allow(
+    dead_code,
+    reason = "the three-row rebound is exercised by the physics plan"
+)]
+pub(super) fn rebound_case<P: Scalar + 'static>() -> TestResult<ForwardCase<P>> {
+    forward_case_with_resonance(true)
+}
+
+/// Build the same original voltage and two outer rows, optionally with a resonant middle row.
+fn forward_case_with_resonance<P: Scalar + 'static>(resonance: bool) -> TestResult<ForwardCase<P>> {
     let resources = &mut fresh_budget()?;
-    let mut fixture = declarations(false, true)?;
+    let mut fixture = declarations(false, true, resonance)?;
     let voltage = meaning("voltage", [2, 1, -3, -1, 0, 0, 0])?;
     let impedance = meaning("impedance", [2, 1, -3, -2, 0, 0, 0])?;
     let current = meaning("current", [0, 0, 0, 1, 0, 0, 0])?;
@@ -298,6 +333,26 @@ pub(super) fn forward_case<P: Scalar + 'static>() -> TestResult<ForwardCase<P>> 
         blocks::output(&mut fixture, "second", current)?,
     ];
     let definitions = equations(&mut fixture, &inputs, &outputs, resources)?;
+    let resonant = if resonance {
+        let mut impedance = blocks::input(
+            &mut fixture,
+            "middle",
+            meaning("impedance", [2, 1, -3, -2, 0, 0, 0])?,
+            Some(0),
+            0,
+        )?;
+        blocks::cover_reactance(&mut fixture, "middle", &mut impedance, 0)?;
+        blocks::cover_axis_real(&mut fixture, "middle", &mut impedance, 0)?;
+        let output = blocks::output(
+            &mut fixture,
+            "third",
+            meaning("current", [0, 0, 0, 1, 0, 0, 0])?,
+        )?;
+        let definition = equation(&mut fixture, &impedance, &inputs[2], &output, resources)?;
+        Some((definition, impedance, output))
+    } else {
+        None
+    };
     let targets = [
         outputs[0].adapters[2].reading().clone(),
         outputs[1].adapters[2].reading().clone(),
@@ -330,6 +385,7 @@ pub(super) fn forward_case<P: Scalar + 'static>() -> TestResult<ForwardCase<P>> 
         voltage: bindings[..5].to_vec(),
         sources: [bindings[5].clone(), bindings[6].clone()],
         exact,
+        resonant,
     })
 }
 
@@ -381,7 +437,7 @@ fn build<P: Scalar + 'static>(
     axis: bool,
     rebuilt_equations: bool,
 ) -> TestResult<Case<P>> {
-    let mut fixture = declarations(full, axis)?;
+    let mut fixture = declarations(full, axis, false)?;
     let voltage = meaning("voltage", [2, 1, -3, -1, 0, 0, 0])?;
     let impedance = meaning("impedance", [2, 1, -3, -2, 0, 0, 0])?;
     let current = meaning("current", [0, 0, 0, 1, 0, 0, 0])?;
@@ -464,13 +520,19 @@ fn build<P: Scalar + 'static>(
 }
 
 /// Every exact symbol is available in the shared graph before any numerical computation.
-fn declarations(full: bool, axis: bool) -> TestResult<Fixture> {
+fn declarations(full: bool, axis: bool, resonance: bool) -> TestResult<Fixture> {
     let mut declarations = Vec::new();
     for prefix in ["below", "above", "voltage"] {
         blocks::declare(&mut declarations, prefix, 1, false);
     }
     for prefix in ["first", "second"] {
         blocks::declare(&mut declarations, prefix, 2, true);
+    }
+    if resonance {
+        blocks::declare(&mut declarations, "middle", 1, false);
+        blocks::declare(&mut declarations, "third", 2, true);
+        blocks::error_declarations(&mut declarations, "middle");
+        blocks::axis_error_declarations(&mut declarations, "middle");
     }
     for prefix in ["below", "above"] {
         blocks::error_declarations(&mut declarations, prefix);
@@ -493,41 +555,55 @@ fn equations(
     outputs: &[blocks::Block; 2],
     budget: &mut Budget,
 ) -> TestResult<[PhasorSolveDefinition; 2]> {
-    let mut registry = Registry::new(ExponentPolicy::Rational);
-    registry.register_binary(
-        BinaryOp::Multiply,
-        inputs[0].representation.reading().entries()[0]
-            .descriptor()
-            .kind()
-            .clone(),
-        outputs[0].representation.reading().entries()[0]
-            .descriptor()
-            .kind()
-            .clone(),
-        inputs[2].representation.reading().entries()[0]
-            .descriptor()
-            .kind()
-            .clone(),
-    )?;
     let mut definitions = Vec::new();
     for (input, output) in inputs[..2].iter().zip(outputs) {
-        let law = PhasorBlockCorrespondence::prove(
-            &mut fixture.cas,
-            [input.representation.clone(), output.representation.clone()],
-            PhasorConvention::PositiveTimePassive,
-            budget,
-        )?;
-        definitions.push(PhasorSolveDefinition::new(
-            &fixture.cas,
-            law,
-            inputs[2].representation.clone(),
-            &registry,
-            budget,
-        )?);
+        definitions.push(equation(fixture, input, &inputs[2], output, budget)?);
     }
     definitions
         .try_into()
         .map_err(|_| "two exact solves".into())
+}
+
+/// Prove one original expression and its output assignment for the selected row.
+fn equation(
+    fixture: &mut Fixture,
+    impedance: &blocks::Block,
+    voltage: &blocks::Block,
+    output: &blocks::Block,
+    budget: &mut Budget,
+) -> TestResult<PhasorSolveDefinition> {
+    let mut registry = Registry::new(ExponentPolicy::Rational);
+    registry.register_binary(
+        BinaryOp::Multiply,
+        impedance.representation.reading().entries()[0]
+            .descriptor()
+            .kind()
+            .clone(),
+        output.representation.reading().entries()[0]
+            .descriptor()
+            .kind()
+            .clone(),
+        voltage.representation.reading().entries()[0]
+            .descriptor()
+            .kind()
+            .clone(),
+    )?;
+    let law = PhasorBlockCorrespondence::prove(
+        &mut fixture.cas,
+        [
+            impedance.representation.clone(),
+            output.representation.clone(),
+        ],
+        PhasorConvention::PositiveTimePassive,
+        budget,
+    )?;
+    Ok(PhasorSolveDefinition::new(
+        &fixture.cas,
+        law,
+        voltage.representation.clone(),
+        &registry,
+        budget,
+    )?)
 }
 
 /// Storage owner, selected original inputs and their exact dependency authority.
