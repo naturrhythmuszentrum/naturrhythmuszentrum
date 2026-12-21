@@ -25,11 +25,12 @@ use nrz_bindings::readings::{
 };
 use nrz_bindings::{
     BindingSymbols, Budget, CheckedDeclarations, CheckedExpression, CheckedNumericalInput,
-    CheckedNumericalInputSources, CompanionKind, Descriptor, LcQuantity, LcRelation,
-    LcWaveformBinding, LcWaveformDeclaration, LcWaveformDeclarationToken, LcWaveformEmbedding,
-    LcWaveformOccurrence, LcWaveformPosition, LcWaveformRole, ManagedChannel, ManagedInventory,
-    ManagedRole, ManagedSymbol, ManagedTarget, NumericalInputNode, NumericalInputRequest,
-    ParameterEntry, ParameterSymbol, ParameterTarget, ReferenceDefinition,
+    CheckedNumericalInputSources, CheckedSincosNamedPoint, CheckedTrigLowering, CompanionKind,
+    Descriptor, LcQuantity, LcRelation, LcWaveformBinding, LcWaveformDeclaration,
+    LcWaveformDeclarationToken, LcWaveformEmbedding, LcWaveformOccurrence, LcWaveformPosition,
+    LcWaveformRole, ManagedChannel, ManagedInventory, ManagedRole, ManagedSymbol, ManagedTarget,
+    NamedPointError, NamedPointRole, NumericalInputNode, NumericalInputRequest, ParameterEntry,
+    ParameterSymbol, ParameterTarget, ReferenceDefinition, TrigApplication, TrigBuiltin,
 };
 use nrz_scalar::{ArithmeticContext, Enclosure, PiBudget, PiLimits, Scalar};
 use std::rc::Rc;
@@ -815,5 +816,198 @@ fn retained_sincos_published_admission() -> TestResult {
     }
     run!(f32, Published32, Composite32, Binary32, 0.000_000_3_f32);
     run!(f64, Published64, Composite64, Binary64, 5e-16_f64);
+    Ok(())
+}
+/// Fresh roles share one receiver and retain the exact original target.
+/// ´test:unit:sincos-named-point-receiver´
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the receiver control checks construction and all resource boundaries together"
+)]
+fn sincos_named_point_receiver() -> TestResult {
+    let (owner, original, _) = original()?;
+    let (binding, source, _, _) = source(&owner, &original, true)?;
+    let sine = Rc::new(CheckedTrigLowering::new(
+        &owner,
+        TrigApplication::builtin(TrigBuiltin::Sine, &original),
+        &mut Budget::new(limits())?,
+    )?);
+    let bindings = [binding];
+    let functions = [Rc::clone(&sine)];
+    let mut budget = Budget::new(limits())?;
+    let point = CheckedSincosNamedPoint::new(
+        &owner,
+        Rc::clone(&source),
+        &original,
+        &bindings,
+        &functions,
+        [1, 1],
+        &[(0, 0)],
+        &mut budget,
+    )?;
+    assert_eq!(budget.usage().work, 15_804);
+    assert_eq!(point.retained_bytes(), 8_428);
+    assert_eq!(point.outputs().len(), 5);
+    for (symbol, role) in point.outputs().iter().zip([
+        NamedPointRole::Center,
+        NamedPointRole::Total,
+        NamedPointRole::Error,
+        NamedPointRole::Lower,
+        NamedPointRole::Upper,
+    ]) {
+        let target = symbol
+            .named_point_target()
+            .ok_or("missing named-point target")?;
+        assert_eq!(target.role(), role);
+        assert_eq!(target.function(), 0);
+        assert_eq!(target.entries(), &[(0, 0)]);
+        assert_eq!(target.source_leaves(), &[0]);
+        assert!(target.same_origin(&point));
+        assert!(symbol.shares_graph(&point.outputs()[0]));
+    }
+    assert_eq!(point.outputs()[1].target(), Some(point.outputs()[0].node()));
+    assert_eq!(point.outputs()[2].target(), Some(point.outputs()[0].node()));
+    for (index, left) in point.outputs().iter().enumerate() {
+        for right in &point.outputs()[..index] {
+            assert_ne!(left.node(), right.node());
+        }
+    }
+    let cosine = Rc::new(CheckedTrigLowering::new(
+        &owner,
+        TrigApplication::builtin(TrigBuiltin::Cosine, &original),
+        &mut Budget::new(limits())?,
+    )?);
+    let pair = CheckedSincosNamedPoint::new(
+        &owner,
+        Rc::clone(point.source()),
+        &original,
+        &bindings,
+        &[Rc::clone(&sine), Rc::clone(&cosine)],
+        [1, 1],
+        &[(0, 0)],
+        &mut Budget::new(limits())?,
+    )?;
+    assert_eq!(pair.outputs().len(), 10);
+    for (index, left) in pair.outputs().iter().enumerate() {
+        for right in &pair.outputs()[..index] {
+            assert_ne!(left.node(), right.node());
+        }
+    }
+    assert!(matches!(
+        CheckedSincosNamedPoint::new(
+            &owner,
+            Rc::clone(point.source()),
+            &original,
+            &bindings,
+            &[Rc::clone(&cosine), Rc::clone(&sine)],
+            [1, 1],
+            &[(0, 0)],
+            &mut Budget::new(limits())?,
+        ),
+        Err(NamedPointError::Correspondence)
+    ));
+    // This fixture's angle input cannot form a checked arctangent lowering.
+    assert!(matches!(
+        CheckedTrigLowering::new(
+            &owner,
+            TrigApplication::builtin(TrigBuiltin::Arctangent, &original),
+            &mut Budget::new(limits())?,
+        ),
+        Err(nrz_bindings::TrigLoweringError::KindMismatch)
+    ));
+    for (shape, entries) in [
+        ([0, 1], vec![(0, 0)]),
+        ([1, 2], vec![(0, 0)]),
+        ([2, 1], vec![(0, 0)]),
+        ([1, 1], vec![(0, 1)]),
+        ([1, 1], vec![(0, 0), (0, 0)]),
+    ] {
+        assert!(matches!(
+            CheckedSincosNamedPoint::new(
+                &owner,
+                Rc::clone(&source),
+                &original,
+                &bindings,
+                &functions,
+                shape,
+                &entries,
+                &mut Budget::new(limits())?,
+            ),
+            Err(NamedPointError::Correspondence)
+        ));
+    }
+    let mut short_work = limits();
+    short_work.work = 15_803;
+    let error = CheckedSincosNamedPoint::new(
+        &owner,
+        Rc::clone(&source),
+        &original,
+        &bindings,
+        &functions,
+        [1, 1],
+        &[(0, 0)],
+        &mut Budget::new(short_work)?,
+    )
+    .err()
+    .ok_or("one-below Work accepted")?;
+    assert!(
+        matches!(&error, NamedPointError::Admission(nrz_bindings::AdmissionError::Algebra(fault))
+        if matches!(fault.kind, FaultKind::Exhausted { budget: BudgetKind::Work, limit: 15_803, needed: 15_804, .. })),
+        "{error:?}"
+    );
+    let mut short_bytes = limits();
+    short_bytes.output_bytes = 8_427;
+    let error = CheckedSincosNamedPoint::new(
+        &owner,
+        source,
+        &original,
+        &bindings,
+        &functions,
+        [1, 1],
+        &[(0, 0)],
+        &mut Budget::new(short_bytes)?,
+    )
+    .err()
+    .ok_or("one-below output bytes accepted")?;
+    assert!(
+        matches!(error, NamedPointError::Algebra(fault) if matches!(fault.kind,
+        FaultKind::Exhausted { budget: BudgetKind::OutputBytes, .. }))
+    );
+    let another = CheckedSincosNamedPoint::new(
+        &owner,
+        Rc::clone(point.source()),
+        &original,
+        &bindings,
+        &functions,
+        [1, 1],
+        &[(0, 0)],
+        &mut Budget::new(limits())?,
+    )?;
+    assert!(!point.outputs()[0].shares_graph(&another.outputs()[0]));
+    assert!(
+        !point.outputs()[0]
+            .named_point_target()
+            .ok_or("missing target")?
+            .same_origin(&another)
+    );
+    assert!(matches!(
+        point.check_expected(&owner, &original, point.source(), &functions, &[(0, 1)]),
+        Err(NamedPointError::Correspondence)
+    ));
+    let (foreign, foreign_original, _) = super::original()?;
+    assert!(matches!(
+        CheckedSincosNamedPoint::new(
+            &foreign,
+            Rc::clone(point.source()),
+            &foreign_original,
+            &bindings,
+            &functions,
+            [1, 1],
+            &[(0, 0)],
+            &mut Budget::new(limits())?,
+        ),
+        Err(NamedPointError::Correspondence)
+    ));
     Ok(())
 }

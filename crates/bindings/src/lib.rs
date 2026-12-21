@@ -94,9 +94,9 @@ pub use nrz_cas::limits::{Budget, Limits, LimitsOverride};
 
 pub use admission::{
     AdmissionError, BindingSymbols, CompanionKind, CopyWitness, HomogeneousRecipe, ManagedChannel,
-    ManagedInventory, ManagedRole, ManagedSymbol, ManagedTarget, ParameterEntry, ParameterSymbol,
-    ParameterTarget, QuantitySymbol, SquarePairHeader, SquarePairSymbols, SymbolBinding,
-    SymbolKind, SymbolSchema,
+    ManagedInventory, ManagedRole, ManagedSymbol, ManagedTarget, NamedPointRole, NamedPointTarget,
+    ParameterEntry, ParameterSymbol, ParameterTarget, QuantitySymbol, SquarePairHeader,
+    SquarePairSymbols, SymbolBinding, SymbolKind, SymbolSchema,
 };
 
 pub use checked::{CheckedExpression, CompanionEvidence, NodeEvidence};
@@ -168,8 +168,8 @@ pub use sensitivity::{
     SensitivityRecipe, SensitivityWork, SolveSymbols,
 };
 pub use trig_lowering::{
-    CheckedTrigAllocation, CheckedTrigLowering, TrigAllocationError, TrigApplication, TrigBuiltin,
-    TrigLoweringError,
+    CheckedSincosNamedPoint, CheckedTrigAllocation, CheckedTrigLowering, NamedPointError,
+    TrigAllocationError, TrigApplication, TrigBuiltin, TrigLoweringError,
 };
 
 #[cfg(test)]

@@ -41,6 +41,7 @@ impl BindingSymbols {
             companions: [false, false],
             relation: Some(reading.node().clone()),
             target: Some(reading.family().root().clone()),
+            named_point: None,
             lineage: None,
             reading: Some(reading.clone()),
         }));
@@ -97,6 +98,7 @@ impl BindingSymbols {
             companions: [false, false],
             relation: Some(reading.node().clone()),
             target: Some(reading.family().root().clone()),
+            named_point: None,
             lineage: None,
             reading: Some(reading.clone()),
         }));
@@ -212,6 +214,7 @@ fn radius_symbol(
         companions: [false, false],
         relation: Some(companion.node().clone()),
         target: Some(value.node().clone()),
+        named_point: None,
         lineage: None,
         reading: None,
     })))

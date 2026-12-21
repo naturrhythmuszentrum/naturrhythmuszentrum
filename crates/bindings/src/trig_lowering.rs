@@ -499,3 +499,5 @@ fn wrapper_charge(
     }
     Ok(())
 }
+mod named_point;
+pub use named_point::{CheckedSincosNamedPoint, NamedPointError};

@@ -2,9 +2,13 @@
 //! Closed CAS association edges join independently declared symbols without growing headers.
 
 use super::{
-    AdmissionError, BindingSymbols, CompanionKind, QuantitySymbol, SymbolKind, SymbolSchema,
+    AdmissionError, BindingSymbols, CompanionKind, NamedPointOrigin, NamedPointRole,
+    NamedPointTarget, QuantitySymbol, SymbolKind, SymbolSchema,
 };
-use crate::{Descriptor, UncertaintyMode, uncertainty};
+use crate::{
+    CheckedDeclarations, CheckedExpression, CheckedTrigLowering, Descriptor, UncertaintyMode,
+    uncertainty,
+};
 use nrz_cas::syntax::{
     AtomicSort, Declaration, Draft, Environment, ExpressionDraft, Extent, Field, Operator, Sort,
     SymbolRelation as CasRelation,
@@ -59,6 +63,8 @@ pub(crate) struct SymbolData {
     pub(crate) relation: Option<Handle>,
     /// Exact source or target symbol of that relation.
     pub(crate) target: Option<Handle>,
+    /// Closed named-point citation, absent from ordinary homogeneous symbols.
+    pub(crate) named_point: Option<super::NamedPointTarget>,
 }
 
 /// Fixed-size declarations to admit together, before any heap allocation.
@@ -165,6 +171,126 @@ pub(crate) fn declare(
         radius.as_ref(),
         shape,
         source,
+        &plan,
+        &handles,
+    )
+}
+
+/// Admit all role symbols in one private receiving graph before any symbol escapes.
+pub(crate) fn declare_named_point_roles(
+    owner: &Rc<CheckedDeclarations>,
+    original: &Rc<CheckedExpression>,
+    lowerings: &[Rc<CheckedTrigLowering>],
+    entries: &[(u32, u32)],
+    source_count: usize,
+    shape: [u32; 2],
+    budget: &mut Budget,
+) -> Result<(Rc<NamedPointOrigin>, Vec<QuantitySymbol>), AdmissionError> {
+    let receiver = Rc::new(RefCell::new(Store {
+        cas: Cas::new(budget.limits().clone())?,
+        next: 0,
+    }));
+    let mut retained_lowerings = Vec::new();
+    retained_lowerings
+        .try_reserve_exact(lowerings.len())
+        .map_err(|_| AdmissionError::ResourceLimit)?;
+    retained_lowerings.extend_from_slice(lowerings);
+    let origin = Rc::new(NamedPointOrigin {
+        owner: Rc::clone(owner),
+        original: Rc::clone(original),
+        lowerings: retained_lowerings,
+        receiver: Rc::clone(&receiver),
+    });
+    let entries: Rc<[(u32, u32)]> = Rc::from(entries);
+    let mut ordered_sources = Vec::new();
+    ordered_sources
+        .try_reserve_exact(source_count)
+        .map_err(|_| AdmissionError::ResourceLimit)?;
+    ordered_sources.extend(0..source_count);
+    let source_leaves: Rc<[usize]> = ordered_sources.into();
+    let mut roles = Vec::new();
+    roles
+        .try_reserve_exact(
+            lowerings
+                .len()
+                .checked_mul(5)
+                .ok_or(AdmissionError::ResourceLimit)?,
+        )
+        .map_err(|_| AdmissionError::ResourceLimit)?;
+    for function in 0..lowerings.len() {
+        let center =
+            declare_in_store(&receiver, &Descriptor::ratio(), shape, [true, true], budget)?;
+        let lower = declare_in_store(
+            &receiver,
+            &Descriptor::ratio(),
+            shape,
+            [false, false],
+            budget,
+        )?;
+        let upper = declare_in_store(
+            &receiver,
+            &Descriptor::ratio(),
+            shape,
+            [false, false],
+            budget,
+        )?;
+        let symbols = [
+            center.value,
+            center.bound.ok_or(AdmissionError::CompanionMismatch)?,
+            center.error.ok_or(AdmissionError::CompanionMismatch)?,
+            lower.value,
+            upper.value,
+        ];
+        for (mut symbol, role) in symbols.into_iter().zip([
+            NamedPointRole::Center,
+            NamedPointRole::Total,
+            NamedPointRole::Error,
+            NamedPointRole::Lower,
+            NamedPointRole::Upper,
+        ]) {
+            Rc::get_mut(&mut symbol.0)
+                .ok_or(AdmissionError::ResourceLimit)?
+                .named_point = Some(NamedPointTarget {
+                origin: Rc::clone(&origin),
+                role,
+                function,
+                entries: Rc::clone(&entries),
+                source_leaves: Rc::clone(&source_leaves),
+            });
+            roles.push(symbol);
+        }
+    }
+    Ok((origin, roles))
+}
+
+/// Admit one independent bundle into the private named-point receiver.
+fn declare_in_store(
+    graph: &Rc<RefCell<Store>>,
+    quantity: &Descriptor,
+    shape: [u32; 2],
+    companions: [bool; 2],
+    budget: &mut Budget,
+) -> Result<BindingSymbols, AdmissionError> {
+    let radius = companions[0]
+        .then(|| uncertainty(UncertaintyMode::Radius, quantity, None, None))
+        .transpose()?;
+    let mut state = graph
+        .try_borrow_mut()
+        .map_err(|_| AdmissionError::ResourceLimit)?;
+    let next = state
+        .next
+        .checked_add(1)
+        .ok_or(AdmissionError::ResourceLimit)?;
+    let plan = plan(&atomic(shape), companions, None, state.next, None);
+    let handles = state.cas.admit(&plan.drafts, budget)?;
+    state.next = next;
+    drop(state);
+    assemble(
+        graph,
+        quantity,
+        radius.as_ref(),
+        shape,
+        None,
         &plan,
         &handles,
     )
@@ -315,6 +441,7 @@ fn assemble(
                 .map(|position| handle(handles, position))
                 .transpose()?,
             target,
+            named_point: None,
         })));
     }
     let mut symbols = symbols.into_iter();

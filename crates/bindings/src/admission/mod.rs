@@ -16,6 +16,7 @@
 mod binding;
 mod graph;
 mod inventory;
+mod named_point;
 mod parameter_graph;
 mod parameters;
 mod recipe;
@@ -25,7 +26,10 @@ mod square_pair;
 mod symbols;
 
 pub use binding::SymbolBinding;
+pub(crate) use graph::declare_named_point_roles;
 pub use inventory::{ManagedChannel, ManagedInventory, ManagedRole, ManagedSymbol, ManagedTarget};
+pub(crate) use named_point::NamedPointOrigin;
+pub use named_point::{NamedPointRole, NamedPointTarget};
 pub use parameters::{ParameterEntry, ParameterSymbol, ParameterTarget};
 pub use recipe::{CopyWitness, HomogeneousRecipe};
 pub use schema::SymbolSchema;

@@ -71,6 +71,11 @@ impl QuantitySymbol {
     pub fn target(&self) -> Option<&Handle> {
         self.0.target.as_ref()
     }
+    /// Checked cross-owner target for a freshly declared named-point role.
+    #[must_use]
+    pub fn named_point_target(&self) -> Option<&super::NamedPointTarget> {
+        self.0.named_point.as_ref()
+    }
     /// Require the exact expected physical declaration, including kind and measure.
     /// # Errors
     /// Refuses equal-dimension substitutions and changed roles or coordinates.
