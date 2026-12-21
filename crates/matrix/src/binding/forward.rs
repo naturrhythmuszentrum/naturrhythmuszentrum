@@ -63,10 +63,11 @@ impl<P: Scalar> ForwardRestore<P> {
     /// Restore the shared state once and attach each predeclared selection.
     fn attach(
         &self,
+        attached: &mut [Option<ValueBinding<P>>],
         heap: &mut Heap,
         context: &ArithmeticContext,
         budget: &mut Budget,
-    ) -> Result<Vec<Option<ValueBinding<P>>>, ForwardError>
+    ) -> Result<(), ForwardError>
     where
         P: 'static,
     {
@@ -77,22 +78,17 @@ impl<P: Scalar> ForwardRestore<P> {
         let normalized =
             heap.normalize_reading(first.source(), first.contract(), context, budget)?;
         let restored = heap.restore_reading(&normalized, context, budget)?;
-        let mut attached = Vec::new();
-        attached
-            .try_reserve_exact(self.selections.len())
-            .map_err(|_| ForwardError::Capacity)?;
-        for selection in &self.selections {
+        for (selection, slot) in self.selections.iter().zip(attached.iter_mut()) {
             match heap.attach_restored_selection(selection, &restored, context, budget) {
-                Ok(binding) => attached.push(Some(binding)),
+                Ok(binding) => *slot = Some(binding),
                 Err(error) => {
                     if let Some(fault) = exhausted_fault(&error) {
                         return Err(ForwardError::Exact(fault.clone()));
                     }
-                    attached.push(None);
                 }
             }
         }
-        Ok(attached)
+        Ok(())
     }
 }
 
@@ -286,13 +282,13 @@ pub struct ForwardChain<P: Scalar> {
     /// Checked deterministic operands, retained through the chain attempt.
     projections: Vec<DeterministicReadingProjection<P>>,
     /// Fresh published operands after their single materialization.
-    projected: Option<Vec<ValueBinding<P>>>,
+    projected: Vec<Option<ValueBinding<P>>>,
     /// Whether a failed projection attempt has already spent its opportunity.
     projection_attempted: bool,
     /// Checked native operations in dependency order.
     operations: Vec<DeclaredOperation<P>>,
     /// Attached restored values after the producer's one attempt.
-    restored: Option<Vec<Option<ValueBinding<P>>>>,
+    restored: Vec<Option<ValueBinding<P>>>,
     /// Whether restoration has been attempted, including refusal.
     restore_attempted: bool,
     /// Published bindings or refusal per attempted operation.
@@ -365,18 +361,35 @@ impl<P: Scalar + 'static> ForwardChain<P> {
                     reading.adapter().entries().len(),
                     source_count,
                 )?;
-                let binding_bytes = u64::try_from(size_of::<ValueBinding<P>>())
-                    .map_err(|_| ForwardError::Capacity)?;
-                total
-                    .checked_add(bytes)
-                    .and_then(|value| value.checked_add(binding_bytes))
-                    .ok_or(ForwardError::Capacity)
+                total.checked_add(bytes).ok_or(ForwardError::Capacity)
             })?;
+        let selection_count = restore.selections.len();
+        let operation_count = operations.len();
+        let slot_count = selection_count
+            .checked_add(projection_count)
+            .and_then(|count| count.checked_add(operation_count))
+            .and_then(|count| count.checked_add(1))
+            .ok_or(ForwardError::Capacity)?;
+        let slot_bytes = selection_count
+            .checked_add(projection_count)
+            .and_then(|count| count.checked_mul(size_of::<Option<ValueBinding<P>>>()))
+            .and_then(|bytes| {
+                operation_count
+                    .checked_mul(size_of::<Option<Vec<ValueBinding<P>>>>())
+                    .and_then(|operations| bytes.checked_add(operations))
+            })
+            .and_then(|bytes| bytes.checked_add(size_of::<bool>()))
+            .ok_or(ForwardError::Capacity)?;
         let bytes = u64::try_from(bytes)
             .map_err(|_| ForwardError::Capacity)?
             .checked_add(projection_bytes)
+            .and_then(|bytes| bytes.checked_add(u64::try_from(slot_bytes).ok()?))
             .ok_or(ForwardError::Capacity)?;
         budget.check(BudgetKind::OutputBytes, bytes, AT)?;
+        budget.work(
+            u64::try_from(slot_count).map_err(|_| ForwardError::Capacity)?,
+            AT,
+        )?;
         let mut declared: Vec<DeclaredOperation<P>> = Vec::new();
         let mut projections = Vec::new();
         declared
@@ -584,15 +597,30 @@ impl<P: Scalar + 'static> ForwardChain<P> {
                 limits: request.limits,
             });
         }
+        let mut projected = Vec::new();
+        projected
+            .try_reserve_exact(projection_count)
+            .map_err(|_| ForwardError::Capacity)?;
+        projected.resize_with(projection_count, || None);
+        let mut restored = Vec::new();
+        restored
+            .try_reserve_exact(selection_count)
+            .map_err(|_| ForwardError::Capacity)?;
+        restored.resize_with(selection_count, || None);
+        let mut results = Vec::new();
+        results
+            .try_reserve_exact(operation_count)
+            .map_err(|_| ForwardError::Capacity)?;
+        results.resize_with(operation_count, || None);
         Ok(Self {
             restore,
             projections,
-            projected: None,
+            projected,
             projection_attempted: false,
             operations: declared,
-            restored: None,
+            restored,
             restore_attempted: false,
-            results: Vec::new(),
+            results,
             next: 0,
             blocked: false,
         })
@@ -619,7 +647,6 @@ impl<P: Scalar + 'static> ForwardChain<P> {
         self.next += 1;
         let outcome = self.attach_step(step, heap, context, budget);
         if let Err(error) = &outcome {
-            self.results.push(None);
             self.blocked = cumulative_exhaustion(error);
         }
         outcome.map(Some)
@@ -635,30 +662,22 @@ impl<P: Scalar + 'static> ForwardChain<P> {
     ) -> Result<Outcome<Vec<PublishedBundle<P>>>, ForwardError> {
         let declaration = &self.operations[step];
         budget.work(1, AT)?;
-        if self.projected.is_none() {
-            if self.projection_attempted {
-                return Err(ForwardError::Blocked);
-            }
+        if !self.projection_attempted {
             self.projection_attempted = true;
-            let mut projected = Vec::new();
-            projected
-                .try_reserve_exact(self.projections.len())
-                .map_err(|_| ForwardError::Capacity)?;
-            for projection in &self.projections {
-                projected.push(heap.attach_deterministic_reading(projection, budget)?);
+            for (projection, slot) in self.projections.iter().zip(&mut self.projected) {
+                *slot = Some(heap.attach_deterministic_reading(projection, budget)?);
             }
-            self.projected = Some(projected);
+        } else if self.projected.iter().any(Option::is_none) {
+            return Err(ForwardError::Blocked);
         }
         let needs_restore = declaration
             .inputs
             .iter()
             .any(|input| matches!(input, DeclaredInput::Restored(_)));
-        if needs_restore && self.restored.is_none() {
-            if self.restore_attempted {
-                return Err(ForwardError::BlockedByRestore);
-            }
+        if needs_restore && !self.restore_attempted {
             self.restore_attempted = true;
-            self.restored = Some(self.restore.attach(heap, context, budget)?);
+            self.restore
+                .attach(&mut self.restored, heap, context, budget)?;
         }
         let mut inputs = Vec::new();
         inputs
@@ -676,16 +695,11 @@ impl<P: Scalar + 'static> ForwardChain<P> {
                     snapshot.validate(heap, contract, slot)?;
                     binding.clone()
                 }
-                DeclaredInput::Restored(index) => self
-                    .restored
-                    .as_ref()
-                    .ok_or(ForwardError::BlockedByRestore)
-                    .and_then(|values| restored_output(values, *index))?
-                    .clone(),
+                DeclaredInput::Restored(index) => self.restored_output_checked(*index)?.clone(),
                 DeclaredInput::DeterministicReading(index) => self
                     .projected
-                    .as_ref()
-                    .and_then(|values| values.get(*index))
+                    .get(*index)
+                    .and_then(Option::as_ref)
                     .ok_or(ForwardError::MissingProducer)?
                     .clone(),
                 DeclaredInput::Produced { step, output } => self
@@ -709,7 +723,7 @@ impl<P: Scalar + 'static> ForwardChain<P> {
         let outcome = bound
             .publish(candidate)
             .map_err(|failure| ForwardError::Operation(failure.cause().clone()))?;
-        self.results.push(Some(bindings));
+        self.results[step] = Some(bindings);
         Ok(outcome)
     }
 
@@ -717,6 +731,23 @@ impl<P: Scalar + 'static> ForwardChain<P> {
     #[must_use]
     pub fn output(&self, step: usize, output: usize) -> Option<&ValueBinding<P>> {
         self.results.get(step)?.as_ref()?.get(output)
+    }
+
+    /// A complete deterministic projection retained after any later refusal.
+    #[must_use]
+    pub fn projection_output(&self, index: usize) -> Option<&ValueBinding<P>> {
+        self.projected.get(index)?.as_ref()
+    }
+
+    /// A complete restored selection retained after any later refusal.
+    #[must_use]
+    pub fn restored_output(&self, index: usize) -> Option<&ValueBinding<P>> {
+        self.restored.get(index)?.as_ref()
+    }
+
+    /// Require one completed restored selection for a declared consumer.
+    fn restored_output_checked(&self, index: usize) -> Result<&ValueBinding<P>, ForwardError> {
+        restored_output(&self.restored, index)
     }
 
     /// Exact predeclared value and companions, available before any attachment.

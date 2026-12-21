@@ -1340,6 +1340,28 @@ impl<P: Scalar + 'static> LcBoundPlan<P> {
             .output(step, output)
     }
 
+    /// A complete projected operand remains reachable after a later energy refusal.
+    #[must_use]
+    pub fn energy_projection_output(&self, point: u64, index: usize) -> Option<&ValueBinding<P>> {
+        let row = self.row_for_point(point, None).ok()??;
+        self.energy
+            .iter()
+            .find(|(position, _)| *position == row)?
+            .1
+            .projection_output(index)
+    }
+
+    /// A complete restored selection remains reachable after a later energy refusal.
+    #[must_use]
+    pub fn energy_restored_output(&self, point: u64, index: usize) -> Option<&ValueBinding<P>> {
+        let row = self.row_for_point(point, None).ok()??;
+        self.energy
+            .iter()
+            .find(|(position, _)| *position == row)?
+            .1
+            .restored_output(index)
+    }
+
     /// Advance the requested restored-state native chain by one declared operation.
     ///
     /// Each attachment uses the named earlier result and the caller's cumulative ledger.

@@ -477,7 +477,7 @@ fn energy<P: Scalar + 'static>(
         let energy_only =
             [LcSlotBinding::autonomous(lc.clone()).with_energy(energy_from_first_heap.clone())];
         let mut below_projection_bytes = Budget::new(Limits {
-            output_bytes: 12_415,
+            output_bytes: 12_720,
             ..Limits::default()
         })?;
         let Err(projection_byte_refusal) =
@@ -485,13 +485,13 @@ fn energy<P: Scalar + 'static>(
         else {
             panic!("one-below projection inventory must refuse");
         };
-        assert_exhausted(&projection_byte_refusal, BudgetKind::OutputBytes, 12_416);
+        assert_exhausted(&projection_byte_refusal, BudgetKind::OutputBytes, 12_721);
         plan.bind(
             &heap,
             &energy_only,
             &context,
             &mut Budget::new(Limits {
-                output_bytes: 12_416,
+                output_bytes: 12_721,
                 ..Limits::default()
             })?,
         )?;
@@ -545,14 +545,14 @@ fn energy<P: Scalar + 'static>(
     }
     if with_joint {
         let mut below = Budget::new(Limits {
-            work: 125_646,
+            work: 125_657,
             ..Limits::default()
         })?;
         let bind_refusal = plan
             .bind(&heap, &inputs, &context, &mut below)
             .expect_err("one-below combined bind Work must refuse");
-        assert_exhausted(&bind_refusal, BudgetKind::Work, 125_647);
-        assert_eq!(below.usage().work, 125_646);
+        assert_exhausted(&bind_refusal, BudgetKind::Work, 125_658);
+        assert_eq!(below.usage().work, 125_657);
     }
     let mut budget = Budget::new(Limits::default())?;
     let bound = plan.bind(&heap, &inputs, &context, &mut budget);
@@ -562,7 +562,7 @@ fn energy<P: Scalar + 'static>(
     }
     let mut bound = bound?;
     if with_joint {
-        assert_eq!(budget.usage().work, 125_647);
+        assert_eq!(budget.usage().work, 125_658);
     }
     if attempt_root {
         bound.execute(&mut heap, &context, &mut budget)?;
@@ -981,6 +981,8 @@ fn stale_projection_retry<P: Scalar + 'static>(
                 Err(LcPlanError::Energy(error))
                     if matches!(error.as_ref(), nrz_matrix::ForwardError::Coordinate(_))
             ));
+            assert!(bound.energy_projection_output(7, 1).is_none());
+            assert!(bound.energy_output(7, 5, 0).is_none());
             let before = format!("{heap:?}");
             let mut retry_budget = Budget::new(Limits::default())?;
             assert!(matches!(
@@ -1039,6 +1041,9 @@ fn energy_chain_with_bytes<P: Scalar + 'static>(
     })?;
     for _ in 0..6 {
         if let Err(error) = bound.advance_energy(7, &mut heap, &context, &mut budget) {
+            assert!(bound.energy_projection_output(7, 0).is_some());
+            assert!(bound.energy_projection_output(7, 1).is_some());
+            assert!(bound.energy_output(7, 5, 0).is_none());
             return Ok(Err(error));
         }
     }

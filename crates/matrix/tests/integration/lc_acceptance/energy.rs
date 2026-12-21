@@ -165,23 +165,23 @@ fn forward_chain_oracle<P: Scalar + 'static>() -> TestResult {
     let restore = ForwardRestore::new(selections, &mut budget)?;
     let requests = forward_requests(&operations, &elements, &sources);
     let mut exact_declare = Budget::new(Limits {
-        work: 52_436,
+        work: 52_445,
         ..Limits::default()
     })?;
     ForwardChain::declare(&heap, restore.clone(), requests.clone(), &mut exact_declare)?;
-    assert_eq!(exact_declare.usage().work, 52_436);
+    assert_eq!(exact_declare.usage().work, 52_445);
     let mut below_declare = Budget::new(Limits {
-        work: 52_435,
+        work: 52_444,
         ..Limits::default()
     })?;
     assert!(matches!(
         ForwardChain::declare(&heap, restore.clone(), requests.clone(), &mut below_declare),
         Err(nrz_matrix::ForwardError::Exact(fault))
             if matches!(fault.kind, FaultKind::Exhausted {
-                budget: BudgetKind::Work, needed: 52_436, ..
+                budget: BudgetKind::Work, needed: 52_445, ..
             })
     ));
-    assert_eq!(below_declare.usage().work, 52_435);
+    assert_eq!(below_declare.usage().work, 52_444);
     let mut chain = ForwardChain::declare(&heap, restore, requests, &mut budget)?;
     assert_eq!(chain.attempted(), 0);
     let mut final_result = None;
@@ -284,7 +284,7 @@ fn bind_barrier<P: Scalar + 'static>() -> TestResult {
     let alternate = recipe::operations(&fixture)?;
     let alternate_requests = forward_requests(&alternate, &elements, &sources);
     let mut exact_owner = Budget::new(Limits {
-        work: 2,
+        work: 11,
         ..Limits::default()
     })?;
     assert!(matches!(
@@ -296,16 +296,16 @@ fn bind_barrier<P: Scalar + 'static>() -> TestResult {
         ),
         Err(nrz_matrix::ForwardError::WrongOperand)
     ));
-    assert_eq!(exact_owner.usage().work, 2);
+    assert_eq!(exact_owner.usage().work, 11);
     let mut below_owner = Budget::new(Limits {
-        work: 1,
+        work: 10,
         ..Limits::default()
     })?;
     assert!(matches!(
         ForwardChain::declare(&heap, restore.clone(), alternate_requests, &mut below_owner),
         Err(nrz_matrix::ForwardError::Exact(fault))
             if matches!(fault.kind, FaultKind::Exhausted {
-                budget: BudgetKind::Work, needed: 2, ..
+                budget: BudgetKind::Work, needed: 11, ..
             })
     ));
     let first = operations[0].inputs()[0].shape();
@@ -661,6 +661,31 @@ fn lc_energy_restored_selection_exhaustion_stops_suffix() -> TestResult {
 }
 
 fn restored_selection_exhaustion<P: Scalar + 'static>() -> TestResult {
+    let (mut heap, mut chain, mut budget) = restored_selection_chain::<P>(108_963)?;
+    let context = ArithmeticContext::new()?;
+    assert!(matches!(
+        chain.advance(&mut heap, &context, &mut budget),
+        Err(nrz_matrix::ForwardError::Exact(fault))
+            if matches!(fault.kind, FaultKind::Exhausted {
+                budget: BudgetKind::Work, needed: 108_964, ..
+            }) && fault.location.operation == "restored coordinate selection"
+    ));
+    assert_eq!(budget.usage().work, 108_963);
+    assert!(matches!(
+        chain.advance(&mut heap, &context, &mut budget),
+        Err(nrz_matrix::ForwardError::Blocked)
+    ));
+    assert_eq!(chain.attempted(), 1);
+    let (mut exact_heap, mut exact_chain, mut exact) = restored_selection_chain::<P>(108_964)?;
+    drop(exact_chain.advance(&mut exact_heap, &context, &mut exact));
+    assert_eq!(exact.usage().work, 108_964);
+    assert!(exact_chain.restored_output(0).is_some());
+    Ok(())
+}
+
+fn restored_selection_chain<P: Scalar + 'static>(
+    work: u64,
+) -> TestResult<(Heap, ForwardChain<P>, Budget)> {
     let fixture = Fixture::new(["5", "1/10", "1/2000"])?;
     let operations = recipe::operations(&fixture)?;
     let (mut heap, sources) = fixture.import::<P>(
@@ -676,7 +701,7 @@ fn restored_selection_exhaustion<P: Scalar + 'static>() -> TestResult {
     )?;
     let elements = super::invariants::selections(&mut heap, &sources)?;
     let mut budget = Budget::new(Limits {
-        work: 108_958,
+        work,
         ..Limits::default()
     })?;
     let selections = state.bindings()[1..]
@@ -695,22 +720,8 @@ fn restored_selection_exhaustion<P: Scalar + 'static>() -> TestResult {
     let restore = ForwardRestore::new(selections, &mut budget)?;
     let requests = forward_requests(&operations, &elements, &sources);
     let requests = vec![requests[1].clone(), requests[0].clone()];
-    let mut chain = ForwardChain::declare(&heap, restore, requests, &mut budget)?;
-    let context = ArithmeticContext::new()?;
-    assert!(matches!(
-        chain.advance(&mut heap, &context, &mut budget),
-        Err(nrz_matrix::ForwardError::Exact(fault))
-            if matches!(fault.kind, FaultKind::Exhausted {
-                budget: BudgetKind::Work, needed: 108_959, ..
-            }) && fault.location.operation == "restored coordinate selection"
-    ));
-    assert_eq!(budget.usage().work, 108_958);
-    assert!(matches!(
-        chain.advance(&mut heap, &context, &mut budget),
-        Err(nrz_matrix::ForwardError::Blocked)
-    ));
-    assert_eq!(chain.attempted(), 1);
-    Ok(())
+    let chain = ForwardChain::declare(&heap, restore, requests, &mut budget)?;
+    Ok((heap, chain, budget))
 }
 
 fn wrapped_chain<P: Scalar + 'static>() -> TestResult<(Heap, ForwardChain<P>)> {
