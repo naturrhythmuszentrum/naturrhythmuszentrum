@@ -112,6 +112,8 @@ Closes (`claim:nrz:lc-closing-relation-sets`) only with its full evidence. Gover
 
 Implement the independent restriction, coordinate-change, covered-union and shared-variable join checks in (`dec:nrz:enclosures-joint-combination-checking`), with bounded symbolic branch products, original reconstruction and complete unresolved complements. Supply the complete proof/owner inventories and request-derived tariffs of (`dec:nrz:enclosures-joint-combination-resources`). Numerical marginal boxes are not a complete joint family; inverse numbering and horizon union still require their own evidence.
 
+Realization of shared-frame selector covers follows (`dec:nrz:enclosures-assignments-selector-partition`), (`tab:nrz:enclosures-assignments-selector-route`) and (`dec:nrz:enclosures-assignments-selector-resources`): factor only Integer selector guards over the authenticated Assignments base, retaining every original source occurrence and checking fixed-selector substitution in both bridge directions.
+
 **Step (Independent determinacy and certainty)** · `step:nrz:backlog-lc-relation-verdicts`
 
 Closes (`claim:nrz:lc-closing-relation-verdicts`) only with its full evidence. Governing design: (`def:nrz:lc-relation-determinacy`), (`def:nrz:lc-relation-certainty`), (`rule:nrz:lc-evaluation-fibre-barrier`). Remaining work: Carry the tested finite/infinite, free-scale, quiescent, impossible and unresolved verdicts across the remaining supported combinations and live family publications. Closing evidence: Same-question weak/strong-evidence twins, complete original-domain emptiness, underdetermined certified outcomes and unresolved determination with all candidates retained.
