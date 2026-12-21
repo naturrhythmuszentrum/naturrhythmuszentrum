@@ -5,7 +5,8 @@ mod admission;
 mod driven;
 pub use driven::{
     LcDrivenContinuations, LcDrivenError, LcDrivenInventory, LcDrivenLimits, LcDrivenPoint,
-    LcDrivenStatistics, LcDrivenStatus, LcDrivenStratum,
+    LcDrivenStatistics, LcDrivenStatisticsAbsence, LcDrivenStatisticsDeclaration, LcDrivenStatus,
+    LcDrivenStratum,
 };
 mod coefficients;
 use coefficients::Coefficients;

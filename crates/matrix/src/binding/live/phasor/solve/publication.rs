@@ -41,6 +41,20 @@ struct Inventory {
 }
 
 impl<P: Scalar> PhasorSolvePublicationDeclaration<P> {
+    /// Whether both declarations retain the same checked output inventory.
+    pub(crate) fn shares_allocation(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// Checked reading coverage retained by this declaration.
+    pub(crate) fn coverage(&self) -> &ReadingCoverage<usize> {
+        &self.0.inventory.coverage
+    }
+
+    /// Checked companion declarations retained with the coverage.
+    pub(crate) fn companions(&self) -> &[CompanionAdapter<usize>] {
+        &self.0.inventory.companions
+    }
     /// Validate every output and companion target before the impedance producer runs.
     /// # Errors
     /// Refuses incomplete current slots, duplicate targets and caller limits.
@@ -114,6 +128,15 @@ struct Plan<P: Scalar> {
 }
 
 impl<P: Scalar> PhasorSolvePublication<P> {
+    /// Whether both attached publications retain the same allocation.
+    pub(crate) fn shares_allocation(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// Whether attachment retains the declaration's checked inventory.
+    pub(crate) fn shares_inventory(&self, declared: &PhasorSolvePublicationDeclaration<P>) -> bool {
+        Rc::ptr_eq(&self.0.inventory, &declared.0.inventory)
+    }
     /// Require the complete fresh current slot, all component views and both radius channels.
     /// # Errors
     /// Refuses missing views, changed maps/targets/roots, incomplete companions and limits.

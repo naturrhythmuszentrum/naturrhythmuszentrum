@@ -26,12 +26,12 @@ pub use phasor::{
 pub use spectral::{
     LcAngularFrequencyParameter, LcAngularFrequencyPublication, LcDrivenContinuations,
     LcDrivenError, LcDrivenInventory, LcDrivenLimits, LcDrivenPoint, LcDrivenStatistics,
-    LcDrivenStatus, LcDrivenStratum, LcFrequencyDeclaration, LcFrequencyPublication,
-    LcImpedancePublication, LcSourceBinding, LcSourceStatistics, LcSpectralBatch,
-    LcSpectralBatchInventory, LcSpectralBatchLimits, LcSpectralEvaluation, LcSpectralPublication,
-    LcSpectralRequest, LcSpectralSchema, LcSpectralStatus, LcSpectrum, LcStatisticalDeclaration,
-    PublishedLcAngularFrequency, PublishedLcFrequency, PublishedLcImpedance, PublishedLcSpectrum,
-    SpectralError, SpectralValue,
+    LcDrivenStatisticsAbsence, LcDrivenStatisticsDeclaration, LcDrivenStatus, LcDrivenStratum,
+    LcFrequencyDeclaration, LcFrequencyPublication, LcImpedancePublication, LcSourceBinding,
+    LcSourceStatistics, LcSpectralBatch, LcSpectralBatchInventory, LcSpectralBatchLimits,
+    LcSpectralEvaluation, LcSpectralPublication, LcSpectralRequest, LcSpectralSchema,
+    LcSpectralStatus, LcSpectrum, LcStatisticalDeclaration, PublishedLcAngularFrequency,
+    PublishedLcFrequency, PublishedLcImpedance, PublishedLcSpectrum, SpectralError, SpectralValue,
 };
 mod derivatives;
 pub use derivatives::{

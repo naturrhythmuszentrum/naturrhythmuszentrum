@@ -6,7 +6,9 @@ mod admission;
 mod execution;
 mod failure;
 mod statistics;
-pub use statistics::LcDrivenStatistics;
+pub use statistics::{
+    LcDrivenStatistics, LcDrivenStatisticsAbsence, LcDrivenStatisticsDeclaration,
+};
 
 use super::LcSpectralBatch;
 use crate::{

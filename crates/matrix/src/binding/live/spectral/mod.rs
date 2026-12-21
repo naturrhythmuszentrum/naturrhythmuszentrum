@@ -4,8 +4,9 @@
 mod batch;
 pub use batch::{
     LcDrivenContinuations, LcDrivenError, LcDrivenInventory, LcDrivenLimits, LcDrivenPoint,
-    LcDrivenStatistics, LcDrivenStatus, LcDrivenStratum, LcSpectralBatch, LcSpectralBatchInventory,
-    LcSpectralBatchLimits, LcSpectralRequest, LcSpectralStatus,
+    LcDrivenStatistics, LcDrivenStatisticsAbsence, LcDrivenStatisticsDeclaration, LcDrivenStatus,
+    LcDrivenStratum, LcSpectralBatch, LcSpectralBatchInventory, LcSpectralBatchLimits,
+    LcSpectralRequest, LcSpectralStatus,
 };
 mod schema;
 pub use schema::LcSpectralSchema;
