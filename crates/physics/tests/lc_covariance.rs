@@ -62,6 +62,14 @@ mod oracle;
 mod conversion_testing {
     pub(crate) use super::reading_testing::TestResult;
 }
+#[path = "../../matrix/tests/integration/lc_acceptance/energy/recipe.rs"]
+#[expect(clippy::redundant_pub_crate, reason = "shared native energy recipe")]
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "shared recipe has other matrix controls"
+)]
+mod energy_recipe;
 #[allow(
     clippy::redundant_pub_crate,
     reason = "shared matrix fixture has crate-scoped items"
@@ -119,6 +127,14 @@ mod pi_oracle;
     reason = "shared fixture supports other matrix tests"
 )]
 mod reading_testing;
+#[path = "../../matrix/src/testing/shapes.rs"]
+#[expect(clippy::redundant_pub_crate, reason = "shared native energy shapes")]
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "shared fixture has other matrix controls"
+)]
+mod shape_testing;
 #[allow(
     clippy::redundant_pub_crate,
     reason = "shared matrix fixture has crate-scoped items"
@@ -130,6 +146,14 @@ mod reading_testing;
     reason = "shared fixture supports other matrix tests"
 )]
 mod spectral_testing;
+#[path = "../../matrix/tests/integration/lc_acceptance/support/state_fixture.rs"]
+#[expect(clippy::redundant_pub_crate, reason = "shared restored state fixture")]
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "shared fixture has other matrix controls"
+)]
+mod state_fixture;
 
 #[expect(
     clippy::redundant_pub_crate,
@@ -148,13 +172,13 @@ use nrz_bindings::{
     },
 };
 use nrz_matrix::{
-    AxisPhasePlan, HeapError, LcDrivenError, LcDrivenLimits, LcDrivenStatisticsAbsence,
-    LcDrivenStatus, LcDrivenStratum, LcSpectralBatchLimits, LcSpectralSchema, LcSpectralStatus,
-    LiveBindingError, LiveDecisionError, PiConstant,
+    AxisPhasePlan, DependencyPolicy, ExecutionLimits, HeapError, LcDrivenError, LcDrivenLimits,
+    LcDrivenStatisticsAbsence, LcDrivenStatus, LcDrivenStratum, LcSpectralBatchLimits,
+    LcSpectralSchema, LcSpectralStatus, LiveBindingError, LiveDecisionError, PiConstant,
 };
 use nrz_physics::{
-    LcCurrentCovarianceSlot, LcCurrentSlot, LcImpedanceSlot, LcPlan, LcPlanError, LcPlanSlot,
-    LcSlotBinding,
+    LcCurrentCovarianceSlot, LcCurrentSlot, LcEnergySlot, LcImpedanceSlot, LcPlan, LcPlanError,
+    LcPlanSlot, LcSlotBinding,
 };
 use nrz_scalar::{
     ArithmeticContext, Finite, LiteralLimits, NumericLiteral, PiLimits, Precision, Scalar,
@@ -253,6 +277,15 @@ fn lc_physics_shared_voltage_three_row_rebound() -> TestResult {
     exercise::<f64>(Mode::Nominal, None, false, true)
 }
 
+/// The selected restored-state chain publishes beside the current covariance family.
+/// ´test:integration:lc-physics-shared-voltage-rebound-energy´
+#[test]
+fn lc_physics_shared_voltage_rebound_energy() -> TestResult {
+    exercise_with_late_phase::<f32>(Mode::Nominal, None, false, true, None, true)?;
+    exercise_with_late_phase::<f64>(Mode::Nominal, None, false, true, None, true)?;
+    Ok(())
+}
+
 /// Equal-value source and either mean-target writes retire only the shared covariance family.
 /// ´test:integration:lc-physics-shared-voltage-rebound-retirement´
 #[test]
@@ -270,11 +303,25 @@ fn lc_physics_shared_voltage_rebound_retirement() -> TestResult {
 fn lc_physics_shared_voltage_rebound_late_phase_refusal() -> TestResult {
     for (binary32, binary64) in [(596_329, 596_473), (596_328, 596_472)] {
         assert_eq!(
-            exercise_with_late_phase::<f32>(Mode::Nominal, None, false, true, Some(binary32))?,
+            exercise_with_late_phase::<f32>(
+                Mode::Nominal,
+                None,
+                false,
+                true,
+                Some(binary32),
+                false
+            )?,
             binary32
         );
         assert_eq!(
-            exercise_with_late_phase::<f64>(Mode::Nominal, None, false, true, Some(binary64))?,
+            exercise_with_late_phase::<f64>(
+                Mode::Nominal,
+                None,
+                false,
+                true,
+                Some(binary64),
+                false
+            )?,
             binary64
         );
     }
@@ -287,7 +334,8 @@ fn exercise<P: Scalar + 'static>(
     foreign_voltage: bool,
     resonant_peer: bool,
 ) -> TestResult {
-    exercise_with_late_phase::<P>(mode, mutation, foreign_voltage, resonant_peer, None).map(|_| ())
+    exercise_with_late_phase::<P>(mode, mutation, foreign_voltage, resonant_peer, None, false)
+        .map(|_| ())
 }
 
 #[expect(
@@ -300,6 +348,7 @@ fn exercise_with_late_phase<P: Scalar + 'static>(
     foreign_voltage: bool,
     resonant_peer: bool,
     late_phase: Option<u64>,
+    with_energy: bool,
 ) -> TestResult<u64> {
     let context = ArithmeticContext::new()?;
     let physical = spectral_testing::Fixture::new(["5", "1/10", "1/2000"])?;
@@ -326,6 +375,38 @@ fn exercise_with_late_phase<P: Scalar + 'static>(
         values.try_into().map_err(|_| "two physical inputs")?,
         &mut ledger()?,
     )?;
+    let energy_slot = if with_energy {
+        let state_plan = state_fixture::plan(physical.law.state().entries())?;
+        let state = state_fixture::import_as::<P>(
+            &state_plan,
+            &mut shared.heap,
+            DependencyPolicy::Entries,
+            &mut ledger()?,
+        )?;
+        let elements = [
+            shared.heap.select_reading(&lc[0], &mut ledger()?)?,
+            shared.heap.select_reading(&lc[1], &mut ledger()?)?,
+        ];
+        let operations: [nrz_matrix::CheckedOperation; 6] = energy_recipe::operations(&physical)?
+            .try_into()
+            .map_err(|_| "six energy operations")?;
+        let limits = [12, 12, 32, 32, 12, 25].map(|limit| ExecutionLimits::new(4096, limit, limit));
+        let slot = LcEnergySlot::new(
+            state.bindings()[0].clone(),
+            [state.bindings()[1].clone(), state.bindings()[2].clone()],
+            state_plan.contract,
+            elements,
+            operations.clone(),
+            limits,
+        );
+        Some((
+            slot,
+            std::rc::Rc::new(operations),
+            state.bindings()[0].clone(),
+        ))
+    } else {
+        None
+    };
     let schema = LcSpectralSchema::new(
         &physical.graph,
         physical.law.clone(),
@@ -342,7 +423,7 @@ fn exercise_with_late_phase<P: Scalar + 'static>(
         vec![LcPlanSlot::new(41), LcPlanSlot::new(73)]
     };
     let point_limit = points.len();
-    let plan = LcPlan::new(
+    let mut plan = LcPlan::new(
         schema,
         &points,
         LcSpectralBatchLimits {
@@ -359,6 +440,9 @@ fn exercise_with_late_phase<P: Scalar + 'static>(
         },
         &mut ledger()?,
     )?;
+    if let Some((_, owner, _)) = &energy_slot {
+        plan = plan.with_energy_recipe(owner.clone(), &mut ledger()?)?;
+    }
     let pi = pi::<P>(&context)?;
     let mut inputs = Vec::new();
     let first = match mode {
@@ -454,11 +538,15 @@ fn exercise_with_late_phase<P: Scalar + 'static>(
         if let Some(output) = phase_value {
             current = current.with_phase_value(output);
         }
-        inputs.push(
-            LcSlotBinding::autonomous(lc.clone())
-                .with_impedance(impedance)
-                .with_current(current),
-        );
+        let mut input = LcSlotBinding::autonomous(lc.clone())
+            .with_impedance(impedance)
+            .with_current(current);
+        if index == 0
+            && let Some((slot, _, _)) = &energy_slot
+        {
+            input = input.with_energy(slot.clone());
+        }
+        inputs.push(input);
     }
     let covariance = LcCurrentCovarianceSlot::new(
         [41, 73],
@@ -601,9 +689,19 @@ fn exercise_with_late_phase<P: Scalar + 'static>(
     }
     if resonant_peer {
         assert_eq!(bound.point_keys().collect::<Vec<_>>(), [41, 57, 73]);
+        let root = std::ptr::from_ref(bound.result(41, &shared.heap, &context, &mut budget)?);
+        for point in [57, 73] {
+            assert!(std::ptr::eq(
+                root,
+                bound.result(point, &shared.heap, &context, &mut budget)?,
+            ));
+        }
         for point in [41, 57, 73] {
             assert_eq!(bound.status(point), Some(LcSpectralStatus::Successful));
-            assert!(bound.energy_symbols(point, 0, 0).is_none());
+            assert_eq!(
+                bound.energy_symbols(point, 0, 0).is_some(),
+                with_energy && point == 41
+            );
         }
         for point in [41, 73] {
             assert_eq!(
@@ -710,6 +808,47 @@ fn exercise_with_late_phase<P: Scalar + 'static>(
         assert!(oracle::Rational::new(numerator, 22_500)?.covered(value.to_f64(), error.to_f64())?);
     }
     assert!(values[1] < P::ZERO);
+    if with_energy {
+        assert!(bound.energy_output(41, 5, 0).is_none());
+        let declared = bound
+            .energy_symbols(41, 5, 0)
+            .ok_or("declared energy output")?
+            .value()
+            .clone();
+        let mut last = None;
+        for _ in 0..6 {
+            last = bound.advance_energy(41, &mut shared.heap, &context, &mut budget)?;
+        }
+        let result = last.ok_or("sixth energy result")?;
+        let output = result.output().first().ok_or("published energy output")?;
+        let binding = bound
+            .energy_output(41, 5, 0)
+            .ok_or("attached energy output")?;
+        assert_eq!(binding.symbol(), &declared);
+        shared.heap.value_by_symbol(&declared, binding)?;
+        let center = shared
+            .heap
+            .value(output.value())?
+            .region()
+            .get(0, 0)?
+            .to_f64();
+        let radius = shared
+            .heap
+            .companion(output.bound().ok_or("energy bound")?)?
+            .region()
+            .get(0, 0)?
+            .to_f64();
+        assert!(oracle::Rational::new(661, 800_000)?.covered(center, radius)?);
+        bound.current_covariance(&shared.heap, &context, &mut budget)?;
+        let (_, _, source) = energy_slot.as_ref().ok_or("energy source")?;
+        let values = shared.heap.reading_entries(source)?;
+        shared
+            .heap
+            .replace_reading_entries(source, &values, &mut budget)?;
+        assert!(shared.heap.value_by_symbol(&declared, binding).is_err());
+        bound.current_covariance(&shared.heap, &context, &mut budget)?;
+        return Ok(execution_work);
+    }
     if resonant_peer && mutation.is_none() {
         let selected = bound.phase_value(41, &shared.heap, &context, &mut budget)?;
         let reading = selected.readings().bindings()[0].clone();
