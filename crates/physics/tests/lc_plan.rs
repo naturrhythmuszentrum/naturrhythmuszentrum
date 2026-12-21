@@ -17,7 +17,9 @@ use nrz_bindings::{
     Budget, Limits,
     readings::algebra::{FaultKind, limits::BudgetKind},
 };
-use nrz_matrix::{LcSpectralBatchLimits, LcSpectralSchema, LcSpectralStatus, SpectralError};
+use nrz_matrix::{
+    LcDrivenStratum, LcSpectralBatchLimits, LcSpectralSchema, LcSpectralStatus, SpectralError,
+};
 use nrz_physics::{LcPlan, LcPlanError, LcPlanSlot, LcSlotBinding};
 use nrz_scalar::{ArithmeticContext, LiteralLimits, Scalar};
 use spectral_testing::{Fixture, TestResult};
@@ -80,6 +82,14 @@ fn rebinds<P: Scalar + 'static>(fixture: &Fixture, plan: &LcPlan) -> TestResult 
         assert_eq!(bound.status(7), Some(LcSpectralStatus::Pending));
         assert_eq!(bound.status(8), None);
         assert_eq!(bound.current_covariance_absence(), None);
+        assert!(matches!(
+            bound.driven_failure(7, LcDrivenStratum::Phase, &mut budget),
+            Err(LcPlanError::NoCurrent)
+        ));
+        assert!(matches!(
+            bound.driven_failure(20, LcDrivenStratum::Phase, &mut budget),
+            Err(LcPlanError::UnknownPoint)
+        ));
         let mut no_covariance = Budget::new(Limits {
             work: 1,
             ..Limits::default()

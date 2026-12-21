@@ -1225,6 +1225,29 @@ impl<P: Scalar + 'static> LcBoundPlan<P> {
         Some([driven.impedance_status(row)?, decision, current, phase])
     }
 
+    /// Historical typed refusal for one declared driven stratum at a point key.
+    ///
+    /// The bounded point-key walk charges one Work per visited key. This does
+    /// not retry a refused numerical node or read a live heap value.
+    /// # Errors
+    /// Refuses an undeclared point, absent driven plan or exhausted caller Work.
+    pub fn driven_failure(
+        &self,
+        point: u64,
+        stratum: nrz_matrix::LcDrivenStratum,
+        budget: &mut Budget,
+    ) -> Result<Option<&LcDrivenError>, LcPlanError> {
+        let row = self
+            .row_for_point(point, Some(budget))?
+            .ok_or(LcPlanError::UnknownPoint)?;
+        let driven = self
+            .driven
+            .as_ref()
+            .map(BoundDriven::driven)
+            .ok_or(LcPlanError::NoCurrent)?;
+        Ok(driven.failure(row, stratum))
+    }
+
     /// Borrow a complete current only while its original impedance and RHS remain live.
     /// # Errors
     /// Refuses an undeclared point, absent current, stale readings or caller resources.
