@@ -1,6 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Restored-state energy uses the public physical plan's checked native chain.
 
+#[path = "../../matrix/src/testing/reciprocal/oracle.rs"]
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "shared rational oracle serves public tests"
+)]
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "shared oracle has other matrix controls"
+)]
+mod oracle;
 #[path = "../../matrix/src/testing/readings.rs"]
 #[expect(
     clippy::redundant_pub_crate,
@@ -76,17 +87,25 @@ const ADMISSION: [usize; 6] = [12, 12, 32, 32, 12, 25];
 /// ´test:integration:lc-physics-restored-energy-chain´
 #[test]
 fn lc_physics_restored_energy_chain() -> TestResult {
-    energy::<f32>(0.5, true)?;
-    energy::<f64>(0.5, true)?;
+    energy::<f32>(0.5, true, true)?;
+    energy::<f64>(0.5, true, true)?;
     Ok(())
+}
+
+/// Restored energy can attach before the independent autonomous root attempt.
+/// ´test:integration:lc-physics-energy-before-root-attempt´
+#[test]
+fn lc_physics_energy_before_root_attempt() -> TestResult {
+    energy::<f32>(0.5, true, false)?;
+    energy::<f64>(0.5, true, false)
 }
 
 /// Another checked coefficient cannot be presented as the LC energy half.
 /// ´test:integration:lc-physics-energy-exact-half-refusal´
 #[test]
 fn lc_physics_energy_exact_half_refusal() -> TestResult {
-    energy::<f32>(0.75, false)?;
-    energy::<f64>(0.75, false)?;
+    energy::<f32>(0.75, false, false)?;
+    energy::<f64>(0.75, false, false)?;
     Ok(())
 }
 
@@ -94,7 +113,7 @@ fn lc_physics_energy_exact_half_refusal() -> TestResult {
     clippy::too_many_lines,
     reason = "the public energy fixture pins the bind barrier and carries the six-step acceptance through publication"
 )]
-fn energy<P: Scalar + 'static>(half: f64, success: bool) -> TestResult {
+fn energy<P: Scalar + 'static>(half: f64, success: bool, attempt_root: bool) -> TestResult {
     let fixture = Fixture::new(["5", "1/10", "1/2000"])?;
     let schema = LcSpectralSchema::new(
         &fixture.graph,
@@ -214,9 +233,10 @@ fn energy<P: Scalar + 'static>(half: f64, success: bool) -> TestResult {
         [state.bindings()[1].clone(), state.bindings()[2].clone()],
         state_plan.contract.clone(),
         elements,
-        operations,
+        operations.clone(),
         limits,
     );
+    let energy_from_first_heap = energy.clone();
     let context = ArithmeticContext::new()?;
     let inputs = [LcSlotBinding::autonomous(lc.clone()).with_energy(energy)];
     if success {
@@ -255,6 +275,10 @@ fn energy<P: Scalar + 'static>(half: f64, success: bool) -> TestResult {
         return Ok(());
     }
     let mut bound = bound?;
+    if attempt_root {
+        bound.execute(&mut heap, &context, &mut budget)?;
+        bound.result(7, &heap, &context, &mut budget)?;
+    }
     let declared = bound
         .energy_symbols(7, 5, 0)
         .ok_or("energy declaration")?
@@ -276,6 +300,71 @@ fn energy<P: Scalar + 'static>(half: f64, success: bool) -> TestResult {
         .region()
         .get(0, 0)?
         .to_f64();
-    assert!((center - 37.0 / 128.0).abs() <= total);
+    assert!(oracle::Rational::new(37, 128)?.covered(center, total)?);
+    let (mut second_heap, second_lc) = fixture.import::<P>(
+        [[0.125, 0.007_812_5, 0.0], [0.031_25, 0.001_953_125, 0.0]]
+            .map(|row| row.map(P::from_f64_nearest)),
+    )?;
+    let second_state = state_fixture::import_as::<P>(
+        &state_plan,
+        &mut second_heap,
+        DependencyPolicy::Entries,
+        &mut Budget::new(Limits::default())?,
+    )?;
+    let second_elements = [
+        second_heap.select_reading(&second_lc[0], &mut Budget::new(Limits::default())?)?,
+        second_heap.select_reading(&second_lc[1], &mut Budget::new(Limits::default())?)?,
+    ];
+    let second_energy = LcEnergySlot::new(
+        second_state.bindings()[0].clone(),
+        [
+            second_state.bindings()[1].clone(),
+            second_state.bindings()[2].clone(),
+        ],
+        state_plan.contract.clone(),
+        second_elements,
+        operations,
+        limits,
+    );
+    let foreign =
+        [LcSlotBinding::autonomous(second_lc.clone()).with_energy(energy_from_first_heap)];
+    let before_foreign = format!("{second_heap:?}");
+    let foreign_result = plan.bind(
+        &second_heap,
+        &foreign,
+        &context,
+        &mut Budget::new(Limits::default())?,
+    );
+    assert!(
+        foreign_result.is_err(),
+        "foreign energy slot bound successfully"
+    );
+    assert_eq!(format!("{second_heap:?}"), before_foreign);
+    let second_inputs = [LcSlotBinding::autonomous(second_lc).with_energy(second_energy)];
+    let mut second_budget = Budget::new(Limits::default())?;
+    let mut second = plan.bind(&second_heap, &second_inputs, &context, &mut second_budget)?;
+    second.execute(&mut second_heap, &context, &mut second_budget)?;
+    second.result(7, &second_heap, &context, &mut second_budget)?;
+    assert!(second.energy_output(7, 5, 0).is_none());
+    let mut second_result = None;
+    for _ in 0..6 {
+        second_result = second.advance_energy(7, &mut second_heap, &context, &mut second_budget)?;
+    }
+    let second_output = *second_result
+        .ok_or("second energy result")?
+        .output()
+        .first()
+        .ok_or("second energy output")?;
+    let second_center = second_heap
+        .value(second_output.value())?
+        .region()
+        .get(0, 0)?
+        .to_f64();
+    let second_total = second_heap
+        .companion(second_output.bound().ok_or("second energy bound")?)?
+        .region()
+        .get(0, 0)?
+        .to_f64();
+    assert!(oracle::Rational::new(37, 256)?.covered(second_center, second_total)?);
     Ok(())
 }
