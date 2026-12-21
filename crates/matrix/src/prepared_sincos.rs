@@ -428,6 +428,61 @@ impl<P: Scalar + 'static> PreparedTrigAllocation<P> {
         self.published_map.is_some()
     }
 
+    /// Simultaneous published point scratch, fixed by the prepared source map.
+    pub(crate) fn published_point_scratch_slots(&self) -> Result<usize, PreparedTrigFailure> {
+        self.published_map
+            .as_ref()
+            .ok_or(PreparedTrigFailure::InputMapMismatch)?
+            .point_scratch_slots()
+            .map_err(Into::into)
+    }
+
+    /// Map arithmetic allowance for one published native point, excluding loads.
+    pub(crate) fn published_point_work(&self) -> Result<u64, PreparedTrigFailure> {
+        self.published_map
+            .as_ref()
+            .ok_or(PreparedTrigFailure::InputMapMismatch)?
+            .point_work()
+            .map_err(Into::into)
+    }
+
+    /// Apply one authenticated published point without a live snapshot or allocation.
+    /// # Errors
+    /// Refuses a changed source, point guard, stratum or native schedule.
+    pub(crate) fn apply_published_point<F>(
+        &self,
+        context: &ArithmeticContext,
+        scratch: &mut Vec<Enclosure<P>>,
+        load: F,
+    ) -> Result<(Enclosure<P>, SincosOutput<P>), PreparedTrigFailure>
+    where
+        F: FnMut(usize, usize) -> Result<(P, P), crate::NumericalInputFailure>,
+    {
+        let map = self
+            .published_map
+            .as_ref()
+            .ok_or(PreparedTrigFailure::InputMapMismatch)?;
+        let input = map.evaluate_point(context, scratch, load)?;
+        self.program.admits_input(0, input, context)?;
+        Ok((
+            input,
+            self.program
+                .evaluate_stratum_prepared(0, input, &self.coefficients, context)?,
+        ))
+    }
+
+    /// Match a named declaration to this immutable published source and original.
+    pub(crate) fn matches_named_point(
+        &self,
+        point: &nrz_bindings::CheckedSincosNamedPoint,
+    ) -> bool {
+        self.published_map.as_ref().is_some_and(|map| {
+            std::ptr::eq(map.source().as_ref(), point.source().as_ref())
+                && Rc::ptr_eq(&self.original, point.original())
+                && Rc::ptr_eq(&self.owner, point.owner())
+        })
+    }
+
     /// Authenticate this prepared published map against the request-owned use array.
     /// # Errors
     /// Refuses a live or absent source form or a foreign incidence.
@@ -456,6 +511,56 @@ impl<P: Scalar + 'static> PreparedTrigAllocation<P> {
                 budget,
             ),
             (None, None) => Ok(()),
+            _ => Err(crate::LoanError::UnsupportedContract),
+        }
+    }
+
+    /// Authenticate one named point's direct published dependencies.
+    /// # Errors
+    /// Refuses a live map or mismatched shape, source, pin or account.
+    pub(crate) fn preflight_dependencies(
+        &self,
+        capacity: usize,
+        components: usize,
+        dependencies: &[crate::loan::SincosPublishedDependency],
+        uses: &[crate::loan::GeneralInputUse],
+        admitting_account: u64,
+        budget: &mut Budget,
+    ) -> Result<bool, crate::LoanError> {
+        match (&self.published_map, &self.input_map) {
+            (Some(map), None) => map.preflight_dependencies(
+                capacity,
+                components,
+                dependencies,
+                uses,
+                admitting_account,
+                budget,
+            ),
+            _ => Err(crate::LoanError::UnsupportedContract),
+        }
+    }
+
+    /// Repeat the same published selection checks on retained historical uses.
+    /// # Errors
+    /// Refuses a foreign account, format, bundle or uncovered source.
+    pub(crate) fn recheck_dependencies(
+        &self,
+        capacity: usize,
+        components: usize,
+        dependencies: &[crate::loan::SincosPublishedDependency],
+        uses: &[crate::loan::GeneralExternalUse],
+        admitting_account: u64,
+        budget: &mut Budget,
+    ) -> Result<bool, crate::LoanError> {
+        match (&self.published_map, &self.input_map) {
+            (Some(map), None) => map.preflight_dependencies(
+                capacity,
+                components,
+                dependencies,
+                uses,
+                admitting_account,
+                budget,
+            ),
             _ => Err(crate::LoanError::UnsupportedContract),
         }
     }

@@ -6,6 +6,7 @@
 //! | [`retained_sincos_owner_and_use`] | matrix | Both formats retain their original graph and separately fund each use. |
 //! | [`retained_sincos_general_payload`] | matrix | Both formats reserve native sidecars through the general owner. |
 //! | [`retained_sincos_pair_inventory`] | matrix | Distinct pair factors determine every native sidecar byte and element. |
+//! | [`retained_sincos_stage_allowance`] | matrix | The point and cell tariff pins the bounded native stage in both formats. |
 
 use super::{
     Attachment, Binding, NativeGuards, NativeLaw, PreparedSincosOperation, SincosPreparationSpec,
@@ -14,6 +15,9 @@ use crate::loan::{
     GeneralLoanRequest, GeneralNativeRequest, GeneralTileDeclaration, ManagedMembershipOutcome,
     ManagedMembershipRequest,
     declaration::{GeneralChannelGeometry, GeneralScalarFormat},
+    lifecycle::publication::closure::ExternalPinSelection,
+    registry::GeneralTargetChannel,
+    retained_sincos::SincosPublishedDependency,
     retained_sincos::payload::MemberRequest,
 };
 use crate::{ExecutionAccount, Heap, HeapLimits, TrigNativeDomain, TrigSourceRow};
@@ -62,6 +66,16 @@ fn original() -> TestResult<(
     Rc<CheckedExpression>,
     WaveformSupport,
 )> {
+    original_expression("angle")
+}
+
+fn original_expression(
+    source: &str,
+) -> TestResult<(
+    Rc<CheckedDeclarations>,
+    Rc<CheckedExpression>,
+    WaveformSupport,
+)> {
     let radian = Descriptor::new(Kind::Angle, Measure::coherent(), Role::Difference)?;
     let mut context = Context::with_cas_limits(
         Registry::new(ExponentPolicy::Rational),
@@ -84,7 +98,7 @@ fn original() -> TestResult<(
             evidence: Evidence::default(),
         },
     )?;
-    let expression = Rc::new(context.check(&context.parse("trig:retained:angle", "angle")?)?);
+    let expression = Rc::new(context.check(&context.parse("trig:retained:angle", source)?)?);
     let owner = Rc::new(context.freeze()?);
     let coordinate = nrz_bindings::CheckedTrigLowering::new(
         &owner,
@@ -251,6 +265,25 @@ fn retained_sincos_general_payload() -> TestResult {
                 return Err("foreign account admitted or request lost".into());
             };
             request.declaration = GeneralTileDeclaration::from_membership(membership);
+            request
+                .sincos
+                .as_mut()
+                .ok_or("member request")?
+                .dependencies
+                .push(SincosPublishedDependency {
+                    value: ExternalPinSelection::new(0, GeneralTargetChannel::General(0)),
+                    error: ExternalPinSelection::new(0, GeneralTargetChannel::General(0)),
+                });
+            let GeneralLoanRequest::Refused(crate::LoanError::UnsupportedContract, mut request) =
+                heap.request_general_loan(request, &mut account)
+            else {
+                return Err("direct-row law admitted unchecked dependencies".into());
+            };
+            request
+                .sincos
+                .as_mut()
+                .ok_or("member request")?
+                .dependencies = Vec::new();
             let exchanged = heap.retain_retained_sincos(
                 &request.sincos.as_ref().ok_or("member request")?.law,
                 &mut account,
@@ -441,13 +474,15 @@ fn retained_sincos_general_payload() -> TestResult {
                 retained.operation.as_ref().ok_or("operation")?.original(),
                 &original,
             ));
-            let super::payload::NativeRecords::$records(records) = &retained.records else {
+            let borrowed_records = retained.records.borrow();
+            let super::payload::NativeRecords::$records(records) = &*borrowed_records else {
                 return Err("wrong member format".into());
             };
             assert_eq!(records.outcomes.len(), 1);
             assert_eq!(records.points.len(), 3);
             assert_eq!(records.alternatives.len(), 6);
             assert_eq!(records.critical.len(), 2);
+            drop(borrowed_records);
             let crate::loan::GeneralHandbackOutcome::Repair(
                 crate::LoanError::UnsupportedContract,
                 loan,
@@ -494,14 +529,14 @@ fn retained_sincos_pair_inventory() -> TestResult {
                     2
                 };
                 let output_pin = if size_of::<$float>() == 4 {
-                    240_648
+                    240_744
                 } else {
-                    309_768
+                    309_864
                 };
                 let staged_pin = if size_of::<$float>() == 4 {
-                    278_288
+                    278_384
                 } else {
-                    347_408
+                    347_504
                 };
                 let mut account_limits = limits();
                 if let PairLimit::Output(short) = case {
@@ -860,7 +895,7 @@ fn retained_sincos_owner_and_use() -> TestResult {
                 + evidence
                 + crate::loan::rc_bytes::<super::PreparedSincosUseRecord>()
                 + 2 * std::mem::size_of::<Option<crate::loan::registry::Debit>>();
-            assert_eq!(staged, if $bits == 32 { 56_920 } else { 100_688 });
+            assert_eq!(staged, if $bits == 32 { 56_952 } else { 100_720 });
             for short in [false, true] {
                 let candidate = Heap::new(HeapLimits::default())?;
                 let mut bounded = limits();
@@ -984,5 +1019,56 @@ fn retained_sincos_owner_and_use() -> TestResult {
     let mut foreign = crate::loan::retained_law::RetainedLawAttachment::empty();
     foreign.install_dyadic_power(dyadic);
     assert!(foreign.sincos().is_err());
+    Ok(())
+}
+
+/// ´test:unit:retained-sincos-stage-allowance´
+#[test]
+fn retained_sincos_stage_allowance() -> TestResult {
+    use super::stages::{plan, prepay_evaluation};
+
+    for width in [4, 8] {
+        let tariff = plan(2, 1, 2, 1, 2, 25, 1, 10, 1, width)?;
+        assert_eq!(tariff.j_point, 1800);
+        assert_eq!(tariff.j_component, 10_056);
+        assert_eq!(tariff.invocation, 10_056);
+        assert_eq!(tariff.evaluation, 10_144);
+        let invocation = usize::try_from(tariff.invocation)?;
+        let exact = crate::ExecutionLimits::new(1, invocation, invocation);
+        assert!(exact.check(1, invocation).is_ok());
+        let short = crate::ExecutionLimits::new(1, invocation - 1, invocation - 1);
+        assert!(short.check(1, invocation).is_err());
+        assert_eq!(tariff.points, 10);
+        assert_eq!(tariff.alternatives, 20);
+        assert_eq!(tariff.critical, 100);
+        let mut exact = Budget::new(Limits {
+            work: tariff.evaluation,
+            ..Limits::default()
+        })?;
+        prepay_evaluation(tariff, &mut exact)?;
+        assert_eq!(exact.usage().work, tariff.evaluation);
+        let mut short = Budget::new(Limits {
+            work: tariff.evaluation - 1,
+            ..Limits::default()
+        })?;
+        let crate::LoanError::Budget(fault) =
+            prepay_evaluation(tariff, &mut short).expect_err("one below evaluation allowance")
+        else {
+            return Err("typed Work refusal".into());
+        };
+        assert!(matches!(
+            fault.kind,
+            FaultKind::Exhausted {
+                budget: BudgetKind::Work,
+                ..
+            }
+        ));
+        assert_eq!(short.usage().work, 0);
+    }
+    let empty = plan(0, 1, 1, 1, 2, 25, 0, 6, 1, 4)?;
+    assert_eq!(empty.points, 0);
+    assert_eq!(empty.evaluation, 0);
+    assert!(empty.invocation > 0);
+    assert!(plan(2, 1, 2, 1, 2, 25, 1, 11, 1, 4).is_err());
     Ok(())
 }

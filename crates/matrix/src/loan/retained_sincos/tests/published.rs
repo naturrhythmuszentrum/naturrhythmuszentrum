@@ -9,7 +9,10 @@ use crate::loan::{
     declaration::{GeneralChannelGeometry, GeneralScalarFormat},
     lifecycle::publication::closure::ExternalPinSelection,
     registry::GeneralTargetChannel,
-    retained_sincos::{PreparedSincosOperation, SincosPreparationSpec, payload::MemberRequest},
+    retained_sincos::{
+        PreparedSincosOperation, SincosPreparationSpec, SincosPublishedDependency,
+        payload::MemberRequest,
+    },
 };
 use crate::reading_testing::{Fixture, matrix, real};
 use crate::{
@@ -32,7 +35,7 @@ use nrz_bindings::{
     NamedPointError, NamedPointRole, NumericalInputNode, NumericalInputRequest, ParameterEntry,
     ParameterSymbol, ParameterTarget, ReferenceDefinition, TrigApplication, TrigBuiltin,
 };
-use nrz_scalar::{ArithmeticContext, Enclosure, PiBudget, PiLimits, Scalar};
+use nrz_scalar::{ArithmeticContext, Enclosure, PiBudget, PiLimits, Scalar, SincosCriticalStatus};
 use std::rc::Rc;
 
 type SourceFixture = (
@@ -42,14 +45,822 @@ type SourceFixture = (
     ReadingCoverage<usize>,
 );
 
+/// Fresh roles share one receiver and retain the exact original target.
+/// ´test:unit:sincos-named-point-receiver´
+#[test]
 #[expect(
     clippy::too_many_lines,
-    reason = "the reading and companion fixture builds one checked source graph"
+    reason = "the receiver control checks construction and all resource boundaries together"
 )]
+fn sincos_named_point_receiver() -> TestResult {
+    let (owner, original, _) = original()?;
+    let (binding, source, _, _) = source(&owner, &original, true)?;
+    let sine = Rc::new(CheckedTrigLowering::new(
+        &owner,
+        TrigApplication::builtin(TrigBuiltin::Sine, &original),
+        &mut Budget::new(limits())?,
+    )?);
+    let bindings = [binding];
+    let functions = [Rc::clone(&sine)];
+    let mut budget = Budget::new(limits())?;
+    let point = CheckedSincosNamedPoint::new(
+        &owner,
+        Rc::clone(&source),
+        &original,
+        &bindings,
+        &functions,
+        [1, 1],
+        &[(0, 0)],
+        &mut budget,
+    )?;
+    assert_eq!(budget.usage().work, 15_804);
+    assert_eq!(point.retained_bytes(), 8_428);
+    assert_eq!(point.outputs().len(), 5);
+    for (symbol, role) in point.outputs().iter().zip([
+        NamedPointRole::Center,
+        NamedPointRole::Total,
+        NamedPointRole::Error,
+        NamedPointRole::Lower,
+        NamedPointRole::Upper,
+    ]) {
+        let target = symbol
+            .named_point_target()
+            .ok_or("missing named-point target")?;
+        assert_eq!(target.role(), role);
+        assert_eq!(target.function(), 0);
+        assert_eq!(target.entries(), &[(0, 0)]);
+        assert_eq!(target.source_leaves(), &[0]);
+        assert!(target.same_origin(&point));
+        assert!(symbol.shares_graph(&point.outputs()[0]));
+    }
+    assert_eq!(point.outputs()[1].target(), Some(point.outputs()[0].node()));
+    assert_eq!(point.outputs()[2].target(), Some(point.outputs()[0].node()));
+    for (index, left) in point.outputs().iter().enumerate() {
+        for right in &point.outputs()[..index] {
+            assert_ne!(left.node(), right.node());
+        }
+    }
+    let cosine = Rc::new(CheckedTrigLowering::new(
+        &owner,
+        TrigApplication::builtin(TrigBuiltin::Cosine, &original),
+        &mut Budget::new(limits())?,
+    )?);
+    let pair = CheckedSincosNamedPoint::new(
+        &owner,
+        Rc::clone(point.source()),
+        &original,
+        &bindings,
+        &[Rc::clone(&sine), Rc::clone(&cosine)],
+        [1, 1],
+        &[(0, 0)],
+        &mut Budget::new(limits())?,
+    )?;
+    assert_eq!(pair.outputs().len(), 10);
+    for (index, left) in pair.outputs().iter().enumerate() {
+        for right in &pair.outputs()[..index] {
+            assert_ne!(left.node(), right.node());
+        }
+    }
+    assert!(matches!(
+        CheckedSincosNamedPoint::new(
+            &owner,
+            Rc::clone(point.source()),
+            &original,
+            &bindings,
+            &[Rc::clone(&cosine), Rc::clone(&sine)],
+            [1, 1],
+            &[(0, 0)],
+            &mut Budget::new(limits())?,
+        ),
+        Err(NamedPointError::Correspondence)
+    ));
+    // This fixture's angle input cannot form a checked arctangent lowering.
+    assert!(matches!(
+        CheckedTrigLowering::new(
+            &owner,
+            TrigApplication::builtin(TrigBuiltin::Arctangent, &original),
+            &mut Budget::new(limits())?,
+        ),
+        Err(nrz_bindings::TrigLoweringError::KindMismatch)
+    ));
+    for (shape, entries) in [
+        ([0, 1], vec![(0, 0)]),
+        ([1, 2], vec![(0, 0)]),
+        ([2, 1], vec![(0, 0)]),
+        ([1, 1], vec![(0, 1)]),
+        ([1, 1], vec![(0, 0), (0, 0)]),
+    ] {
+        assert!(matches!(
+            CheckedSincosNamedPoint::new(
+                &owner,
+                Rc::clone(&source),
+                &original,
+                &bindings,
+                &functions,
+                shape,
+                &entries,
+                &mut Budget::new(limits())?,
+            ),
+            Err(NamedPointError::Correspondence)
+        ));
+    }
+    let mut short_work = limits();
+    short_work.work = 15_803;
+    let error = CheckedSincosNamedPoint::new(
+        &owner,
+        Rc::clone(&source),
+        &original,
+        &bindings,
+        &functions,
+        [1, 1],
+        &[(0, 0)],
+        &mut Budget::new(short_work)?,
+    )
+    .err()
+    .ok_or("one-below Work accepted")?;
+    assert!(
+        matches!(&error, NamedPointError::Admission(nrz_bindings::AdmissionError::Algebra(fault))
+        if matches!(fault.kind, FaultKind::Exhausted { budget: BudgetKind::Work, limit: 15_803, needed: 15_804, .. })),
+        "{error:?}"
+    );
+    let mut short_bytes = limits();
+    short_bytes.output_bytes = 8_427;
+    let error = CheckedSincosNamedPoint::new(
+        &owner,
+        source,
+        &original,
+        &bindings,
+        &functions,
+        [1, 1],
+        &[(0, 0)],
+        &mut Budget::new(short_bytes)?,
+    )
+    .err()
+    .ok_or("one-below output bytes accepted")?;
+    assert!(
+        matches!(error, NamedPointError::Algebra(fault) if matches!(fault.kind,
+        FaultKind::Exhausted { budget: BudgetKind::OutputBytes, .. }))
+    );
+    let another = CheckedSincosNamedPoint::new(
+        &owner,
+        Rc::clone(point.source()),
+        &original,
+        &bindings,
+        &functions,
+        [1, 1],
+        &[(0, 0)],
+        &mut Budget::new(limits())?,
+    )?;
+    assert!(!point.outputs()[0].shares_graph(&another.outputs()[0]));
+    assert!(
+        !point.outputs()[0]
+            .named_point_target()
+            .ok_or("missing target")?
+            .same_origin(&another)
+    );
+    assert!(matches!(
+        point.check_expected(&owner, &original, point.source(), &functions, &[(0, 1)]),
+        Err(NamedPointError::Correspondence)
+    ));
+    let (foreign, foreign_original, _) = super::original()?;
+    assert!(matches!(
+        CheckedSincosNamedPoint::new(
+            &foreign,
+            Rc::clone(point.source()),
+            &foreign_original,
+            &bindings,
+            &functions,
+            [1, 1],
+            &[(0, 0)],
+            &mut Budget::new(limits())?,
+        ),
+        Err(NamedPointError::Correspondence)
+    ));
+    Ok(())
+}
+
+/// Direct member dependencies authenticate the general owner's retained pins.
+/// ´test:unit:retained-sincos-named-dependencies´
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "both formats share one complete named-point admission fixture"
+)]
+fn retained_sincos_named_dependencies() -> TestResult {
+    macro_rules! run {
+        ($float:ty, $other:ty, $variant:ident, $format:ident, $goal:expr, $write:ident, $read:ident, $to32:expr, $to64:expr) => {{
+            for case in 0..101 {
+                let paired = (11..=13).contains(&case);
+                let leaf_count = if matches!(case, 6 | 7 | 10) { 3 } else { 1 };
+                let (owner, original, mut support) = if leaf_count == 3 {
+                    super::original_expression("(angle + angle) + angle")?
+                } else {
+                    original()?
+                };
+                if case == 15 {
+                    support.intervals[0].upper = super::exact(2, 1)?;
+                }
+                let (binding, semantic, _, _) = source_with_leaves(&owner, &original, true, leaf_count)?;
+                let bindings = (0..leaf_count).map(|occurrence| {
+                    let mut leaf = binding.clone();
+                    leaf.occurrence = occurrence;
+                    leaf
+                }).collect::<Vec<_>>();
+                let mut heap = Heap::new(HeapLimits::default())?;
+                let mut account_limits = limits();
+                if (12..=13).contains(&case) {
+                    account_limits.staged_payload_bytes = if std::mem::size_of::<$float>() == 4 {
+                        if case == 12 { 384_557 } else { 384_558 }
+                    } else if case == 12 {
+                        384_765
+                    } else {
+                        384_766
+                    };
+                }
+                let mut account = ExecutionAccount::new(Budget::new(account_limits)?)?;
+                let mut foreign = ExecutionAccount::new(Budget::new(limits())?)?;
+                let source_pin = pin::<$float>(&mut heap, &mut account, &binding.symbols, true)?;
+                let wrong_format_pin = if paired { None } else {
+                    Some(pin::<$other>(&mut heap, &mut account, &binding.symbols, true)?)
+                };
+                let foreign_pin = if paired { None } else {
+                    Some(pin::<$float>(&mut heap, &mut foreign, &binding.symbols, true)?)
+                };
+                let (replacement, _, _, _) = source_with_leaves(&owner, &original, true, leaf_count)?;
+                let wrong_pin = if paired { None } else {
+                    Some(pin::<$float>(&mut heap, &mut account, &replacement.symbols, true)?)
+                };
+                let arithmetic = ArithmeticContext::new()?;
+                let envelopes = vec![NumericalInputEnvelope {
+                    domain: Enclosure::new(0.0 as $float, if case == 15 { 2.0 as $float } else if leaf_count == 3 { 0.2 as $float } else { 1.0 as $float })?,
+                    diameter: 0.01 as $float,
+                }; leaf_count];
+                let mut pi_budget = PiBudget::new(PiLimits {
+                    work: 10_000_000,
+                    steps: 100,
+                    staged_bytes: 4096,
+                    output_bytes: 8192,
+                });
+                let law = heap.prepare_retained_sincos(
+                    &owner,
+                    &original,
+                    support,
+                    SincosPreparationSpec::$variant {
+                        pi_goals: &[$goal],
+                        semantic: Rc::clone(&semantic),
+                        bindings: &bindings,
+                        envelopes: &envelopes,
+                        max_degree: 12,
+                        sine_target: (case != 15).then_some(1.0 as $float),
+                        cosine_target: (paired || case == 15).then_some(1.0 as $float),
+                    },
+                    &mut pi_budget,
+                    &arithmetic,
+                    &mut account,
+                )?;
+                let source_pin = if case == 15 {
+                    let super::NativeGuards::$format(guards) = &law.frozen()?.guards else {
+                        return Err("critical guard format".into());
+                    };
+                    let argument = guards[1].ok_or("sine guard")?.argument();
+                    assert_eq!(
+                        guards[1].ok_or("sine guard")?.classify(argument, argument, true, true),
+                        SincosCriticalStatus::Unresolved,
+                    );
+                    let critical = (argument.lower().get() + argument.upper().get())
+                        * (0.5 as $float);
+                    drop(source_pin);
+                    pin_value::<$float>(
+                        &mut heap,
+                        &mut account,
+                        &binding.symbols,
+                        true,
+                        ($to32)(critical),
+                        ($to64)(critical),
+                    )?
+                } else {
+                    source_pin
+                };
+                let (sine, cosine) = law.checked_functions()?;
+                let functions = if paired {
+                    vec![Rc::clone(sine), Rc::clone(cosine)]
+                } else if case == 15 {
+                    vec![Rc::clone(cosine)]
+                } else {
+                    vec![Rc::clone(sine)]
+                };
+                let named = Rc::new(CheckedSincosNamedPoint::new(
+                    &owner,
+                    Rc::clone(&semantic),
+                    &original,
+                    &bindings,
+                    &functions,
+                    [1, 1],
+                    &[(0, 0)],
+                    &mut Budget::new(limits())?,
+                )?);
+                let operation =
+                    PreparedSincosOperation::new(&law, Rc::clone(&original), &mut account.ledger)?;
+                let operation = if case >= 4 {
+                    operation.with_named_point(&law, Rc::clone(&named))?
+                } else {
+                    operation
+                };
+                let member = MemberRequest::new(law, operation, 1, 1, 1, 1, 0, Vec::new())?
+                    .with_dependencies(vec![SincosPublishedDependency {
+                        value: ExternalPinSelection::new(0, GeneralTargetChannel::General(0)),
+                        error: ExternalPinSelection::new(0, GeneralTargetChannel::General(2)),
+                    }; leaf_count])?;
+                let mut semantic_budget = Budget::new(limits())?;
+                let mut channels = Vec::new();
+                let mut selected = Vec::new();
+                for (ordinal, symbol) in named.outputs().iter().enumerate() {
+                    let role = match ordinal % 5 {
+                        1 => ManagedRole::DeterministicBound,
+                        2 => ManagedRole::NumericalError,
+                        _ => ManagedRole::Value,
+                    };
+                    let targets = if matches!(ordinal % 5, 1 | 2) {
+                        vec![ManagedTarget::Local {
+                            channel: 5 * (ordinal / 5),
+                            entry: 0,
+                        }]
+                    } else {
+                        Vec::new()
+                    };
+                    let managed = ManagedSymbol::Quantity(symbol.clone());
+                    channels.push(ManagedChannel::new(managed.clone(), role, vec![targets]));
+                    selected.push(managed);
+                }
+                let inventory = ManagedInventory::check(channels, &mut semantic_budget)?;
+                let validation_inventory = (case == 14).then(|| inventory.clone());
+                let validation_selected = (case == 14).then(|| selected.clone());
+                let membership = match heap.prepare_managed_membership(
+                    ManagedMembershipRequest::new(selected.clone(), inventory),
+                    &mut account,
+                ) {
+                    ManagedMembershipOutcome::Prepared(membership) => membership,
+                    ManagedMembershipOutcome::Refused(cause, _) => return Err(cause.into()),
+                };
+                let axis = heap.create_cell_axis(1, &mut semantic_budget)?;
+                let geometry = (0..named.outputs().len())
+                    .map(|_| {
+                        Ok(GeneralChannelGeometry::new(
+                            axis,
+                            Layout::contiguous(Extent::new(1, 1)?)?,
+                            GeneralScalarFormat::$format,
+                        ))
+                    })
+                    .collect::<Result<Vec<_>, LoanError>>()?;
+                let mut external = Vec::new();
+                external.push(GeneralInputUse::General(source_pin));
+                if paired {
+                    external.try_reserve_exact(513)?;
+                    for _ in 0..512 {
+                        let GeneralInputUse::General(source) = &external[0] else {
+                            return Err("named source pin form".into());
+                        };
+                        external.push(GeneralInputUse::General(heap.retain_general_pin(source, &mut account)?));
+                    }
+                }
+                let mut request = GeneralNativeRequest::new(
+                    GeneralTileDeclaration::from_membership(membership),
+                    selected,
+                    geometry,
+                    vec![true; named.outputs().len()],
+                    external,
+                    Vec::new(),
+                )
+                .with_sincos(member);
+                if paired {
+                    let mut loan = match heap.request_general_loan(request, &mut account) {
+                        GeneralLoanRequest::Granted(loan) => loan,
+                        GeneralLoanRequest::Refused(LoanError::Heap(crate::HeapError::ResourceBytes { staged: true, used, limit }), returned) if case == 12 => {
+                            let expected = if std::mem::size_of::<$float>() == 4 { 384_430 } else { 384_638 };
+                            assert_eq!((used, limit), (expected, expected - 1));
+                            assert_eq!(returned.external.len(), 513);
+                            assert!(returned.sincos.is_some());
+                            continue;
+                        }
+                        GeneralLoanRequest::Refused(cause, _) => return Err(format!("paired named admission: {cause:?}").into()),
+                    };
+                    if case == 12 {
+                        return Err("paired one-below admission succeeded".into());
+                    }
+                    if case == 13 {
+                        assert!(matches!(heap.cancel_general_loan(loan, &mut account), crate::loan::GeneralCancelOutcome::Cancelled(_)));
+                        continue;
+                    }
+                    loan.evaluate_named_point_sincos(&arithmetic, &mut account)?;
+                    let (_, retained) = loan.sincos_payload().ok_or("paired named point")?;
+                    let record_set = retained.records.borrow();
+                    let crate::loan::retained_sincos::payload::NativeRecords::$format(records) = &*record_set else {
+                        return Err("paired point record format".into());
+                    };
+                    assert_eq!(records.outcomes[0], crate::loan::retained_sincos::payload::CellOutcome::Completed);
+                    drop(record_set);
+                    match heap.handback_general_loan(loan, &mut account) {
+                        GeneralHandbackOutcome::Published(_) => {},
+                        GeneralHandbackOutcome::Repair(cause, loan) => {
+                            drop(heap.cancel_general_loan(loan, &mut account));
+                            return Err(format!("paired named publication: {cause:?}").into());
+                        }
+                    }
+                    continue;
+                }
+                let prior = std::mem::replace(
+                    &mut request.external[0],
+                    GeneralInputUse::General(foreign_pin.ok_or("foreign fixture pin")?),
+                );
+                let GeneralLoanRequest::Refused(LoanError::ForeignAccount, mut request) =
+                    heap.request_general_loan(request, &mut account)
+                else {
+                    return Err("foreign direct dependency admitted".into());
+                };
+                drop(std::mem::replace(&mut request.external[0], prior));
+                let prior = std::mem::replace(
+                    &mut request.external[0],
+                    GeneralInputUse::General(wrong_pin.ok_or("substituted fixture pin")?),
+                );
+                let GeneralLoanRequest::Refused(LoanError::TargetMismatch, mut request) =
+                    heap.request_general_loan(request, &mut account)
+                else {
+                    return Err("substituted direct dependency admitted".into());
+                };
+                drop(std::mem::replace(&mut request.external[0], prior));
+                let dependency = &mut request.sincos.as_mut().ok_or("member request")?.dependencies[0];
+                std::mem::swap(&mut dependency.value, &mut dependency.error);
+                let GeneralLoanRequest::Refused(LoanError::TargetMismatch, mut request) =
+                    heap.request_general_loan(request, &mut account)
+                else {
+                    return Err("exchanged value and error admitted".into());
+                };
+                let dependency = &mut request.sincos.as_mut().ok_or("member request")?.dependencies[0];
+                std::mem::swap(&mut dependency.value, &mut dependency.error);
+                let prior = std::mem::replace(
+                    &mut request.sincos.as_mut().ok_or("member request")?.dependencies[0].value,
+                    ExternalPinSelection::new(9, GeneralTargetChannel::General(0)),
+                );
+                let GeneralLoanRequest::Refused(LoanError::TargetMismatch, mut request) =
+                    heap.request_general_loan(request, &mut account)
+                else {
+                    return Err("out-of-range dependency use admitted".into());
+                };
+                request.sincos.as_mut().ok_or("member request")?.dependencies[0].value = prior;
+                request.external.push(GeneralInputUse::General(wrong_format_pin.ok_or("format fixture pin")?));
+                request.sincos.as_mut().ok_or("member request")?.dependencies[0].value =
+                    ExternalPinSelection::new(1, GeneralTargetChannel::General(0));
+                let GeneralLoanRequest::Refused(LoanError::LayoutMismatch, mut request) =
+                    heap.request_general_loan(request, &mut account)
+                else {
+                    return Err("wrong-format dependency admitted".into());
+                };
+                drop(request.external.pop().ok_or("wrong-format use")?);
+                request.external = vec![request.external.pop().ok_or("original use")?];
+                request.sincos.as_mut().ok_or("member request")?.dependencies[0].value = prior;
+                let extra_dependency = request.sincos.as_ref().ok_or("member request")?.dependencies[0];
+                request.sincos.as_mut().ok_or("member request")?.dependencies.push(extra_dependency);
+                let GeneralLoanRequest::Refused(LoanError::LayoutMismatch, mut request) =
+                    heap.request_general_loan(request, &mut account)
+                else {
+                    return Err("wrong dependency count admitted".into());
+                };
+                request.sincos.as_mut().ok_or("member request")?.dependencies = vec![extra_dependency; leaf_count];
+                request.roots[1] = false;
+                let GeneralLoanRequest::Refused(LoanError::LayoutMismatch, mut request) =
+                    heap.request_general_loan(request, &mut account)
+                else {
+                    return Err("mixed named-point roots admitted".into());
+                };
+                request.roots[1] = true;
+                request.sincos.as_mut().ok_or("member request")?.mapped.push(PublishedNumericalLeaf {
+                    value_incidence: 0,
+                    error_incidence: 0,
+                });
+                let GeneralLoanRequest::Refused(LoanError::LayoutMismatch, mut request) =
+                    heap.request_general_loan(request, &mut account)
+                else {
+                    return Err("mixed named-point source forms admitted".into());
+                };
+                request.sincos.as_mut().ok_or("member request")?.mapped = Vec::new();
+                if case == 6 {
+                    let repeated = pin::<$float>(&mut heap, &mut account, &binding.symbols, true)?;
+                    request.external.push(GeneralInputUse::General(repeated));
+                    let saved = request.sincos.as_ref().ok_or("member request")?.dependencies[1];
+                    request.sincos.as_mut().ok_or("member request")?.dependencies[1] = SincosPublishedDependency {
+                        value: ExternalPinSelection::new(1, GeneralTargetChannel::General(0)),
+                        error: ExternalPinSelection::new(1, GeneralTargetChannel::General(2)),
+                    };
+                    let GeneralLoanRequest::Refused(LoanError::TargetMismatch, mut returned) =
+                        heap.request_general_loan(request, &mut account)
+                    else {
+                        return Err("repeated leaf crossed publications".into());
+                    };
+                    returned.sincos.as_mut().ok_or("member request")?.dependencies[1] = saved;
+                    drop(returned.external.pop().ok_or("repeated use")?);
+                    request = returned;
+                }
+                if case >= 4 {
+                    request.sincos.as_mut().ok_or("member request")?.point_selections[0].role =
+                        crate::loan::retained_sincos::payload::PointRole::Upper;
+                    let GeneralLoanRequest::Refused(LoanError::TargetMismatch, returned) =
+                        heap.request_general_loan(request, &mut account)
+                    else {
+                        return Err("substituted named-point role admitted".into());
+                    };
+                    request = returned;
+                    request.sincos.as_mut().ok_or("member request")?.point_selections[0].role =
+                        crate::loan::retained_sincos::payload::PointRole::Lower;
+                    // The request and its original pins survive the preflight refusal.
+                    assert_eq!(request.external.len(), 1);
+                }
+                if matches!(case, 5 | 7) {
+                    // The five-role inventory adds three role visits and the
+                    // retained point scratch adds two plan allowance units.
+                    let independent = if leaf_count == 3 {
+                        20 + 7 + 14 + 7 + 3 + 308 + 35 + 20 + 14
+                    } else {
+                        20 + 7 + 14 + 3 + 3 + 308 + 35 + 20 + 14
+                    };
+                    assert_eq!(
+                        (independent, independent - 1, independent - 14),
+                        if leaf_count == 3 { (428, 427, 414) } else { (424, 423, 410) }
+                    );
+                    let remaining = account.ledger.limits().work - account.ledger.usage().work;
+                    account.ledger.work(remaining - (independent - 1), Location::new("named point one below"))?;
+                    let before = account.ledger.usage().work;
+                    let GeneralLoanRequest::Refused(LoanError::Budget(fault), returned) =
+                        heap.request_general_loan(request, &mut account)
+                    else {
+                        return Err("named point one-below admitted".into());
+                    };
+                    assert!(matches!(fault.kind, FaultKind::Exhausted {
+                        budget: BudgetKind::Work, ..
+                    }));
+                    assert_eq!(account.ledger.usage().work - before, independent - 14);
+                    assert_eq!(returned.external.len(), 1);
+                    assert!(returned.sincos.is_some());
+                    continue;
+                }
+                if case == 3 {
+                    // This publication reuses the same symbols, so symbol matching alone
+                    // cannot bind the value and error to one immutable bundle.
+                    let duplicate = pin::<$float>(&mut heap, &mut account, &binding.symbols, true)?;
+                    request.external.push(GeneralInputUse::General(duplicate));
+                    request.sincos.as_mut().ok_or("member request")?.dependencies[0].error =
+                        ExternalPinSelection::new(1, GeneralTargetChannel::General(2));
+                    let GeneralLoanRequest::Refused(LoanError::TargetMismatch, returned) =
+                        heap.request_general_loan(request, &mut account)
+                    else {
+                        return Err("cross-publication companion admitted".into());
+                    };
+                    assert_eq!(returned.external.len(), 2);
+                    assert!(returned.sincos.is_some());
+                    continue;
+                }
+                if matches!(case, 2 | 8) {
+                    let missing = pin::<$float>(&mut heap, &mut account, &binding.symbols, false)?;
+                    drop(std::mem::replace(
+                        &mut request.external[0],
+                        GeneralInputUse::General(missing),
+                    ));
+                }
+                if case == 1 {
+                    let remaining = account.ledger.limits().work - account.ledger.usage().work;
+                    account
+                        .ledger
+                        .work(remaining - 418, Location::new("named admission one below"))?;
+                    let before = account.ledger.usage().work;
+                    let GeneralLoanRequest::Refused(LoanError::Budget(fault), returned) =
+                        heap.request_general_loan(request, &mut account)
+                    else {
+                        return Err("one-below named admission succeeded".into());
+                    };
+                    assert!(matches!(
+                        fault.kind,
+                        FaultKind::Exhausted {
+                            budget: BudgetKind::Work,
+                            ..
+                        }
+                    ));
+                    assert_eq!(account.ledger.usage().work - before, 405);
+                    assert!(returned.sincos.is_some());
+                    assert_eq!(returned.external.len(), 1);
+                    continue;
+                }
+                if case >= 16 {
+                    let after = case - 16;
+                    let resident = heap.loans.groups.iter().filter(|group| group.is_some()).count();
+                    let injection = crate::loan::fault::Injection::after(after);
+                    assert!(crate::loan::fault::Injection::active());
+                    let outcome = heap.request_general_loan(request, &mut account);
+                    let attempts = crate::loan::fault::Injection::attempts();
+                    let [acquired, retained, destroyed] = crate::loan::fault::Injection::prefix();
+                    drop(injection);
+                    match outcome {
+                        GeneralLoanRequest::Refused(cause, returned) => {
+                            assert!(matches!(cause, LoanError::AllocationRefused | LoanError::Heap(crate::HeapError::Capacity)), "unexpected injected refusal {cause:?}");
+                            assert_eq!(attempts, after + 1);
+                            assert_eq!(acquired, retained + destroyed);
+                            assert_eq!(returned.external.len(), 1);
+                            assert!(returned.sincos.is_some());
+                            assert_eq!(heap.loans.groups.iter().filter(|group| group.is_some()).count(), resident);
+                        }
+                        GeneralLoanRequest::Granted(loan) => {
+                            assert!(after > 0, "allocation sweep reached no injected boundary");
+                            assert_eq!(attempts, after);
+                            assert!(matches!(heap.cancel_general_loan(loan, &mut account), crate::loan::GeneralCancelOutcome::Cancelled(_)));
+                            break;
+                        }
+                    }
+                    if case == 100 {
+                        return Err("named allocation prefix sweep did not complete".into());
+                    }
+                    continue;
+                }
+                let before = account.ledger.usage().work;
+                let mut loan = match heap.request_general_loan(request, &mut account) {
+                    GeneralLoanRequest::Granted(loan) => loan,
+                    GeneralLoanRequest::Refused(cause, _) => {
+                        return Err(format!("named dependency admission case {case}: {cause:?}").into());
+                    }
+                };
+                let delta = account.ledger.usage().work - before;
+                if matches!(case, 4 | 6 | 8 | 9 | 10 | 14 | 15) {
+                    let sources = 1_u64 + 2 * u64::try_from(leaf_count)?;
+                    assert_eq!(delta, 20 + 7 + 14 + sources + 3 + 308 + 35 + 20 + 14);
+                } else if !paired {
+                    assert_eq!(delta, 419);
+                }
+                let (detached, _) = loan.sincos_payload().ok_or("named member payload")?;
+                assert_eq!(detached.demand[0], 1);
+                assert_eq!(detached.ready[0], u64::from(!matches!(case, 2 | 8)));
+                if case == 4 {
+                    let GeneralHandbackOutcome::Repair(LoanError::CoverageMismatch, returned) =
+                        heap.handback_general_loan(loan, &mut account)
+                    else {
+                        return Err("unfinished named point published".into());
+                    };
+                    loan = returned;
+                }
+                if matches!(case, 9 | 10) {
+                    // Independently: J_point=1,796 at degree one; J_component
+                    // =3*1,796+16*2+64*3=5,612. The stage adds six mask
+                    // visits, 6L source loads, five roles, eleven sidecar
+                    // visits and two cell visits. The map pass is 5L-2.
+                    let stage = 6 + 5_612 + 6 * leaf_count + 5 + 11 + 2;
+                    let expected = 1 + stage + 3 * (5 * leaf_count - 2);
+                    assert_eq!(
+                        (expected, expected - 1, 1 + stage),
+                        if leaf_count == 3 { (5_694, 5_693, 5_655) } else { (5_652, 5_651, 5_643) }
+                    );
+                    let remaining = account.ledger.limits().work - account.ledger.usage().work;
+                    account.ledger.work(remaining - (u64::try_from(expected)? - 1), Location::new("named traversal one below"))?;
+                    let before_eval = account.ledger.usage().work;
+                    let Err(LoanError::Budget(fault)) = loan.evaluate_named_point_sincos(&arithmetic, &mut account) else {
+                        return Err("named traversal one-below succeeded".into());
+                    };
+                    assert!(matches!(fault.kind, FaultKind::Exhausted { budget: BudgetKind::Work, .. }));
+                    assert_eq!(account.ledger.usage().work - before_eval, u64::try_from(1 + stage)?);
+                    assert!(matches!(heap.cancel_general_loan(loan, &mut account), crate::loan::GeneralCancelOutcome::Cancelled(_)));
+                    continue;
+                }
+                if case == 8 {
+                    loan.evaluate_named_point_sincos(&arithmetic, &mut account)?;
+                    let (_, retained) = loan.sincos_payload().ok_or("missing point record")?;
+                    let record_set = retained.records.borrow();
+                    let outcome = match &*record_set {
+                        crate::loan::retained_sincos::payload::NativeRecords::Binary32(rows) => rows.outcomes[0],
+                        crate::loan::retained_sincos::payload::NativeRecords::Binary64(rows) => rows.outcomes[0],
+                    };
+                    assert_eq!(outcome, crate::loan::retained_sincos::payload::CellOutcome::MissingInput);
+                }
+                let mut nominal_bounds = None;
+                if matches!(case, 4 | 6 | 11 | 14 | 15) {
+                    if case == 4 {
+                        let before_write = account.ledger.usage().work;
+                        assert!(matches!(loan.$write(0, 0, 0, 0.0 as $float, &mut account), Err(LoanError::UnsupportedContract)));
+                        assert!(matches!(loan.clear_cell(0, 0, &mut account), Err(LoanError::UnsupportedContract)));
+                        assert_eq!(account.ledger.usage().work, before_write);
+                    }
+                    let before_eval = account.ledger.usage().work;
+                    loan.evaluate_named_point_sincos(&arithmetic, &mut account)?;
+                    let (_, retained) = loan.sincos_payload().ok_or("evaluated member")?;
+                    if case != 11 {
+                        let stage = 6 + 5_612 + 6 * leaf_count + 5 + 11 + 2;
+                        let expected = 1 + stage + 3 * (5 * leaf_count - 2);
+                        assert_eq!(expected, if leaf_count == 3 { 5_694 } else { 5_652 });
+                        assert_eq!(account.ledger.usage().work - before_eval, u64::try_from(expected)?);
+                    }
+                    let record_set = retained.records.borrow();
+                    let crate::loan::retained_sincos::payload::NativeRecords::$format(records) = &*record_set else {
+                        return Err("named point record format".into());
+                    };
+                    assert_eq!(records.outcomes[0], crate::loan::retained_sincos::payload::CellOutcome::Completed);
+                    if case == 4 {
+                        let first = records.alternatives[4].ok_or("nominal alternative")?;
+                        let second = records.alternatives[5];
+                        let mut lower = first.sine.lower().get();
+                        let mut upper = first.sine.upper().get();
+                        if let Some(alternative) = second {
+                            lower = lower.min(alternative.sine.lower().get());
+                            upper = upper.max(alternative.sine.upper().get());
+                        }
+                        nominal_bounds = Some((lower, upper));
+                    }
+                    if case == 15 {
+                        assert!(!records.critical[1].active, "unrequested sine row was traversed");
+                    }
+                }
+                if matches!(case, 4 | 6 | 11 | 14 | 15) {
+                    if case == 14 {
+                        // A newer publication may carry identical symbols while the
+                        // captured historical pin remains the loan's source. A pin
+                        // carrying different symbols cannot replace that source.
+                        let _newer = pin::<$float>(&mut heap, &mut account, &binding.symbols, true)?;
+                        let substitute_pin = pin::<$float>(&mut heap, &mut account, &replacement.symbols, true)?;
+                        let substituted = [crate::loan::registry::GeneralExternalUse::General(substitute_pin.record)];
+                        let (_, retained) = loan.sincos_payload().ok_or("historical member")?;
+                        let error = crate::loan::retained_sincos::validate_named_point_publication(
+                            retained,
+                            &substituted,
+                            validation_inventory.as_ref().ok_or("historical inventory")?,
+                            validation_selected.as_deref().ok_or("historical symbols")?,
+                            account.identity,
+                            true,
+                            true,
+                            true,
+                            &mut account.ledger,
+                        )
+                        .expect_err("new publication replaced the retained historical source");
+                        assert!(matches!(error, LoanError::TargetMismatch));
+                    }
+                    match heap.handback_general_loan(loan, &mut account) {
+                        GeneralHandbackOutcome::Published(tile) => {
+                            if let Some((lower, upper)) = nominal_bounds {
+                                let reader = tile.pin().historical_reader(&mut account)?;
+                                let center = reader.$read(0, 0, 0, &mut account)?;
+                                let error = reader.$read(2, 0, 0, &mut account)?;
+                                assert_eq!(center, upper.mul_add(0.5 as $float, lower * (0.5 as $float)));
+                                assert!(center - error <= lower && upper <= center + error);
+                            }
+                        },
+                        GeneralHandbackOutcome::Repair(cause, loan) => {
+                            drop(heap.cancel_general_loan(loan, &mut account));
+                            return Err(format!("named point publication: {cause:?}").into());
+                        }
+                    }
+                } else {
+                    assert!(matches!(
+                        heap.cancel_general_loan(loan, &mut account),
+                        crate::loan::GeneralCancelOutcome::Cancelled(_)
+                    ));
+                }
+            }
+        }};
+    }
+    run!(
+        f32,
+        f64,
+        Published32,
+        Binary32,
+        0.000_000_3_f32,
+        write_f32,
+        read_f32,
+        |x: f32| x,
+        |_: f32| 0.0_f64
+    );
+    run!(
+        f64,
+        f32,
+        Published64,
+        Binary64,
+        5e-16_f64,
+        write_f64,
+        read_f64,
+        |_: f64| 0.0_f32,
+        |x: f64| x
+    );
+    Ok(())
+}
+
 fn source(
     owner: &Rc<CheckedDeclarations>,
     original: &Rc<CheckedExpression>,
     companions_required: bool,
+) -> TestResult<SourceFixture> {
+    source_with_leaves(owner, original, companions_required, 1)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the reading and companion fixture builds one checked source graph"
+)]
+fn source_with_leaves(
+    owner: &Rc<CheckedDeclarations>,
+    original: &Rc<CheckedExpression>,
+    companions_required: bool,
+    leaf_count: usize,
 ) -> TestResult<SourceFixture> {
     let mut budget = Budget::new(limits())?;
     let quantity = LcQuantity::InitialPhase.descriptor()?;
@@ -167,11 +978,13 @@ fn source(
             quantity.clone(),
         )?,
     ];
-    let occurrences = [LcWaveformOccurrence {
-        position: 2,
-        source: 0,
-        support: nrz_bindings::LcInterval::unbounded(),
-    }];
+    let occurrences = (0..leaf_count)
+        .map(|_| LcWaveformOccurrence {
+            position: 2,
+            source: 0,
+            support: nrz_bindings::LcInterval::unbounded(),
+        })
+        .collect::<Vec<_>>();
     let embeddings = [
         LcWaveformEmbedding {
             position: 0,
@@ -197,21 +1010,34 @@ fn source(
         original_key: Some("angle".into()),
         conversion: quantity.conversion_to(&quantity.coherent())?,
     };
+    let leaves = (0..leaf_count)
+        .map(|occurrence| {
+            let mut leaf = binding.clone();
+            leaf.occurrence = occurrence;
+            leaf
+        })
+        .collect::<Vec<_>>();
     let declaration = Rc::new(LcWaveformDeclaration::new_with_requested(
         &root,
         &positions,
         &occurrences,
         &embeddings,
-        std::slice::from_ref(&binding),
+        &leaves,
         std::slice::from_ref(original),
         &mut budget,
     )?);
-    let token = LcWaveformDeclarationToken::admit(
-        &declaration,
-        std::slice::from_ref(&binding),
-        &mut budget,
-    )?;
-    let nodes = [NumericalInputNode::Leaf(0)];
+    let token = LcWaveformDeclarationToken::admit(&declaration, &leaves, &mut budget)?;
+    let nodes = match leaf_count {
+        1 => vec![NumericalInputNode::Leaf(0)],
+        3 => vec![
+            NumericalInputNode::Leaf(0),
+            NumericalInputNode::Leaf(1),
+            NumericalInputNode::Add(0, 1),
+            NumericalInputNode::Leaf(2),
+            NumericalInputNode::Add(2, 3),
+        ],
+        _ => return Err("unsupported fixture leaf count".into()),
+    };
     let semantic = Rc::new(
         CheckedNumericalInput::new(
             NumericalInputRequest {
@@ -220,7 +1046,7 @@ fn source(
                 requested: 0,
                 declaration,
                 token: &token,
-                leaves: std::slice::from_ref(&binding),
+                leaves: &leaves,
                 nodes: &nodes,
             },
             &mut budget,
@@ -235,6 +1061,17 @@ fn pin<P: Scalar + From<f32> + 'static>(
     account: &mut ExecutionAccount,
     symbols: &BindingSymbols,
     companion: bool,
+) -> TestResult<GeneralBundlePin> {
+    pin_value::<P>(heap, account, symbols, companion, 0.125, 0.125)
+}
+
+fn pin_value<P: Scalar + From<f32> + 'static>(
+    heap: &mut Heap,
+    account: &mut ExecutionAccount,
+    symbols: &BindingSymbols,
+    companion: bool,
+    value32: f32,
+    value64: f64,
 ) -> TestResult<GeneralBundlePin> {
     let mut semantic = Budget::new(limits())?;
     let value = symbols.value().clone();
@@ -305,13 +1142,13 @@ fn pin<P: Scalar + From<f32> + 'static>(
         GeneralLoanRequest::Refused(cause, _) => return Err(cause.into()),
     };
     if std::mem::size_of::<P>() == 4 {
-        loan.write_f32(0, 0, 0, 0.125, account)?;
+        loan.write_f32(0, 0, 0, value32, account)?;
         loan.write_f32(1, 0, 0, 0.0, account)?;
         if companion {
             loan.write_f32(2, 0, 0, 0.0, account)?;
         }
     } else {
-        loan.write_f64(0, 0, 0, 0.125, account)?;
+        loan.write_f64(0, 0, 0, value64, account)?;
         loan.write_f64(1, 0, 0, 0.0, account)?;
         if companion {
             loan.write_f64(2, 0, 0, 0.0, account)?;
@@ -512,6 +1349,7 @@ fn retained_sincos_published_admission() -> TestResult {
             )
             .with_sincos(member);
             let mut request = request;
+            let duplicate = pin::<$float>(&mut heap, &mut account, &binding.symbols, true)?;
             let groups_before = heap
                 .loans
                 .groups
@@ -558,6 +1396,17 @@ fn retained_sincos_published_admission() -> TestResult {
             );
             let other = std::mem::replace(&mut request.external[0], prior);
             drop(other);
+            request.external.push(GeneralInputUse::General(duplicate));
+            request.selections[1] = ExternalPinSelection::new(1, GeneralTargetChannel::General(2));
+            let GeneralLoanRequest::Refused(LoanError::TargetMismatch, mut request) =
+                heap.request_general_loan(request, &mut account)
+            else {
+                return Err("mapped companion from another publication admitted".into());
+            };
+            assert!(request.sincos.is_some());
+            drop(request.external.pop().ok_or("duplicate published use")?);
+            request.external = vec![request.external.pop().ok_or("original published use")?];
+            request.selections[1] = ExternalPinSelection::new(0, GeneralTargetChannel::General(2));
             let member = request.sincos.as_mut().ok_or("member request")?;
             let published_law = std::mem::replace(&mut member.law, live_law);
             let published_operation = std::mem::replace(&mut member.operation, live_operation);
@@ -816,198 +1665,5 @@ fn retained_sincos_published_admission() -> TestResult {
     }
     run!(f32, Published32, Composite32, Binary32, 0.000_000_3_f32);
     run!(f64, Published64, Composite64, Binary64, 5e-16_f64);
-    Ok(())
-}
-/// Fresh roles share one receiver and retain the exact original target.
-/// ´test:unit:sincos-named-point-receiver´
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the receiver control checks construction and all resource boundaries together"
-)]
-fn sincos_named_point_receiver() -> TestResult {
-    let (owner, original, _) = original()?;
-    let (binding, source, _, _) = source(&owner, &original, true)?;
-    let sine = Rc::new(CheckedTrigLowering::new(
-        &owner,
-        TrigApplication::builtin(TrigBuiltin::Sine, &original),
-        &mut Budget::new(limits())?,
-    )?);
-    let bindings = [binding];
-    let functions = [Rc::clone(&sine)];
-    let mut budget = Budget::new(limits())?;
-    let point = CheckedSincosNamedPoint::new(
-        &owner,
-        Rc::clone(&source),
-        &original,
-        &bindings,
-        &functions,
-        [1, 1],
-        &[(0, 0)],
-        &mut budget,
-    )?;
-    assert_eq!(budget.usage().work, 15_804);
-    assert_eq!(point.retained_bytes(), 8_428);
-    assert_eq!(point.outputs().len(), 5);
-    for (symbol, role) in point.outputs().iter().zip([
-        NamedPointRole::Center,
-        NamedPointRole::Total,
-        NamedPointRole::Error,
-        NamedPointRole::Lower,
-        NamedPointRole::Upper,
-    ]) {
-        let target = symbol
-            .named_point_target()
-            .ok_or("missing named-point target")?;
-        assert_eq!(target.role(), role);
-        assert_eq!(target.function(), 0);
-        assert_eq!(target.entries(), &[(0, 0)]);
-        assert_eq!(target.source_leaves(), &[0]);
-        assert!(target.same_origin(&point));
-        assert!(symbol.shares_graph(&point.outputs()[0]));
-    }
-    assert_eq!(point.outputs()[1].target(), Some(point.outputs()[0].node()));
-    assert_eq!(point.outputs()[2].target(), Some(point.outputs()[0].node()));
-    for (index, left) in point.outputs().iter().enumerate() {
-        for right in &point.outputs()[..index] {
-            assert_ne!(left.node(), right.node());
-        }
-    }
-    let cosine = Rc::new(CheckedTrigLowering::new(
-        &owner,
-        TrigApplication::builtin(TrigBuiltin::Cosine, &original),
-        &mut Budget::new(limits())?,
-    )?);
-    let pair = CheckedSincosNamedPoint::new(
-        &owner,
-        Rc::clone(point.source()),
-        &original,
-        &bindings,
-        &[Rc::clone(&sine), Rc::clone(&cosine)],
-        [1, 1],
-        &[(0, 0)],
-        &mut Budget::new(limits())?,
-    )?;
-    assert_eq!(pair.outputs().len(), 10);
-    for (index, left) in pair.outputs().iter().enumerate() {
-        for right in &pair.outputs()[..index] {
-            assert_ne!(left.node(), right.node());
-        }
-    }
-    assert!(matches!(
-        CheckedSincosNamedPoint::new(
-            &owner,
-            Rc::clone(point.source()),
-            &original,
-            &bindings,
-            &[Rc::clone(&cosine), Rc::clone(&sine)],
-            [1, 1],
-            &[(0, 0)],
-            &mut Budget::new(limits())?,
-        ),
-        Err(NamedPointError::Correspondence)
-    ));
-    // This fixture's angle input cannot form a checked arctangent lowering.
-    assert!(matches!(
-        CheckedTrigLowering::new(
-            &owner,
-            TrigApplication::builtin(TrigBuiltin::Arctangent, &original),
-            &mut Budget::new(limits())?,
-        ),
-        Err(nrz_bindings::TrigLoweringError::KindMismatch)
-    ));
-    for (shape, entries) in [
-        ([0, 1], vec![(0, 0)]),
-        ([1, 2], vec![(0, 0)]),
-        ([2, 1], vec![(0, 0)]),
-        ([1, 1], vec![(0, 1)]),
-        ([1, 1], vec![(0, 0), (0, 0)]),
-    ] {
-        assert!(matches!(
-            CheckedSincosNamedPoint::new(
-                &owner,
-                Rc::clone(&source),
-                &original,
-                &bindings,
-                &functions,
-                shape,
-                &entries,
-                &mut Budget::new(limits())?,
-            ),
-            Err(NamedPointError::Correspondence)
-        ));
-    }
-    let mut short_work = limits();
-    short_work.work = 15_803;
-    let error = CheckedSincosNamedPoint::new(
-        &owner,
-        Rc::clone(&source),
-        &original,
-        &bindings,
-        &functions,
-        [1, 1],
-        &[(0, 0)],
-        &mut Budget::new(short_work)?,
-    )
-    .err()
-    .ok_or("one-below Work accepted")?;
-    assert!(
-        matches!(&error, NamedPointError::Admission(nrz_bindings::AdmissionError::Algebra(fault))
-        if matches!(fault.kind, FaultKind::Exhausted { budget: BudgetKind::Work, limit: 15_803, needed: 15_804, .. })),
-        "{error:?}"
-    );
-    let mut short_bytes = limits();
-    short_bytes.output_bytes = 8_427;
-    let error = CheckedSincosNamedPoint::new(
-        &owner,
-        source,
-        &original,
-        &bindings,
-        &functions,
-        [1, 1],
-        &[(0, 0)],
-        &mut Budget::new(short_bytes)?,
-    )
-    .err()
-    .ok_or("one-below output bytes accepted")?;
-    assert!(
-        matches!(error, NamedPointError::Algebra(fault) if matches!(fault.kind,
-        FaultKind::Exhausted { budget: BudgetKind::OutputBytes, .. }))
-    );
-    let another = CheckedSincosNamedPoint::new(
-        &owner,
-        Rc::clone(point.source()),
-        &original,
-        &bindings,
-        &functions,
-        [1, 1],
-        &[(0, 0)],
-        &mut Budget::new(limits())?,
-    )?;
-    assert!(!point.outputs()[0].shares_graph(&another.outputs()[0]));
-    assert!(
-        !point.outputs()[0]
-            .named_point_target()
-            .ok_or("missing target")?
-            .same_origin(&another)
-    );
-    assert!(matches!(
-        point.check_expected(&owner, &original, point.source(), &functions, &[(0, 1)]),
-        Err(NamedPointError::Correspondence)
-    ));
-    let (foreign, foreign_original, _) = super::original()?;
-    assert!(matches!(
-        CheckedSincosNamedPoint::new(
-            &foreign,
-            Rc::clone(point.source()),
-            &foreign_original,
-            &bindings,
-            &functions,
-            [1, 1],
-            &[(0, 0)],
-            &mut Budget::new(limits())?,
-        ),
-        Err(NamedPointError::Correspondence)
-    ));
     Ok(())
 }

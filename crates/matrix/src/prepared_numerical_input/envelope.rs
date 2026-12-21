@@ -35,7 +35,6 @@ pub(super) struct NodeEnvelope<P: Scalar> {
 
 /// Every intermediate is retained so native cells can guard the same schedule.
 #[derive(Debug)]
-#[expect(dead_code, reason = "masked traversal reads frozen root guards")]
 pub(super) struct FrozenInputEnvelope<P: Scalar> {
     /// Ordered node guards in the checked schedule.
     nodes: Vec<NodeEnvelope<P>>,
@@ -112,6 +111,62 @@ fn node<P: Scalar>(
 }
 
 impl<P: Scalar + 'static> FrozenInputEnvelope<P> {
+    /// Guard one native value against a frozen tile image and pointwise width.
+    pub(super) fn admits(
+        value: Enclosure<P>,
+        bound: NumericalInputEnvelope<P>,
+    ) -> Result<(), NumericalInputFailure> {
+        if value.lower() < bound.domain.lower()
+            || value.upper() > bound.domain.upper()
+            || width(value)? > bound.diameter
+        {
+            return Err(NumericalInputFailure::Original);
+        }
+        Ok(())
+    }
+
+    /// Guard one checked schedule node after its native operation.
+    pub(super) fn admits_node(
+        &self,
+        index: usize,
+        value: Enclosure<P>,
+    ) -> Result<(), NumericalInputFailure> {
+        let bound = self
+            .nodes
+            .get(index)
+            .ok_or(NumericalInputFailure::Original)?;
+        Self::admits(
+            value,
+            NumericalInputEnvelope {
+                domain: bound.domain,
+                diameter: bound.diameter,
+            },
+        )
+    }
+
+    /// Rational nodes use their already imported outward constant enclosure.
+    pub(super) fn constant(&self, index: usize) -> Result<Enclosure<P>, NumericalInputFailure> {
+        self.nodes
+            .get(index)
+            .map(|bound| bound.domain)
+            .ok_or(NumericalInputFailure::Original)
+    }
+
+    /// Apply the retained coherent-to-original conversion and guard its result.
+    pub(super) fn finish_point(
+        &self,
+        coherent: Enclosure<P>,
+        context: &ArithmeticContext,
+    ) -> Result<Enclosure<P>, NumericalInputFailure> {
+        Self::admits(coherent, self.coherent())?;
+        let result = match self.conversion {
+            Some(conversion) => conversion.apply(coherent, context)?,
+            None => coherent,
+        };
+        Self::admits(result, self.root())?;
+        Ok(coherent)
+    }
+
     /// Propagate one declared source envelope through its imported affine conversion.
     pub(super) fn convert_leaf(
         leaf: NumericalInputEnvelope<P>,
@@ -292,7 +347,6 @@ impl<P: Scalar + 'static> FrozenInputEnvelope<P> {
         })
     }
 
-    #[expect(dead_code, reason = "masked traversal reads the converted root")]
     /// Final original-coordinate envelope retained for native domain checking.
     pub(crate) const fn root(&self) -> NumericalInputEnvelope<P> {
         NumericalInputEnvelope {

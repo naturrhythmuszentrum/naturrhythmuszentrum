@@ -5,11 +5,18 @@ mod admission;
 mod operation;
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "masked execution reads the admitted records")
+    expect(dead_code, reason = "masked traversal follows the admitted payload")
 )]
 pub(in crate::loan) mod payload;
 mod retention;
-mod stages;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "masked admission will prepay these bounded stages"
+    )
+)]
+pub(in crate::loan) mod stages;
 #[cfg(test)]
 mod tests;
 
@@ -24,11 +31,76 @@ use crate::{
 use nrz_bindings::readings::algebra::{CriticalRows, WaveformSupport};
 use nrz_bindings::{CheckedDeclarations, CheckedNumericalInputSources, LcWaveformBinding};
 use nrz_scalar::{
-    ArithmeticContext, Scalar, SincosCriticalGuard, SincosFailure, SincosInputStratum, SincosOutput,
+    ArithmeticContext, Enclosure, Scalar, SincosCriticalGuard, SincosFailure, SincosInputStratum,
+    SincosOutput,
 };
 use std::rc::Rc;
 
 pub use operation::PreparedSincosOperation;
+pub(crate) use payload::SincosPublishedDependency;
+
+/// Authenticate the sealed singleton member before general publication moves it.
+/// # Errors
+/// Refuses any other member form, changed historical source, incomplete role or
+/// uncoupled result while returning the original loan to its caller.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the validator borrows the existing general owner without copying it"
+)]
+pub(in crate::loan) fn validate_named_point_publication(
+    payload: &payload::RetainedPayload,
+    external: &[super::GeneralExternalUse],
+    inventory: &nrz_bindings::ManagedInventory,
+    selected: &[nrz_bindings::ManagedSymbol],
+    account: u64,
+    demanded: bool,
+    ready: bool,
+    components_complete: bool,
+    budget: &mut nrz_bindings::Budget,
+) -> Result<(), LoanError> {
+    let operation = payload.operation.as_ref().ok_or(LoanError::WrongLoan)?;
+    let _named = operation
+        .named_point()
+        .ok_or(LoanError::UnsupportedContract)?;
+    if !demanded || !ready || !components_complete {
+        return Err(LoanError::CoverageMismatch);
+    }
+    let attachment = payload.law.sincos()?;
+    attachment.validate()?;
+    let law = attachment.law();
+    operation.authenticate(law, budget)?;
+    operation.authenticate_named_point(inventory, selected, budget)?;
+    if !law.recheck_dependencies(&payload.dependencies, external, account, budget)? {
+        return Err(LoanError::CoverageMismatch);
+    }
+    let records = payload
+        .records
+        .try_borrow()
+        .map_err(|_| LoanError::WrongLoan)?;
+    let expected_points = payload::PointRecord::named(payload.dependencies.len());
+    let completed = match &*records {
+        payload::NativeRecords::Binary32(records) => {
+            records.outcomes.first() == Some(&payload::CellOutcome::Completed)
+                && records
+                    .points
+                    .iter()
+                    .zip(expected_points)
+                    .all(|(point, expected)| point.matches_selection(&expected))
+        }
+        payload::NativeRecords::Binary64(records) => {
+            records.outcomes.first() == Some(&payload::CellOutcome::Completed)
+                && records
+                    .points
+                    .iter()
+                    .zip(expected_points)
+                    .all(|(point, expected)| point.matches_selection(&expected))
+        }
+    };
+    if !completed {
+        return Err(LoanError::CoverageMismatch);
+    }
+    Ok(())
+}
 
 /// The first allocated schedule covers 2*12+1 quarter-turn quadrants.
 const CRITICAL_ROWS: usize = 25;
@@ -222,12 +294,82 @@ impl NativeLaw {
         }
     }
 
+    /// Authenticate direct dependencies against the retained published map.
+    /// # Errors
+    /// Refuses a foreign account, format or selected source.
+    fn preflight_dependencies(
+        &self,
+        capacity: usize,
+        components: usize,
+        dependencies: &[SincosPublishedDependency],
+        uses: &[super::GeneralInputUse],
+        account: u64,
+        budget: &mut nrz_bindings::Budget,
+    ) -> Result<bool, LoanError> {
+        match self {
+            Self::Binary32(law) => law.preflight_dependencies(
+                capacity,
+                components,
+                dependencies,
+                uses,
+                account,
+                budget,
+            ),
+            Self::Binary64(law) => law.preflight_dependencies(
+                capacity,
+                components,
+                dependencies,
+                uses,
+                account,
+                budget,
+            ),
+        }
+    }
+
+    /// Repeat direct dependency authentication against retained historical uses.
+    fn recheck_dependencies(
+        &self,
+        capacity: usize,
+        components: usize,
+        dependencies: &[SincosPublishedDependency],
+        uses: &[super::GeneralExternalUse],
+        account: u64,
+        budget: &mut nrz_bindings::Budget,
+    ) -> Result<bool, LoanError> {
+        match self {
+            Self::Binary32(law) => {
+                law.recheck_dependencies(capacity, components, dependencies, uses, account, budget)
+            }
+            Self::Binary64(law) => {
+                law.recheck_dependencies(capacity, components, dependencies, uses, account, budget)
+            }
+        }
+    }
+
     /// Only a published map needs its incidence inventory before the native plan.
     const fn has_published_map(&self) -> bool {
         match self {
             Self::Binary32(law) => law.has_published_map(),
             Self::Binary64(law) => law.has_published_map(),
         }
+    }
+
+    /// Simultaneous leaf and node scratch of the retained published point map.
+    fn published_point_scratch_slots(&self) -> Result<usize, LoanError> {
+        match self {
+            Self::Binary32(law) => law.published_point_scratch_slots(),
+            Self::Binary64(law) => law.published_point_scratch_slots(),
+        }
+        .map_err(|_| LoanError::UnsupportedContract)
+    }
+
+    /// One frozen map pass excluding separately prepaid scalar loads.
+    fn published_point_work(&self) -> Result<u64, LoanError> {
+        match self {
+            Self::Binary32(law) => law.published_point_work(),
+            Self::Binary64(law) => law.published_point_work(),
+        }
+        .map_err(|_| LoanError::UnsupportedContract)
     }
 }
 
@@ -239,16 +381,8 @@ impl NativeLaw {
 )]
 enum NativeGuards {
     /// Binary32 outward imports.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "masked traversal follows this owner slice")
-    )]
     Binary32([Option<SincosCriticalGuard<f32>>; CRITICAL_ROWS]),
     /// Binary64 outward imports.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "masked traversal follows this owner slice")
-    )]
     Binary64([Option<SincosCriticalGuard<f64>>; CRITICAL_ROWS]),
 }
 
@@ -262,10 +396,6 @@ struct FrozenLaw {
     /// Complete bounded critical-row inventory for that support.
     critical: CriticalRows,
     /// Guard bounds imported outward through the shared native input importer.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "masked traversal follows this owner slice")
-    )]
     guards: NativeGuards,
     /// Immutable original and program metadata compared at each use.
     seal: Seal,
@@ -367,9 +497,119 @@ impl RetainedSincos {
         )
     }
 
+    /// Authenticate one named point's direct published dependencies.
+    /// # Errors
+    /// Refuses an incomplete use, wrong map or foreign source.
+    pub(in crate::loan) fn preflight_dependencies(
+        &self,
+        capacity: usize,
+        components: usize,
+        dependencies: &[SincosPublishedDependency],
+        uses: &[super::GeneralInputUse],
+        account: u64,
+        budget: &mut nrz_bindings::Budget,
+    ) -> Result<bool, LoanError> {
+        self.frozen()?.native.preflight_dependencies(
+            capacity,
+            components,
+            dependencies,
+            uses,
+            account,
+            budget,
+        )
+    }
+
+    /// Recheck the retained published version before a completed result escapes.
+    pub(in crate::loan) fn recheck_dependencies(
+        &self,
+        dependencies: &[SincosPublishedDependency],
+        uses: &[super::GeneralExternalUse],
+        account: u64,
+        budget: &mut nrz_bindings::Budget,
+    ) -> Result<bool, LoanError> {
+        self.frozen()?
+            .native
+            .recheck_dependencies(1, 1, dependencies, uses, account, budget)
+    }
+
     /// Whether this funded law seals a published source map.
     pub(in crate::loan) fn has_published_map(&self) -> Result<bool, LoanError> {
         Ok(self.frozen()?.native.has_published_map())
+    }
+
+    /// Point scratch is a property of the frozen numerical source schedule.
+    pub(in crate::loan) fn published_point_scratch_slots(&self) -> Result<usize, LoanError> {
+        self.frozen()?.native.published_point_scratch_slots()
+    }
+
+    /// One frozen map pass on the caller ledger.
+    pub(in crate::loan) fn published_point_work(&self) -> Result<u64, LoanError> {
+        self.frozen()?.native.published_point_work()
+    }
+
+    /// Borrow the two checked operations used by this frozen native candidate.
+    ///
+    /// The named-point declaration must retain these same shared lowerings so
+    /// its role attachments cite the candidate's producing graph by identity.
+    /// # Errors
+    /// Refuses a moved or invalid retained owner.
+    pub fn checked_functions(
+        &self,
+    ) -> Result<
+        (
+            &Rc<nrz_bindings::CheckedTrigLowering>,
+            &Rc<nrz_bindings::CheckedTrigLowering>,
+        ),
+        LoanError,
+    > {
+        match &self.frozen()?.native {
+            NativeLaw::Binary32(law) => Ok(law.originals()),
+            NativeLaw::Binary64(law) => Ok(law.originals()),
+        }
+    }
+
+    /// Evaluate one already authenticated published binary32 named point.
+    /// # Errors
+    /// Refuses a foreign format, frozen point guard or native schedule.
+    pub(in crate::loan) fn evaluate_published_f32<F>(
+        &self,
+        context: &ArithmeticContext,
+        scratch: &mut Vec<Enclosure<f32>>,
+        load: F,
+    ) -> Result<(Enclosure<f32>, SincosOutput<f32>), PreparedTrigFailure>
+    where
+        F: FnMut(usize, usize) -> Result<(f32, f32), crate::NumericalInputFailure>,
+    {
+        let NativeLaw::Binary32(law) = &self
+            .frozen()
+            .map_err(|_| PreparedTrigFailure::ScheduleMismatch)?
+            .native
+        else {
+            return Err(PreparedTrigFailure::ScheduleMismatch);
+        };
+        law.apply_published_point(context, scratch, load)
+    }
+
+    /// Evaluate one already authenticated published binary64 named point.
+    /// # Errors
+    /// Refuses a foreign format, frozen point guard or native schedule.
+    pub(in crate::loan) fn evaluate_published_f64<F>(
+        &self,
+        context: &ArithmeticContext,
+        scratch: &mut Vec<Enclosure<f64>>,
+        load: F,
+    ) -> Result<(Enclosure<f64>, SincosOutput<f64>), PreparedTrigFailure>
+    where
+        F: FnMut(usize, usize) -> Result<(f64, f64), crate::NumericalInputFailure>,
+    {
+        let NativeLaw::Binary64(law) = &self
+            .frozen()
+            .map_err(|_| PreparedTrigFailure::ScheduleMismatch)?
+            .native
+        else {
+            return Err(PreparedTrigFailure::ScheduleMismatch);
+        };
+        law.apply_published_point(context, scratch, load)
     }
 
     /// The exact owner associated with this funded use.
@@ -380,6 +620,34 @@ impl RetainedSincos {
     /// The fully paired immutable checked evidence.
     fn frozen(&self) -> Result<&FrozenLaw, LoanError> {
         self.owner()?.payload.as_ref().ok_or(LoanError::WrongLoan)
+    }
+
+    /// Borrow the exact support and complete critical inventory of this use.
+    pub(in crate::loan) fn critical_support(
+        &self,
+    ) -> Result<(&WaveformSupport, &CriticalRows), LoanError> {
+        let frozen = self.frozen()?;
+        Ok((&frozen.support, &frozen.critical))
+    }
+
+    /// Borrow only the matching fixed-format native comparison guards.
+    pub(in crate::loan) fn guards_f32(
+        &self,
+    ) -> Result<&[Option<SincosCriticalGuard<f32>>; CRITICAL_ROWS], LoanError> {
+        let NativeGuards::Binary32(guards) = &self.frozen()?.guards else {
+            return Err(LoanError::TargetMismatch);
+        };
+        Ok(guards)
+    }
+
+    /// Borrow only the matching fixed-format native comparison guards.
+    pub(in crate::loan) fn guards_f64(
+        &self,
+    ) -> Result<&[Option<SincosCriticalGuard<f64>>; CRITICAL_ROWS], LoanError> {
+        let NativeGuards::Binary64(guards) = &self.frozen()?.guards else {
+            return Err(LoanError::TargetMismatch);
+        };
+        Ok(guards)
     }
 
     /// Evaluate one retained binary32 source row through this funded use.
@@ -538,6 +806,11 @@ pub(in crate::loan) struct Attachment {
 }
 
 impl Attachment {
+    /// Borrow the already funded immutable law for the admitted traversal.
+    pub(in crate::loan) const fn law(&self) -> &RetainedSincos {
+        &self.law
+    }
+
     /// Prepay and authenticate the use before any application allocation.
     pub(in crate::loan) fn prepare_validation(
         law: &RetainedSincos,

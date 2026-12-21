@@ -95,12 +95,14 @@ pub use registry::{
     ProducerOutcome, PublicationReceipt, QualifiedMaskVersion,
 };
 pub(crate) use registry::{
-    GeneralChannelDescriptor, GeneralRootDescriptor, ManagedDescriptor, Registry,
+    GeneralChannelDescriptor, GeneralExternalUse, GeneralRootDescriptor, ManagedDescriptor,
+    Registry,
 };
 pub use retained_dyadic_power::{
     RetainedDyadicPower, RetainedDyadicPowerError, RetainedDyadicPowerInventory,
 };
 pub use retained_expm1::{RetainedExpm1, RetainedExpm1Error, RetainedExpm1Inventory};
+pub(crate) use retained_sincos::SincosPublishedDependency;
 pub use retained_sincos::{
     PreparedSincosOperation, RetainedSincos, RetainedSincosError, SincosPreparationSpec,
 };

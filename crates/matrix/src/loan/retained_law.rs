@@ -106,13 +106,6 @@ impl RetainedLawAttachment {
     }
 
     /// Borrow the sine/cosine law after rejecting another member kind.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "general sine cosine admission follows this owner slice"
-        )
-    )]
     pub(in crate::loan) const fn sincos(&self) -> Result<&retained_sincos::Attachment, LoanError> {
         match &self.law {
             Some(RetainedLaw::Sincos(law)) => Ok(law),

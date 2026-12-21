@@ -266,24 +266,22 @@ fn prepare<P: PublishedFormat>() -> TestResult {
     assert!(map.coherent_envelope().domain.upper().get() >= P::from_u8(2));
     assert!(map.coherent_envelope().diameter > P::ZERO);
     assert!(map.direct_bytes() > 0);
-    let output_pin = map.direct_bytes()
-        + u64::try_from(std::mem::size_of::<NumericalInputEnvelope<P>>() + nodes.len())?
-        + 1;
+    let output_pin = map.direct_bytes();
     assert_eq!(resources.usage().work, 351);
     assert_eq!(
         output_pin,
         if std::mem::size_of::<P>() == 4 {
-            467
+            487
         } else {
-            575
+            595
         }
     );
     assert_eq!(
         output_pin - 1,
         if std::mem::size_of::<P>() == 4 {
-            466
+            486
         } else {
-            574
+            594
         }
     );
     let mut short_work = Budget::new(Limits {
@@ -300,7 +298,7 @@ fn prepare<P: PublishedFormat>() -> TestResult {
     );
     assert!(matches!(
         refused,
-        Err(NumericalInputFailure::Exact(ref fault)) if matches!(fault.kind,
+        Err(NumericalInputFailure::Exact(fault)) if matches!(fault.kind,
             FaultKind::Exhausted { budget: BudgetKind::Work, .. })
     ));
     let mut short_bytes = Budget::new(Limits {
@@ -315,11 +313,14 @@ fn prepare<P: PublishedFormat>() -> TestResult {
         &arithmetic,
         &mut short_bytes,
     );
-    assert!(matches!(
-        refused,
-        Err(NumericalInputFailure::Exact(ref fault)) if matches!(fault.kind,
-            FaultKind::Exhausted { budget: BudgetKind::OutputBytes, .. })
-    ));
+    assert!(
+        matches!(
+            &refused,
+            Err(NumericalInputFailure::Exact(fault)) if matches!(fault.kind,
+                FaultKind::Exhausted { budget: BudgetKind::OutputBytes, .. })
+        ),
+        "one-below map output limit accepted"
+    );
     let coordinate = CheckedTrigLowering::new(
         &owner,
         TrigApplication::builtin(TrigBuiltin::Sine, &original),

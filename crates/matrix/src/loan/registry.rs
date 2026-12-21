@@ -903,7 +903,7 @@ pub(super) struct GeneralQualifiedMaskVersion {
 }
 /// Every external use keeps its own published numerical ancestor alive.
 #[derive(Debug)]
-pub(super) enum GeneralExternalUse {
+pub(crate) enum GeneralExternalUse {
     /// Existing fixed published use.
     Fixed(super::reader::RecordPin),
     /// General published use with its compact witness.
@@ -918,8 +918,76 @@ pub enum GeneralTargetChannel {
     General(usize),
 }
 impl GeneralExternalUse {
+    /// Two separately funded uses may share one immutable published bundle.
+    pub(crate) fn same_publication(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Fixed(left), Self::Fixed(right)) => left
+                .record
+                .payload
+                .as_ref()
+                .zip(right.record.payload.as_ref())
+                .is_some_and(|(left, right)| Rc::ptr_eq(&left.bundle, &right.bundle)),
+            (Self::General(left), Self::General(right)) => Rc::ptr_eq(&left.bundle, &right.bundle),
+            _ => false,
+        }
+    }
+
+    /// Original funded account retained beside this historical source use.
+    pub(crate) fn original_account(&self) -> Result<u64, LoanError> {
+        match self {
+            Self::Fixed(pin) => pin.record.payload.as_ref().map(|payload| payload.account),
+            Self::General(record) => Some(record.account),
+        }
+        .ok_or(LoanError::WrongLoan)
+    }
+
+    /// Authenticate a selected historical scalar format without a new use edge.
+    pub(crate) fn selected_format(
+        &self,
+        selected: GeneralTargetChannel,
+    ) -> Result<crate::storage::Format, LoanError> {
+        match (self, selected) {
+            (Self::Fixed(pin), GeneralTargetChannel::Fixed(_)) => {
+                pin.record.payload.as_ref().and_then(|payload| {
+                    payload
+                        .bundle
+                        .payload
+                        .as_ref()
+                        .map(|bundle| bundle.identity.format)
+                })
+            }
+            (Self::General(record), GeneralTargetChannel::General(channel)) => record
+                .bundle
+                .payload
+                .get()
+                .and_then(|bundle| bundle.channels.get(channel).map(|item| item.format)),
+            _ => return Err(LoanError::TargetMismatch),
+        }
+        .ok_or(LoanError::WrongLoan)
+    }
+
+    /// Load one already prepaid component after source preflight and readiness.
+    pub(super) fn read_named_point<P: nrz_scalar::Scalar + 'static>(
+        &self,
+        selected: GeneralTargetChannel,
+        entry: usize,
+    ) -> Result<P, LoanError> {
+        match (self, selected) {
+            (Self::Fixed(pin), GeneralTargetChannel::Fixed(channel)) => {
+                pin.read_named_point::<P>(channel, entry)
+            }
+            (Self::General(record), GeneralTargetChannel::General(channel)) => record
+                .bundle
+                .payload
+                .get()
+                .ok_or(LoanError::WrongLoan)?
+                .read_component::<P>(channel, entry, 0),
+            _ => Err(LoanError::TargetMismatch),
+        }
+    }
+
     /// Authenticate original target and qualified historical coverage through the retained use.
-    pub(super) fn qualified_external(
+    pub(crate) fn qualified_external(
         &self,
         selected: GeneralTargetChannel,
         symbol: &nrz_bindings::ManagedSymbol,
@@ -938,7 +1006,7 @@ impl GeneralExternalUse {
 }
 /// An independent general use has its own debit witness, not a fixed pin-index row.
 #[derive(Debug)]
-pub(super) struct GeneralUseRecord {
+pub(crate) struct GeneralUseRecord {
     /// Nonreused use-header identity.
     pub(super) identity: u64,
     /// Original continuation account.

@@ -6,7 +6,7 @@ use crate::{
     CellAxis, Extent, Heap,
     loan::{
         ExecutionAccount, GeneralTileDeclaration, LoanError, charge,
-        payload::{LoanChannel, set},
+        payload::{LoanChannel, bit, set},
         registry::{
             CleanupReceipt, GeneralBundleOwner, GeneralChannelOccupation, GeneralExternalUse,
             GeneralIdentity, GeneralLiveness, GeneralLoanTicket, GeneralPublishedChannel,
@@ -16,7 +16,8 @@ use crate::{
     mask::storage::{LayoutRecord, MaskRecord},
     storage::Format,
 };
-use nrz_scalar::Scalar;
+use nrz_bindings::TrigBuiltin;
+use nrz_scalar::{ArithmeticContext, Enclosure, Finite, Scalar, SincosCriticalStatus};
 use std::rc::Rc;
 
 /// General admission returns the sole writable owner or the intact request with a typed refusal.
@@ -112,6 +113,269 @@ pub(super) struct GeneralCore {
     pub(super) witness: Rc<GeneralLiveness>,
 }
 impl OwnedGeneralLoan {
+    /// Evaluate the checked singleton published sine/cosine member in place.
+    ///
+    /// A refused numerical point records its cell outcome and leaves the owner
+    /// available for inspection, repair or cancellation. Admission owns all
+    /// point scratch and sidecar capacity before this entry is reached.
+    /// # Errors
+    /// Refuses a foreign account, absent named declaration, malformed retained
+    /// source or exhausted traversal Work before any selected load or output write.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the two formats share one atomic named-point traversal"
+    )]
+    pub fn evaluate_named_point_sincos(
+        &mut self,
+        context: &ArithmeticContext,
+        account: &mut ExecutionAccount,
+    ) -> Result<(), LoanError> {
+        use crate::loan::retained_sincos::{
+            payload::{CellOutcome, NativeRecords, NativeScratch, PointRecord, RefusalStage},
+            stages,
+        };
+        use nrz_bindings::readings::algebra::Location;
+
+        account.authenticate(self.core.identity.account)?;
+        let detached = self.sincos.as_mut().ok_or(LoanError::UnsupportedContract)?;
+        let payload = self.core.bundle.sincos.get().ok_or(LoanError::WrongLoan)?;
+        let attachment = payload.law.sincos()?;
+        attachment.validate()?;
+        let law = attachment.law();
+        let operation = payload.operation.as_ref().ok_or(LoanError::WrongLoan)?;
+        let named = operation
+            .named_point()
+            .ok_or(LoanError::UnsupportedContract)?;
+        if detached.demand.len() != 1
+            || detached.ready.len() != 1
+            || payload.dependencies.is_empty()
+            || named.entries() != [(0, 0)]
+        {
+            return Err(LoanError::UnsupportedContract);
+        }
+        let ready = bit(&detached.ready, 0);
+        account.ledger.with_work_phase(
+            crate::loan::FAMILY,
+            "named sine cosine traversal",
+            |budget| {
+                operation.authenticate(law, budget)?;
+                if ready {
+                    stages::prepay_evaluation(payload.plan, budget)?;
+                    let map_work = law
+                        .published_point_work()?
+                        .checked_mul(3)
+                        .ok_or(LoanError::CountOverflow)?;
+                    budget.work(map_work, Location::new("named sine cosine point map"))?;
+                } else {
+                    budget.work(
+                        u64::try_from(self.core.channels.len() + 1)
+                            .map_err(|_| LoanError::CountOverflow)?,
+                        Location::new("named sine cosine ready scan"),
+                    )?;
+                }
+                Ok::<(), LoanError>(())
+            },
+        )?;
+        if !bit(&detached.demand, 0) {
+            return Ok(());
+        }
+        let mut record_set = payload
+            .records
+            .try_borrow_mut()
+            .map_err(|_| LoanError::WrongLoan)?;
+        if !ready {
+            let records = match &mut *record_set {
+                NativeRecords::Binary32(records) => &mut records.outcomes,
+                NativeRecords::Binary64(records) => &mut records.outcomes,
+            };
+            records[0] = CellOutcome::MissingInput;
+            return Ok(());
+        }
+        let expected_points = PointRecord::named(payload.dependencies.len());
+        macro_rules! evaluate {
+            ($float:ty, $scratch:ident, $records:ident, $guards:ident, $method:ident) => {{
+                let NativeScratch::$scratch(scratch) = &mut detached.scratch else {
+                    return Err(LoanError::WrongLoan);
+                };
+                let NativeRecords::$records(records) = &mut *record_set else {
+                    return Err(LoanError::WrongLoan);
+                };
+                if !records
+                    .points
+                    .iter()
+                    .zip(expected_points)
+                    .all(|(point, expected)| point.matches_selection(&expected))
+                {
+                    return Err(LoanError::TargetMismatch);
+                }
+                records.outcomes[0] = CellOutcome::Pending;
+                let mut results = [None; 3];
+                let mut argument = None;
+                for (point_index, slot) in results.iter_mut().enumerate() {
+                    let result = law.$method(context, scratch, |leaf, entry| {
+                        let dependency = payload
+                            .dependencies
+                            .get(leaf)
+                            .ok_or(crate::NumericalInputFailure::Original)?;
+                        let load = |selection: crate::loan::ExternalPinSelection| {
+                            if entry != 0 {
+                                return Err(LoanError::LayoutMismatch);
+                            }
+                            self.core
+                                .external
+                                .get(selection.use_ordinal())
+                                .ok_or(LoanError::TargetMismatch)?
+                                .read_named_point::<$float>(selection.channel(), entry)
+                        };
+                        let value = load(dependency.value)
+                            .map_err(|_| crate::NumericalInputFailure::Original)?;
+                        let error = load(dependency.error)
+                            .map_err(|_| crate::NumericalInputFailure::Original)?;
+                        Ok((value, error))
+                    });
+                    let (input, output) = match result {
+                        Ok(result) => result,
+                        Err(error) => {
+                            let cause = match error {
+                                crate::PreparedTrigFailure::Native(cause) => Some(cause),
+                                _ => None,
+                            };
+                            records.outcomes[0] = CellOutcome::Refused {
+                                component: 0,
+                                stage: RefusalStage::Point,
+                                cause,
+                                critical_row: None,
+                            };
+                            return Ok(());
+                        }
+                    };
+                    argument = Some(input);
+                    records.points[point_index].active =
+                        u8::try_from(output.alternatives.iter().flatten().count())
+                            .map_err(|_| LoanError::CountOverflow)?;
+                    for (alternative, value) in output.alternatives.iter().enumerate() {
+                        records.alternatives[2 * point_index + alternative] = *value;
+                    }
+                    *slot = Some(output);
+                }
+                let input = argument.ok_or(LoanError::WrongLoan)?;
+                let guards = law.$guards()?;
+                let (_, rows) = law.critical_support()?;
+                for (row, guard) in guards.iter().take(rows.rows().len()).enumerate() {
+                    let component = rows.rows()[row].component();
+                    let requested =
+                        named
+                            .functions()
+                            .iter()
+                            .any(|lowering| match lowering.builtin() {
+                                TrigBuiltin::Sine => {
+                                    component
+                                        == nrz_bindings::readings::algebra::CriticalComponent::Sine
+                                }
+                                TrigBuiltin::Cosine => component
+                                    == nrz_bindings::readings::algebra::CriticalComponent::Cosine,
+                                TrigBuiltin::Arctangent => false,
+                            });
+                    if !requested {
+                        continue;
+                    }
+                    let status = guard
+                        .as_ref()
+                        .ok_or(LoanError::WrongLoan)?
+                        .classify(input, input, true, true);
+                    records.critical[row].row = row;
+                    records.critical[row].active = true;
+                    records.critical[row].status = status;
+                    if status == SincosCriticalStatus::Unresolved {
+                        records.outcomes[0] = CellOutcome::Refused {
+                            component: 0,
+                            stage: RefusalStage::Critical,
+                            cause: None,
+                            critical_row: Some(row),
+                        };
+                        return Ok(());
+                    }
+                }
+                let lower = results[0].ok_or(LoanError::WrongLoan)?;
+                let upper = results[1].ok_or(LoanError::WrongLoan)?;
+                let nominal = results[2].ok_or(LoanError::WrongLoan)?;
+                for (function, lowering) in named.functions().iter().enumerate() {
+                    let select = |output: nrz_scalar::SincosOutput<$float>| match lowering.builtin()
+                    {
+                        TrigBuiltin::Sine => Ok(output.sine),
+                        TrigBuiltin::Cosine => Ok(output.cosine),
+                        TrigBuiltin::Arctangent => Err(LoanError::UnsupportedContract),
+                    };
+                    let lower = select(lower)?.lower();
+                    let upper = select(upper)?.upper();
+                    let nominal = select(nominal)?;
+                    let a = nominal.lower().get();
+                    let b = nominal.upper().get();
+                    let midpoint = if (b - a).is_finite() {
+                        (b - a).mul_add(0.5 as $float, a)
+                    } else {
+                        b.mul_add(0.5 as $float, a * (0.5 as $float))
+                    };
+                    let center =
+                        Finite::new(midpoint).map_err(|_| LoanError::UnsupportedContract)?;
+                    let Ok(image) = Enclosure::new(lower.get(), upper.get()) else {
+                        records.outcomes[0] = CellOutcome::Refused {
+                            component: 0,
+                            stage: RefusalStage::Reading,
+                            cause: None,
+                            critical_row: None,
+                        };
+                        return Ok(());
+                    };
+                    let Ok(total) = image.displacement_from(center, context) else {
+                        records.outcomes[0] = CellOutcome::Refused {
+                            component: 0,
+                            stage: RefusalStage::Reading,
+                            cause: None,
+                            critical_row: None,
+                        };
+                        return Ok(());
+                    };
+                    let Ok(error) = nominal.displacement_from(center, context) else {
+                        records.outcomes[0] = CellOutcome::Refused {
+                            component: 0,
+                            stage: RefusalStage::Reading,
+                            cause: None,
+                            critical_row: None,
+                        };
+                        return Ok(());
+                    };
+                    let total = if total < error { error } else { total };
+                    let values = [
+                        center.get(),
+                        total.get(),
+                        error.get(),
+                        lower.get(),
+                        upper.get(),
+                    ];
+                    for (role, value) in values.into_iter().enumerate() {
+                        store_named_point(&mut self.core.channels[5 * function + role], value)?;
+                    }
+                }
+                records.outcomes[0] = CellOutcome::Completed;
+                Ok(())
+            }};
+        }
+        let format = match (&detached.scratch, &*record_set) {
+            (NativeScratch::Binary32(_), NativeRecords::Binary32(_)) => Format::Binary32,
+            (NativeScratch::Binary64(_), NativeRecords::Binary64(_)) => Format::Binary64,
+            _ => return Err(LoanError::WrongLoan),
+        };
+        match format {
+            Format::Binary32 => {
+                evaluate!(f32, Binary32, Binary32, guards_f32, evaluate_published_f32)
+            }
+            Format::Binary64 => {
+                evaluate!(f64, Binary64, Binary64, guards_f64, evaluate_published_f64)
+            }
+        }
+    }
+
     /// Inspect the common Bundle debit rather than maintaining a member inventory.
     #[cfg(test)]
     pub(in crate::loan) fn sincos_debit(
@@ -225,6 +489,9 @@ impl OwnedGeneralLoan {
         value: P,
         account: &mut ExecutionAccount,
     ) -> Result<(), LoanError> {
+        if self.sincos.is_some() {
+            return Err(LoanError::UnsupportedContract);
+        }
         account.authenticate(self.core.identity.account)?;
         let channel = self
             .core
@@ -261,6 +528,9 @@ impl OwnedGeneralLoan {
         cell: usize,
         account: &mut ExecutionAccount,
     ) -> Result<(), LoanError> {
+        if self.sincos.is_some() {
+            return Err(LoanError::UnsupportedContract);
+        }
         account.authenticate(self.core.identity.account)?;
         let channel = self
             .core
@@ -351,6 +621,23 @@ impl Heap {
         );
         GeneralCancelOutcome::Cancelled(ticket)
     }
+}
+
+/// Store one already prepaid singleton role after full admission authentication.
+fn store_named_point<P: Scalar + 'static>(
+    channel: &mut GeneralLoanChannel,
+    value: P,
+) -> Result<(), LoanError> {
+    if channel.format != Format::of::<P>()
+        || channel.extent.rows() != 1
+        || channel.extent.columns() != 1
+    {
+        return Err(LoanError::LayoutMismatch);
+    }
+    let address = channel.layout.components.index(0, 0)?;
+    channel.payload.matrix.write(address, value)?;
+    set(&mut channel.payload.components, 0, true);
+    Ok(())
 }
 
 /// Private core width is counted in the native owner reservation.

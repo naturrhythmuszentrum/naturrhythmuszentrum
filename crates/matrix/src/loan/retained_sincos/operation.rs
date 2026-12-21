@@ -4,7 +4,10 @@
 use super::{Binding, NativeLaw, RetainedSincos, RetainedSincosError};
 use crate::loan::LoanError;
 use nrz_bindings::readings::algebra::Location;
-use nrz_bindings::{Budget, CheckedExpression, Descriptor, TrigBuiltin};
+use nrz_bindings::{
+    Budget, CheckedExpression, CheckedSincosNamedPoint, Descriptor, ManagedInventory, ManagedRole,
+    ManagedSymbol, NamedPointRole, TrigBuiltin,
+};
 use std::rc::Rc;
 
 /// Fixed wrapper Work for matching the retained use and original occurrence.
@@ -17,6 +20,8 @@ pub struct PreparedSincosOperation {
     original: Rc<CheckedExpression>,
     /// Owner/use and native schedule identity of that original.
     binding: Binding,
+    /// One shared receiving declaration for the singleton published route.
+    named_point: Option<Rc<CheckedSincosNamedPoint>>,
 }
 
 impl PreparedSincosOperation {
@@ -52,7 +57,132 @@ impl PreparedSincosOperation {
         Ok(Self {
             original,
             binding: Binding::of(law)?,
+            named_point: None,
         })
+    }
+
+    /// Attach the exact named-point receiver to this already checked operation.
+    /// # Errors
+    /// Refuses a foreign source map, original or requested function order.
+    pub fn with_named_point(
+        mut self,
+        law: &RetainedSincos,
+        point: Rc<CheckedSincosNamedPoint>,
+    ) -> Result<Self, LoanError> {
+        let frozen = law.frozen()?;
+        let matches = match &frozen.native {
+            NativeLaw::Binary32(native) => native.matches_named_point(&point),
+            NativeLaw::Binary64(native) => native.matches_named_point(&point),
+        };
+        let (targets, sine, cosine) = match &frozen.native {
+            NativeLaw::Binary32(native) => {
+                let (sine, cosine) = native.originals();
+                (
+                    native
+                        .program()
+                        .component_targets()
+                        .map(|(s, c)| (s.is_some(), c.is_some())),
+                    sine,
+                    cosine,
+                )
+            }
+            NativeLaw::Binary64(native) => {
+                let (sine, cosine) = native.originals();
+                (
+                    native
+                        .program()
+                        .component_targets()
+                        .map(|(s, c)| (s.is_some(), c.is_some())),
+                    sine,
+                    cosine,
+                )
+            }
+        };
+        let expected = match targets {
+            Some((true, true)) => {
+                point.functions().len() == 2
+                    && Rc::ptr_eq(&point.functions()[0], sine)
+                    && Rc::ptr_eq(&point.functions()[1], cosine)
+            }
+            Some((true, false)) => {
+                point.functions().len() == 1 && Rc::ptr_eq(&point.functions()[0], sine)
+            }
+            Some((false, true)) => {
+                point.functions().len() == 1 && Rc::ptr_eq(&point.functions()[0], cosine)
+            }
+            _ => false,
+        };
+        if !matches || !expected || !Rc::ptr_eq(point.original(), &self.original) {
+            return Err(LoanError::TargetMismatch);
+        }
+        self.named_point = Some(point);
+        Ok(self)
+    }
+
+    /// Named singleton declaration, if this operation carries one.
+    pub(in crate::loan) const fn named_point(&self) -> Option<&Rc<CheckedSincosNamedPoint>> {
+        self.named_point.as_ref()
+    }
+
+    /// Authenticate all endpoint and nominal role selections before planning.
+    /// # Errors
+    /// Refuses a substituted output channel or a missing original role attachment.
+    pub(in crate::loan) fn authenticate_named_point(
+        &self,
+        inventory: &ManagedInventory,
+        selected: &[ManagedSymbol],
+        budget: &mut Budget,
+    ) -> Result<(), LoanError> {
+        let Some(point) = self.named_point.as_ref() else {
+            return Ok(());
+        };
+        let visits = point
+            .functions()
+            .len()
+            .checked_mul(3)
+            .ok_or(LoanError::CountOverflow)?;
+        budget.work(
+            u64::try_from(visits).map_err(|_| LoanError::CountOverflow)?,
+            AT,
+        )?;
+        if point.entries() != [(0, 0)]
+            || point.outputs().len() != selected.len()
+            || inventory.channels().len() != selected.len()
+        {
+            return Err(LoanError::LayoutMismatch);
+        }
+        for (index, ((expected, actual), channel)) in point
+            .outputs()
+            .iter()
+            .zip(selected)
+            .zip(inventory.channels())
+            .enumerate()
+        {
+            let ManagedSymbol::Quantity(actual) = actual else {
+                return Err(LoanError::TargetMismatch);
+            };
+            let target = actual
+                .named_point_target()
+                .ok_or(LoanError::TargetMismatch)?;
+            let role = match index % 5 {
+                0 => (NamedPointRole::Center, ManagedRole::Value),
+                1 => (NamedPointRole::Total, ManagedRole::DeterministicBound),
+                2 => (NamedPointRole::Error, ManagedRole::NumericalError),
+                3 => (NamedPointRole::Lower, ManagedRole::Value),
+                _ => (NamedPointRole::Upper, ManagedRole::Value),
+            };
+            if expected.node() != actual.node()
+                || !expected.shares_graph(actual)
+                || !target.same_origin(point)
+                || target.role() != role.0
+                || target.function() != index / 5
+                || target.entries() != [(0, 0)]
+                || channel.role() != role.1
+            {
+                return Err(LoanError::TargetMismatch);
+            }
+        }
+        Ok(())
     }
 
     /// Recheck the sealed use and original without constructing another expression.

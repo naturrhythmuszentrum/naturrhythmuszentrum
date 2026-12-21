@@ -271,6 +271,12 @@ impl GeneralTileDeclaration {
         self.membership.inventory()
     }
 
+    /// Ordered original symbols of this checked membership.
+    #[must_use]
+    pub fn original(&self) -> &[ManagedSymbol] {
+        self.membership.original()
+    }
+
     /// Retained semantic backing transfers from preparation into the native debit inventory.
     #[must_use]
     pub const fn retained_bytes(&self) -> usize {

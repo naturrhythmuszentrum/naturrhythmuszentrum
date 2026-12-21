@@ -8,11 +8,14 @@ use nrz_bindings::{
     Budget, CheckedExpression, CheckedNumericalInputSources, LcWaveformBinding, ManagedInventory,
     ManagedSymbol, ManagedTarget, NumericalInputNode,
 };
-use nrz_scalar::{ArithmeticContext, Scalar};
+use nrz_scalar::{ArithmeticContext, Enclosure, Scalar};
 
 use crate::{
     LoanError,
-    loan::{ExternalPinSelection, ExternalSource, GeneralInputUse},
+    loan::{
+        ExternalPinSelection, ExternalSource, GeneralExternalUse, GeneralInputUse,
+        GeneralTargetChannel, SincosPublishedDependency,
+    },
     storage::Format,
 };
 
@@ -23,6 +26,67 @@ use super::{
 
 /// Caller-ledger location of published source preparation and authentication.
 const AT: Location = Location::new("matrix published numerical input");
+
+/// The request and retained result expose the same qualified published-use checks.
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "crate-visible preflight methods expose this trait bound"
+)]
+pub(crate) trait SourceUse: Sized {
+    /// Account that owns the retained publication.
+    fn original_account(&self) -> Result<u64, LoanError>;
+    /// Scalar format of the selected channel.
+    fn selected_format(&self, channel: GeneralTargetChannel) -> Result<Format, LoanError>;
+    /// Whether the selected channel supplies this original target and entry.
+    fn qualified_external(
+        &self,
+        channel: GeneralTargetChannel,
+        symbol: &ManagedSymbol,
+        entry: usize,
+    ) -> Result<bool, LoanError>;
+    /// Whether two uses retain the same immutable published bundle.
+    fn same_publication(&self, other: &Self) -> bool;
+}
+
+impl SourceUse for GeneralInputUse {
+    fn original_account(&self) -> Result<u64, LoanError> {
+        Self::original_account(self)
+    }
+    fn selected_format(&self, channel: GeneralTargetChannel) -> Result<Format, LoanError> {
+        Self::selected_format(self, channel)
+    }
+    fn qualified_external(
+        &self,
+        channel: GeneralTargetChannel,
+        symbol: &ManagedSymbol,
+        entry: usize,
+    ) -> Result<bool, LoanError> {
+        Self::qualified_external(self, channel, symbol, entry)
+    }
+    fn same_publication(&self, other: &Self) -> bool {
+        Self::same_publication(self, other)
+    }
+}
+
+impl SourceUse for GeneralExternalUse {
+    fn original_account(&self) -> Result<u64, LoanError> {
+        Self::original_account(self)
+    }
+    fn selected_format(&self, channel: GeneralTargetChannel) -> Result<Format, LoanError> {
+        Self::selected_format(self, channel)
+    }
+    fn qualified_external(
+        &self,
+        channel: GeneralTargetChannel,
+        symbol: &ManagedSymbol,
+        entry: usize,
+    ) -> Result<bool, LoanError> {
+        Self::qualified_external(self, channel, symbol, entry)
+    }
+    fn same_publication(&self, other: &Self) -> bool {
+        Self::same_publication(self, other)
+    }
+}
 
 /// A shifted leaf cannot pass through a product in the first native schedule.
 fn check_shifted_products<P: Scalar>(
@@ -76,31 +140,127 @@ pub struct PublishedNumericalLeaf {
 #[derive(Debug)]
 pub struct PreparedPublishedNumericalInput<P: Scalar> {
     /// Checked schedule and source correspondence.
-    #[expect(dead_code, reason = "masked traversal reads the checked schedule")]
     semantic: Rc<CheckedNumericalInputSources>,
     /// Original expression that the schedule supplies.
     original: Rc<CheckedExpression>,
     /// Ordered checked leaf bindings.
     leaves: Vec<LcWaveformBinding>,
+    /// Physical leaf envelopes retained for per-point source guards.
+    leaf_envelopes: Vec<NumericalInputEnvelope<P>>,
     /// Imported leaf conversions applied once by native evaluation.
-    #[expect(
-        dead_code,
-        reason = "masked traversal applies the imported conversions"
-    )]
     conversions: Vec<Option<NativeConversion<P>>>,
     /// Uniform bounds for every native intermediate.
     frozen: FrozenInputEnvelope<P>,
     /// Arithmetic revision paired with the frozen native program.
-    #[expect(
-        dead_code,
-        reason = "masked traversal authenticates the native environment"
-    )]
     arithmetic_revision: u32,
     /// Direct retained storage, excluding referenced owners.
     retained_bytes: u64,
 }
 
 impl<P: Scalar + 'static> PreparedPublishedNumericalInput<P> {
+    /// Simultaneous leaf and checked-node scratch required by one native point.
+    pub(crate) fn point_scratch_slots(&self) -> Result<usize, NumericalInputFailure> {
+        self.leaves
+            .len()
+            .checked_add(self.semantic.input().nodes().len())
+            .ok_or(NumericalInputFailure::Original)
+    }
+
+    /// One published map pass, excluding separately prepaid scalar loads.
+    pub(crate) fn point_work(&self) -> Result<u64, NumericalInputFailure> {
+        let nodes = self.semantic.input().nodes();
+        let edges = nodes
+            .iter()
+            .try_fold(0_u64, |sum, node| sum.checked_add(super::edges(node)))
+            .ok_or(NumericalInputFailure::Original)?;
+        u64::try_from(self.leaves.len())
+            .ok()
+            .and_then(|leaves| leaves.checked_add(u64::try_from(nodes.len()).ok()?))
+            .and_then(|total| total.checked_add(edges))
+            .and_then(|total| total.checked_add(1))
+            .ok_or(NumericalInputFailure::Original)
+    }
+
+    /// The exact source witness sealed at preparation.
+    pub(crate) const fn source(&self) -> &Rc<CheckedNumericalInputSources> {
+        &self.semantic
+    }
+
+    /// Evaluate one authenticated published point without allocating per point.
+    ///
+    /// The caller prepays the map pass and selected scalar loads before invoking
+    /// this method. The borrowed scratch has one slot per leaf and node.
+    /// # Errors
+    /// Refuses a changed arithmetic revision, malformed scratch or any frozen
+    /// physical, intermediate or root envelope guard.
+    pub(crate) fn evaluate_point<F>(
+        &self,
+        context: &ArithmeticContext,
+        scratch: &mut Vec<Enclosure<P>>,
+        mut load: F,
+    ) -> Result<Enclosure<P>, NumericalInputFailure>
+    where
+        F: FnMut(usize, usize) -> Result<(P, P), NumericalInputFailure>,
+    {
+        if context.revision() != self.arithmetic_revision {
+            return Err(NumericalInputFailure::Original);
+        }
+        let nodes = self.semantic.input().nodes();
+        if scratch.capacity() < self.point_scratch_slots()? {
+            return Err(NumericalInputFailure::Original);
+        }
+        scratch.clear();
+        for (index, (bound, conversion)) in self
+            .leaf_envelopes
+            .iter()
+            .zip(&self.conversions)
+            .enumerate()
+        {
+            let (center, error) = load(index, self.leaves[index].selection)?;
+            let physical = super::point(center, error, context)?;
+            FrozenInputEnvelope::admits(physical, *bound)?;
+            let coherent = match conversion {
+                Some(conversion) => conversion.apply(physical, context)?,
+                None => physical,
+            };
+            scratch.push(coherent);
+        }
+        let offset = self.leaves.len();
+        for (index, node) in nodes.iter().enumerate() {
+            let prior = |at: usize| {
+                scratch
+                    .get(offset + at)
+                    .copied()
+                    .ok_or(NumericalInputFailure::Original)
+            };
+            let value = match node {
+                NumericalInputNode::Leaf(source) => *scratch
+                    .get(*source)
+                    .ok_or(NumericalInputFailure::Original)?,
+                NumericalInputNode::Rational(_) => self.frozen.constant(index)?,
+                NumericalInputNode::Neg(child) => prior(*child)?.negated(),
+                NumericalInputNode::Add(left, right) => {
+                    prior(*left)?.add(prior(*right)?, context)?
+                }
+                NumericalInputNode::Mul(left, right) => {
+                    prior(*left)?.mul(prior(*right)?, context)?
+                }
+            };
+            self.frozen.admits_node(index, value)?;
+            scratch.push(value);
+        }
+        let root = *scratch
+            .get(
+                offset
+                    + nodes
+                        .len()
+                        .checked_sub(1)
+                        .ok_or(NumericalInputFailure::Original)?,
+            )
+            .ok_or(NumericalInputFailure::Original)?;
+        self.frozen.finish_point(root, context)
+    }
+
     /// Seal original, leaf roles, declared envelopes and one native schedule.
     ///
     /// A published pin is supplied only by the later application request. Each
@@ -181,6 +341,7 @@ impl<P: Scalar + 'static> PreparedPublishedNumericalInput<P> {
             .and_then(|v| {
                 v.checked_add(count.checked_mul(size_of::<Option<NativeConversion<P>>>())?)
             })
+            .and_then(|v| v.checked_add(count.checked_mul(size_of::<NumericalInputEnvelope<P>>())?))
             .and_then(|v| {
                 v.checked_add(
                     nodes
@@ -190,12 +351,7 @@ impl<P: Scalar + 'static> PreparedPublishedNumericalInput<P> {
             })
             .ok_or(NumericalInputFailure::Original)?;
         let preparation_peak = retained
-            .checked_add(
-                count
-                    .checked_mul(size_of::<NumericalInputEnvelope<P>>())
-                    .ok_or(NumericalInputFailure::Original)?,
-            )
-            .and_then(|v| v.checked_add(nodes.len()))
+            .checked_add(nodes.len())
             .ok_or(NumericalInputFailure::Original)?;
         budget.check(
             BudgetKind::OutputBytes,
@@ -248,6 +404,8 @@ impl<P: Scalar + 'static> PreparedPublishedNumericalInput<P> {
             preparation_peak as u64,
             budget,
         )?;
+        coherent.clear();
+        coherent.extend_from_slice(envelopes);
         let actual = size_of::<Self>()
             .checked_add(
                 leaves
@@ -267,6 +425,13 @@ impl<P: Scalar + 'static> PreparedPublishedNumericalInput<P> {
                         .checked_mul(size_of::<Option<NativeConversion<P>>>())?,
                 )
             })
+            .and_then(|v| {
+                v.checked_add(
+                    coherent
+                        .capacity()
+                        .checked_mul(size_of::<NumericalInputEnvelope<P>>())?,
+                )
+            })
             .and_then(|v| v.checked_add(usize::try_from(frozen.backing_bytes().ok()?).ok()?))
             .ok_or(NumericalInputFailure::Original)?;
         budget.check(
@@ -278,6 +443,7 @@ impl<P: Scalar + 'static> PreparedPublishedNumericalInput<P> {
             semantic,
             original,
             leaves,
+            leaf_envelopes: coherent,
             conversions,
             frozen,
             arithmetic_revision: context.revision(),
@@ -335,6 +501,93 @@ impl<P: Scalar + 'static> PreparedPublishedNumericalInput<P> {
         )
     }
 
+    /// Authenticate direct member dependencies without output-channel target edges.
+    /// # Errors
+    /// Refuses a foreign account, format, symbol, entry, channel or dependency length.
+    pub(crate) fn preflight_dependencies<U: SourceUse>(
+        &self,
+        capacity: usize,
+        components: usize,
+        dependencies: &[SincosPublishedDependency],
+        uses: &[U],
+        admitting_account: u64,
+        budget: &mut Budget,
+    ) -> Result<bool, LoanError> {
+        if capacity != 1 || components != 1 {
+            return Err(LoanError::UnsupportedContract);
+        }
+        if dependencies.len() != self.leaves.len() {
+            return Err(LoanError::LayoutMismatch);
+        }
+        let work = uses
+            .len()
+            .checked_add(
+                dependencies
+                    .len()
+                    .checked_mul(2)
+                    .ok_or(LoanError::CountOverflow)?,
+            )
+            .ok_or(LoanError::CountOverflow)?;
+        budget.work(
+            u64::try_from(work).map_err(|_| LoanError::CountOverflow)?,
+            AT,
+        )?;
+        for use_record in uses {
+            if use_record.original_account()? != admitting_account {
+                return Err(LoanError::ForeignAccount);
+            }
+        }
+        let format = Format::of::<P>();
+        let mut covered = true;
+        for (index, (binding, dependency)) in self.leaves.iter().zip(dependencies).enumerate() {
+            let error = binding.symbols.error().ok_or(LoanError::TargetMismatch)?;
+            let value_use = uses
+                .get(dependency.value.use_ordinal())
+                .ok_or(LoanError::TargetMismatch)?;
+            let error_use = uses
+                .get(dependency.error.use_ordinal())
+                .ok_or(LoanError::TargetMismatch)?;
+            if value_use.selected_format(dependency.value.channel())? != format
+                || error_use.selected_format(dependency.error.channel())? != format
+            {
+                return Err(LoanError::LayoutMismatch);
+            }
+            if !value_use.same_publication(error_use) {
+                return Err(LoanError::TargetMismatch);
+            }
+            for (prior, earlier) in self.leaves[..index].iter().enumerate() {
+                let same_source = binding.symbols.value().node() == earlier.symbols.value().node()
+                    && binding
+                        .symbols
+                        .value()
+                        .shares_graph(earlier.symbols.value());
+                if same_source {
+                    let prior_use = uses
+                        .get(dependencies[prior].value.use_ordinal())
+                        .ok_or(LoanError::TargetMismatch)?;
+                    if !value_use.same_publication(prior_use) {
+                        return Err(LoanError::TargetMismatch);
+                    }
+                }
+            }
+            for (selection, symbol) in [
+                (dependency.value, binding.symbols.value()),
+                (dependency.error, error),
+            ] {
+                let pin = uses
+                    .get(selection.use_ordinal())
+                    .ok_or(LoanError::TargetMismatch)?;
+                if pin.selected_format(selection.channel())? != format {
+                    return Err(LoanError::LayoutMismatch);
+                }
+                let target = ManagedSymbol::Quantity(symbol.clone());
+                covered &=
+                    pin.qualified_external(selection.channel(), &target, binding.selection)?;
+            }
+        }
+        Ok(covered)
+    }
+
     /// Authenticate one request-owned incidence inventory without another pin acquisition.
     /// # Errors
     /// Refuses source substitution, wrong order, account or format. Coverage is retained
@@ -371,8 +624,8 @@ impl<P: Scalar + 'static> PreparedPublishedNumericalInput<P> {
             }
         }
         let expected = Format::of::<P>();
-        for (binding, selected) in leaves.iter().zip(mapped) {
-            let value = Self::check_incidence(
+        for (index, (binding, selected)) in leaves.iter().zip(mapped).enumerate() {
+            let (value, value_use) = Self::check_incidence(
                 inventory,
                 sources,
                 uses,
@@ -382,7 +635,7 @@ impl<P: Scalar + 'static> PreparedPublishedNumericalInput<P> {
                 expected,
             )?;
             let error = binding.symbols.error().ok_or(LoanError::TargetMismatch)?;
-            let companion = Self::check_incidence(
+            let (companion, companion_use) = Self::check_incidence(
                 inventory,
                 sources,
                 uses,
@@ -391,8 +644,24 @@ impl<P: Scalar + 'static> PreparedPublishedNumericalInput<P> {
                 error,
                 expected,
             )?;
-            if value != companion || value != binding.selection {
+            if value != companion
+                || value != binding.selection
+                || !uses[value_use].same_publication(&uses[companion_use])
+            {
                 return Err(LoanError::TargetMismatch);
+            }
+            for (prior, earlier) in leaves[..index].iter().enumerate() {
+                let same_source = binding.symbols.value().node() == earlier.symbols.value().node()
+                    && binding
+                        .symbols
+                        .value()
+                        .shares_graph(earlier.symbols.value());
+                if same_source {
+                    let earlier_use = selections[mapped[prior].value_incidence].use_ordinal();
+                    if !uses[value_use].same_publication(&uses[earlier_use]) {
+                        return Err(LoanError::TargetMismatch);
+                    }
+                }
             }
         }
         Ok(())
@@ -409,7 +678,7 @@ impl<P: Scalar + 'static> PreparedPublishedNumericalInput<P> {
         ordinal: usize,
         target: &nrz_bindings::QuantitySymbol,
         format: Format,
-    ) -> Result<usize, LoanError> {
+    ) -> Result<(usize, usize), LoanError> {
         let source = *sources.get(ordinal).ok_or(LoanError::TargetMismatch)?;
         let channel = inventory
             .channels()
@@ -437,7 +706,7 @@ impl<P: Scalar + 'static> PreparedPublishedNumericalInput<P> {
             return Err(LoanError::LayoutMismatch);
         }
         let _covered = pin.qualified_external(selection.channel(), symbol, *entry)?;
-        Ok(*entry)
+        Ok((*entry, selection.use_ordinal()))
     }
 }
 

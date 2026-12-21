@@ -90,6 +90,8 @@ pub(in crate::loan) struct Checked {
     pub(in crate::loan) rows: ForwardIncidence,
     /// Ordered coordinates used to derive pinned coverage exactly once.
     pub(in crate::loan) sources: Vec<ExternalSource>,
+    /// Covered named-point dependency conjunction, absent on target-derived routes.
+    pub(in crate::loan) named_ready: Option<bool>,
 }
 
 /// Pay request-sized metadata before comparing membership, then authenticate pinned targets.
@@ -181,7 +183,11 @@ fn rows_and_external_on_budget<U: super::super::publication::closure::QualifiedE
         selections,
         coverage,
     )?;
-    Ok(Checked { rows, sources })
+    Ok(Checked {
+        rows,
+        sources,
+        named_ready: None,
+    })
 }
 
 /// Fixed request counts and conservative simultaneous byte plan before native reservation.
@@ -518,7 +524,12 @@ fn try_request(
     let requires_published = borrowed
         .sincos
         .as_ref()
-        .map(|member| member.law.has_published_map())
+        .map(|member| {
+            member
+                .law
+                .has_published_map()
+                .map(|published| published || !member.dependencies.is_empty())
+        })
         .transpose()?
         .unwrap_or(false);
     let checked = if requires_published {
@@ -531,18 +542,58 @@ fn try_request(
                     counts,
                     budget,
                 )?;
+                let named_ready = if let Some(member) = &borrowed.sincos {
+                    if member.operation.named_point().is_some() && member.dependencies.is_empty() {
+                        return Err(LoanError::UnsupportedContract);
+                    }
+                    if member.dependencies.is_empty() {
+                        member.law.preflight_published(
+                            borrowed.declaration.inventory(),
+                            &sources,
+                            &borrowed.external,
+                            &borrowed.selections,
+                            &member.mapped,
+                            account.identity,
+                            budget,
+                        )?;
+                        None
+                    } else {
+                        let first_root = borrowed
+                            .roots
+                            .first()
+                            .copied()
+                            .ok_or(LoanError::LayoutMismatch)?;
+                        if !member.mapped.is_empty()
+                            || !borrowed.selections.is_empty()
+                            || borrowed.roots.iter().any(|root| *root != first_root)
+                        {
+                            return Err(LoanError::LayoutMismatch);
+                        }
+                        Some(member.law.preflight_dependencies(
+                            member.capacity,
+                            member.components,
+                            &member.dependencies,
+                            &borrowed.external,
+                            account.identity,
+                            budget,
+                        )?)
+                    }
+                } else {
+                    None
+                };
                 if let Some(member) = &borrowed.sincos {
-                    member.law.preflight_published(
+                    member.operation.authenticate_named_point(
                         borrowed.declaration.inventory(),
-                        &sources,
-                        &borrowed.external,
-                        &borrowed.selections,
-                        &member.mapped,
-                        account.identity,
+                        &borrowed.selected,
                         budget,
                     )?;
+                    member.authenticate_point_selections()?;
                 }
-                Ok::<Checked, LoanError>(Checked { rows, sources })
+                Ok::<Checked, LoanError>(Checked {
+                    rows,
+                    sources,
+                    named_ready,
+                })
             },
         )?)
     } else {
@@ -852,20 +903,43 @@ fn prepare(
     let mut sincos = if let (Some(member), Some(inventory)) = (request.sincos.as_ref(), plan.member)
     {
         charge(budget, inventory.initialization)?;
-        let detached = Detached::new(member.capacity, &mut guard)?;
-        let records = NativeRecords::new(member.format, member.plan, member.capacity, &mut guard)?;
+        let mut detached = Detached::new(
+            member.capacity,
+            member.scratch_slots,
+            member.format,
+            &mut guard,
+        )?;
+        if let Some(covered) = checked.named_ready {
+            let demanded = request.roots.iter().all(|root| *root);
+            detached.demand[0] = u64::from(demanded);
+            detached.ready[0] = u64::from(demanded && covered);
+        }
+        let mut records =
+            NativeRecords::new(member.format, member.plan, member.capacity, &mut guard)?;
+        if member.operation.named_point().is_some() {
+            let points = match &mut records {
+                NativeRecords::Binary32(records) => &mut records.points,
+                NativeRecords::Binary64(records) => &mut records.points,
+            };
+            points.copy_from_slice(&member.point_selections);
+        }
         let law = Box::new(crate::loan::retained_law::RetainedLawAttachment::empty());
         guard.acquired(false)?;
         let retained = Box::new(RetainedPayload {
+            plan: member.plan,
             operation: None,
             law,
-            records,
+            records: std::cell::RefCell::new(records),
             mapped: Vec::new(),
+            dependencies: Vec::new(),
         });
         guard.acquired(false)?;
         if member.mapped.capacity() != 0 {
             // The request already owns this backing; successful admission moves it
             // into the retained payload without allocating a second copy.
+            guard.acquired(false)?;
+        }
+        if member.dependencies.capacity() != 0 {
             guard.acquired(false)?;
         }
         Some((detached, retained))
@@ -1101,6 +1175,7 @@ fn prepare(
         retained.operation = Some(member.operation);
         retained.law.install_sincos(member.law);
         retained.mapped = member.mapped;
+        retained.dependencies = member.dependencies;
         bundle
             .sincos
             .set(retained)

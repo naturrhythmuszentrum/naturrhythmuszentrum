@@ -56,6 +56,28 @@ pub enum GeneralInputUse {
     General(GeneralBundlePin),
 }
 impl GeneralInputUse {
+    /// Two funded uses may differ while retaining one immutable published bundle.
+    pub(crate) fn same_publication(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Fixed32(left), Self::Fixed32(right)) => left
+                .record
+                .payload
+                .as_ref()
+                .zip(right.record.payload.as_ref())
+                .is_some_and(|(left, right)| Rc::ptr_eq(&left.bundle, &right.bundle)),
+            (Self::Fixed64(left), Self::Fixed64(right)) => left
+                .record
+                .payload
+                .as_ref()
+                .zip(right.record.payload.as_ref())
+                .is_some_and(|(left, right)| Rc::ptr_eq(&left.bundle, &right.bundle)),
+            (Self::General(left), Self::General(right)) => {
+                Rc::ptr_eq(&left.record.bundle, &right.record.bundle)
+            }
+            _ => false,
+        }
+    }
+
     /// Original account of the request-owned historical use, without acquiring another edge.
     pub(crate) fn original_account(&self) -> Result<u64, LoanError> {
         match self {
@@ -314,7 +336,7 @@ impl<P: Scalar> std::fmt::Debug for TileReader<'_, P> {
 }
 /// One format-erased right use edge; typed reading rechecks the captured native format.
 #[derive(Debug)]
-pub(super) struct RecordPin {
+pub(crate) struct RecordPin {
     /// The same prepaid pin record, moved without cloning or acquiring another edge.
     pub(super) record: Rc<PinRecord>,
 }
@@ -328,6 +350,18 @@ impl RecordPin {
         &self,
     ) -> Result<TileReader<'_, P>, LoanError> {
         checked_record_reader(&self.record)
+    }
+    /// Borrow one already prepaid selected scalar from this immutable fixed pin.
+    pub(super) fn read_named_point<P: Scalar + 'static>(
+        &self,
+        channel: HostChannel,
+        cell: usize,
+    ) -> Result<P, LoanError> {
+        let reader = self.checked_reader::<P>()?;
+        reader
+            .selected_owner(channel, cell, 0)?
+            .matrix
+            .read(reader.bundle.layout.components.index(cell, 0)?)
     }
     /// Original occupation remains independently authenticated after type erasure.
     pub(super) fn ticket(&self) -> Result<LoanTicket, LoanError> {

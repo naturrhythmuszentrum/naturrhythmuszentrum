@@ -6,13 +6,18 @@ use crate::{
     loan::{LoanError, preparation::Preparation},
     storage::Format,
 };
-use nrz_scalar::{Scalar, SincosAlternative, SincosCriticalStatus, SincosFailure};
+use nrz_scalar::{Enclosure, Scalar, SincosAlternative, SincosCriticalStatus, SincosFailure};
+
+/// One checked published value/error dependency of the named point.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct SincosPublishedDependency {
+    /// External use and channel for the witness leaf's value.
+    pub(crate) value: crate::loan::ExternalPinSelection,
+    /// External use and channel for the witness leaf's numerical error.
+    pub(crate) error: crate::loan::ExternalPinSelection,
+}
 
 /// Stage at which a selected cell first refused numerical evaluation.
-#[expect(
-    dead_code,
-    reason = "the bounded cell traversal follows payload admission"
-)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::loan) enum RefusalStage {
     /// An endpoint or nominal point could not be evaluated.
@@ -24,10 +29,6 @@ pub(in crate::loan) enum RefusalStage {
 }
 
 /// One lossless cell outcome; every member channel shares its completion state.
-#[expect(
-    dead_code,
-    reason = "the bounded cell traversal follows payload admission"
-)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::loan) enum CellOutcome {
     /// The original demand excludes this cell.
@@ -51,21 +52,76 @@ pub(in crate::loan) enum CellOutcome {
     },
 }
 
-/// One point has a fixed alternative offset and an initialized active count.
+/// A point's checked role in the singleton named support declaration.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::loan) enum PointRole {
+    /// An unused reserved point slot.
+    Inactive,
+    /// Closed lower support face.
+    Lower,
+    /// Closed upper support face.
+    Upper,
+    /// Nominal reading of the same original.
+    Nominal,
+}
+
+/// One application-owned point selection and its initialized alternative count.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::loan) struct PointRecord {
-    /// External incidence of the selected represented center.
-    pub(in crate::loan) center_source: usize,
-    /// External incidence of its independently checked numerical error.
-    pub(in crate::loan) error_source: usize,
+    /// First member dependency in the checked source map.
+    pub(in crate::loan) dependency_start: usize,
+    /// Number of ordered value/error pairs from that same map.
+    pub(in crate::loan) dependency_count: usize,
     /// Original prepared stratum; inert until a point is evaluated.
     pub(in crate::loan) stratum: usize,
-    /// Ownership of this endpoint face; ignored for the nominal point.
-    pub(in crate::loan) closed: bool,
+    /// Closed point role, including an explicit inactive state.
+    pub(in crate::loan) role: PointRole,
     /// Original map marks this point active in its support slot.
     pub(in crate::loan) selected: bool,
     /// Number of initialized alternatives at this point, at most two.
     pub(in crate::loan) active: u8,
+}
+
+impl PointRecord {
+    /// Three roles cite one source map and one indexed prepared stratum.
+    pub(in crate::loan) const fn named(dependencies: usize) -> [Self; 3] {
+        [
+            Self {
+                role: PointRole::Lower,
+                ..Self::selected(dependencies)
+            },
+            Self {
+                role: PointRole::Upper,
+                ..Self::selected(dependencies)
+            },
+            Self {
+                role: PointRole::Nominal,
+                ..Self::selected(dependencies)
+            },
+        ]
+    }
+
+    /// One frozen point selection spanning the ordered source dependencies.
+    const fn selected(dependencies: usize) -> Self {
+        Self {
+            dependency_start: 0,
+            dependency_count: dependencies,
+            stratum: 0,
+            role: PointRole::Inactive,
+            selected: true,
+            active: 0,
+        }
+    }
+
+    /// The retained record may change only its alternative count during traversal.
+    pub(in crate::loan) fn matches_selection(&self, expected: &Self) -> bool {
+        self.dependency_start == expected.dependency_start
+            && self.dependency_count == expected.dependency_count
+            && self.stratum == expected.stratum
+            && self.role == expected.role
+            && self.selected == expected.selected
+            && self.active <= 2
+    }
 }
 
 /// One frozen row's classification, with an explicit inert state.
@@ -104,19 +160,27 @@ pub(in crate::loan) enum NativeRecords {
 /// A checked use and all native result records travel in the same Bundle debit.
 #[derive(Debug)]
 pub(in crate::loan) struct RetainedPayload {
+    /// Frozen finite traversal tariff and installed sidecar capacities.
+    pub(in crate::loan) plan: StagePlan,
     /// Original checked operation remains beside the funded law use.
     pub(in crate::loan) operation: Option<PreparedSincosOperation>,
     /// Original funded law use, filled only after the refusal boundary closes.
     pub(in crate::loan) law: Box<crate::loan::retained_law::RetainedLawAttachment>,
     /// Typed point, alternative, critical and outcome sidecars.
-    pub(in crate::loan) records: NativeRecords,
+    pub(in crate::loan) records: std::cell::RefCell<NativeRecords>,
     /// Application-owned external incidence ordinals retained beside their pins.
     pub(in crate::loan) mapped: Vec<crate::PublishedNumericalLeaf>,
+    /// Application-owned direct value/error dependencies of a named point.
+    pub(in crate::loan) dependencies: Vec<SincosPublishedDependency>,
 }
 
 /// Original member request retained intact on any failed general admission.
 #[derive(Debug)]
 pub(in crate::loan) struct MemberRequest {
+    /// Application-owned endpoint and nominal records, sealed before reservation.
+    pub(in crate::loan) point_selections: [PointRecord; 3],
+    /// Simultaneous leaf and node scratch of an attached named point.
+    pub(in crate::loan) scratch_slots: usize,
     /// Checked original operation and exact use pairing.
     pub(in crate::loan) operation: PreparedSincosOperation,
     /// Separately funded use of the immutable producing graph.
@@ -131,6 +195,8 @@ pub(in crate::loan) struct MemberRequest {
     pub(in crate::loan) components: usize,
     /// Ordered published incidences owned with this application's pins.
     pub(in crate::loan) mapped: Vec<crate::PublishedNumericalLeaf>,
+    /// Exclusive direct member dependencies for the named point.
+    pub(in crate::loan) dependencies: Vec<SincosPublishedDependency>,
 }
 
 /// Disjoint addition to the general owner's one common resource permit.
@@ -183,12 +249,21 @@ impl MemberRequest {
             critical_rows,
             ready,
             source_loads,
+            mapped.len().max(1),
             match format {
                 Format::Binary32 => 4,
                 Format::Binary64 => 8,
             },
         )?;
         Ok(Self {
+            point_selections: [PointRecord {
+                dependency_start: 0,
+                dependency_count: 0,
+                stratum: 0,
+                role: PointRole::Inactive,
+                selected: false,
+                active: 0,
+            }; 3],
             operation,
             law,
             format,
@@ -196,14 +271,75 @@ impl MemberRequest {
             capacity,
             components,
             mapped,
+            dependencies: Vec::new(),
+            scratch_slots: 0,
         })
+    }
+
+    /// Select direct published dependencies for the one-point member route.
+    /// # Errors
+    /// Refuses mixed source forms, another tile shape or unrepresentable counts.
+    pub(in crate::loan) fn with_dependencies(
+        mut self,
+        dependencies: Vec<SincosPublishedDependency>,
+    ) -> Result<Self, LoanError> {
+        if self.capacity != 1
+            || self.components != 1
+            || !self.mapped.is_empty()
+            || dependencies.is_empty()
+            || self.plan.points != 3
+        {
+            return Err(LoanError::UnsupportedContract);
+        }
+        let loads = dependencies
+            .len()
+            .checked_mul(6)
+            .ok_or(LoanError::CountOverflow)?;
+        let (degree, functions, critical_rows) = self.law.stage_shape()?;
+        self.plan = super::stages::plan(
+            1,
+            1,
+            1,
+            functions,
+            degree,
+            critical_rows,
+            1,
+            loads,
+            dependencies.len(),
+            match self.format {
+                Format::Binary32 => 4,
+                Format::Binary64 => 8,
+            },
+        )?;
+        self.dependencies = dependencies;
+        self.point_selections = PointRecord::named(self.dependencies.len());
+        if self.operation.named_point().is_some() {
+            self.scratch_slots = self.law.published_point_scratch_slots()?;
+        }
+        Ok(self)
+    }
+
+    /// Authenticate all point roles and dependency indices before resource planning.
+    /// # Errors
+    /// Refuses a substituted role, inactive slot, source map or indexed stratum.
+    pub(in crate::loan) fn authenticate_point_selections(&self) -> Result<(), LoanError> {
+        if self.operation.named_point().is_some()
+            && !self
+                .point_selections
+                .iter()
+                .zip(PointRecord::named(self.dependencies.len()))
+                .all(|(actual, expected)| actual.matches_selection(&expected) && actual.active == 0)
+        {
+            return Err(LoanError::TargetMismatch);
+        }
+        Ok(())
     }
 
     /// Derive the entire addition from the original fixed capacities.
     /// # Errors
     /// Refuses unrepresentable bytes, elements or allocation counts.
     pub(in crate::loan) fn inventory(&self) -> Result<MemberInventory, LoanError> {
-        let core_bytes = Detached::bytes(self.capacity)?;
+        let core_bytes = Detached::bytes(self.capacity, self.scratch_slots, self.format)?;
         let (elements, records) = NativeRecords::inventory(self.format, self.plan, self.capacity)?;
         let bundle_bytes = size_of::<RetainedPayload>()
             .checked_add(size_of::<crate::loan::retained_law::RetainedLawAttachment>())
@@ -213,6 +349,13 @@ impl MemberRequest {
                     self.mapped
                         .capacity()
                         .checked_mul(size_of::<crate::PublishedNumericalLeaf>())?,
+                )
+            })
+            .and_then(|n| {
+                n.checked_add(
+                    self.dependencies
+                        .capacity()
+                        .checked_mul(size_of::<SincosPublishedDependency>())?,
                 )
             })
             .ok_or(LoanError::ByteOverflow)?;
@@ -225,6 +368,8 @@ impl MemberRequest {
             + usize::from(self.plan.critical != 0);
         let allocations = allocations
             .checked_add(usize::from(self.mapped.capacity() != 0))
+            .and_then(|n| n.checked_add(usize::from(self.dependencies.capacity() != 0)))
+            .and_then(|n| n.checked_add(usize::from(self.scratch_slots != 0)))
             .ok_or(LoanError::CountOverflow)?;
         let initialization = words
             .checked_mul(2)
@@ -251,6 +396,19 @@ pub(in crate::loan) struct Detached {
     pub(in crate::loan) demand: Vec<u64>,
     /// Authenticated input readiness, one bit per tile cell.
     pub(in crate::loan) ready: Vec<u64>,
+    /// Reused native point scratch, never allocated during traversal.
+    pub(in crate::loan) scratch: NativeScratch,
+}
+
+/// One typed Core-grouped point scratch allocation.
+#[derive(Debug)]
+pub(in crate::loan) enum NativeScratch {
+    /// No checked named point is attached.
+    None,
+    /// Binary32 leaf and node slots.
+    Binary32(Vec<Enclosure<f32>>),
+    /// Binary64 leaf and node slots.
+    Binary64(Vec<Enclosure<f64>>),
 }
 
 impl<P: Scalar> Retained<P> {
@@ -289,10 +447,10 @@ impl<P: Scalar> Retained<P> {
         points.resize(
             plan.points,
             PointRecord {
-                center_source: 0,
-                error_source: 0,
+                dependency_start: 0,
+                dependency_count: 0,
                 stratum: 0,
-                closed: false,
+                role: PointRole::Inactive,
                 selected: false,
                 active: 0,
             },
@@ -359,10 +517,19 @@ impl NativeRecords {
 
 impl Detached {
     /// Two independent complete mask-word backings.
-    pub(in crate::loan) fn bytes(capacity: usize) -> Result<usize, LoanError> {
+    pub(in crate::loan) fn bytes(
+        capacity: usize,
+        scratch: usize,
+        format: Format,
+    ) -> Result<usize, LoanError> {
+        let scalar = match format {
+            Format::Binary32 => size_of::<Enclosure<f32>>(),
+            Format::Binary64 => size_of::<Enclosure<f64>>(),
+        };
         capacity
             .div_ceil(64)
             .checked_mul(16)
+            .and_then(|n| n.checked_add(scratch.checked_mul(scalar)?))
             .ok_or(LoanError::ByteOverflow)
     }
 
@@ -371,6 +538,8 @@ impl Detached {
     /// Refuses a failed fixed-capacity allocation.
     pub(in crate::loan) fn new(
         capacity: usize,
+        scratch_slots: usize,
+        format: Format,
         guard: &mut Preparation,
     ) -> Result<Self, LoanError> {
         let words = capacity.div_ceil(64);
@@ -384,6 +553,27 @@ impl Detached {
             guard.acquired(false)?;
         }
         ready.resize(words, 0);
-        Ok(Self { demand, ready })
+        let scratch = match (format, scratch_slots) {
+            (_, 0) => NativeScratch::None,
+            (Format::Binary32, _) => NativeScratch::Binary32(point_scratch(scratch_slots, guard)?),
+            (Format::Binary64, _) => NativeScratch::Binary64(point_scratch(scratch_slots, guard)?),
+        };
+        Ok(Self {
+            demand,
+            ready,
+            scratch,
+        })
     }
+}
+
+/// Reserve and initialize a reusable native enclosure span once at admission.
+fn point_scratch<P: Scalar>(
+    slots: usize,
+    guard: &mut Preparation,
+) -> Result<Vec<Enclosure<P>>, LoanError> {
+    let scratch = crate::loan::vector(slots)?;
+    if slots != 0 {
+        guard.acquired(false)?;
+    }
+    Ok(scratch)
 }
