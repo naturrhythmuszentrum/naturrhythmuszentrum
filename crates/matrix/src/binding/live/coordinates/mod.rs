@@ -11,7 +11,7 @@ mod lowering;
 mod norm;
 mod numeric;
 pub(crate) mod selection;
-pub use selection::RestoredSelectionDeclaration;
+pub use selection::{DeterministicReadingProjection, RestoredSelectionDeclaration};
 
 pub use norm::CoordinateNorm;
 

@@ -347,6 +347,9 @@ impl Measure {
             ResultDefinition::Coordinate(origin) => {
                 self.add(origin.snapshot.logical_extent(self.limit)?)
             }
+            ResultDefinition::DeterministicProjection(origin) => {
+                self.add(origin.logical_extent(self.limit)?)
+            }
             ResultDefinition::Product(product) => {
                 self.add(product.retained_payload_bytes())?;
                 self.add(product.correspondence().retained_payload_bytes())

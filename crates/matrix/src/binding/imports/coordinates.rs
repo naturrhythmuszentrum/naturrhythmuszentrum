@@ -21,7 +21,7 @@ impl Heap {
         budget: &mut Budget,
     ) -> Result<ValueBinding<P>, CoordinateError> {
         let symbols = plan.symbols.clone();
-        let coverage = plan.origin.snapshot.coverage();
+        let coverage = plan.assurance;
         let mut group =
             selection::provisional_group::<P>(plan, self.scope, self.limits.group_extent, budget)?;
         let mut prepared = self.prepare_symbol_bundle(

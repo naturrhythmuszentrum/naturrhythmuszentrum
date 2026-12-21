@@ -62,6 +62,14 @@ mod oracle;
 mod conversion_testing {
     pub(crate) use super::reading_testing::TestResult;
 }
+#[path = "../../matrix/src/testing/angular.rs"]
+#[expect(clippy::redundant_pub_crate, reason = "shared angular fixture")]
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "frequency symbols use its channels"
+)]
+mod angular_testing;
 #[path = "../../matrix/tests/integration/lc_acceptance/energy/recipe.rs"]
 #[expect(clippy::redundant_pub_crate, reason = "shared native energy recipe")]
 #[allow(
@@ -70,6 +78,18 @@ mod conversion_testing {
     reason = "shared recipe has other matrix controls"
 )]
 mod energy_recipe;
+#[path = "support/frequency.rs"]
+#[expect(clippy::redundant_pub_crate, reason = "shared frequency fixture")]
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "this fixture uses its joint source"
+)]
+mod frequency_support;
+#[path = "../../matrix/tests/integration/lc_acceptance/cyclic_frequency/symbols.rs"]
+#[expect(clippy::redundant_pub_crate, reason = "shared frequency symbols")]
+#[allow(dead_code, unused_imports, reason = "the fixture uses one output")]
+mod frequency_symbols;
 #[allow(
     clippy::redundant_pub_crate,
     reason = "shared matrix fixture has crate-scoped items"
@@ -164,21 +184,22 @@ mod test_api {
 }
 
 use nrz_bindings::{
-    AdmissionError, AxisPhaseImpedance, Budget, Descriptor, Kind, LcDrivenImpedance, Limits,
-    Measure, ReferenceDefinition, Role,
+    AdmissionError, AxisPhaseImpedance, Budget, Context, Descriptor, ExponentPolicy, Kind,
+    LcDrivenImpedance, Limits, Measure, ReferenceDefinition, Registry, Role,
     readings::{
         EntryMeaning,
         algebra::{FaultKind, Rational, limits::BudgetKind},
     },
 };
 use nrz_matrix::{
-    AxisPhasePlan, DependencyPolicy, ExecutionLimits, HeapError, LcDrivenError, LcDrivenLimits,
-    LcDrivenStatisticsAbsence, LcDrivenStatus, LcDrivenStratum, LcSpectralBatchLimits,
-    LcSpectralSchema, LcSpectralStatus, LiveBindingError, LiveDecisionError, PiConstant,
+    AxisPhasePlan, ConversionContract, ConversionMode, DependencyPolicy, ExecutionLimits,
+    HeapError, LcDrivenError, LcDrivenLimits, LcDrivenStatisticsAbsence, LcDrivenStatus,
+    LcDrivenStratum, LcSpectralBatchLimits, LcSpectralSchema, LcSpectralStatus, LiveBindingError,
+    LiveDecisionError, PiConstant,
 };
 use nrz_physics::{
-    LcCurrentCovarianceSlot, LcCurrentSlot, LcEnergySlot, LcImpedanceSlot, LcPlan, LcPlanError,
-    LcPlanSlot, LcSlotBinding,
+    LcCurrentCovarianceSlot, LcCurrentSlot, LcEnergySlot, LcFrequencySlot, LcImpedanceSlot, LcPlan,
+    LcPlanError, LcPlanSlot, LcSlotBinding,
 };
 use nrz_scalar::{
     ArithmeticContext, Finite, LiteralLimits, NumericLiteral, PiLimits, Precision, Scalar,
@@ -351,7 +372,51 @@ fn exercise_with_late_phase<P: Scalar + 'static>(
     with_energy: bool,
 ) -> TestResult<u64> {
     let context = ArithmeticContext::new()?;
-    let physical = spectral_testing::Fixture::new(["5", "1/10", "1/2000"])?;
+    let mut physical = if with_energy {
+        spectral_testing::Fixture::with_store_limits(
+            ["5", "1/10", "1/2000"],
+            Limits {
+                work: 16_000_000,
+                replay_work: 16_000_000,
+                ..Limits::default()
+            },
+        )?
+    } else {
+        spectral_testing::Fixture::new(["5", "1/10", "1/2000"])?
+    };
+    let frequency_plan = if with_energy {
+        let mut budget = Budget::new(Limits {
+            work: 16_000_000,
+            replay_work: 16_000_000,
+            ..Limits::default()
+        })?;
+        let derivative = frequency_support::derivative(&mut physical, &mut budget)?;
+        let declarations = std::rc::Rc::new(
+            Context::with_real_symbols(
+                Registry::with_angle_frequency(ExponentPolicy::Rational)?,
+                Limits::default(),
+                &[],
+            )?
+            .freeze()?,
+        );
+        let definition = frequency_symbols::prepare(
+            std::rc::Rc::get_mut(&mut physical.graph).ok_or("unique frequency graph")?,
+            physical.law.clone(),
+            &declarations,
+            &mut budget,
+        )?;
+        let conversion = ConversionContract::new(
+            frequency_support::shape(&declarations, definition.angular().descriptor())?,
+            frequency_support::shape(&declarations, definition.descriptor())?,
+            definition.map().clone(),
+            LiteralLimits::default(),
+            ConversionMode::Deterministic,
+        )?;
+        let pi = frequency_support::pi::<P>(&context, &mut budget)?;
+        Some((derivative, definition, conversion, pi))
+    } else {
+        None
+    };
     let mut values = Vec::new();
     for text in ["1/40", "1/100000"] {
         let decoded =
@@ -375,6 +440,15 @@ fn exercise_with_late_phase<P: Scalar + 'static>(
         values.try_into().map_err(|_| "two physical inputs")?,
         &mut ledger()?,
     )?;
+    let mut frequency_joint = if with_energy {
+        Some(frequency_support::joint(
+            &mut shared.heap,
+            &lc,
+            &mut ledger()?,
+        )?)
+    } else {
+        None
+    };
     let energy_slot = if with_energy {
         let state_plan = state_fixture::plan(physical.law.state().entries())?;
         let state = state_fixture::import_as::<P>(
@@ -424,11 +498,11 @@ fn exercise_with_late_phase<P: Scalar + 'static>(
     };
     let point_limit = points.len();
     let mut plan = LcPlan::new(
-        schema,
+        schema.clone(),
         &points,
         LcSpectralBatchLimits {
             points: point_limit,
-            bindings: 1,
+            bindings: if with_energy { 2 } else { 1 },
             key_bytes: 4096,
         },
         &mut ledger()?,
@@ -546,6 +620,18 @@ fn exercise_with_late_phase<P: Scalar + 'static>(
         {
             input = input.with_energy(slot.clone());
         }
+        if index == 0
+            && let (Some((derivative, definition, conversion, frequency_pi)), Some(companion)) =
+                (frequency_plan.as_ref(), frequency_joint.take())
+        {
+            input = input.with_frequency(LcFrequencySlot::new(
+                derivative.clone(),
+                companion,
+                definition.clone(),
+                conversion.clone(),
+                frequency_pi.clone(),
+            ));
+        }
         inputs.push(input);
     }
     let covariance = LcCurrentCovarianceSlot::new(
@@ -554,6 +640,26 @@ fn exercise_with_late_phase<P: Scalar + 'static>(
         shared.sources.clone(),
         LiteralLimits::default(),
     );
+    if with_energy {
+        let (_, owner, _) = energy_slot.as_ref().ok_or("energy recipe")?;
+        let below_plan = LcPlan::new(
+            schema,
+            &points,
+            LcSpectralBatchLimits {
+                points: point_limit,
+                bindings: 1,
+                key_bytes: 4096,
+            },
+            &mut ledger()?,
+        )?
+        .with_energy_recipe(owner.clone(), &mut ledger()?)?;
+        assert!(matches!(
+            below_plan.bind(&shared.heap, &inputs, &context, &mut ledger()?),
+            Err(LcPlanError::Spectral(nrz_matrix::SpectralError::Heap(
+                HeapError::Capacity
+            )))
+        ));
+    }
     let mut budget = Budget::new(Limits {
         work: late_phase.unwrap_or(10_000_000),
         output_bytes: 4_194_304,
@@ -689,13 +795,12 @@ fn exercise_with_late_phase<P: Scalar + 'static>(
     }
     if resonant_peer {
         assert_eq!(bound.point_keys().collect::<Vec<_>>(), [41, 57, 73]);
-        let root = std::ptr::from_ref(bound.result(41, &shared.heap, &context, &mut budget)?);
-        for point in [57, 73] {
-            assert!(std::ptr::eq(
-                root,
-                bound.result(point, &shared.heap, &context, &mut budget)?,
-            ));
-        }
+        let root = std::ptr::from_ref(bound.result(57, &shared.heap, &context, &mut budget)?);
+        assert!(std::ptr::eq(
+            root,
+            bound.result(73, &shared.heap, &context, &mut budget)?,
+        ));
+        bound.result(41, &shared.heap, &context, &mut budget)?;
         for point in [41, 57, 73] {
             assert_eq!(bound.status(point), Some(LcSpectralStatus::Successful));
             assert_eq!(
@@ -792,6 +897,25 @@ fn exercise_with_late_phase<P: Scalar + 'static>(
         );
         return Ok(execution_work);
     }
+    let frequency_published = if let Some((_, _, _, frequency_pi)) = &frequency_plan {
+        let published = bound.publish_frequency(
+            41,
+            &mut shared.heap,
+            frequency_pi,
+            &frequency_support::exact_policy(),
+            &context,
+            &mut budget,
+        )?;
+        let values = published.values(&shared.heap, &context)?;
+        assert!(
+            oracle::Rational::new(2000, 1)?
+                .covered(values[0].center.to_f64(), values[0].total.to_f64())?
+        );
+        assert_eq!(published.readings().bindings().len(), 5);
+        Some(published)
+    } else {
+        None
+    };
     let family = bound.current_covariance(&shared.heap, &context, &mut budget)?;
     let detached = (*family).clone();
     let means = family.means(&shared.heap, &context)?;
@@ -847,6 +971,10 @@ fn exercise_with_late_phase<P: Scalar + 'static>(
             .replace_reading_entries(source, &values, &mut budget)?;
         assert!(shared.heap.value_by_symbol(&declared, binding).is_err());
         bound.current_covariance(&shared.heap, &context, &mut budget)?;
+        frequency_published
+            .as_ref()
+            .ok_or("frequency publication")?
+            .covariance(&shared.heap, &context)?;
         return Ok(execution_work);
     }
     if resonant_peer && mutation.is_none() {

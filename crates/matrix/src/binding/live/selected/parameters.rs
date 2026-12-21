@@ -7,12 +7,18 @@ use nrz_bindings::{CompanionKind, readings::CompanionReadingKind};
 
 impl SelectedReading {
     /// Construct only the selected identity companions under the caller's exact ledger.
-    pub(super) fn companion_symbols(
+    pub(crate) fn companion_symbols(
         &self,
         budget: &mut nrz_bindings::Budget,
     ) -> Result<nrz_bindings::BindingSymbols, HeapError> {
         let symbols = self.symbols().ok_or(HeapError::MissingBinding)?.clone();
-        if self.restored().is_some() {
+        if matches!(
+            self.group.result_definition.as_ref(),
+            Some(
+                super::super::ResultDefinition::Coordinate(_)
+                    | super::super::ResultDefinition::DeterministicProjection(_)
+            )
+        ) {
             return Ok(symbols);
         }
         let companions = self
@@ -105,7 +111,13 @@ impl SelectedReading {
         kind: CompanionKind,
         limit: usize,
     ) -> Result<Option<(&super::super::RegionTicket, Layout)>, HeapError> {
-        if self.restored().is_some() {
+        if matches!(
+            self.group.result_definition.as_ref(),
+            Some(
+                super::super::ResultDefinition::Coordinate(_)
+                    | super::super::ResultDefinition::DeterministicProjection(_)
+            )
+        ) {
             let index = match kind {
                 CompanionKind::DeterministicBound => 1,
                 CompanionKind::NumericalError => 2,

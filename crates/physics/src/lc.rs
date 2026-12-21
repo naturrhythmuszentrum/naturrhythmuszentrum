@@ -346,14 +346,14 @@ fn energy_operations<P: Scalar>(
         vec![ForwardInput::Restored(0)],
         vec![ForwardInput::Restored(1)],
         vec![
-            ForwardInput::ExistingReading {
+            ForwardInput::DeterministicReading {
                 binding: slot.elements[1].clone(),
                 reading: lc[1].clone(),
             },
             ForwardInput::Produced { step: 0, output: 0 },
         ],
         vec![
-            ForwardInput::ExistingReading {
+            ForwardInput::DeterministicReading {
                 binding: slot.elements[0].clone(),
                 reading: lc[0].clone(),
             },

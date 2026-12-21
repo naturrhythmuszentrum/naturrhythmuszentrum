@@ -43,8 +43,8 @@ pub use copies::CopyDiscrepancy;
 pub(crate) mod dependencies;
 
 pub use coordinates::{
-    CoordinateContract, CoordinateError, CoordinateNorm, CoordinateReading, PiCoordinateContract,
-    RestoredSelectionDeclaration,
+    CoordinateContract, CoordinateError, CoordinateNorm, CoordinateReading,
+    DeterministicReadingProjection, PiCoordinateContract, RestoredSelectionDeclaration,
 };
 pub(crate) mod import;
 pub(crate) mod invalidation;
@@ -147,6 +147,7 @@ impl<P: Scalar> ReadingBinding<P> {
             | ResultDefinition::Spectral(_)
             | ResultDefinition::LcImpedance(_)
             | ResultDefinition::Coordinate(_)
+            | ResultDefinition::DeterministicProjection(_)
             | ResultDefinition::AngularFrequency(_)
             | ResultDefinition::Frequency(_)
             | ResultDefinition::Phase(_) => None,
@@ -161,6 +162,7 @@ impl<P: Scalar> ReadingBinding<P> {
             | ResultDefinition::Spectral(_)
             | ResultDefinition::LcImpedance(_)
             | ResultDefinition::Coordinate(_)
+            | ResultDefinition::DeterministicProjection(_)
             | ResultDefinition::AngularFrequency(_)
             | ResultDefinition::Frequency(_)
             | ResultDefinition::Phase(_) => None,
@@ -177,6 +179,7 @@ impl<P: Scalar> ReadingBinding<P> {
             | ResultDefinition::Solve(_)
             | ResultDefinition::LcImpedance(_)
             | ResultDefinition::Coordinate(_)
+            | ResultDefinition::DeterministicProjection(_)
             | ResultDefinition::AngularFrequency(_)
             | ResultDefinition::Frequency(_)
             | ResultDefinition::Phase(_) => None,
@@ -194,6 +197,7 @@ impl<P: Scalar> ReadingBinding<P> {
             | ResultDefinition::Spectral(_)
             | ResultDefinition::LcImpedance(_)
             | ResultDefinition::Coordinate(_)
+            | ResultDefinition::DeterministicProjection(_)
             | ResultDefinition::Frequency(_)
             | ResultDefinition::Phase(_) => None,
         }
@@ -209,6 +213,7 @@ impl<P: Scalar> ReadingBinding<P> {
             | ResultDefinition::Spectral(_)
             | ResultDefinition::LcImpedance(_)
             | ResultDefinition::Coordinate(_)
+            | ResultDefinition::DeterministicProjection(_)
             | ResultDefinition::Phase(_) => None,
         }
     }
@@ -222,6 +227,7 @@ impl<P: Scalar> ReadingBinding<P> {
             | ResultDefinition::Solve(_)
             | ResultDefinition::Spectral(_)
             | ResultDefinition::Coordinate(_)
+            | ResultDefinition::DeterministicProjection(_)
             | ResultDefinition::Frequency(_)
             | ResultDefinition::Phase(_) => None,
         }
@@ -236,6 +242,7 @@ impl<P: Scalar> ReadingBinding<P> {
             | ResultDefinition::Spectral(_)
             | ResultDefinition::LcImpedance(_)
             | ResultDefinition::Coordinate(_)
+            | ResultDefinition::DeterministicProjection(_)
             | ResultDefinition::AngularFrequency(_)
             | ResultDefinition::Frequency(_) => None,
         }
@@ -318,6 +325,8 @@ pub(crate) enum ResultDefinition {
     LcImpedance(nrz_bindings::LcDrivenImpedance),
     /// Original restored snapshot, references, companions and numerical source closure.
     Coordinate(Rc<coordinates::selection::Origin>),
+    /// Fresh deterministic copy with its original selected source closure.
+    DeterministicProjection(Rc<coordinates::selection::ProjectionOrigin>),
     /// Complete multiplication correspondence and physical result slot.
     Product(nrz_bindings::readings::PhasorResultDefinition),
     /// Original LC equation and complete current result slot.

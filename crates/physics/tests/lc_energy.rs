@@ -1,6 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Restored-state energy uses the public physical plan's checked native chain.
 
+#[path = "../../matrix/src/testing/angular.rs"]
+#[expect(clippy::redundant_pub_crate, reason = "shared angular fixture")]
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "frequency symbols use its channels"
+)]
+mod angular_testing;
+#[path = "support/frequency.rs"]
+#[expect(clippy::redundant_pub_crate, reason = "shared frequency fixture")]
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "this fixture uses only its joint source"
+)]
+mod frequency_support;
+#[path = "../../matrix/tests/integration/lc_acceptance/cyclic_frequency/symbols.rs"]
+#[expect(clippy::redundant_pub_crate, reason = "shared frequency symbols")]
+#[allow(dead_code, unused_imports, reason = "the fixture uses one output")]
+mod frequency_symbols;
 #[path = "../../matrix/src/testing/reciprocal/oracle.rs"]
 #[expect(
     clippy::redundant_pub_crate,
@@ -69,26 +89,59 @@ mod spectral_testing;
 mod state_fixture;
 
 use nrz_bindings::{
-    Budget, Limits,
+    Budget, Context, ExponentPolicy, Limits, Registry,
     readings::algebra::{FaultKind, limits::BudgetKind},
 };
 use nrz_matrix::{
-    DependencyPolicy, ExecutionLimits, LcSpectralBatchLimits, LcSpectralSchema, LiveBindingError,
-    ReadingAdapterError, SpectralError,
+    CompanionAdapter, ConversionContract, ConversionMode, DependencyPolicy, EntryTicket,
+    ExecutionLimits, Extent, Heap, HeapLimits, LcSpectralBatchLimits, LcSpectralSchema,
+    LiveBindingError, ReadingAdapterError, ReadingRegion, SpectralError,
 };
-use nrz_physics::{LcEnergySlot, LcPlan, LcPlanError, LcPlanSlot, LcSlotBinding};
+use nrz_physics::{LcEnergySlot, LcFrequencySlot, LcPlan, LcPlanError, LcPlanSlot, LcSlotBinding};
 use nrz_scalar::{ArithmeticContext, LiteralLimits, Scalar};
 use reading_testing::TestResult;
 use spectral_testing::Fixture;
 
 const ADMISSION: [usize; 6] = [12, 12, 32, 32, 12, 25];
 
+fn assert_exhausted(error: &(dyn std::error::Error + 'static), kind: BudgetKind, needed: u64) {
+    let mut current = Some(error);
+    while let Some(cause) = current {
+        if let Some(fault) = cause.downcast_ref::<nrz_bindings::readings::algebra::Fault>() {
+            assert!(
+                matches!(fault.kind, FaultKind::Exhausted {
+                budget, needed: amount, ..
+            } if budget == kind && amount == needed),
+                "wrong budget refusal: {fault:?}"
+            );
+            return;
+        }
+        if let Some(nrz_matrix::HeapError::Symbols(nrz_bindings::AdmissionError::Algebra(fault))) =
+            cause.downcast_ref::<nrz_matrix::HeapError>()
+        {
+            assert!(
+                matches!(fault.kind, FaultKind::Exhausted {
+                budget, needed: amount, ..
+            } if budget == kind && amount == needed),
+                "wrong budget refusal: {fault:?}"
+            );
+            return;
+        }
+        if let Some(LcPlanError::Energy(inner)) = cause.downcast_ref::<LcPlanError>() {
+            current = Some(inner.as_ref());
+            continue;
+        }
+        current = cause.source();
+    }
+    panic!("missing budget refusal: {error:?}");
+}
+
 /// Both formats bind the complete energy chain before any restoration or native operation.
 /// ´test:integration:lc-physics-restored-energy-chain´
 #[test]
 fn lc_physics_restored_energy_chain() -> TestResult {
-    energy::<f32>(0.5, true, true)?;
-    energy::<f64>(0.5, true, true)?;
+    energy::<f32>(0.5, true, true, false)?;
+    energy::<f64>(0.5, true, true, false)?;
     Ok(())
 }
 
@@ -96,25 +149,86 @@ fn lc_physics_restored_energy_chain() -> TestResult {
 /// ´test:integration:lc-physics-energy-before-root-attempt´
 #[test]
 fn lc_physics_energy_before_root_attempt() -> TestResult {
-    energy::<f32>(0.5, true, false)?;
-    energy::<f64>(0.5, true, false)
+    energy::<f32>(0.5, true, false, false)?;
+    energy::<f64>(0.5, true, false, false)
 }
 
 /// Another checked coefficient cannot be presented as the LC energy half.
 /// ´test:integration:lc-physics-energy-exact-half-refusal´
 #[test]
 fn lc_physics_energy_exact_half_refusal() -> TestResult {
-    energy::<f32>(0.75, false, false)?;
-    energy::<f64>(0.75, false, false)?;
+    energy::<f32>(0.75, false, false, false)?;
+    energy::<f64>(0.75, false, false, false)?;
     Ok(())
+}
+
+/// A statistical L/C joint record leaves the checked deterministic energy chain available.
+/// ´test:integration:lc-physics-energy-beside-lc-joint´
+#[test]
+fn lc_physics_energy_beside_lc_joint() -> TestResult {
+    energy::<f32>(0.5, true, true, true)?;
+    energy::<f64>(0.5, true, true, true)
 }
 
 #[expect(
     clippy::too_many_lines,
     reason = "the public energy fixture pins the bind barrier and carries the six-step acceptance through publication"
 )]
-fn energy<P: Scalar + 'static>(half: f64, success: bool, attempt_root: bool) -> TestResult {
-    let fixture = Fixture::new(["5", "1/10", "1/2000"])?;
+#[expect(
+    clippy::large_unopt_stack_frames,
+    reason = "the integration fixture keeps three independent heaps and their refusal ledger together"
+)]
+fn energy<P: Scalar + 'static>(
+    half: f64,
+    success: bool,
+    attempt_root: bool,
+    with_joint: bool,
+) -> TestResult {
+    let mut fixture = if with_joint {
+        Fixture::with_store_limits(
+            ["5", "1/10", "1/2000"],
+            Limits {
+                work: 16_000_000,
+                replay_work: 16_000_000,
+                ..Limits::default()
+            },
+        )?
+    } else {
+        Fixture::new(["5", "1/10", "1/2000"])?
+    };
+    let frequency = if with_joint {
+        let mut budget = Budget::new(Limits {
+            work: 16_000_000,
+            replay_work: 16_000_000,
+            ..Limits::default()
+        })?;
+        let derivative = frequency_support::derivative(&mut fixture, &mut budget)?;
+        let declarations = std::rc::Rc::new(
+            Context::with_real_symbols(
+                Registry::with_angle_frequency(ExponentPolicy::Rational)?,
+                Limits::default(),
+                &[],
+            )?
+            .freeze()?,
+        );
+        let definition = frequency_symbols::prepare(
+            std::rc::Rc::get_mut(&mut fixture.graph).ok_or("unique frequency graph")?,
+            fixture.law.clone(),
+            &declarations,
+            &mut budget,
+        )?;
+        let conversion = ConversionContract::new(
+            frequency_support::shape(&declarations, definition.angular().descriptor())?,
+            frequency_support::shape(&declarations, definition.descriptor())?,
+            definition.map().clone(),
+            LiteralLimits::default(),
+            ConversionMode::Deterministic,
+        )?;
+        let pi = frequency_support::pi::<P>(&ArithmeticContext::new()?, &mut budget)?;
+        Some((derivative, definition, conversion, pi))
+    } else {
+        None
+    };
     let schema = LcSpectralSchema::new(
         &fixture.graph,
         fixture.law.clone(),
@@ -146,10 +260,90 @@ fn energy<P: Scalar + 'static>(half: f64, success: bool, attempt_root: bool) -> 
         heap.select_reading(&lc[0], &mut Budget::new(Limits::default())?)?,
         heap.select_reading(&lc[1], &mut Budget::new(Limits::default())?)?,
     ];
+    let companion = if with_joint {
+        Some(frequency_support::joint(
+            &mut heap,
+            &lc,
+            &mut Budget::new(Limits::default())?,
+        )?)
+    } else {
+        None
+    };
     let operations: [nrz_matrix::CheckedOperation; 6] =
         recipe::operations_with_half(&fixture, half)?
             .try_into()
             .map_err(|_| "energy recipe must have six checked operations")?;
+    if with_joint {
+        let mut below_declaration = Budget::new(Limits {
+            work: 20_454,
+            ..Limits::default()
+        })?;
+        let declaration_refusal = heap
+            .declare_deterministic_reading(
+                &lc[0],
+                &elements[0],
+                &operations[3].inputs()[0],
+                &mut below_declaration,
+            )
+            .expect_err("one-below declaration Work must refuse");
+        assert_exhausted(&declaration_refusal, BudgetKind::Work, 20_455);
+        assert_eq!(below_declaration.usage().work, 20_454);
+        let mut below_declaration_bytes = Budget::new(Limits {
+            output_bytes: 2_263,
+            ..Limits::default()
+        })?;
+        assert!(matches!(
+            heap.declare_deterministic_reading(
+                &lc[0],
+                &elements[0],
+                &operations[3].inputs()[0],
+                &mut below_declaration_bytes,
+            ),
+            Err(nrz_matrix::CoordinateError::Exact(fault))
+                if matches!(fault.kind, FaultKind::Exhausted {
+                    budget: BudgetKind::OutputBytes, needed: 2_264, ..
+                })
+        ));
+        let mut declaration_budget = Budget::new(Limits::default())?;
+        let projection = heap.declare_deterministic_reading(
+            &lc[0],
+            &elements[0],
+            &operations[3].inputs()[0],
+            &mut declaration_budget,
+        )?;
+        assert_eq!(declaration_budget.usage().work, 20_455);
+        assert_eq!(projection.declaration_bytes()?, 2_264);
+        let attachment_bytes = if std::mem::size_of::<P>() == 4 {
+            4_304
+        } else {
+            4_328
+        };
+        assert_eq!(projection.attachment_bytes()?, attachment_bytes);
+        let mut below_attachment_bytes = Budget::new(Limits {
+            output_bytes: attachment_bytes - 1,
+            ..Limits::default()
+        })?;
+        assert!(matches!(
+            heap.attach_deterministic_reading(&projection, &mut below_attachment_bytes),
+            Err(nrz_matrix::CoordinateError::Exact(fault))
+                if matches!(fault.kind, FaultKind::Exhausted {
+                    budget: BudgetKind::OutputBytes, needed, ..
+                } if needed == attachment_bytes)
+        ));
+        let mut below_attachment = Budget::new(Limits {
+            work: 1_980,
+            ..Limits::default()
+        })?;
+        let attachment_refusal = heap
+            .attach_deterministic_reading(&projection, &mut below_attachment)
+            .expect_err("one-below attachment Work must refuse");
+        assert_exhausted(&attachment_refusal, BudgetKind::Work, 1_981);
+        assert_eq!(below_attachment.usage().work, 1_980);
+        let mut attachment_budget = Budget::new(Limits::default())?;
+        let value = heap.attach_deterministic_reading(&projection, &mut attachment_budget)?;
+        assert_eq!(attachment_budget.usage().work, 1_981);
+        heap.value_by_symbol(projection.symbols().value(), &value)?;
+    }
     let owner = std::rc::Rc::new(operations.clone());
     let owner_bytes = u64::try_from(std::mem::size_of::<
         std::rc::Rc<[nrz_matrix::CheckedOperation; 6]>,
@@ -232,13 +426,94 @@ fn energy<P: Scalar + 'static>(half: f64, success: bool, attempt_root: bool) -> 
         state.bindings()[0].clone(),
         [state.bindings()[1].clone(), state.bindings()[2].clone()],
         state_plan.contract.clone(),
-        elements,
+        elements.clone(),
         operations.clone(),
         limits,
     );
+    if with_joint {
+        let other_lc = fixture.import_into(
+            &mut heap,
+            [[0.25, 0.015_625, 0.0], [0.0625, 0.003_906_25, 0.0]]
+                .map(|row| row.map(P::from_f64_nearest)),
+            &mut Budget::new(Limits::default())?,
+        )?;
+        let substituted =
+            heap.select_reading(&other_lc[0], &mut Budget::new(Limits::default())?)?;
+        let wrong = LcEnergySlot::new(
+            state.bindings()[0].clone(),
+            [state.bindings()[1].clone(), state.bindings()[2].clone()],
+            state_plan.contract.clone(),
+            [substituted, elements[1].clone()],
+            operations.clone(),
+            limits,
+        );
+        assert!(matches!(
+            plan.bind(
+                &heap,
+                &[LcSlotBinding::autonomous(lc.clone()).with_energy(wrong)],
+                &ArithmeticContext::new()?,
+                &mut Budget::new(Limits::default())?,
+            ),
+            Err(LcPlanError::Energy(error))
+                if matches!(&*error, nrz_matrix::ForwardError::Coordinate(nrz_matrix::CoordinateError::Identity))
+        ));
+    }
     let energy_from_first_heap = energy.clone();
     let context = ArithmeticContext::new()?;
-    let inputs = [LcSlotBinding::autonomous(lc.clone()).with_energy(energy)];
+    let mut input = LcSlotBinding::autonomous(lc.clone()).with_energy(energy);
+    if let (Some((derivative, definition, conversion, pi)), Some(companion)) =
+        (frequency.as_ref(), companion)
+    {
+        input = input.with_frequency(LcFrequencySlot::new(
+            derivative.clone(),
+            companion,
+            definition.clone(),
+            conversion.clone(),
+            pi.clone(),
+        ));
+    }
+    let inputs = [input];
+    if with_joint {
+        let energy_only =
+            [LcSlotBinding::autonomous(lc.clone()).with_energy(energy_from_first_heap.clone())];
+        let mut below_projection_bytes = Budget::new(Limits {
+            output_bytes: 12_415,
+            ..Limits::default()
+        })?;
+        let Err(projection_byte_refusal) =
+            plan.bind(&heap, &energy_only, &context, &mut below_projection_bytes)
+        else {
+            panic!("one-below projection inventory must refuse");
+        };
+        assert_exhausted(&projection_byte_refusal, BudgetKind::OutputBytes, 12_416);
+        plan.bind(
+            &heap,
+            &energy_only,
+            &context,
+            &mut Budget::new(Limits {
+                output_bytes: 12_416,
+                ..Limits::default()
+            })?,
+        )?;
+        let bind_bytes = if std::mem::size_of::<P>() == 4 {
+            457_008
+        } else {
+            457_040
+        };
+        let mut below_bytes = Budget::new(Limits {
+            output_bytes: bind_bytes - 1,
+            ..Limits::default()
+        })?;
+        let Err(bind_byte_refusal) = plan.bind(&heap, &inputs, &context, &mut below_bytes) else {
+            panic!("one-below combined bind bytes must refuse");
+        };
+        assert_exhausted(&bind_byte_refusal, BudgetKind::OutputBytes, bind_bytes);
+        let mut exact_bytes = Budget::new(Limits {
+            output_bytes: bind_bytes,
+            ..Limits::default()
+        })?;
+        plan.bind(&heap, &inputs, &context, &mut exact_bytes)?;
+    }
     if success {
         let mut below = Budget::new(Limits {
             work: 8,
@@ -268,6 +543,17 @@ fn energy<P: Scalar + 'static>(half: f64, success: bool, attempt_root: bool) -> 
         ));
         assert_eq!(exact.usage().work, 9);
     }
+    if with_joint {
+        let mut below = Budget::new(Limits {
+            work: 125_646,
+            ..Limits::default()
+        })?;
+        let bind_refusal = plan
+            .bind(&heap, &inputs, &context, &mut below)
+            .expect_err("one-below combined bind Work must refuse");
+        assert_exhausted(&bind_refusal, BudgetKind::Work, 125_647);
+        assert_eq!(below.usage().work, 125_646);
+    }
     let mut budget = Budget::new(Limits::default())?;
     let bound = plan.bind(&heap, &inputs, &context, &mut budget);
     if !success {
@@ -275,10 +561,25 @@ fn energy<P: Scalar + 'static>(half: f64, success: bool, attempt_root: bool) -> 
         return Ok(());
     }
     let mut bound = bound?;
+    if with_joint {
+        assert_eq!(budget.usage().work, 125_647);
+    }
     if attempt_root {
         bound.execute(&mut heap, &context, &mut budget)?;
         bound.result(7, &heap, &context, &mut budget)?;
     }
+    let frequency_output = if let Some((_, _, _, pi)) = &frequency {
+        Some(bound.publish_frequency(
+            7,
+            &mut heap,
+            pi,
+            &frequency_support::exact_policy(),
+            &context,
+            &mut budget,
+        )?)
+    } else {
+        None
+    };
     let declared = bound
         .energy_symbols(7, 5, 0)
         .ok_or("energy declaration")?
@@ -286,8 +587,12 @@ fn energy<P: Scalar + 'static>(half: f64, success: bool, attempt_root: bool) -> 
         .clone();
     assert!(bound.energy_output(7, 5, 0).is_none());
     let mut last = None;
+    let mut chain_budget = Budget::new(Limits::default())?;
     for _ in 0..6 {
-        last = bound.advance_energy(7, &mut heap, &context, &mut budget)?;
+        last = bound.advance_energy(7, &mut heap, &context, &mut chain_budget)?;
+    }
+    if with_joint {
+        assert_eq!(chain_budget.usage().work, 68_938);
     }
     let result = last.ok_or("energy result")?;
     let output = result.output().first().ok_or("energy output")?;
@@ -301,6 +606,26 @@ fn energy<P: Scalar + 'static>(half: f64, success: bool, attempt_root: bool) -> 
         .get(0, 0)?
         .to_f64();
     assert!(oracle::Rational::new(37, 128)?.covered(center, total)?);
+    if let Some(published) = &frequency_output {
+        let original = heap.reading_entries(&state.bindings()[0])?;
+        heap.replace_reading_entries(&state.bindings()[0], &original, &mut budget)?;
+        assert!(heap.value_by_symbol(&declared, binding).is_err());
+        heap.reading_entries(&published.readings().bindings()[0])?;
+        let stale_projection = heap.declare_deterministic_reading(
+            &lc[0],
+            &elements[0],
+            &operations[3].inputs()[0],
+            &mut Budget::new(Limits::default())?,
+        )?;
+        let companion = heap.reading_companion_entries(&lc[0], 0)?;
+        heap.replace_reading_companion_entries(&lc[0], 0, &companion, &mut budget)?;
+        let before = format!("{heap:?}");
+        assert!(
+            heap.attach_deterministic_reading(&stale_projection, &mut budget)
+                .is_err()
+        );
+        assert_eq!(format!("{heap:?}"), before);
+    }
     let (mut second_heap, second_lc) = fixture.import::<P>(
         [[0.125, 0.007_812_5, 0.0], [0.031_25, 0.001_953_125, 0.0]]
             .map(|row| row.map(P::from_f64_nearest)),
@@ -323,7 +648,7 @@ fn energy<P: Scalar + 'static>(half: f64, success: bool, attempt_root: bool) -> 
         ],
         state_plan.contract.clone(),
         second_elements,
-        operations,
+        operations.clone(),
         limits,
     );
     let foreign =
@@ -340,11 +665,38 @@ fn energy<P: Scalar + 'static>(half: f64, success: bool, attempt_root: bool) -> 
         "foreign energy slot bound successfully"
     );
     assert_eq!(format!("{second_heap:?}"), before_foreign);
-    let second_inputs = [LcSlotBinding::autonomous(second_lc).with_energy(second_energy)];
+    let mut second_input = LcSlotBinding::autonomous(second_lc.clone()).with_energy(second_energy);
+    if let Some((derivative, definition, conversion, pi)) = &frequency {
+        let companion = frequency_support::joint(
+            &mut second_heap,
+            &second_lc,
+            &mut Budget::new(Limits::default())?,
+        )?;
+        second_input = second_input.with_frequency(LcFrequencySlot::new(
+            derivative.clone(),
+            companion,
+            definition.clone(),
+            conversion.clone(),
+            pi.clone(),
+        ));
+    }
+    let second_inputs = [second_input];
     let mut second_budget = Budget::new(Limits::default())?;
     let mut second = plan.bind(&second_heap, &second_inputs, &context, &mut second_budget)?;
     second.execute(&mut second_heap, &context, &mut second_budget)?;
     second.result(7, &second_heap, &context, &mut second_budget)?;
+    let second_frequency = if let Some((_, _, _, pi)) = &frequency {
+        Some(second.publish_frequency(
+            7,
+            &mut second_heap,
+            pi,
+            &frequency_support::exact_policy(),
+            &context,
+            &mut second_budget,
+        )?)
+    } else {
+        None
+    };
     assert!(second.energy_output(7, 5, 0).is_none());
     let mut second_result = None;
     for _ in 0..6 {
@@ -366,5 +718,282 @@ fn energy<P: Scalar + 'static>(half: f64, success: bool, attempt_root: bool) -> 
         .get(0, 0)?
         .to_f64();
     assert!(oracle::Rational::new(37, 256)?.covered(second_center, second_total)?);
+    if let Some(published) = &second_frequency {
+        let energy_binding = second
+            .energy_output(7, 5, 0)
+            .ok_or("second energy binding")?;
+        let original = second_heap.reading_entries(&second_lc[0])?;
+        second_heap.replace_reading_entries(&second_lc[0], &original, &mut second_budget)?;
+        assert!(
+            second_heap
+                .value_by_symbol(energy_binding.symbol(), energy_binding)
+                .is_err()
+        );
+        assert!(
+            second_heap
+                .reading_entries(&published.readings().bindings()[0])
+                .is_err()
+        );
+    }
+    if with_joint {
+        let (mut refusal_heap, refusal_lc) = fixture.import::<P>(
+            [[0.25, 0.015_625, 0.0], [0.0625, 0.003_906_25, 0.0]]
+                .map(|row| row.map(P::from_f64_nearest)),
+        )?;
+        frequency_support::joint(
+            &mut refusal_heap,
+            &refusal_lc,
+            &mut Budget::new(Limits::default())?,
+        )?;
+        let refusal_state = state_fixture::import_as::<P>(
+            &state_plan,
+            &mut refusal_heap,
+            DependencyPolicy::Entries,
+            &mut Budget::new(Limits::default())?,
+        )?;
+        let refusal_elements = [
+            refusal_heap.select_reading(&refusal_lc[0], &mut Budget::new(Limits::default())?)?,
+            refusal_heap.select_reading(&refusal_lc[1], &mut Budget::new(Limits::default())?)?,
+        ];
+        let refusal_energy = LcEnergySlot::new(
+            refusal_state.bindings()[0].clone(),
+            [
+                refusal_state.bindings()[1].clone(),
+                refusal_state.bindings()[2].clone(),
+            ],
+            state_plan.contract.clone(),
+            refusal_elements,
+            operations.clone(),
+            limits,
+        );
+        let mut refusal = plan.bind(
+            &refusal_heap,
+            &[LcSlotBinding::autonomous(refusal_lc).with_energy(refusal_energy)],
+            &context,
+            &mut Budget::new(Limits::default())?,
+        )?;
+        let mut below_chain = Budget::new(Limits {
+            work: 68_937,
+            ..Limits::default()
+        })?;
+        let mut refused = false;
+        for _ in 0..6 {
+            match refusal.advance_energy(7, &mut refusal_heap, &context, &mut below_chain) {
+                Ok(Some(_)) => {}
+                Err(error) => {
+                    assert_exhausted(&error, BudgetKind::Work, 68_938);
+                    refused = true;
+                    break;
+                }
+                Ok(None) => return Err("energy chain ended before six operations".into()),
+            }
+        }
+        assert!(refused);
+        assert_eq!(below_chain.usage().work, 68_937);
+        assert!(
+            refusal
+                .advance_energy(7, &mut refusal_heap, &context, &mut below_chain)
+                .is_err()
+        );
+        let chain_bytes = if std::mem::size_of::<P>() == 4 {
+            72_322
+        } else {
+            72_498
+        };
+        let Err(chain_byte_refusal) = energy_chain_with_bytes::<P>(
+            &fixture,
+            &state_plan,
+            &plan,
+            &operations,
+            limits,
+            chain_bytes - 1,
+        )?
+        else {
+            panic!("one-below chain bytes must refuse");
+        };
+        assert_exhausted(&chain_byte_refusal, BudgetKind::OutputBytes, chain_bytes);
+        assert!(
+            energy_chain_with_bytes::<P>(
+                &fixture,
+                &state_plan,
+                &plan,
+                &operations,
+                limits,
+                chain_bytes,
+            )?
+            .is_ok()
+        );
+        stale_projection_retry::<P>(&fixture, &state_plan, &plan, &operations, limits)?;
+        for keep_bound in [false, true] {
+            let mut missing_heap = Heap::new(HeapLimits::default())?;
+            let sources = fixture
+                .companions
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| *index >= 2 || (keep_bound && *index == 0));
+            let companions = sources
+                .enumerate()
+                .map(|(index, (_, source))| {
+                    Ok(CompanionAdapter::new(
+                        source.companion().clone(),
+                        vec![EntryTicket {
+                            region: 2,
+                            index: u64::try_from(index)?,
+                        }],
+                        source.targets().to_vec(),
+                        &mut Budget::new(Limits::default())?,
+                    )?)
+                })
+                .collect::<TestResult<Vec<_>>>()?;
+            let mut radius_values = Vec::new();
+            if keep_bound {
+                radius_values.push(P::from_f64_nearest(0.015_625));
+            }
+            radius_values.extend([P::from_f64_nearest(0.003_906_25), P::ZERO]);
+            let regions = [
+                ReadingRegion {
+                    extent: Extent::new(1, 1)?,
+                    values: vec![P::from_f64_nearest(0.25)],
+                },
+                ReadingRegion {
+                    extent: Extent::new(1, 1)?,
+                    values: vec![P::from_f64_nearest(0.0625)],
+                },
+                ReadingRegion {
+                    extent: Extent::new(radius_values.len(), 1)?,
+                    values: radius_values,
+                },
+            ];
+            let missing_lc: [nrz_matrix::ReadingBinding<P>; 2] = missing_heap
+                .import_readings(
+                    std::rc::Rc::clone(&fixture.graph),
+                    fixture.coverage.clone(),
+                    companions,
+                    &regions,
+                    DependencyPolicy::WholeBase,
+                    &mut Budget::new(Limits::default())?,
+                )?
+                .bindings()
+                .to_vec()
+                .try_into()
+                .map_err(|_| "two original operands")?;
+            let missing_value = missing_heap
+                .select_reading(&missing_lc[0], &mut Budget::new(Limits::default())?)?;
+            assert!(matches!(
+                missing_heap.declare_deterministic_reading(
+                    &missing_lc[0],
+                    &missing_value,
+                    &operations[3].inputs()[0],
+                    &mut Budget::new(Limits::default())?,
+                ),
+                Err(nrz_matrix::CoordinateError::UnsupportedCompanion)
+            ));
+        }
+    }
     Ok(())
+}
+
+fn stale_projection_retry<P: Scalar + 'static>(
+    fixture: &Fixture,
+    state_plan: &state_fixture::Plan,
+    plan: &LcPlan,
+    operations: &[nrz_matrix::CheckedOperation; 6],
+    limits: [ExecutionLimits; 6],
+) -> TestResult {
+    let (mut heap, lc) = fixture.import::<P>(
+        [[0.25, 0.015_625, 0.0], [0.0625, 0.003_906_25, 0.0]]
+            .map(|row| row.map(P::from_f64_nearest)),
+    )?;
+    let state = state_fixture::import_as::<P>(
+        state_plan,
+        &mut heap,
+        DependencyPolicy::Entries,
+        &mut Budget::new(Limits::default())?,
+    )?;
+    let elements = [
+        heap.select_reading(&lc[0], &mut Budget::new(Limits::default())?)?,
+        heap.select_reading(&lc[1], &mut Budget::new(Limits::default())?)?,
+    ];
+    let energy = LcEnergySlot::new(
+        state.bindings()[0].clone(),
+        [state.bindings()[1].clone(), state.bindings()[2].clone()],
+        state_plan.contract.clone(),
+        elements,
+        operations.clone(),
+        limits,
+    );
+    let context = ArithmeticContext::new()?;
+    let mut bound = plan.bind(
+        &heap,
+        &[LcSlotBinding::autonomous(lc.clone()).with_energy(energy)],
+        &context,
+        &mut Budget::new(Limits::default())?,
+    )?;
+    let values = heap.reading_entries(&lc[0])?;
+    heap.replace_reading_entries(&lc[0], &values, &mut Budget::new(Limits::default())?)?;
+    assert!(matches!(
+        bound.advance_energy(7, &mut heap, &context, &mut Budget::new(Limits::default())?),
+        Err(LcPlanError::Energy(error))
+            if matches!(error.as_ref(), nrz_matrix::ForwardError::Coordinate(_))
+    ));
+    let before = format!("{heap:?}");
+    let mut retry_budget = Budget::new(Limits::default())?;
+    assert!(matches!(
+        bound.advance_energy(7, &mut heap, &context, &mut retry_budget),
+        Err(LcPlanError::Energy(error))
+            if matches!(error.as_ref(), nrz_matrix::ForwardError::Blocked)
+    ));
+    assert_eq!(retry_budget.usage().work, 3);
+    assert_eq!(format!("{heap:?}"), before);
+    Ok(())
+}
+
+fn energy_chain_with_bytes<P: Scalar + 'static>(
+    fixture: &Fixture,
+    state_plan: &state_fixture::Plan,
+    plan: &LcPlan,
+    operations: &[nrz_matrix::CheckedOperation; 6],
+    limits: [ExecutionLimits; 6],
+    output_bytes: u64,
+) -> TestResult<Result<(), LcPlanError>> {
+    let (mut heap, lc) = fixture.import::<P>(
+        [[0.25, 0.015_625, 0.0], [0.0625, 0.003_906_25, 0.0]]
+            .map(|row| row.map(P::from_f64_nearest)),
+    )?;
+    frequency_support::joint(&mut heap, &lc, &mut Budget::new(Limits::default())?)?;
+    let state = state_fixture::import_as::<P>(
+        state_plan,
+        &mut heap,
+        DependencyPolicy::Entries,
+        &mut Budget::new(Limits::default())?,
+    )?;
+    let elements = [
+        heap.select_reading(&lc[0], &mut Budget::new(Limits::default())?)?,
+        heap.select_reading(&lc[1], &mut Budget::new(Limits::default())?)?,
+    ];
+    let energy = LcEnergySlot::new(
+        state.bindings()[0].clone(),
+        [state.bindings()[1].clone(), state.bindings()[2].clone()],
+        state_plan.contract.clone(),
+        elements,
+        operations.clone(),
+        limits,
+    );
+    let context = ArithmeticContext::new()?;
+    let mut bound = plan.bind(
+        &heap,
+        &[LcSlotBinding::autonomous(lc).with_energy(energy)],
+        &context,
+        &mut Budget::new(Limits::default())?,
+    )?;
+    let mut budget = Budget::new(Limits {
+        output_bytes,
+        ..Limits::default()
+    })?;
+    for _ in 0..6 {
+        if let Err(error) = bound.advance_energy(7, &mut heap, &context, &mut budget) {
+            return Ok(Err(error));
+        }
+    }
+    Ok(Ok(()))
 }

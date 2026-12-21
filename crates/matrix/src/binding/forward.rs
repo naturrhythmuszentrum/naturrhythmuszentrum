@@ -5,7 +5,10 @@ use super::{
     Binding, CheckedOperation, ExecutionLimits, InputSnapshot, OperationError, RegionContract,
     ValueBinding,
 };
-use crate::{Heap, Outcome, PublishedBundle, ReadingBinding, RestoredSelectionDeclaration};
+use crate::{
+    DeterministicReadingProjection, Heap, Outcome, PublishedBundle, ReadingBinding,
+    RestoredSelectionDeclaration,
+};
 use nrz_bindings::{
     BindingSymbols, Budget,
     readings::algebra::{Fault, FaultKind, Location, limits::BudgetKind},
@@ -122,6 +125,13 @@ pub enum ForwardInput<P: Scalar> {
     },
     /// A named restored-state selection from the chain's checked restore producer.
     Restored(usize),
+    /// An original selected value copied to a fresh deterministic result.
+    DeterministicReading {
+        /// Original homogeneous selected value.
+        binding: ValueBinding<P>,
+        /// Exact selected original reading.
+        reading: ReadingBinding<P>,
+    },
     /// One output of a strictly earlier checked native operation.
     Produced {
         /// Strictly earlier declared operation index.
@@ -216,6 +226,8 @@ enum DeclaredInput<P: Scalar> {
     },
     /// Named output of the shared restored-state producer.
     Restored(usize),
+    /// Private result of a prevalidated deterministic projection.
+    DeterministicReading(usize),
     /// Named output of an earlier operation in this chain.
     Produced {
         /// Earlier operation index.
@@ -271,6 +283,12 @@ impl Payload {
 pub struct ForwardChain<P: Scalar> {
     /// Shared restored-state producer.
     restore: ForwardRestore<P>,
+    /// Checked deterministic operands, retained through the chain attempt.
+    projections: Vec<DeterministicReadingProjection<P>>,
+    /// Fresh published operands after their single materialization.
+    projected: Option<Vec<ValueBinding<P>>>,
+    /// Whether a failed projection attempt has already spent its opportunity.
+    projection_attempted: bool,
     /// Checked native operations in dependency order.
     operations: Vec<DeclaredOperation<P>>,
     /// Attached restored values after the producer's one attempt.
@@ -325,11 +343,47 @@ impl<P: Scalar + 'static> ForwardChain<P> {
                 .and_then(|value| value.checked_add(outputs))
                 .ok_or(ForwardError::Capacity)
         })?;
-        let bytes = u64::try_from(bytes).map_err(|_| ForwardError::Capacity)?;
+        let projection_count = operations
+            .iter()
+            .flat_map(|operation| &operation.inputs)
+            .filter(|input| matches!(input, ForwardInput::DeterministicReading { .. }))
+            .count();
+        let projection_bytes = operations
+            .iter()
+            .flat_map(|operation| &operation.inputs)
+            .try_fold(0_u64, |total, input| {
+                let ForwardInput::DeterministicReading { reading, .. } = input else {
+                    return Ok(total);
+                };
+                let source_count = reading
+                    .group
+                    .antecedents
+                    .len()
+                    .checked_add(1)
+                    .ok_or(ForwardError::Capacity)?;
+                let bytes = super::live::coordinates::selection::projection_declaration_bytes::<P>(
+                    reading.adapter().entries().len(),
+                    source_count,
+                )?;
+                let binding_bytes = u64::try_from(size_of::<ValueBinding<P>>())
+                    .map_err(|_| ForwardError::Capacity)?;
+                total
+                    .checked_add(bytes)
+                    .and_then(|value| value.checked_add(binding_bytes))
+                    .ok_or(ForwardError::Capacity)
+            })?;
+        let bytes = u64::try_from(bytes)
+            .map_err(|_| ForwardError::Capacity)?
+            .checked_add(projection_bytes)
+            .ok_or(ForwardError::Capacity)?;
         budget.check(BudgetKind::OutputBytes, bytes, AT)?;
         let mut declared: Vec<DeclaredOperation<P>> = Vec::new();
+        let mut projections = Vec::new();
         declared
             .try_reserve_exact(operations.len())
+            .map_err(|_| ForwardError::Capacity)?;
+        projections
+            .try_reserve_exact(projection_count)
             .map_err(|_| ForwardError::Capacity)?;
         for (step, request) in operations.into_iter().enumerate() {
             budget.work(1, AT)?;
@@ -431,6 +485,20 @@ impl<P: Scalar + 'static> ForwardChain<P> {
                         };
                         (DeclaredInput::Restored(index), payload)
                     }
+                    ForwardInput::DeterministicReading { binding, reading } => {
+                        let projection = heap
+                            .declare_deterministic_reading(&reading, &binding, contract, budget)?;
+                        let index = projections.len();
+                        let symbols = projection.symbols();
+                        let payload = Payload {
+                            entries: contract.shape().extent().entries(),
+                            bound: symbols.bound().is_some(),
+                            error: symbols.error().is_some(),
+                            contributions: false,
+                        };
+                        projections.push(projection);
+                        (DeclaredInput::DeterministicReading(index), payload)
+                    }
                     ForwardInput::Produced {
                         step: producer,
                         output,
@@ -518,6 +586,9 @@ impl<P: Scalar + 'static> ForwardChain<P> {
         }
         Ok(Self {
             restore,
+            projections,
+            projected: None,
+            projection_attempted: false,
             operations: declared,
             restored: None,
             restore_attempted: false,
@@ -564,6 +635,20 @@ impl<P: Scalar + 'static> ForwardChain<P> {
     ) -> Result<Outcome<Vec<PublishedBundle<P>>>, ForwardError> {
         let declaration = &self.operations[step];
         budget.work(1, AT)?;
+        if self.projected.is_none() {
+            if self.projection_attempted {
+                return Err(ForwardError::Blocked);
+            }
+            self.projection_attempted = true;
+            let mut projected = Vec::new();
+            projected
+                .try_reserve_exact(self.projections.len())
+                .map_err(|_| ForwardError::Capacity)?;
+            for projection in &self.projections {
+                projected.push(heap.attach_deterministic_reading(projection, budget)?);
+            }
+            self.projected = Some(projected);
+        }
         let needs_restore = declaration
             .inputs
             .iter()
@@ -596,6 +681,12 @@ impl<P: Scalar + 'static> ForwardChain<P> {
                     .as_ref()
                     .ok_or(ForwardError::BlockedByRestore)
                     .and_then(|values| restored_output(values, *index))?
+                    .clone(),
+                DeclaredInput::DeterministicReading(index) => self
+                    .projected
+                    .as_ref()
+                    .and_then(|values| values.get(*index))
+                    .ok_or(ForwardError::MissingProducer)?
                     .clone(),
                 DeclaredInput::Produced { step, output } => self
                     .results
