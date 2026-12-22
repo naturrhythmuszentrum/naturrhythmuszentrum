@@ -140,6 +140,38 @@ fn member_expressions(
 }
 
 impl CheckedLocalChain {
+    /// Authenticate the exact symbolic authority retained by a native unary pair.
+    ///
+    /// The pair retains this result itself, including its checked cells and guard closure;
+    /// this inspection grants no numerical schedule.
+    /// # Errors
+    /// Refuses another owner, predecessor, member, coordinate or retired cell.
+    pub fn authenticate_native_pair(
+        &self,
+        predecessor: Option<&Self>,
+        member: Option<LocalUnaryMember>,
+        coordinate: &str,
+        caller: &mut Budget,
+    ) -> Result<(), SensitivityError> {
+        caller.work(1, AT)?;
+        if self.owner.coordinate != coordinate
+            || self.member != member
+            || Some(self.depth) != predecessor.map_or(Some(0), |prior| prior.depth.checked_add(1))
+        {
+            return Err(SensitivityError::WitnessMismatch);
+        }
+        match (self.parent.as_deref(), predecessor) {
+            (None, None) => {}
+            (Some(actual), Some(expected))
+                if std::ptr::eq(actual, expected) && Rc::ptr_eq(&self.owner, &expected.owner) => {}
+            _ => return Err(SensitivityError::WitnessMismatch),
+        }
+        self.owner
+            .chain
+            .authenticate_member_step(&self.step, caller)?;
+        Ok(())
+    }
+
     /// The root's original occurrences remain in their checked source owner.
     #[must_use]
     pub fn original_source(&self) -> &CheckedSensitivity {
@@ -876,6 +908,71 @@ mod tests {
             Some(LocalUnaryMember::Reciprocal)
         );
         assert!(Rc::ptr_eq(&root.owner, &reciprocal.owner));
+        Ok(())
+    }
+
+    /// Native handoff accepts only this owner's immediate member and checked cells.
+    /// ´test:unit:derivative-local-owner-native-pair-identity´
+    #[test]
+    fn derivative_local_owner_native_pair_identity() -> Result<(), Box<dyn std::error::Error>> {
+        let first = root()?;
+        let mut caller = Budget::new(Limits::default())?;
+        first.authenticate_native_pair(None, None, "x", &mut caller)?;
+        // One bindings entry unit and three CAS cell checks make the exact handoff 4 Work.
+        for (limit, success) in [(4, true), (3, false)] {
+            let mut boundary = Budget::new(Limits {
+                work: limit,
+                ..Limits::default()
+            })?;
+            let result = first.authenticate_native_pair(None, None, "x", &mut boundary);
+            if success {
+                result?;
+                assert_eq!(boundary.usage().work, 4);
+            } else {
+                assert!(matches!(result, Err(SensitivityError::Algebra(fault))
+                    if matches!(fault.kind, FaultKind::Exhausted { budget: BudgetKind::Work, .. })));
+                assert_eq!(boundary.usage().work, 1);
+            }
+        }
+        let square = first.append(
+            LocalUnaryMember::Square,
+            &LimitsOverride::default(),
+            &mut caller,
+        )?;
+        square.authenticate_native_pair(
+            Some(&first),
+            Some(LocalUnaryMember::Square),
+            "x",
+            &mut caller,
+        )?;
+        let other = root()?;
+        assert!(matches!(
+            square.authenticate_native_pair(
+                Some(&other),
+                Some(LocalUnaryMember::Square),
+                "x",
+                &mut caller,
+            ),
+            Err(SensitivityError::WitnessMismatch)
+        ));
+        assert!(matches!(
+            square.authenticate_native_pair(
+                Some(&first),
+                Some(LocalUnaryMember::Reciprocal),
+                "x",
+                &mut caller,
+            ),
+            Err(SensitivityError::WitnessMismatch)
+        ));
+        assert!(matches!(
+            square.authenticate_native_pair(
+                Some(&first),
+                Some(LocalUnaryMember::Square),
+                "other",
+                &mut caller,
+            ),
+            Err(SensitivityError::WitnessMismatch)
+        ));
         Ok(())
     }
 

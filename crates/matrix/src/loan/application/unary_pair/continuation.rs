@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A published paired Square supplies both value and derivative to the next Square.
+//! A published unary pair supplies checked value and derivative evidence to the next member.
 
 use super::{
-    SquarePairCellOutcome, SquarePairError, SquarePairNumericalError, SquarePairPin,
-    SquarePairPublished,
+    NativeUnaryLaw, UnaryPairCellOutcome, UnaryPairError, UnaryPairNumericalError, UnaryPairPin,
+    UnaryPairPublished,
 };
 use crate::loan::{
     ExternalPinSelection, GeneralCancelOutcome, GeneralChannelGeometry, GeneralHandbackOutcome,
@@ -17,18 +17,31 @@ use crate::{
 };
 use nrz_bindings::readings::algebra::{Location, limits::BudgetKind};
 use nrz_bindings::{
-    Budget, CheckedSensitivity, ManagedInventory, ManagedSymbol, SquarePairHeader,
-    SquarePairSymbols,
+    Budget, CheckedLocalChain, ManagedInventory, ManagedSymbol, UnaryPairHeader, UnaryPairSymbols,
 };
 use nrz_scalar::{ArithmeticContext, Enclosure, Finite};
 use std::{mem::size_of, rc::Rc};
 
-/// A checked next Square carries the original derivative target and one general source use.
+impl NativeUnaryLaw {
+    /// Evaluate the next six channels through this member's native continuation law.
+    fn continued_readings(
+        self,
+        previous: [f64; 6],
+        cell: usize,
+        context: &ArithmeticContext,
+    ) -> Result<[f64; 6], UnaryPairNumericalError> {
+        match self {
+            Self::Square => continued_readings(previous, cell, context),
+        }
+    }
+}
+
+/// A checked next member carries the original derivative target and one general source use.
 #[derive(Debug)]
-pub struct SquarePairContinuationRequest {
+pub struct UnaryPairContinuationRequest {
     /// Funded original published pair, returned on refusal.
-    input: SquarePairPin,
-    /// Checked immediate unary Square.
+    input: UnaryPairPin,
+    /// Checked immediate unary member.
     operation: CheckedOperation,
     /// Fresh value output and its original companion targets.
     destination: HostTileDeclaration<f64>,
@@ -37,17 +50,15 @@ pub struct SquarePairContinuationRequest {
     /// Per-request invocation and schedule envelope.
     limits: ExecutionLimits,
     /// Complete original-coordinate derivative graph proof.
-    proof: Rc<CheckedSensitivity>,
+    chain: Rc<CheckedLocalChain>,
     /// Source and original coordinate identities.
-    symbols: SquarePairHeader,
+    symbols: UnaryPairHeader,
     /// Checked six-channel inventory, moved to membership during admission.
     inventory: Option<(Vec<ManagedSymbol>, ManagedInventory)>,
-    /// Exact original host power represented by this continuation.
-    power: i64,
 }
 
-impl SquarePairContinuationRequest {
-    /// Check the exact original power and output targets before numerical admission.
+impl UnaryPairContinuationRequest {
+    /// Check the exact original member and output targets before numerical admission.
     /// The error returns the unchanged source use for retry or release.
     /// # Errors
     /// Refuses a substituted member, source, coordinate, target or symbolic budget.
@@ -56,14 +67,17 @@ impl SquarePairContinuationRequest {
         reason = "boxing the returned funded pin would add an uncharged allocation"
     )]
     pub fn check(
-        input: SquarePairPin,
+        input: UnaryPairPin,
         operation: CheckedOperation,
         destination: HostTileDeclaration<f64>,
         demand: MaskVersion,
         limits: ExecutionLimits,
         symbolic: &mut Budget,
-    ) -> Result<Self, (SquarePairError, SquarePairPin)> {
+    ) -> Result<Self, (UnaryPairError, UnaryPairPin)> {
         let checked = (|| {
+            symbolic
+                .work(1, Location::new("unary pair continuation entry"))
+                .map_err(UnaryPairError::from)?;
             let bundle = input
                 .pin
                 .record
@@ -75,47 +89,42 @@ impl SquarePairContinuationRequest {
             let ManagedSymbol::Parameter(previous) =
                 channels.get(3).ok_or(LoanError::WrongLoan)?.symbol()
             else {
-                return Err(SquarePairError::Authority);
+                return Err(UnaryPairError::Authority);
             };
             if channels.len() != 6
                 || !matches!(channels[0].symbol(),
                 ManagedSymbol::Quantity(value) if value == input.result.value())
             {
-                return Err(SquarePairError::Authority);
+                return Err(UnaryPairError::Authority);
             }
-            let power = input
-                .power
-                .checked_mul(2)
-                .ok_or(SquarePairError::Resource)?;
-            let symbols = SquarePairSymbols::check_continuation(
+            let law = NativeUnaryLaw::for_operation(&operation)?;
+            let member = law.member();
+            let symbols = UnaryPairSymbols::check_member_continuation(
+                member,
                 &input.symbols,
                 &input.result,
                 previous,
                 &destination.symbols,
                 symbolic,
             )
-            .map_err(|_| SquarePairError::Authority)?;
-            let proof = crate::statistics::check_square_power(
-                &operation,
-                &input.original,
-                input.symbols.coordinate(),
-                power,
-            )
-            .map_err(super::ApplicationError::from)?;
+            .map_err(super::association_error)?;
+            let chain = input
+                .chain
+                .append(member, &nrz_bindings::LimitsOverride::default(), symbolic)
+                .map_err(super::symbolic_error)?;
             let (symbols, selected, inventory) = symbols.into_parts();
-            Ok((proof, symbols, selected, inventory, power))
+            Ok((chain, symbols, selected, inventory))
         })();
         match checked {
-            Ok((proof, symbols, selected, inventory, power)) => Ok(Self {
+            Ok((chain, symbols, selected, inventory)) => Ok(Self {
                 input,
                 operation,
                 destination,
                 demand,
                 limits,
-                proof,
+                chain,
                 symbols,
                 inventory: Some((selected, inventory)),
-                power,
             }),
             Err(error) => Err((error, input)),
         }
@@ -129,40 +138,69 @@ impl SquarePairContinuationRequest {
 
     /// The original use remains available until this request is admitted.
     #[must_use]
-    pub const fn input(&self) -> &SquarePairPin {
+    pub const fn input(&self) -> &UnaryPairPin {
         &self.input
+    }
+
+    #[cfg(test)]
+    pub(crate) fn replace_header_for_test(&mut self, other: Self) {
+        self.symbols = other.symbols;
+    }
+
+    /// Drop one checked continuation request, then rebuild it on the same retained source.
+    /// # Errors
+    /// Returns the ordinary checked continuation refusal; this test drops its source use.
+    #[cfg(test)]
+    pub(crate) fn rebuild_after_dropped_request_for_test(
+        self,
+        symbolic: &mut Budget,
+    ) -> Result<Self, UnaryPairError> {
+        let Self {
+            input,
+            operation,
+            destination,
+            demand,
+            limits,
+            chain,
+            inventory,
+            symbols: _,
+        } = self;
+        drop(chain);
+        drop(inventory);
+        Self::check(input, operation, destination, demand, limits, symbolic)
+            .map_err(|(error, _)| error)
     }
 }
 
 /// A continuation refusal returns its original pair and all checked targets.
 #[derive(Debug)]
-pub enum SquarePairContinuationAdmission {
+pub enum UnaryPairContinuationAdmission {
     /// One general owner holds the complete requested pair.
-    Ready(OwnedSquarePairContinuation),
+    Ready(OwnedUnaryPairContinuation),
     /// No numerical prefix was published.
-    Refused(SquarePairError, SquarePairContinuationRequest),
+    Refused(UnaryPairError, UnaryPairContinuationRequest),
 }
 
 /// One writable general owner before joint publication.
 #[derive(Debug)]
-pub struct OwnedSquarePairContinuation {
+pub struct OwnedUnaryPairContinuation {
     /// One common writable general owner.
     loan: OwnedGeneralLoan,
     /// Retained source, proof, demand and destination.
-    request: SquarePairContinuationRequest,
+    request: UnaryPairContinuationRequest,
     /// First unavailable selected cell and its original cause.
-    first_failure: Option<(usize, SquarePairCellOutcome)>,
+    first_failure: Option<(usize, UnaryPairCellOutcome)>,
     /// Joint completion gate.
     evaluated: bool,
 }
 
 /// A storage or account refusal retains the owner for cancellation.
 #[derive(Debug)]
-pub enum SquarePairContinuationEvaluation {
+pub enum UnaryPairContinuationEvaluation {
     /// Every selected cell has a terminal joint outcome.
-    Evaluated(OwnedSquarePairContinuation),
+    Evaluated(OwnedUnaryPairContinuation),
     /// The same owner remains repairable or cancellable.
-    Rejected(SquarePairError, OwnedSquarePairContinuation),
+    Rejected(UnaryPairError, OwnedUnaryPairContinuation),
 }
 
 /// General handback either installs all six channels or returns its repair owner.
@@ -171,11 +209,11 @@ pub enum SquarePairContinuationEvaluation {
     clippy::large_enum_variant,
     reason = "boxing a repair owner adds uncharged allocation"
 )]
-pub enum SquarePairContinuationPublication {
+pub enum UnaryPairContinuationPublication {
     /// Paired result with the original-coordinate proof.
-    Published(SquarePairPublished),
+    Published(UnaryPairPublished),
     /// No partial result escaped.
-    Repair(SquarePairError, OwnedSquarePairContinuation),
+    Repair(UnaryPairError, OwnedUnaryPairContinuation),
 }
 
 /// General cancellation keeps the owner on a refusal.
@@ -184,27 +222,27 @@ pub enum SquarePairContinuationPublication {
     clippy::large_enum_variant,
     reason = "boxing a refused owner adds uncharged allocation"
 )]
-pub enum SquarePairContinuationCancellation {
+pub enum UnaryPairContinuationCancellation {
     /// The common general owner reached its terminal state.
     Cancelled(GeneralLoanTicket),
     /// The caller still owns the complete writable request.
-    Rejected(LoanError, OwnedSquarePairContinuation),
+    Rejected(LoanError, OwnedUnaryPairContinuation),
 }
 
 impl Heap {
     /// Admit a published paired source through the existing general owner.
-    pub fn request_square_pair_continuation(
+    pub fn request_unary_pair_continuation(
         &mut self,
-        mut request: SquarePairContinuationRequest,
+        mut request: UnaryPairContinuationRequest,
         account: &mut ExecutionAccount,
-    ) -> SquarePairContinuationAdmission {
-        let prepared = self.prepare_square_pair_continuation(&request, account);
+    ) -> UnaryPairContinuationAdmission {
+        let prepared = self.prepare_unary_pair_continuation(&request, account);
         let (roots, geometry, selections) = match prepared {
             Ok(prepared) => prepared,
-            Err(error) => return SquarePairContinuationAdmission::Refused(error, request),
+            Err(error) => return UnaryPairContinuationAdmission::Refused(error, request),
         };
         let Some((selected, inventory)) = request.inventory.take() else {
-            return SquarePairContinuationAdmission::Refused(SquarePairError::Phase, request);
+            return UnaryPairContinuationAdmission::Refused(UnaryPairError::Phase, request);
         };
         let membership = match self
             .prepare_managed_membership(ManagedMembershipRequest::new(selected, inventory), account)
@@ -212,7 +250,7 @@ impl Heap {
             ManagedMembershipOutcome::Prepared(membership) => membership,
             ManagedMembershipOutcome::Refused(error, returned) => {
                 request.inventory = Some(returned.into_parts());
-                return SquarePairContinuationAdmission::Refused(error.into(), request);
+                return UnaryPairContinuationAdmission::Refused(error.into(), request);
             }
         };
         let selected = membership.original().to_vec();
@@ -220,7 +258,7 @@ impl Heap {
             Ok(pin) => pin,
             Err(error) => {
                 request.inventory = Some((*membership).into_parts());
-                return SquarePairContinuationAdmission::Refused(error.into(), request);
+                return UnaryPairContinuationAdmission::Refused(error.into(), request);
             }
         };
         let native = GeneralNativeRequest::new(
@@ -233,7 +271,7 @@ impl Heap {
         );
         match self.request_general_loan(native, account) {
             GeneralLoanRequest::Granted(loan) => {
-                SquarePairContinuationAdmission::Ready(OwnedSquarePairContinuation {
+                UnaryPairContinuationAdmission::Ready(OwnedUnaryPairContinuation {
                     loan,
                     request,
                     first_failure: None,
@@ -242,7 +280,7 @@ impl Heap {
             }
             GeneralLoanRequest::Refused(error, returned) => {
                 request.inventory = Some(returned.declaration.into_membership_parts());
-                SquarePairContinuationAdmission::Refused(error.into(), request)
+                UnaryPairContinuationAdmission::Refused(error.into(), request)
             }
         }
     }
@@ -252,13 +290,9 @@ impl Heap {
         clippy::type_complexity,
         reason = "the private tuple is one native request plan"
     )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one request plan checks all six original readings before allocating"
-    )]
-    pub(in crate::loan::application) fn prepare_square_pair_continuation(
+    pub(in crate::loan::application) fn prepare_unary_pair_continuation(
         &self,
-        request: &SquarePairContinuationRequest,
+        request: &UnaryPairContinuationRequest,
         account: &mut ExecutionAccount,
     ) -> Result<
         (
@@ -266,16 +300,68 @@ impl Heap {
             Vec<GeneralChannelGeometry>,
             Vec<ExternalPinSelection>,
         ),
-        SquarePairError,
+        UnaryPairError,
     > {
         account.authenticate(request.input.pin.record.account)?;
-        if request.destination.account != account.identity {
+        let identity = account.identity;
+        self.prepare_unary_pair_continuation_inner(request, identity, &mut account.ledger)
+    }
+
+    /// Check the continued request against sealed handles and the caller's budget.
+    #[expect(
+        clippy::type_complexity,
+        clippy::too_many_lines,
+        reason = "one request plan checks all six original readings before allocating"
+    )]
+    pub(in crate::loan::application) fn prepare_unary_pair_continuation_inner(
+        &self,
+        request: &UnaryPairContinuationRequest,
+        identity: u64,
+        budget: &mut Budget,
+    ) -> Result<
+        (
+            Vec<bool>,
+            Vec<GeneralChannelGeometry>,
+            Vec<ExternalPinSelection>,
+        ),
+        UnaryPairError,
+    > {
+        if request.input.pin.record.account != identity || request.destination.account != identity {
             return Err(LoanError::ForeignAccount.into());
         }
-        let source = account.ledger.with_work_phase(
+        let law = NativeUnaryLaw::for_member(request.symbols.member())?;
+        if !law.matches(&request.operation) {
+            return Err(UnaryPairError::Authority);
+        }
+        let expected_key = if request.input.original == *request.symbols.coordinate() {
+            "x"
+        } else {
+            "s"
+        };
+        let expected_pairing = nrz_bindings::PairingWitness::sensitivity(
+            request.destination.symbols.value().descriptor(),
+            request.symbols.coordinate().descriptor(),
+        )
+        .map_err(|_| UnaryPairError::Authority)?;
+        if request.chain.pairing() != &expected_pairing {
+            return Err(UnaryPairError::Authority);
+        }
+        let source = budget.with_work_phase(
             super::super::FAMILY,
-            "Square pair continuation admission",
-            |budget| super::super::chain::authenticate_general(self, &request.input.pin, budget),
+            "unary pair continuation admission",
+            |budget| {
+                request
+                    .chain
+                    .authenticate_native_pair(
+                        Some(&request.input.chain),
+                        Some(request.symbols.member()),
+                        expected_key,
+                        budget,
+                    )
+                    .map_err(super::handoff_error)?;
+                super::super::chain::authenticate_general(self, &request.input.pin, budget)
+                    .map_err(UnaryPairError::from)
+            },
         )?;
         let channels = &source.channels;
         if channels.len() != 6
@@ -283,9 +369,10 @@ impl Heap {
             || request.inventory().is_none()
             || request.symbols.source() != request.input.result.value()
             || request.symbols.coordinate() != request.input.symbols.coordinate()
+            || request.chain.descriptor() != request.destination.symbols.value().descriptor()
             || !request.symbols.continued()
         {
-            return Err(SquarePairError::Authority);
+            return Err(UnaryPairError::Authority);
         }
         let extent = channels[0].extent;
         let axis = channels[0].axis;
@@ -293,19 +380,16 @@ impl Heap {
             .operation
             .inputs()
             .first()
-            .ok_or(SquarePairError::Authority)?;
+            .ok_or(UnaryPairError::Authority)?;
         let output = request
             .operation
             .outputs()
             .first()
-            .ok_or(SquarePairError::Authority)?;
+            .ok_or(UnaryPairError::Authority)?;
         let crate::binding::NativeRecipe::Kernel(law) = &request.operation.recipe else {
             return Err(LoanError::UnsupportedContract.into());
         };
-        if !matches!(
-            law.recipe,
-            crate::kernels::contract::Recipe::Elementwise(crate::Elementwise::Square)
-        ) || law.inputs.as_ref() != [extent]
+        if law.inputs.as_ref() != [extent]
             || law.output != extent
             || input.shape().extent() != extent
             || output.shape().extent() != extent
@@ -320,9 +404,8 @@ impl Heap {
         }
         for region in [input, output] {
             for entry in region.shape().entries() {
-                account
-                    .ledger
-                    .work(1, Location::new("Square continuation structure"))
+                budget
+                    .work(1, Location::new("unary continuation structure"))
                     .map_err(LoanError::from)?;
                 if entry.is_zero() {
                     return Err(LoanError::UnsupportedContract.into());
@@ -330,9 +413,8 @@ impl Heap {
             }
         }
         for (ordinal, channel) in channels.iter().enumerate() {
-            account
-                .ledger
-                .work(1, Location::new("Square continuation channel"))
+            budget
+                .work(1, Location::new("unary continuation channel"))
                 .map_err(LoanError::from)?;
             if channel.axis != axis
                 || channel.extent != extent
@@ -355,7 +437,7 @@ impl Heap {
             .mask(request.demand, version)
             .map_err(LoanError::Mask)?;
         let cells = extent.rows();
-        let vertices = cells.checked_mul(6).ok_or(SquarePairError::Resource)?;
+        let vertices = cells.checked_mul(6).ok_or(UnaryPairError::Resource)?;
         let scratch = vertices
             .checked_mul(size_of::<bool>())
             .and_then(|bytes| {
@@ -364,25 +446,24 @@ impl Heap {
             .and_then(|bytes| {
                 bytes.checked_add(6usize.checked_mul(size_of::<GeneralChannelGeometry>())?)
             })
-            .ok_or(SquarePairError::Resource)?;
-        let at = Location::new("Square continuation request inventory");
-        account
-            .ledger
+            .and_then(|bytes| bytes.checked_add(size_of::<Rc<CheckedLocalChain>>()))
+            .ok_or(UnaryPairError::Resource)?;
+        let at = Location::new("unary continuation request inventory");
+        budget
             .check(
                 BudgetKind::StagedPayloadBytes,
-                u64::try_from(scratch).map_err(|_| SquarePairError::Resource)?,
+                u64::try_from(scratch).map_err(|_| UnaryPairError::Resource)?,
                 at,
             )
             .map_err(LoanError::from)?;
-        account
-            .ledger
+        budget
             .work(
                 u64::try_from(
                     vertices
                         .checked_add(cells)
-                        .ok_or(SquarePairError::Resource)?,
+                        .ok_or(UnaryPairError::Resource)?,
                 )
-                .map_err(|_| SquarePairError::Resource)?,
+                .map_err(|_| UnaryPairError::Resource)?,
                 at,
             )
             .map_err(LoanError::from)?;
@@ -407,7 +488,7 @@ impl Heap {
         for _ in 0..6 {
             geometry.push(GeneralChannelGeometry::new(
                 axis,
-                crate::Layout::contiguous(extent).map_err(|_| SquarePairError::Resource)?,
+                crate::Layout::contiguous(extent).map_err(|_| UnaryPairError::Resource)?,
                 GeneralScalarFormat::Binary64,
             ));
         }
@@ -415,15 +496,15 @@ impl Heap {
     }
 
     /// Publish all six continued readings through one common handback.
-    pub fn publish_square_pair_continuation(
+    pub fn publish_unary_pair_continuation(
         &mut self,
-        owner: OwnedSquarePairContinuation,
+        owner: OwnedUnaryPairContinuation,
         account: &mut ExecutionAccount,
-    ) -> SquarePairContinuationPublication {
+    ) -> UnaryPairContinuationPublication {
         if !owner.evaluated {
-            return SquarePairContinuationPublication::Repair(SquarePairError::Phase, owner);
+            return UnaryPairContinuationPublication::Repair(UnaryPairError::Phase, owner);
         }
-        let OwnedSquarePairContinuation {
+        let OwnedUnaryPairContinuation {
             loan,
             request,
             first_failure,
@@ -431,20 +512,19 @@ impl Heap {
         } = owner;
         match self.handback_general_loan(loan, account) {
             GeneralHandbackOutcome::Published(tile) => {
-                SquarePairContinuationPublication::Published(SquarePairPublished {
+                UnaryPairContinuationPublication::Published(UnaryPairPublished {
                     tile,
-                    proof: request.proof,
+                    chain: request.chain,
                     symbols: request.symbols,
                     result: request.destination.symbols.clone(),
                     original: request.input.original,
-                    power: request.power,
                     first_failure,
                 })
             }
             GeneralHandbackOutcome::Repair(error, loan) => {
-                SquarePairContinuationPublication::Repair(
+                UnaryPairContinuationPublication::Repair(
                     error.into(),
-                    OwnedSquarePairContinuation {
+                    OwnedUnaryPairContinuation {
                         loan,
                         request,
                         first_failure,
@@ -456,12 +536,12 @@ impl Heap {
     }
 
     /// Dispose of an admitted continuation through the general owner's prepaid cleanup.
-    pub fn cancel_square_pair_continuation(
+    pub fn cancel_unary_pair_continuation(
         &mut self,
-        owner: OwnedSquarePairContinuation,
+        owner: OwnedUnaryPairContinuation,
         account: &mut ExecutionAccount,
-    ) -> SquarePairContinuationCancellation {
-        let OwnedSquarePairContinuation {
+    ) -> UnaryPairContinuationCancellation {
+        let OwnedUnaryPairContinuation {
             loan,
             request,
             first_failure,
@@ -469,12 +549,12 @@ impl Heap {
         } = owner;
         match self.cancel_general_loan(loan, account) {
             GeneralCancelOutcome::Cancelled(ticket) => {
-                SquarePairContinuationCancellation::Cancelled(ticket)
+                UnaryPairContinuationCancellation::Cancelled(ticket)
             }
             GeneralCancelOutcome::Rejected(error, loan) => {
-                SquarePairContinuationCancellation::Rejected(
+                UnaryPairContinuationCancellation::Rejected(
                     error,
-                    OwnedSquarePairContinuation {
+                    OwnedUnaryPairContinuation {
                         loan,
                         request,
                         first_failure,
@@ -486,22 +566,22 @@ impl Heap {
     }
 }
 
-impl OwnedSquarePairContinuation {
+impl OwnedUnaryPairContinuation {
     /// Evaluate each selected cell from the authenticated predecessor's six readings.
-    pub fn evaluate(mut self, account: &mut ExecutionAccount) -> SquarePairContinuationEvaluation {
+    pub fn evaluate(mut self, account: &mut ExecutionAccount) -> UnaryPairContinuationEvaluation {
         if self.evaluated {
-            return SquarePairContinuationEvaluation::Rejected(SquarePairError::Phase, self);
+            return UnaryPairContinuationEvaluation::Rejected(UnaryPairError::Phase, self);
         }
         let context = match ArithmeticContext::new() {
             Ok(context) => context,
-            Err(error) => return SquarePairContinuationEvaluation::Rejected(error.into(), self),
+            Err(error) => return UnaryPairContinuationEvaluation::Rejected(error.into(), self),
         };
         match self.evaluate_cells(account, &context) {
             Ok(()) => {
                 self.evaluated = true;
-                SquarePairContinuationEvaluation::Evaluated(self)
+                UnaryPairContinuationEvaluation::Evaluated(self)
             }
-            Err(error) => SquarePairContinuationEvaluation::Rejected(error, self),
+            Err(error) => UnaryPairContinuationEvaluation::Rejected(error, self),
         }
     }
 
@@ -510,8 +590,9 @@ impl OwnedSquarePairContinuation {
         &mut self,
         account: &mut ExecutionAccount,
         context: &ArithmeticContext,
-    ) -> Result<(), SquarePairError> {
+    ) -> Result<(), UnaryPairError> {
         let source = self.request.input.pin.historical_reader(account)?;
+        let law = NativeUnaryLaw::for_member(self.request.symbols.member())?;
         for cell in 0..self.request.destination.extent.rows() {
             if !self.loan.root_selected(cell)? {
                 continue;
@@ -522,14 +603,14 @@ impl OwnedSquarePairContinuation {
             }
             if !ready {
                 self.first_failure
-                    .get_or_insert((cell, SquarePairCellOutcome::MissingInput));
+                    .get_or_insert((cell, UnaryPairCellOutcome::MissingInput));
                 continue;
             }
             let mut previous = [0.0; 6];
             for (ordinal, value) in previous.iter_mut().enumerate() {
                 *value = source.read_f64(ordinal, cell, 0, account)?;
             }
-            match continued_readings(previous, cell, context) {
+            match law.continued_readings(previous, cell, context) {
                 Ok(values) => {
                     for (ordinal, value) in values.into_iter().enumerate() {
                         self.loan.write_f64(ordinal, cell, 0, value, account)?;
@@ -537,7 +618,7 @@ impl OwnedSquarePairContinuation {
                 }
                 Err(reason) => {
                     self.first_failure
-                        .get_or_insert((cell, SquarePairCellOutcome::Refused(reason)));
+                        .get_or_insert((cell, UnaryPairCellOutcome::Refused(reason)));
                 }
             }
         }
@@ -551,7 +632,7 @@ fn continued_readings(
     previous: [f64; 6],
     cell: usize,
     context: &ArithmeticContext,
-) -> Result<[f64; 6], SquarePairNumericalError> {
+) -> Result<[f64; 6], UnaryPairNumericalError> {
     let [
         center,
         total,
@@ -576,61 +657,61 @@ fn continued_readings(
         || error > total
         || derivative_error > derivative_total
     {
-        return Err(SquarePairNumericalError::PredecessorReading);
+        return Err(UnaryPairNumericalError::PredecessorReading);
     }
     let whole = crate::kernels::nonlinear::evaluate_selected(
         center,
         nrz_accuracy::Nonnegative::new(total)
-            .map_err(|_| SquarePairNumericalError::PredecessorReading)?,
+            .map_err(|_| UnaryPairNumericalError::PredecessorReading)?,
         crate::Elementwise::Square,
         cell,
         context,
     )
-    .map_err(SquarePairNumericalError::Value)?;
+    .map_err(UnaryPairNumericalError::Value)?;
     let nominal = crate::kernels::nonlinear::evaluate_selected(
         center,
         nrz_accuracy::Nonnegative::new(error)
-            .map_err(|_| SquarePairNumericalError::PredecessorReading)?,
+            .map_err(|_| UnaryPairNumericalError::PredecessorReading)?,
         crate::Elementwise::Square,
         cell,
         context,
     )
-    .map_err(SquarePairNumericalError::Value)?;
-    let box_for = |value: f64, radius: f64| -> Result<Enclosure<f64>, SquarePairNumericalError> {
-        let point = Enclosure::new(value, value).map_err(SquarePairNumericalError::Derivative)?;
-        let bound = Enclosure::new(radius, radius).map_err(SquarePairNumericalError::Derivative)?;
+    .map_err(UnaryPairNumericalError::Value)?;
+    let box_for = |value: f64, radius: f64| -> Result<Enclosure<f64>, UnaryPairNumericalError> {
+        let point = Enclosure::new(value, value).map_err(UnaryPairNumericalError::Derivative)?;
+        let bound = Enclosure::new(radius, radius).map_err(UnaryPairNumericalError::Derivative)?;
         let lower = point
             .sub(bound, context)
-            .map_err(SquarePairNumericalError::Derivative)?
+            .map_err(UnaryPairNumericalError::Derivative)?
             .lower()
             .get();
         let upper = point
             .add(bound, context)
-            .map_err(SquarePairNumericalError::Derivative)?
+            .map_err(UnaryPairNumericalError::Derivative)?
             .upper()
             .get();
-        Enclosure::new(lower, upper).map_err(SquarePairNumericalError::Derivative)
+        Enclosure::new(lower, upper).map_err(UnaryPairNumericalError::Derivative)
     };
-    let twice = Enclosure::new(2.0, 2.0).map_err(SquarePairNumericalError::Derivative)?;
+    let twice = Enclosure::new(2.0, 2.0).map_err(UnaryPairNumericalError::Derivative)?;
     let derivative_box = twice
         .mul(box_for(center, total)?, context)
-        .map_err(SquarePairNumericalError::Derivative)?
+        .map_err(UnaryPairNumericalError::Derivative)?
         .mul(box_for(derivative, derivative_total)?, context)
-        .map_err(SquarePairNumericalError::Derivative)?;
+        .map_err(UnaryPairNumericalError::Derivative)?;
     let nominal_box = twice
         .mul(box_for(center, error)?, context)
-        .map_err(SquarePairNumericalError::Derivative)?
+        .map_err(UnaryPairNumericalError::Derivative)?
         .mul(box_for(derivative, derivative_error)?, context)
-        .map_err(SquarePairNumericalError::Derivative)?;
+        .map_err(UnaryPairNumericalError::Derivative)?;
     let candidate =
-        Finite::new((2.0 * center) * derivative).map_err(SquarePairNumericalError::Derivative)?;
+        Finite::new((2.0 * center) * derivative).map_err(UnaryPairNumericalError::Derivative)?;
     let next_error = nominal_box
         .displacement_from(candidate, context)
-        .map_err(SquarePairNumericalError::Derivative)?
+        .map_err(UnaryPairNumericalError::Derivative)?
         .get();
     let next_total = derivative_box
         .displacement_from(candidate, context)
-        .map_err(SquarePairNumericalError::Derivative)?
+        .map_err(UnaryPairNumericalError::Derivative)?
         .get()
         .max(next_error);
     let value_error = nominal.total;

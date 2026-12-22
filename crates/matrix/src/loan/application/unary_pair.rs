@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Checked host Square and its derivative share one general native publication.
+//! Checked host unary members publish value and derivative through one general native owner.
 
 use super::{ApplicationError, PointwiseRequest, contract, prepared};
-use crate::Heap;
 use crate::loan::{
     BundlePin, ExecutionAccount, ExternalPinSelection, GeneralBundlePin, GeneralCancelOutcome,
     GeneralChannelGeometry, GeneralHandbackOutcome, GeneralInputUse, GeneralLoanRequest,
@@ -10,56 +9,145 @@ use crate::loan::{
     GeneralTargetChannel, GeneralTileDeclaration, GeneralTileReader, HostChannel, LoanError,
     ManagedMembershipOutcome, ManagedMembershipRequest, OwnedGeneralLoan,
 };
-use nrz_bindings::readings::algebra::{Location, limits::BudgetKind};
+use crate::{CheckedOperation, Heap};
+use nrz_bindings::readings::algebra::{Fault, FaultKind, Location, limits::BudgetKind};
 use nrz_bindings::{
-    BindingSymbols, CheckedSensitivity, ManagedInventory, ManagedSymbol, QuantitySymbol,
-    SensitivityKernel, SensitivityRecipe, SquarePairHeader, SquarePairSymbols,
+    BindingSymbols, Budget, CheckedLocalChain, CheckedSensitivity, LocalUnaryMember,
+    ManagedInventory, ManagedSymbol, QuantitySymbol, SensitivityKernel, SensitivityRecipe,
+    UnaryPairHeader, UnaryPairSymbols,
 };
 use nrz_scalar::{ArithmeticContext, ArithmeticFailure, Enclosure, Finite};
 use std::rc::Rc;
 
 mod continuation;
 pub use continuation::{
-    OwnedSquarePairContinuation, SquarePairContinuationAdmission,
-    SquarePairContinuationCancellation, SquarePairContinuationEvaluation,
-    SquarePairContinuationPublication, SquarePairContinuationRequest,
+    OwnedUnaryPairContinuation, UnaryPairContinuationAdmission, UnaryPairContinuationCancellation,
+    UnaryPairContinuationEvaluation, UnaryPairContinuationPublication,
+    UnaryPairContinuationRequest,
 };
+
+/// Native schedules admitted for the closed symbolic unary-member set.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum NativeUnaryLaw {
+    /// Existing binary64 outward Square and derivative schedules.
+    Square,
+}
+
+impl NativeUnaryLaw {
+    /// Admit only member arms with a native schedule.
+    const fn for_member(member: LocalUnaryMember) -> Result<Self, UnaryPairError> {
+        match member {
+            LocalUnaryMember::Square => Ok(Self::Square),
+            LocalUnaryMember::Reciprocal => {
+                Err(UnaryPairError::Loan(LoanError::UnsupportedContract))
+            }
+        }
+    }
+
+    /// Select the executable law from the checked operation itself.
+    fn for_operation(operation: &CheckedOperation) -> Result<Self, UnaryPairError> {
+        match &operation.recipe {
+            crate::binding::NativeRecipe::Kernel(contract)
+                if matches!(
+                    contract.recipe,
+                    crate::kernels::contract::Recipe::Elementwise(crate::Elementwise::Square)
+                ) =>
+            {
+                Ok(Self::Square)
+            }
+            _ => Err(UnaryPairError::Loan(LoanError::UnsupportedContract)),
+        }
+    }
+
+    /// Member identity carried into the bindings association.
+    const fn member(self) -> LocalUnaryMember {
+        match self {
+            Self::Square => LocalUnaryMember::Square,
+        }
+    }
+
+    /// Bind the native law to the checked original operation, not a symbol name.
+    fn matches(self, operation: &CheckedOperation) -> bool {
+        Self::for_operation(operation).is_ok_and(|law| law == self)
+    }
+
+    /// Evaluate all six readings through the selected outward member law.
+    fn readings(
+        self,
+        center: f64,
+        total: f64,
+        error: f64,
+        identity_seed: bool,
+        cell: usize,
+        context: &ArithmeticContext,
+    ) -> Result<[f64; 6], UnaryPairNumericalError> {
+        match self {
+            Self::Square => square_readings(center, total, error, identity_seed, cell, context),
+        }
+    }
+}
 
 /// A checked value request, original coordinate use and sealed derivative association.
 #[derive(Debug)]
-pub struct SquarePairRequest {
-    /// The ordinary closed Square contract and original source use.
+pub struct UnaryPairRequest {
+    /// The ordinary closed member contract and original source use.
     pub value: PointwiseRequest<f64>,
-    /// A separately declared host coordinate when the Square source is fixed for it.
+    /// A separately declared host coordinate when the member source is fixed for it.
     pub coordinate: Option<BundlePin<f64>>,
     /// Symbolic proof constructed from the checked operation within matrix.
-    proof: Rc<CheckedSensitivity>,
+    chain: Rc<CheckedLocalChain>,
     /// Only the source and seed identities, without per-cell backing.
-    symbols: SquarePairHeader,
+    symbols: UnaryPairHeader,
     /// Checked per-cell inventory, absent only while the general owner holds it.
     inventory: Option<(Vec<ManagedSymbol>, ManagedInventory)>,
 }
 
-impl SquarePairRequest {
-    /// Build the checked Square proof from the original operation and classified host seed.
+impl UnaryPairRequest {
+    /// Build this member's checked proof from its original and classified host seed.
     /// # Errors
-    /// Refuses a non-Square operation or a failed checked derivative proof.
+    /// Refuses an unsupported operation or a failed checked derivative proof.
     pub fn check(
         value: PointwiseRequest<f64>,
         coordinate: Option<BundlePin<f64>>,
-        symbols: SquarePairSymbols,
-    ) -> Result<Self, SquarePairError> {
-        let proof = crate::statistics::check_square_pair(
-            &value.operation,
-            symbols.coordinate().descriptor(),
-            symbols.identity_seed(),
-        )
-        .map_err(ApplicationError::from)?;
+        symbols: UnaryPairSymbols,
+        symbolic: &mut Budget,
+    ) -> Result<Self, UnaryPairError> {
+        symbolic
+            .work(1, Location::new("unary pair request entry"))
+            .map_err(UnaryPairError::from)?;
+        let law = NativeUnaryLaw::for_member(symbols.member())?;
+        if !law.matches(&value.operation) {
+            return Err(UnaryPairError::Authority);
+        }
+        let (proof, context) = match law {
+            NativeUnaryLaw::Square => (
+                crate::statistics::check_square_pair(
+                    &value.operation,
+                    symbols.coordinate().descriptor(),
+                    symbols.identity_seed(),
+                )
+                .map_err(ApplicationError::from)?,
+                crate::statistics::square_pair_context(
+                    &value.operation,
+                    symbols.coordinate().descriptor(),
+                    symbols.identity_seed(),
+                )
+                .map_err(ApplicationError::from)?,
+            ),
+        };
+        let chain = context
+            .start_local_derivative_chain(
+                proof,
+                if symbols.identity_seed() { "x" } else { "s" },
+                &nrz_bindings::LimitsOverride::default(),
+                symbolic,
+            )
+            .map_err(symbolic_error)?;
         let (symbols, selected, inventory) = symbols.into_parts();
         Ok(Self {
             value,
             coordinate,
-            proof,
+            chain,
             symbols,
             inventory: Some((selected, inventory)),
         })
@@ -67,7 +155,7 @@ impl SquarePairRequest {
 
     /// Checked source, coordinate and seed retained beside the general owner.
     #[must_use]
-    pub const fn symbols(&self) -> &SquarePairHeader {
+    pub const fn symbols(&self) -> &UnaryPairHeader {
         &self.symbols
     }
 
@@ -76,75 +164,140 @@ impl SquarePairRequest {
     pub fn inventory(&self) -> Option<&ManagedInventory> {
         self.inventory.as_ref().map(|(_, inventory)| inventory)
     }
+
+    #[cfg(test)]
+    pub(crate) fn chain_for_test(&self) -> Rc<CheckedLocalChain> {
+        self.chain.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn replace_chain_for_test(&mut self, chain: Rc<CheckedLocalChain>) {
+        self.chain = chain;
+    }
 }
 
 /// A paired request refusal returns every original use and symbolic authority.
 #[derive(Debug)]
-pub enum SquarePairAdmission {
-    /// One writable general owner with its original Square evidence.
-    Ready(OwnedSquarePair),
+pub enum UnaryPairAdmission {
+    /// One writable general owner with its original member evidence.
+    Ready(OwnedUnaryPair),
     /// No paired native result was admitted.
-    Refused(SquarePairError, SquarePairRequest),
+    Refused(UnaryPairError, UnaryPairRequest),
 }
 
 /// The first selected cell that did not produce a paired result.
 #[derive(Clone, Debug)]
-pub enum SquarePairCellOutcome {
+pub enum UnaryPairCellOutcome {
     /// At least one required original host input was absent.
     MissingInput,
     /// A value or derivative operation refused before any of the six readings was written.
-    Refused(SquarePairNumericalError),
+    Refused(UnaryPairNumericalError),
 }
 
 /// Preserve which original numerical operation refused one selected cell.
 #[derive(Clone, Debug, thiserror::Error)]
-pub enum SquarePairNumericalError {
-    /// The ordinary outward Square value law refused.
-    #[error("Square value: {0}")]
+pub enum UnaryPairNumericalError {
+    /// The selected outward value law refused.
+    #[error("unary member value: {0}")]
     Value(crate::KernelError),
     /// The outward derivative or displacement refused.
-    #[error("Square derivative: {0}")]
+    #[error("unary member derivative: {0}")]
     Derivative(ArithmeticFailure),
     /// The host reading did not satisfy its original total/error relation.
     #[error("host numerical error exceeds its total bound")]
     HostReading,
     /// An authenticated published predecessor had inconsistent numerical companions.
-    #[error("published Square predecessor has inconsistent numerical companions")]
+    #[error("published unary predecessor has inconsistent numerical companions")]
     PredecessorReading,
 }
 
 /// Preserve the original structural or resource cause without publishing a prefix.
 #[derive(Debug, thiserror::Error)]
-pub enum SquarePairError {
-    /// Existing Square application admission refused.
+pub enum UnaryPairError {
+    /// Existing member application admission refused.
     #[error(transparent)]
     Application(#[from] ApplicationError),
+    /// Checked symbolic chain creation or extension refused.
+    #[error(transparent)]
+    Symbolic(#[from] nrz_bindings::SensitivityError),
     /// General native ownership, coverage or resource refusal.
     #[error(transparent)]
     Loan(#[from] LoanError),
     /// The supplied symbolic evidence does not describe this exact source and coordinate.
-    #[error("Square derivative authority does not match the original request")]
+    #[error("unary derivative authority does not match the original request")]
     Authority,
     /// A prepared or evaluated phase was called in the wrong order.
-    #[error("Square derivative phase is unavailable")]
+    #[error("unary derivative phase is unavailable")]
     Phase,
     /// Request-local count or allocation allowance refused.
-    #[error("Square derivative request exceeds its finite inventory")]
+    #[error("unary derivative request exceeds its finite inventory")]
     Resource,
     /// The finite arithmetic environment could not be established.
     #[error(transparent)]
     Arithmetic(#[from] ArithmeticFailure),
 }
 
+impl From<Fault> for UnaryPairError {
+    fn from(fault: Fault) -> Self {
+        Self::Loan(LoanError::from(fault))
+    }
+}
+
+/// Preserve resource refusal while classifying a failed symbolic handoff.
+fn handoff_error(error: nrz_bindings::SensitivityError) -> UnaryPairError {
+    match error {
+        nrz_bindings::SensitivityError::Algebra(fault)
+        | nrz_bindings::SensitivityError::Exhausted { fault, .. }
+            if matches!(fault.kind, FaultKind::Exhausted { .. }) =>
+        {
+            UnaryPairError::Loan(LoanError::from(fault))
+        }
+        _ => UnaryPairError::Authority,
+    }
+}
+
+/// Keep exhausted symbolic builder Work as the request's budget refusal.
+fn symbolic_error(error: nrz_bindings::SensitivityError) -> UnaryPairError {
+    match error {
+        nrz_bindings::SensitivityError::Algebra(fault)
+        | nrz_bindings::SensitivityError::Exhausted { fault, .. }
+            if matches!(fault.kind, FaultKind::Exhausted { .. }) =>
+        {
+            UnaryPairError::Loan(LoanError::from(fault))
+        }
+        nrz_bindings::SensitivityError::Original(diagnostic) => match &diagnostic.failure {
+            nrz_bindings::Failure::Algebra(fault) | nrz_bindings::Failure::Coordinates(fault)
+                if matches!(fault.kind, FaultKind::Exhausted { .. }) =>
+            {
+                UnaryPairError::Loan(LoanError::from(fault.clone()))
+            }
+            _ => UnaryPairError::Symbolic(nrz_bindings::SensitivityError::Original(diagnostic)),
+        },
+        other => UnaryPairError::Symbolic(other),
+    }
+}
+
+/// Preserve resource refusal while classifying a failed member association.
+fn association_error(error: nrz_bindings::AdmissionError) -> UnaryPairError {
+    match error {
+        nrz_bindings::AdmissionError::Algebra(fault)
+            if matches!(fault.kind, FaultKind::Exhausted { .. }) =>
+        {
+            UnaryPairError::Loan(LoanError::from(fault))
+        }
+        _ => UnaryPairError::Authority,
+    }
+}
+
 /// One private writable general owner and the still retained original input uses.
 #[derive(Debug)]
-pub struct OwnedSquarePair {
+pub struct OwnedUnaryPair {
     /// The one general group owning all six writable channels.
     loan: OwnedGeneralLoan,
     /// Original source, coordinate, demand, proof and output authority.
-    request: SquarePairRequest,
+    request: UnaryPairRequest,
     /// First typed failure; the general owner's reserved roots and flags hold cell state.
-    first_failure: Option<(usize, SquarePairCellOutcome)>,
+    first_failure: Option<(usize, UnaryPairCellOutcome)>,
     /// Whether the original host declaration carries total and error readings.
     source_channels: [bool; 2],
     /// Completion gate for joint handback.
@@ -153,11 +306,11 @@ pub struct OwnedSquarePair {
 
 /// Evaluation keeps the same owner on an account or storage refusal.
 #[derive(Debug)]
-pub enum SquarePairEvaluation {
+pub enum UnaryPairEvaluation {
     /// Every selected cell has a terminal paired outcome.
-    Evaluated(OwnedSquarePair),
+    Evaluated(OwnedUnaryPair),
     /// No incomplete owner may be published as a result.
-    Rejected(SquarePairError, OwnedSquarePair),
+    Rejected(UnaryPairError, OwnedUnaryPair),
 }
 
 /// Publication moves one complete general bundle or retains its repairable owner.
@@ -166,11 +319,11 @@ pub enum SquarePairEvaluation {
     clippy::large_enum_variant,
     reason = "boxing a repair owner would add an uncharged allocation"
 )]
-pub enum SquarePairPublication {
+pub enum UnaryPairPublication {
     /// Jointly filled value and derivative channels and the original proof.
-    Published(SquarePairPublished),
+    Published(UnaryPairPublished),
     /// The same general owner may be retried or cancelled.
-    Repair(SquarePairError, OwnedSquarePair),
+    Repair(UnaryPairError, OwnedUnaryPair),
 }
 
 /// Cancellation preserves the same writable paired owner on authentication refusal.
@@ -179,52 +332,48 @@ pub enum SquarePairPublication {
     clippy::large_enum_variant,
     reason = "boxing a refused owner would add an uncharged allocation"
 )]
-pub enum SquarePairCancellation {
+pub enum UnaryPairCancellation {
     /// The original general group reached its terminal cancelled state.
     Cancelled(GeneralLoanTicket),
     /// No occupation changed; the caller retains the complete owner.
-    Rejected(LoanError, OwnedSquarePair),
+    Rejected(LoanError, OwnedUnaryPair),
 }
 
 /// One immutable general result keeps its original derivative graph evidence.
 #[derive(Debug)]
-pub struct SquarePairPublished {
+pub struct UnaryPairPublished {
     /// The published six-channel general bundle.
     tile: GeneralPublishedTile,
-    /// Original checked symbolic Square partial.
-    proof: Rc<CheckedSensitivity>,
-    /// Original seed and immediate checked Square source.
-    symbols: SquarePairHeader,
+    /// Checked symbolic chain retained with this native member.
+    chain: Rc<CheckedLocalChain>,
+    /// Original seed and immediate checked member source.
+    symbols: UnaryPairHeader,
     /// Exact six-channel value declaration retained for a checked continuation.
     result: BindingSymbols,
     /// Original host operand, retained across every checked unary continuation.
     original: QuantitySymbol,
-    /// Exponent of the original host operand after repeated Squares.
-    power: i64,
     /// First typed failure, separate from the general owner's qualified completion flags.
-    first_failure: Option<(usize, SquarePairCellOutcome)>,
+    first_failure: Option<(usize, UnaryPairCellOutcome)>,
 }
 
 /// Historical paired use retains both native channels and their checked graph.
 #[derive(Debug)]
-pub struct SquarePairPin {
+pub struct UnaryPairPin {
     /// Historical general bundle retaining all native occupations.
     pin: GeneralBundlePin,
-    /// Original checked symbolic Square partial.
-    proof: Rc<CheckedSensitivity>,
-    /// Original seed and immediate checked Square source.
-    symbols: SquarePairHeader,
+    /// Checked symbolic chain retained with this native member.
+    chain: Rc<CheckedLocalChain>,
+    /// Original seed and immediate checked member source.
+    symbols: UnaryPairHeader,
     /// Exact six-channel value declaration.
     result: BindingSymbols,
     /// Original host operand across all continuations.
     original: QuantitySymbol,
-    /// Exact exponent of that original operand.
-    power: i64,
     /// First typed failure, separate from the retained qualified completion flags.
-    first_failure: Option<(usize, SquarePairCellOutcome)>,
+    first_failure: Option<(usize, UnaryPairCellOutcome)>,
 }
 
-impl SquarePairPublished {
+impl UnaryPairPublished {
     /// Read one selected paired bundle under its original account.
     /// # Errors
     /// Refuses a foreign account, stale current occupation or missing attachment.
@@ -238,32 +387,37 @@ impl SquarePairPublished {
 
     /// Original graph proof retained beside the complete six-channel result.
     #[must_use]
-    pub fn proof(&self) -> &CheckedSensitivity {
-        &self.proof
+    pub fn root_proof(&self) -> &CheckedSensitivity {
+        self.chain.original_source()
+    }
+
+    /// Checked symbolic proof of this published member and its full ancestry.
+    #[must_use]
+    pub fn proof(&self) -> &CheckedLocalChain {
+        &self.chain
     }
 
     /// First unavailable selected cell and its original typed cause, if any.
     #[must_use]
-    pub const fn first_failure(&self) -> Option<&(usize, SquarePairCellOutcome)> {
+    pub const fn first_failure(&self) -> Option<&(usize, UnaryPairCellOutcome)> {
         self.first_failure.as_ref()
     }
 
     /// Move the initial funded use into historical paired ownership.
     #[must_use]
-    pub fn into_pin(self) -> SquarePairPin {
-        SquarePairPin {
+    pub fn into_pin(self) -> UnaryPairPin {
+        UnaryPairPin {
             pin: self.tile.into_pin(),
-            proof: self.proof,
+            chain: self.chain,
             symbols: self.symbols,
             result: self.result,
             original: self.original,
-            power: self.power,
             first_failure: self.first_failure,
         }
     }
 }
 
-impl SquarePairPin {
+impl UnaryPairPin {
     /// Original shared cell axis of the complete paired publication.
     /// # Errors
     /// Refuses an incomplete immutable bundle.
@@ -303,31 +457,46 @@ impl SquarePairPin {
 
     /// Original checked relation retained with this numerical use.
     #[must_use]
-    pub fn proof(&self) -> &CheckedSensitivity {
-        &self.proof
+    pub fn root_proof(&self) -> &CheckedSensitivity {
+        self.chain.original_source()
+    }
+
+    /// Checked symbolic proof of this historical member and its full ancestry.
+    #[must_use]
+    pub fn proof(&self) -> &CheckedLocalChain {
+        &self.chain
     }
 
     /// First unavailable selected cell and its original typed cause, if any.
     #[must_use]
-    pub const fn first_failure(&self) -> Option<&(usize, SquarePairCellOutcome)> {
+    pub const fn first_failure(&self) -> Option<&(usize, UnaryPairCellOutcome)> {
         self.first_failure.as_ref()
     }
 }
 
-/// A checked Square proof must describe the same original coordinate and output descriptors.
-fn authenticate_proof(request: &SquarePairRequest) -> Result<(), SquarePairError> {
-    let proof = &request.proof;
+/// A checked member proof must describe the original coordinate and output descriptors.
+fn authenticate_proof(
+    request: &UnaryPairRequest,
+    law: NativeUnaryLaw,
+) -> Result<(), UnaryPairError> {
+    let proof = request.chain.original_source();
     let coordinate = request.symbols.coordinate().descriptor();
     let output = request.value.destination.symbols.value().descriptor();
-    let kernel = if request.symbols.identity_seed() {
-        SensitivityKernel::Square { coordinate: 0 }
-    } else {
-        SensitivityKernel::Zero
+    let kernel = match law {
+        NativeUnaryLaw::Square if request.symbols.identity_seed() => {
+            SensitivityKernel::Square { coordinate: 0 }
+        }
+        NativeUnaryLaw::Square => SensitivityKernel::Zero,
     };
     let expected = nrz_bindings::PairingWitness::sensitivity(output, coordinate)
-        .map_err(|_| SquarePairError::Authority)?;
+        .map_err(|_| UnaryPairError::Authority)?;
     let paired = proof.entries();
-    if proof.recipe() != SensitivityRecipe::Square
+    let recipe = match law {
+        NativeUnaryLaw::Square => SensitivityRecipe::Square,
+    };
+    if proof.recipe() != recipe
+        || request.chain.descriptor() != &output.coherent()
+        || request.chain.pairing() != &expected
         || proof.originals().len() != 1
         || proof.coordinates().len() != 1
         || proof.inputs() != std::slice::from_ref(coordinate)
@@ -337,7 +506,7 @@ fn authenticate_proof(request: &SquarePairRequest) -> Result<(), SquarePairError
         || paired[0].kernel() != kernel
         || paired[0].pairing() != &expected
     {
-        return Err(SquarePairError::Authority);
+        return Err(UnaryPairError::Authority);
     }
     Ok(())
 }
@@ -352,16 +521,16 @@ fn source_bundle(pin: &BundlePin<f64>) -> Result<&crate::loan::registry::Bundle,
 }
 
 impl Heap {
-    /// Admit one paired Square through the general native owner after original checks.
-    pub fn request_square_pair(
+    /// Admit one paired member through the general native owner after original checks.
+    pub fn request_unary_pair(
         &mut self,
-        mut request: SquarePairRequest,
+        mut request: UnaryPairRequest,
         account: &mut ExecutionAccount,
-    ) -> SquarePairAdmission {
-        match self.prepare_square_pair(&request, account) {
+    ) -> UnaryPairAdmission {
+        match self.prepare_unary_pair(&request, account) {
             Ok((roots, source_channels, geometry, selections)) => {
                 let Some((selected, inventory)) = request.inventory.take() else {
-                    return SquarePairAdmission::Refused(SquarePairError::Phase, request);
+                    return UnaryPairAdmission::Refused(UnaryPairError::Phase, request);
                 };
                 let membership = match self.prepare_managed_membership(
                     ManagedMembershipRequest::new(selected, inventory),
@@ -370,7 +539,7 @@ impl Heap {
                     ManagedMembershipOutcome::Prepared(membership) => membership,
                     ManagedMembershipOutcome::Refused(error, returned) => {
                         request.inventory = Some(returned.into_parts());
-                        return SquarePairAdmission::Refused(error.into(), request);
+                        return UnaryPairAdmission::Refused(error.into(), request);
                     }
                 };
                 let symbols = membership.original().to_vec();
@@ -378,7 +547,7 @@ impl Heap {
                     Ok(pin) => pin,
                     Err(error) => {
                         request.inventory = Some((*membership).into_parts());
-                        return SquarePairAdmission::Refused(error.into(), request);
+                        return UnaryPairAdmission::Refused(error.into(), request);
                     }
                 };
                 let mut external = vec![GeneralInputUse::Fixed64(source)];
@@ -387,7 +556,7 @@ impl Heap {
                         Ok(pin) => pin,
                         Err(error) => {
                             request.inventory = Some((*membership).into_parts());
-                            return SquarePairAdmission::Refused(error.into(), request);
+                            return UnaryPairAdmission::Refused(error.into(), request);
                         }
                     };
                     external.push(GeneralInputUse::Fixed64(retained));
@@ -402,7 +571,7 @@ impl Heap {
                 );
                 match self.request_general_loan(native, account) {
                     GeneralLoanRequest::Granted(loan) => {
-                        SquarePairAdmission::Ready(OwnedSquarePair {
+                        UnaryPairAdmission::Ready(OwnedUnaryPair {
                             loan,
                             request,
                             first_failure: None,
@@ -412,23 +581,22 @@ impl Heap {
                     }
                     GeneralLoanRequest::Refused(error, returned) => {
                         request.inventory = Some(returned.declaration.into_membership_parts());
-                        SquarePairAdmission::Refused(error.into(), request)
+                        UnaryPairAdmission::Refused(error.into(), request)
                     }
                 }
             }
-            Err(error) => SquarePairAdmission::Refused(error, request),
+            Err(error) => UnaryPairAdmission::Refused(error, request),
         }
     }
 
     /// Check the exact source, seed, demand and request-local metadata before native reservation.
     #[expect(
         clippy::type_complexity,
-        clippy::too_many_lines,
-        reason = "the private tuple and admission checks form one checked general request plan"
+        reason = "the result is one checked general request plan"
     )]
-    pub(super) fn prepare_square_pair(
+    pub(super) fn prepare_unary_pair(
         &self,
-        request: &SquarePairRequest,
+        request: &UnaryPairRequest,
         account: &mut ExecutionAccount,
     ) -> Result<
         (
@@ -437,39 +605,73 @@ impl Heap {
             Vec<GeneralChannelGeometry>,
             Vec<ExternalPinSelection>,
         ),
-        SquarePairError,
+        UnaryPairError,
     > {
-        account
-            .ledger
-            .with_work_phase(super::FAMILY, "Square pair admission", |budget| {
-                let borrowed = prepared::Request::from(&request.value);
-                contract::check(
-                    self,
-                    &borrowed,
-                    account.identity,
-                    super::chain::Input::Host,
+        let identity = account.identity;
+        self.prepare_unary_pair_inner(request, identity, &mut account.ledger)
+    }
+
+    /// Check the request against the sealed chain handles and the caller's budget.
+    #[expect(
+        clippy::type_complexity,
+        clippy::too_many_lines,
+        reason = "the private tuple and admission checks form one checked general request plan"
+    )]
+    fn prepare_unary_pair_inner(
+        &self,
+        request: &UnaryPairRequest,
+        identity: u64,
+        budget: &mut Budget,
+    ) -> Result<
+        (
+            Vec<bool>,
+            [bool; 2],
+            Vec<GeneralChannelGeometry>,
+            Vec<ExternalPinSelection>,
+        ),
+        UnaryPairError,
+    > {
+        budget.with_work_phase(super::FAMILY, "unary pair admission", |budget| {
+            let borrowed = prepared::Request::from(&request.value);
+            contract::check(self, &borrowed, identity, super::chain::Input::Host, budget)?;
+            let law = NativeUnaryLaw::for_member(request.symbols.member())?;
+            if !law.matches(&request.value.operation) {
+                return Err(UnaryPairError::Authority);
+            }
+            authenticate_proof(request, law)?;
+            request
+                .chain
+                .authenticate_native_pair(
+                    None,
+                    None,
+                    if request.symbols.identity_seed() {
+                        "x"
+                    } else {
+                        "s"
+                    },
                     budget,
                 )
-            })?;
-        authenticate_proof(request)?;
+                .map_err(handoff_error)?;
+            Ok::<(), UnaryPairError>(())
+        })?;
         let source = source_bundle(&request.value.input)?;
-        let inventory = request.inventory().ok_or(SquarePairError::Phase)?;
+        let inventory = request.inventory().ok_or(UnaryPairError::Phase)?;
         if source.declaration.symbols.value() != request.symbols.source()
             || request.value.destination.symbols.value()
                 != match inventory.channels()[0].symbol() {
                     ManagedSymbol::Quantity(value) => value,
-                    ManagedSymbol::Parameter(_) => return Err(SquarePairError::Authority),
+                    ManagedSymbol::Parameter(_) => return Err(UnaryPairError::Authority),
                 }
         {
-            return Err(SquarePairError::Authority);
+            return Err(UnaryPairError::Authority);
         }
         let coordinate = match (&request.coordinate, request.symbols.identity_seed()) {
             (None, true) => source,
             (Some(pin), false) => {
-                self.current_bundle(pin, &mut account.ledger)?;
+                self.current_bundle(pin, budget)?;
                 source_bundle(pin)?
             }
-            _ => return Err(SquarePairError::Authority),
+            _ => return Err(UnaryPairError::Authority),
         };
         if coordinate.origin.evidence.is_some()
             || coordinate.declaration.symbols.value() != request.symbols.coordinate()
@@ -477,10 +679,10 @@ impl Heap {
             || coordinate.declaration.extent != source.declaration.extent
             || coordinate.declaration.coverage != source.declaration.coverage
         {
-            return Err(SquarePairError::Authority);
+            return Err(UnaryPairError::Authority);
         }
         let cells = source.declaration.extent.rows();
-        let vertices = cells.checked_mul(6).ok_or(SquarePairError::Resource)?;
+        let vertices = cells.checked_mul(6).ok_or(UnaryPairError::Resource)?;
         let scratch = vertices
             .checked_mul(size_of::<bool>())
             .and_then(|bytes| {
@@ -489,27 +691,26 @@ impl Heap {
             .and_then(|bytes| {
                 bytes.checked_add(6usize.checked_mul(size_of::<GeneralChannelGeometry>())?)
             })
-            .ok_or(SquarePairError::Resource)?;
-        let at = Location::new("Square pair request inventory");
-        account
-            .ledger
+            .and_then(|bytes| bytes.checked_add(size_of::<Rc<CheckedLocalChain>>()))
+            .ok_or(UnaryPairError::Resource)?;
+        let at = Location::new("unary pair request inventory");
+        budget
             .check(
                 BudgetKind::StagedPayloadBytes,
-                u64::try_from(scratch).map_err(|_| SquarePairError::Resource)?,
+                u64::try_from(scratch).map_err(|_| UnaryPairError::Resource)?,
                 at,
             )
             .map_err(LoanError::from)?;
         // Six root visits and one evaluation traversal per cell; the general owner
         // reserves the roots and terminal flags before any retained publication.
-        account
-            .ledger
+        budget
             .work(
                 u64::try_from(
                     vertices
                         .checked_add(cells)
-                        .ok_or(SquarePairError::Resource)?,
+                        .ok_or(UnaryPairError::Resource)?,
                 )
-                .map_err(|_| SquarePairError::Resource)?,
+                .map_err(|_| UnaryPairError::Resource)?,
                 at,
             )
             .map_err(LoanError::from)?;
@@ -535,7 +736,7 @@ impl Heap {
         for _ in 0..6 {
             geometry.push(GeneralChannelGeometry::new(
                 request.value.destination.axis,
-                crate::Layout::contiguous(extent).map_err(|_| SquarePairError::Resource)?,
+                crate::Layout::contiguous(extent).map_err(|_| UnaryPairError::Resource)?,
                 GeneralScalarFormat::Binary64,
             ));
         }
@@ -559,7 +760,7 @@ fn square_readings(
     identity_seed: bool,
     cell: usize,
     context: &ArithmeticContext,
-) -> Result<[f64; 6], SquarePairNumericalError> {
+) -> Result<[f64; 6], UnaryPairNumericalError> {
     if !center.is_finite()
         || !total.is_finite()
         || !error.is_finite()
@@ -567,59 +768,59 @@ fn square_readings(
         || error < 0.0
         || error > total
     {
-        return Err(SquarePairNumericalError::HostReading);
+        return Err(UnaryPairNumericalError::HostReading);
     }
     let whole = crate::kernels::nonlinear::evaluate_selected(
         center,
-        nrz_accuracy::Nonnegative::new(total).map_err(|_| SquarePairNumericalError::HostReading)?,
+        nrz_accuracy::Nonnegative::new(total).map_err(|_| UnaryPairNumericalError::HostReading)?,
         crate::Elementwise::Square,
         cell,
         context,
     )
-    .map_err(SquarePairNumericalError::Value)?;
+    .map_err(UnaryPairNumericalError::Value)?;
     let nominal = crate::kernels::nonlinear::evaluate_selected(
         center,
-        nrz_accuracy::Nonnegative::new(error).map_err(|_| SquarePairNumericalError::HostReading)?,
+        nrz_accuracy::Nonnegative::new(error).map_err(|_| UnaryPairNumericalError::HostReading)?,
         crate::Elementwise::Square,
         cell,
         context,
     )
-    .map_err(SquarePairNumericalError::Value)?;
+    .map_err(UnaryPairNumericalError::Value)?;
     let value_error = nominal.total;
     let value_total = whole.total.max(value_error);
     if !identity_seed {
         return Ok([whole.center, value_total, value_error, 0.0, 0.0, 0.0]);
     }
-    let singleton = Enclosure::new(center, center).map_err(SquarePairNumericalError::Derivative)?;
-    let twice = Enclosure::new(2.0, 2.0).map_err(SquarePairNumericalError::Derivative)?;
-    let box_for = |radius| -> Result<Enclosure<f64>, SquarePairNumericalError> {
-        let bound = Enclosure::new(radius, radius).map_err(SquarePairNumericalError::Derivative)?;
+    let singleton = Enclosure::new(center, center).map_err(UnaryPairNumericalError::Derivative)?;
+    let twice = Enclosure::new(2.0, 2.0).map_err(UnaryPairNumericalError::Derivative)?;
+    let box_for = |radius| -> Result<Enclosure<f64>, UnaryPairNumericalError> {
+        let bound = Enclosure::new(radius, radius).map_err(UnaryPairNumericalError::Derivative)?;
         let lower = singleton
             .sub(bound, context)
-            .map_err(SquarePairNumericalError::Derivative)?
+            .map_err(UnaryPairNumericalError::Derivative)?
             .lower()
             .get();
         let upper = singleton
             .add(bound, context)
-            .map_err(SquarePairNumericalError::Derivative)?
+            .map_err(UnaryPairNumericalError::Derivative)?
             .upper()
             .get();
-        Enclosure::new(lower, upper).map_err(SquarePairNumericalError::Derivative)
+        Enclosure::new(lower, upper).map_err(UnaryPairNumericalError::Derivative)
     };
     let derivative = twice
         .mul(box_for(total)?, context)
-        .map_err(SquarePairNumericalError::Derivative)?;
+        .map_err(UnaryPairNumericalError::Derivative)?;
     let derivative_nominal = twice
         .mul(box_for(error)?, context)
-        .map_err(SquarePairNumericalError::Derivative)?;
-    let candidate = Finite::new(2.0 * center).map_err(SquarePairNumericalError::Derivative)?;
+        .map_err(UnaryPairNumericalError::Derivative)?;
+    let candidate = Finite::new(2.0 * center).map_err(UnaryPairNumericalError::Derivative)?;
     let derivative_error = derivative_nominal
         .displacement_from(candidate, context)
-        .map_err(SquarePairNumericalError::Derivative)?
+        .map_err(UnaryPairNumericalError::Derivative)?
         .get();
     let derivative_total = derivative
         .displacement_from(candidate, context)
-        .map_err(SquarePairNumericalError::Derivative)?
+        .map_err(UnaryPairNumericalError::Derivative)?
         .get()
         .max(derivative_error);
     Ok([
@@ -632,26 +833,26 @@ fn square_readings(
     ])
 }
 
-impl OwnedSquarePair {
+impl OwnedUnaryPair {
     /// Evaluate every selected original cell, including cells after a numerical refusal.
     ///
     /// All six values are computed before any cell component is written. A storage or account
     /// refusal retains this owner for cancellation and cannot publish an incomplete result.
-    pub fn evaluate(mut self, account: &mut ExecutionAccount) -> SquarePairEvaluation {
+    pub fn evaluate(mut self, account: &mut ExecutionAccount) -> UnaryPairEvaluation {
         if self.evaluated {
-            return SquarePairEvaluation::Rejected(SquarePairError::Phase, self);
+            return UnaryPairEvaluation::Rejected(UnaryPairError::Phase, self);
         }
         let context = match ArithmeticContext::new() {
             Ok(context) => context,
-            Err(error) => return SquarePairEvaluation::Rejected(error.into(), self),
+            Err(error) => return UnaryPairEvaluation::Rejected(error.into(), self),
         };
         let result = self.evaluate_cells(account, &context);
         match result {
             Ok(()) => {
                 self.evaluated = true;
-                SquarePairEvaluation::Evaluated(self)
+                UnaryPairEvaluation::Evaluated(self)
             }
-            Err(error) => SquarePairEvaluation::Rejected(error, self),
+            Err(error) => UnaryPairEvaluation::Rejected(error, self),
         }
     }
 
@@ -660,7 +861,7 @@ impl OwnedSquarePair {
         &mut self,
         account: &mut ExecutionAccount,
         context: &ArithmeticContext,
-    ) -> Result<(), SquarePairError> {
+    ) -> Result<(), UnaryPairError> {
         let source = self.request.value.input.historical_reader(account)?;
         let coordinate = self
             .request
@@ -668,6 +869,7 @@ impl OwnedSquarePair {
             .as_ref()
             .map(|pin| pin.historical_reader(account))
             .transpose()?;
+        let law = NativeUnaryLaw::for_member(self.request.symbols.member())?;
         for cell in 0..self.request.value.destination.extent.rows() {
             if !self.loan.root_selected(cell)? {
                 continue;
@@ -679,7 +881,7 @@ impl OwnedSquarePair {
                 .unwrap_or(true);
             if !source.contains(cell, account)? || !coordinate_ready {
                 self.first_failure
-                    .get_or_insert((cell, SquarePairCellOutcome::MissingInput));
+                    .get_or_insert((cell, UnaryPairCellOutcome::MissingInput));
                 continue;
             }
             let center = source.read_component(HostChannel::Center, cell, 0, account)?;
@@ -693,7 +895,7 @@ impl OwnedSquarePair {
             } else {
                 0.0
             };
-            match square_readings(
+            match law.readings(
                 center,
                 total,
                 error,
@@ -708,7 +910,7 @@ impl OwnedSquarePair {
                 }
                 Err(reason) => {
                     self.first_failure
-                        .get_or_insert((cell, SquarePairCellOutcome::Refused(reason)));
+                        .get_or_insert((cell, UnaryPairCellOutcome::Refused(reason)));
                 }
             }
         }
@@ -718,15 +920,15 @@ impl OwnedSquarePair {
 
 impl Heap {
     /// Publish the complete paired result through the existing general handback.
-    pub fn publish_square_pair(
+    pub fn publish_unary_pair(
         &mut self,
-        owner: OwnedSquarePair,
+        owner: OwnedUnaryPair,
         account: &mut ExecutionAccount,
-    ) -> SquarePairPublication {
+    ) -> UnaryPairPublication {
         if !owner.evaluated {
-            return SquarePairPublication::Repair(SquarePairError::Phase, owner);
+            return UnaryPairPublication::Repair(UnaryPairError::Phase, owner);
         }
-        let OwnedSquarePair {
+        let OwnedUnaryPair {
             loan,
             request,
             first_failure,
@@ -735,19 +937,18 @@ impl Heap {
         } = owner;
         match self.handback_general_loan(loan, account) {
             GeneralHandbackOutcome::Published(tile) => {
-                SquarePairPublication::Published(SquarePairPublished {
+                UnaryPairPublication::Published(UnaryPairPublished {
                     tile,
-                    proof: request.proof,
+                    chain: request.chain,
                     result: request.value.destination.symbols.clone(),
                     original: request.symbols.source().clone(),
                     symbols: request.symbols,
-                    power: 2,
                     first_failure,
                 })
             }
-            GeneralHandbackOutcome::Repair(error, loan) => SquarePairPublication::Repair(
+            GeneralHandbackOutcome::Repair(error, loan) => UnaryPairPublication::Repair(
                 error.into(),
-                OwnedSquarePair {
+                OwnedUnaryPair {
                     loan,
                     request,
                     first_failure,
@@ -759,12 +960,12 @@ impl Heap {
     }
 
     /// Cancel an admitted paired request with the general owner's prepaid cleanup.
-    pub fn cancel_square_pair(
+    pub fn cancel_unary_pair(
         &mut self,
-        owner: OwnedSquarePair,
+        owner: OwnedUnaryPair,
         account: &mut ExecutionAccount,
-    ) -> SquarePairCancellation {
-        let OwnedSquarePair {
+    ) -> UnaryPairCancellation {
+        let OwnedUnaryPair {
             loan,
             request,
             first_failure,
@@ -772,10 +973,10 @@ impl Heap {
             evaluated,
         } = owner;
         match self.cancel_general_loan(loan, account) {
-            GeneralCancelOutcome::Cancelled(ticket) => SquarePairCancellation::Cancelled(ticket),
-            GeneralCancelOutcome::Rejected(error, loan) => SquarePairCancellation::Rejected(
+            GeneralCancelOutcome::Cancelled(ticket) => UnaryPairCancellation::Cancelled(ticket),
+            GeneralCancelOutcome::Rejected(error, loan) => UnaryPairCancellation::Rejected(
                 error,
-                OwnedSquarePair {
+                OwnedUnaryPair {
                     loan,
                     request,
                     first_failure,
