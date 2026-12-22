@@ -137,6 +137,7 @@ pub(super) fn import<P: Scalar + 'static>(
     heap: &mut Heap,
     fixture: &Fixture,
     values: [[P; 3]; 2],
+    policy: DependencyPolicy,
     budget: &mut Budget,
 ) -> TestResult<[ReadingBinding<P>; 2]> {
     let regions = [
@@ -158,7 +159,7 @@ pub(super) fn import<P: Scalar + 'static>(
         fixture.coverage.clone(),
         fixture.companions.clone(),
         &regions,
-        DependencyPolicy::WholeBase,
+        policy,
         budget,
     )?;
     Ok(imported

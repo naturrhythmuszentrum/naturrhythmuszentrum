@@ -230,6 +230,46 @@ impl Inventory {
         }
     }
 
+    /// A live sponsor, observer or selection keeps this reading group resident.
+    fn has_primary_edge(&self, group: &Rc<Group>) -> bool {
+        self.entries.iter().flatten().any(|cover| {
+            matches!(&cover.sponsor, Sponsor::Readings(actual) if Rc::ptr_eq(actual, group))
+        }) || self.observers.iter().any(|actual| Rc::ptr_eq(actual, group))
+            || self
+                .selections
+                .iter()
+                .flatten()
+                .any(|selection| Rc::ptr_eq(&selection.reading.group, group))
+    }
+
+    /// Remove borrowed reader edges only when the group's last owner edge retired.
+    fn purge_orphan_readers(&mut self, group: &Rc<Group>) {
+        if self.has_primary_edge(group) {
+            return;
+        }
+        let mut removed = false;
+        for remaining in self.entries.iter_mut().flatten() {
+            let before = remaining.readers.len();
+            remaining
+                .readers
+                .retain(|reader| !Rc::ptr_eq(reader, group));
+            if remaining.readers.len() != before {
+                removed = true;
+                for (index, reader) in remaining.readers.iter().enumerate() {
+                    if matches!(reader.owner_spot.get(), Some(OwnerSpot::Reader(key, _)) if key == remaining.key)
+                    {
+                        reader
+                            .owner_spot
+                            .set(Some(OwnerSpot::Reader(remaining.key, index)));
+                    }
+                }
+            }
+        }
+        if removed {
+            group.owner_spot.set(None);
+        }
+    }
+
     /// A newly installed edge takes a count only if no earlier heap edge holds it.
     fn claim(&self, group: &Rc<Group>, spot: OwnerSpot) {
         if group.scope == self.scope && group.owner_spot.get().is_none() {
@@ -644,6 +684,32 @@ impl Inventory {
             }
         }
     }
+
+    /// Remove retired numerical occupations and their transferred group edges.
+    pub(crate) fn retire_keys(&mut self, keys: &[Key]) {
+        for key in keys {
+            if let Some(slot) = self.selections.get_mut(key.slot)
+                && slot.as_ref().is_some_and(|selection| selection.key == *key)
+                && let Some(selection) = slot.take()
+            {
+                self.rehome(&selection.reading.group, OwnerSpot::Selection(*key));
+            }
+            let removed = self
+                .entries
+                .get_mut(key.slot)
+                .filter(|slot| slot.as_ref().is_some_and(|cover| cover.key == *key))
+                .and_then(Option::take);
+            if let Some(cover) = removed {
+                if let Sponsor::Readings(group) = &cover.sponsor {
+                    self.rehome(group, OwnerSpot::Sponsor(*key));
+                    self.purge_orphan_readers(group);
+                }
+                for (index, group) in cover.readers.iter().enumerate() {
+                    self.rehome(group, OwnerSpot::Reader(*key, index));
+                }
+            }
+        }
+    }
 }
 
 /// Preserve explicit exact-construction ceilings separately from numerical work.
@@ -875,6 +941,34 @@ mod tests {
     use super::*;
     use crate::binding_testing::{TestResult, operation};
     use crate::{Binding, ExecutionLimits, HeapLimits, OperationError};
+
+    /// Reused retired occupations leave no cover, selection or group population.
+    /// ´test:unit:binding-retirement-clears-inventory-population´
+    #[test]
+    fn retirement_clears_inventory_population() -> TestResult {
+        fn run<P: Scalar + 'static>(value: P) -> TestResult {
+            let mut heap = Heap::new(HeapLimits::default())?;
+            let mut warmed_bytes = None;
+            for _ in 0..3 {
+                let published =
+                    heap.import_represented(Extent::new(1, 1)?, &Descriptor::ratio(), &[value])?;
+                let binding = heap.symbol_binding(published.value())?;
+                assert_eq!(heap.symbols.entries.iter().flatten().count(), 1);
+                heap.retire_by_symbol(binding.symbol(), &binding)?;
+                assert_eq!(heap.symbols.entries.iter().flatten().count(), 0);
+                assert_eq!(heap.symbols.selections.iter().flatten().count(), 0);
+                assert_eq!(heap.symbols.groups().len(), 0);
+                let bytes = heap.resource_bytes()?;
+                if let Some(warmed) = warmed_bytes {
+                    assert_eq!(bytes, warmed);
+                }
+                warmed_bytes = Some(bytes);
+            }
+            Ok(())
+        }
+        run(1.0_f32)?;
+        run(1.0_f64)
+    }
 
     /// The cover table's old and new backing coexist at the checked fifth import.
     /// ´test:unit:binding-cover-table-replacement-both-formats´

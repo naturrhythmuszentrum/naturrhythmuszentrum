@@ -598,6 +598,7 @@ fn exercise_with_late_phase<P: Scalar + 'static>(
                 elements,
                 operations,
                 limits,
+                false,
             );
             Some((
                 slot,

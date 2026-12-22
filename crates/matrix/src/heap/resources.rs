@@ -172,7 +172,10 @@ impl Heap {
     /// Inventory each owner at its unique registry entry, even while it is detached.
     /// The inline `Heap` is outside allocated payload ceilings; the native mask store keeps
     /// its existing inline-header allowance, while every allocated backing table is included.
-    pub(crate) fn resource_bytes(&self) -> Result<usize, HeapError> {
+    ///
+    /// # Errors
+    /// Refuses a resident-size arithmetic overflow.
+    pub fn resource_bytes(&self) -> Result<usize, HeapError> {
         let masks = self
             .masks
             .inventory_bytes()

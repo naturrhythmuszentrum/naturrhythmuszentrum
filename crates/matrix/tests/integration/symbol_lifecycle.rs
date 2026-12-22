@@ -83,6 +83,11 @@ fn copy_symbols<P: Scalar + 'static>() -> TestResult {
             .export()?,
         [P::ONE, P::ZERO]
     );
+    heap.retire_by_symbol(next.symbol(), &next)?;
+    assert!(matches!(
+        heap.retire_by_symbol(next.symbol(), &next),
+        Err(HeapError::StaleEvidence | HeapError::StaleHandle)
+    ));
     Ok(())
 }
 
@@ -110,6 +115,10 @@ fn abandoned_symbol_plan_cannot_revive() -> TestResult {
     bound.publish(candidate)?;
     assert!(matches!(
         heap.value_by_symbol(abandoned.symbol(), &abandoned),
+        Err(HeapError::UnavailableSymbol)
+    ));
+    assert!(matches!(
+        heap.retire_by_symbol(abandoned.symbol(), &abandoned),
         Err(HeapError::UnavailableSymbol)
     ));
     assert_eq!(
@@ -171,15 +180,27 @@ fn symbol_lookup_refuses_foreign_wrong_and_stale_bindings() -> TestResult {
         heap.value_by_symbol(other.value(), &input),
         Err(HeapError::Symbols(AdmissionError::ValueMismatch))
     ));
-    let foreign = Heap::new(HeapLimits::default())?;
+    assert!(matches!(
+        heap.retire_by_symbol(other.value(), &input),
+        Err(HeapError::Symbols(AdmissionError::ValueMismatch))
+    ));
+    let mut foreign = Heap::new(HeapLimits::default())?;
     assert!(matches!(
         foreign.value_by_symbol(input.symbol(), &input),
+        Err(HeapError::ForeignHandle)
+    ));
+    assert!(matches!(
+        foreign.retire_by_symbol(input.symbol(), &input),
         Err(HeapError::ForeignHandle)
     ));
     let version = heap.value(raw.value())?.stamp().version();
     heap.replace_represented(raw.value(), version, &[3.0])?;
     assert!(matches!(
         heap.value_by_symbol(input.symbol(), &input),
+        Err(HeapError::StaleEvidence)
+    ));
+    assert!(matches!(
+        heap.retire_by_symbol(input.symbol(), &input),
         Err(HeapError::StaleEvidence)
     ));
     assert!(

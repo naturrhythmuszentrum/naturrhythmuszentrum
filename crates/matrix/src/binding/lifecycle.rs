@@ -212,6 +212,18 @@ impl Heap {
         }
         self.value(binding.handle)
     }
+
+    /// Retire the exact published group named by a current symbol binding.
+    /// # Errors
+    /// Refuses pending, wrong-symbol, foreign or stale bindings before retirement admission.
+    pub fn retire_by_symbol<P: Scalar + 'static>(
+        &mut self,
+        symbol: &QuantitySymbol,
+        binding: &ValueBinding<P>,
+    ) -> Result<(), HeapError> {
+        self.value_by_symbol(symbol, binding)?;
+        self.retire(binding.handle)
+    }
 }
 
 impl<P: Scalar + 'static, Q: Scalar + 'static> Bound<'_, P, Q> {

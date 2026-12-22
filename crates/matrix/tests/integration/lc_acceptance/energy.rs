@@ -13,7 +13,7 @@ use nrz_bindings::{
 use nrz_matrix::{
     Binding, BlockDraft, CheckedOperation, Coverage, DependencyPolicy, Elementwise, EntryDraft,
     ExecutionLimits, ForwardChain, ForwardInput, ForwardOperation, ForwardRestore, Heap,
-    OperationDraft, Outcome, PublishedBundle, ShapeDraft, ShapeLimits, StructureScope,
+    HeapLimits, OperationDraft, Outcome, PublishedBundle, ShapeDraft, ShapeLimits, StructureScope,
     ValueBinding,
 };
 use nrz_scalar::{ArithmeticContext, Scalar};
@@ -191,6 +191,20 @@ fn forward_chain_oracle<P: Scalar + 'static>() -> TestResult {
     let result = final_result.ok_or("energy result")?;
     oracle(&heap, crate::kernel_testing::output(&result)?)?;
     assert_eq!(chain.attempted(), 6);
+    assert_eq!(chain.restore_status(), nrz_matrix::ForwardStatus::Published);
+    for index in 0..2 {
+        assert_eq!(
+            chain.selection_status(index),
+            Some(nrz_matrix::ForwardStatus::Published)
+        );
+    }
+    for step in 0..6 {
+        assert_eq!(
+            chain.operation_status(step),
+            Some(nrz_matrix::ForwardStatus::Published)
+        );
+        assert!(chain.output(step, 0).is_some());
+    }
     assert!(
         chain
             .advance(&mut heap, &ArithmeticContext::new()?, &mut budget)?
@@ -636,6 +650,19 @@ fn restore_refusal<P: Scalar + 'static>() -> TestResult {
         Err(nrz_matrix::ForwardError::Coordinate(_))
     ));
     assert!(matches!(
+        chain.restore_status(),
+        nrz_matrix::ForwardStatus::Refused {
+            producer: nrz_matrix::ForwardProducer::Restore,
+            class: nrz_matrix::ForwardRefusalClass::Coordinate,
+        }
+    ));
+    assert_eq!(
+        chain.selection_status(0),
+        Some(nrz_matrix::ForwardStatus::BlockedBy(
+            nrz_matrix::ForwardProducer::Restore
+        ))
+    );
+    assert!(matches!(
         chain.advance(&mut heap, &context, &mut budget),
         Err(nrz_matrix::ForwardError::BlockedByRestore)
     ));
@@ -665,21 +692,57 @@ fn restored_selection_exhaustion<P: Scalar + 'static>() -> TestResult {
     let context = ArithmeticContext::new()?;
     assert!(matches!(
         chain.advance(&mut heap, &context, &mut budget),
-        Err(nrz_matrix::ForwardError::Exact(fault))
+        Err(nrz_matrix::ForwardError::Coordinate(nrz_matrix::CoordinateError::Exact(fault)))
             if matches!(fault.kind, FaultKind::Exhausted {
                 budget: BudgetKind::Work, needed: 108_964, ..
             }) && fault.location.operation == "restored coordinate selection"
     ));
     assert_eq!(budget.usage().work, 108_963);
+    assert!(chain.restored_output(0).is_some());
+    assert_eq!(chain.restore_status(), nrz_matrix::ForwardStatus::Published);
+    assert_eq!(
+        chain.selection_status(0),
+        Some(nrz_matrix::ForwardStatus::Published)
+    );
+    assert!(matches!(
+        chain.selection_status(1),
+        Some(nrz_matrix::ForwardStatus::Refused {
+            producer: nrz_matrix::ForwardProducer::Selection(1),
+            class: nrz_matrix::ForwardRefusalClass::Exhausted,
+        })
+    ));
+    assert_eq!(
+        chain.operation_status(0),
+        Some(nrz_matrix::ForwardStatus::BlockedBy(
+            nrz_matrix::ForwardProducer::Selection(1)
+        ))
+    );
     assert!(matches!(
         chain.advance(&mut heap, &context, &mut budget),
         Err(nrz_matrix::ForwardError::Blocked)
     ));
     assert_eq!(chain.attempted(), 1);
+    assert_eq!(
+        chain.operation_status(1),
+        Some(nrz_matrix::ForwardStatus::BlockedBy(
+            nrz_matrix::ForwardProducer::Selection(1)
+        ))
+    );
     let (mut exact_heap, mut exact_chain, mut exact) = restored_selection_chain::<P>(108_964)?;
-    drop(exact_chain.advance(&mut exact_heap, &context, &mut exact));
+    assert!(matches!(
+        exact_chain.advance(&mut exact_heap, &context, &mut exact),
+        Err(nrz_matrix::ForwardError::Coordinate(nrz_matrix::CoordinateError::Exact(fault)))
+            if matches!(fault.kind, FaultKind::Exhausted {
+                budget: BudgetKind::Work, needed, ..
+            } if needed > 108_964)
+    ));
     assert_eq!(exact.usage().work, 108_964);
     assert!(exact_chain.restored_output(0).is_some());
+    assert!(exact_chain.restored_output(1).is_none());
+    assert_eq!(
+        exact_chain.selection_status(0),
+        Some(nrz_matrix::ForwardStatus::Published)
+    );
     Ok(())
 }
 
@@ -724,6 +787,84 @@ fn restored_selection_chain<P: Scalar + 'static>(
     Ok((heap, chain, budget))
 }
 
+/// A refused sibling selection cannot consume a producer that reads the successful selection.
+/// ´test:integration:lc-energy-restored-selection-isolates-independent-operation´
+#[test]
+fn lc_energy_restored_selection_isolates_independent_operation() -> TestResult {
+    fn run<P: Scalar + 'static>() -> TestResult {
+        let fixture = Fixture::new(["5", "1/10", "1/2000"])?;
+        let operations = recipe::operations(&fixture)?;
+        let mut heap = Heap::new(HeapLimits::new(16, 1_048_576, 4096))?;
+        let sources = fixture.import_into(
+            &mut heap,
+            [[0.25, 0.015_625, 0.0], [0.0625, 0.003_906_25, 0.0]]
+                .map(|row| row.map(P::from_f64_nearest)),
+            &mut ledger()?,
+        )?;
+        let state_plan = super::state_fixture::plan(fixture.law.state().entries())?;
+        let state = super::state_fixture::import_as::<P>(
+            &state_plan,
+            &mut heap,
+            DependencyPolicy::Entries,
+            &mut ledger()?,
+        )?;
+        let elements = super::invariants::selections(&mut heap, &sources)?;
+        let mut fillers = Vec::new();
+        for _ in 0..5 {
+            let filler = heap.import_represented(
+                nrz_matrix::Extent::new(1, 1)?,
+                &nrz_bindings::Descriptor::ratio(),
+                &[P::ONE],
+            )?;
+            fillers.push(filler.value());
+        }
+        let mut budget = ledger()?;
+        let selections = state.bindings()[1..]
+            .iter()
+            .enumerate()
+            .map(|(index, selected)| {
+                heap.declare_restored_selection(
+                    &state.bindings()[0],
+                    selected,
+                    &state_plan.contract,
+                    operations[index].inputs()[0].shape(),
+                    &mut budget,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let restore = ForwardRestore::new(selections, &mut budget)?;
+        let requests = forward_requests(&operations, &elements, &sources);
+        let mut chain = ForwardChain::declare(&heap, restore, requests[..2].to_vec(), &mut budget)?;
+        let context = ArithmeticContext::new()?;
+        assert!(matches!(
+            chain.advance(&mut heap, &context, &mut budget),
+            Err(nrz_matrix::ForwardError::Coordinate(_))
+        ));
+        assert_eq!(
+            chain.attempted(),
+            0,
+            "selection statuses: {:?} {:?}",
+            chain.selection_status(0),
+            chain.selection_status(1)
+        );
+        assert_eq!(
+            chain.operation_status(0),
+            Some(nrz_matrix::ForwardStatus::Pending)
+        );
+        for filler in fillers {
+            heap.retire(filler)?;
+        }
+        assert!(chain.advance(&mut heap, &context, &mut budget)?.is_some());
+        assert!(matches!(
+            chain.advance(&mut heap, &context, &mut budget),
+            Err(nrz_matrix::ForwardError::BlockedBySelection(1))
+        ));
+        Ok(())
+    }
+    run::<f32>()?;
+    run::<f64>()
+}
+
 fn wrapped_chain<P: Scalar + 'static>() -> TestResult<(Heap, ForwardChain<P>)> {
     let fixture = Fixture::new(["5", "1/10", "1/2000"])?;
     let operations = recipe::operations(&fixture)?;
@@ -759,6 +900,48 @@ fn wrapped_chain<P: Scalar + 'static>() -> TestResult<(Heap, ForwardChain<P>)> {
     Ok((heap, chain))
 }
 
+/// A refused first entry publishes nothing and records the original exhausted producer.
+/// ´test:integration:lc-energy-forward-before-first-publication-refusal´
+#[test]
+fn lc_energy_forward_before_first_publication_refusal() -> TestResult {
+    before_first_publication::<f32>()?;
+    before_first_publication::<f64>()
+}
+
+fn before_first_publication<P: Scalar + 'static>() -> TestResult {
+    let (mut heap, mut chain) = wrapped_chain::<P>()?;
+    let mut budget = Budget::new(Limits {
+        work: 0,
+        ..Limits::default()
+    })?;
+    assert!(matches!(
+        chain.advance(&mut heap, &ArithmeticContext::new()?, &mut budget),
+        Err(nrz_matrix::ForwardError::Exact(fault))
+            if matches!(fault.kind, FaultKind::Exhausted {
+                budget: BudgetKind::Work, needed: 1, ..
+            })
+    ));
+    assert_eq!(chain.restore_status(), nrz_matrix::ForwardStatus::Pending);
+    assert_eq!(
+        chain.selection_status(0),
+        Some(nrz_matrix::ForwardStatus::Pending)
+    );
+    assert!(chain.restored_output(0).is_none());
+    assert!(chain.output(0, 0).is_none());
+    assert_eq!(
+        chain.operation_status(0),
+        Some(nrz_matrix::ForwardStatus::Refused {
+            producer: nrz_matrix::ForwardProducer::Operation(0),
+            class: nrz_matrix::ForwardRefusalClass::Exhausted,
+        })
+    );
+    assert!(matches!(
+        chain.advance(&mut heap, &ArithmeticContext::new()?, &mut ledger()?),
+        Err(nrz_matrix::ForwardError::Blocked)
+    ));
+    Ok(())
+}
+
 /// A wrapped normalization input check consumes the caller allowance and stops the suffix.
 /// ´test:integration:lc-energy-forward-normalization-exhaustion´
 #[test]
@@ -785,9 +968,16 @@ fn normalization_exhaustion<P: Scalar + 'static>() -> TestResult {
             budget: BudgetKind::Work, needed: 4, ..
         }) && fault.location.operation == "physical reading"
     ));
+    assert_eq!(
+        chain.restore_status(),
+        nrz_matrix::ForwardStatus::Refused {
+            producer: nrz_matrix::ForwardProducer::Restore,
+            class: nrz_matrix::ForwardRefusalClass::Exhausted,
+        }
+    );
     assert!(matches!(
         chain.advance(&mut heap, &context, &mut budget),
-        Err(nrz_matrix::ForwardError::Blocked)
+        Err(nrz_matrix::ForwardError::BlockedByRestore)
     ));
     let (mut heap, mut chain) = wrapped_chain::<P>()?;
     let mut at = Budget::new(Limits {

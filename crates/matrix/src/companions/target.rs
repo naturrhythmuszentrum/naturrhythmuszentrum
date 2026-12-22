@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Concrete ordered target maps retain versions rather than buffer addresses.
 
+use crate::binding::live::selected::SelectedReading;
 use crate::heap::{identity::Key, records::Meaning};
-use crate::{Handle, Heap, HeapError, JointError, Layout, SchemaId, Value, ValueStamp};
+use crate::{
+    Handle, Heap, HeapError, JointError, Layout, SchemaId, Value, ValueBinding, ValueStamp,
+};
 use nrz_scalar::{Precision, Scalar};
 use std::marker::PhantomData;
 
@@ -31,6 +34,15 @@ pub struct TargetMap<P: Scalar> {
     marker: PhantomData<P>,
 }
 impl<P: Scalar + 'static> TargetMap<P> {
+    /// Capture a published symbol binding without exposing its raw heap handle.
+    ///
+    /// # Errors
+    /// Refuses unpublished, foreign, stale or projected bindings and invalid selected evidence.
+    pub fn capture_binding(heap: &Heap, binding: &ValueBinding<P>) -> Result<Self, JointError> {
+        heap.value_by_symbol(binding.symbol(), binding)?;
+        Self::capture(heap, binding.handle())
+    }
+
     /// Capture the exact current value version and selected logical entry order.
     ///
     /// # Errors
@@ -39,6 +51,17 @@ impl<P: Scalar + 'static> TargetMap<P> {
         let value = heap.value(handle)?;
         if let Some(selected) = heap.symbols.selection(handle.key) {
             selected.validate(heap)?;
+            if selected.is_deterministic_projection() {
+                return Err(JointError::UnsupportedMode);
+            }
+        }
+        let base = heap.base_handle(handle)?;
+        if heap
+            .symbols
+            .selection(base.key)
+            .is_some_and(SelectedReading::is_deterministic_projection)
+        {
+            return Err(JointError::UnsupportedMode);
         }
         Ok(Self {
             target: Target {
@@ -72,6 +95,20 @@ impl<P: Scalar + 'static> TargetMap<P> {
             return Err(JointError::WrongTarget);
         }
         Ok(())
+    }
+}
+
+impl Heap {
+    /// Alias an authenticated published binding without exposing its source handle.
+    /// # Errors
+    /// Refuses stale bindings or alias admission failures.
+    pub fn alias_by_symbol<P: Scalar + 'static>(
+        &mut self,
+        binding: &ValueBinding<P>,
+        selection: &Layout,
+    ) -> Result<Handle<Value, P>, HeapError> {
+        self.value_by_symbol(binding.symbol(), binding)?;
+        self.alias(binding.handle(), selection)
     }
 }
 impl Target {

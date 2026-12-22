@@ -110,6 +110,11 @@ impl<P: Scalar> Failure<P> {
     pub const fn cause(&self) -> &OperationError {
         &self.record.cause
     }
+    /// Move the original typed refusal out of its attempt record.
+    #[must_use]
+    pub fn into_cause(self) -> OperationError {
+        self.record.cause
+    }
     /// Unpublished attempt record; it cannot supply a value handle.
     #[must_use]
     pub const fn record(&self) -> &FailureRecord<P> {

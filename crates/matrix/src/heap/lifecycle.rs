@@ -150,6 +150,7 @@ impl Heap {
             let permit = self.preflight_resources(resources, policy)?;
             let plan = self.change_descriptors(0, None, std::slice::from_ref(&key), &permit)?;
             self.descriptors.publish(plan.bind(Vec::new())?);
+            self.symbols.retire_keys(std::slice::from_ref(&key));
             return Ok(());
         }
         let snapshot = self.retirement_snapshot(handle)?;
@@ -200,6 +201,7 @@ impl Heap {
         let invalidations = crate::binding::live::invalidation::whole(self, snapshot.key);
         self.storage.publish(storage);
         self.descriptors.publish(descriptors);
+        self.symbols.retire_keys(keys);
         crate::binding::live::invalidation::publish(invalidations);
         Ok(())
     }

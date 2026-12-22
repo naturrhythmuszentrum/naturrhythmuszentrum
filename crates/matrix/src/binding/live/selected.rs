@@ -19,6 +19,13 @@ pub(crate) struct SelectedReading {
 }
 
 impl SelectedReading {
+    /// Whether this selection reads a deterministic projection.
+    pub(crate) fn is_deterministic_projection(&self) -> bool {
+        matches!(
+            self.group.result_definition,
+            Some(super::ResultDefinition::DeterministicProjection(_))
+        )
+    }
     /// Complete original restoration retained beside every native selected descendant.
     pub(crate) fn restored(&self) -> Option<&dyn super::coordinates::selection::RestoredSource> {
         match &self.group.result_definition {

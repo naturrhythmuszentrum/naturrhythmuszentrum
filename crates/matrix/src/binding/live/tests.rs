@@ -224,6 +224,157 @@ fn imported<P: Scalar + 'static>(policy: DependencyPolicy) -> TestResult<(Heap, 
     Ok((heap, imported))
 }
 
+/// Retiring selected aliases releases their slots but preserves the original group.
+/// ´test:unit:retired-selection-restores-group-population´
+#[test]
+fn retired_selection_restores_group_population() -> TestResult {
+    fn run<P: Scalar + 'static>() -> TestResult {
+        let (graph, coverage) = result_plan()?;
+        let mut heap = Heap::new(HeapLimits::default())?;
+        let readings = heap.import_readings(
+            graph,
+            coverage,
+            Vec::new(),
+            &[ReadingRegion {
+                extent: Extent::new(2, 1)?,
+                values: vec![P::ONE; 2],
+            }],
+            DependencyPolicy::Entries,
+            &mut ledger()?,
+        )?;
+        let original = readings.bindings().get(1).ok_or("voltage")?;
+        let mut warmed_bytes = None;
+        for _ in 0..3 {
+            let selected = heap.select_reading(original, &mut ledger()?)?;
+            let key = selected.handle().key;
+            assert!(heap.symbols.selection(key).is_some());
+            assert_eq!(heap.symbols.groups().len(), 1);
+            heap.retire_by_symbol(selected.symbol(), &selected)?;
+            assert!(heap.symbols.selection(key).is_none());
+            assert_eq!(heap.symbols.groups().len(), 1);
+            heap.validate_reading(original)?;
+            let bytes = heap.resource_bytes()?;
+            if let Some(warmed) = warmed_bytes {
+                assert_eq!(bytes, warmed);
+            }
+            warmed_bytes = Some(bytes);
+        }
+        Ok(())
+    }
+    run::<f32>()?;
+    run::<f64>()
+}
+
+/// A retired last sponsor cannot leave an orphan reader on another cover.
+/// ´test:unit:retired-sponsor-purges-orphan-reader´
+#[test]
+fn retired_sponsor_purges_orphan_reader() -> TestResult {
+    fn run<P: Scalar + 'static>() -> TestResult {
+        use crate::heap::identity::Key;
+        let (mut heap, readings) = imported::<P>(DependencyPolicy::WholeBase)?;
+        let group = Rc::clone(&readings.bindings()[0].group);
+        let first = group.tickets[0].key;
+        let second = Key {
+            slot: first.slot + 1,
+            generation: 1,
+        };
+        let stamp = heap.symbols.cover(first)?.stamp;
+        let symbols = nrz_bindings::BindingSymbols::declare(
+            &nrz_bindings::Descriptor::ratio(),
+            [2, 1],
+            [false, false],
+            &mut ledger()?,
+        )?;
+        let mut cover =
+            heap.symbols
+                .prepare(second, stamp, symbols.value(), heap.limits.descriptors)?;
+        cover.readers.push(Rc::clone(&group));
+        heap.symbols.publish(vec![cover]);
+        assert_eq!(heap.symbols.groups().len(), 1);
+        heap.symbols.retire_keys(std::slice::from_ref(&first));
+        assert_eq!(heap.symbols.cover(second)?.readers.len(), 0);
+        assert_eq!(heap.symbols.groups().len(), 0);
+        assert_eq!(group.owner_spot.get(), None);
+        Ok(())
+    }
+    run::<f32>()?;
+    run::<f64>()
+}
+
+/// A no-storage observer on a derived result is not in its source exemption.
+/// ´test:unit:derived-retirement-keeps-observer-invalidation´
+#[test]
+fn derived_retirement_keeps_observer_invalidation() -> TestResult {
+    fn run<P: Scalar + 'static>() -> TestResult {
+        use crate::heap::identity::Key;
+        let (mut heap, readings) = imported::<P>(DependencyPolicy::WholeBase)?;
+        let source = readings.bindings()[0].clone();
+        let group = Rc::clone(&source.group);
+        let original = group.tickets[0].key;
+        let derived_key = Key {
+            slot: original.slot + 1,
+            generation: 1,
+        };
+        let mut ticket = group.tickets[0].clone();
+        ticket.key = derived_key;
+        let mut derived = super::dependencies::prepare(
+            Rc::clone(&group.graph),
+            group.coverage.clone(),
+            Vec::new(),
+            vec![ticket],
+            DependencyPolicy::WholeBase,
+            (heap.scope, P::PRECISION),
+            heap.limits.group_extent,
+            &mut ledger()?,
+        )?;
+        let definition = super::coordinates::selection::ProjectionOrigin::from_reading(source);
+        let derived_record = Rc::get_mut(&mut derived).ok_or("derived group")?;
+        derived_record
+            .antecedents
+            .push(super::selected::SelectedReading {
+                group: Rc::clone(&group),
+                index: 0,
+            });
+        derived_record.result_definition = Some(super::ResultDefinition::DeterministicProjection(
+            Rc::new(definition),
+        ));
+        derived.publish();
+        let stamp = heap.symbols.cover(original)?.stamp;
+        let symbols = nrz_bindings::BindingSymbols::declare(
+            &nrz_bindings::Descriptor::ratio(),
+            [2, 1],
+            [false, false],
+            &mut ledger()?,
+        )?;
+        let mut cover =
+            heap.symbols
+                .prepare(derived_key, stamp, symbols.value(), heap.limits.descriptors)?;
+        cover.readers.push(Rc::clone(&derived));
+        heap.symbols.publish(vec![cover]);
+        let observer = super::dependencies::prepare(
+            Rc::clone(&group.graph),
+            group.coverage.clone(),
+            Vec::new(),
+            Vec::new(),
+            DependencyPolicy::WholeBase,
+            (heap.scope, P::PRECISION),
+            heap.limits.group_extent,
+            &mut ledger()?,
+        )?;
+        observer.publish();
+        heap.symbols.publish_observer(Rc::clone(&observer));
+        let affected = super::invalidation::whole_with_policy(&heap, derived_key, &ledger()?);
+        let selected = affected
+            .iter()
+            .find(|(candidate, _)| Rc::ptr_eq(candidate, &observer))
+            .ok_or("observer")?;
+        assert!(selected.1.contains(&0));
+        Ok(())
+    }
+    run::<f32>()?;
+    run::<f64>()
+}
+
 /// A shared Group is owned once until its last in-heap edge releases it.
 #[test]
 fn shared_group_cover_residence() -> TestResult {
@@ -1125,6 +1276,44 @@ fn selected_reading_copy_retains_transitive_lineage() -> TestResult {
     assert!(heap.value_by_symbol(selected.symbol(), &selected).is_err());
     assert!(heap.value_by_symbol(planned.symbol(), &planned).is_err());
     Ok(())
+}
+
+/// A retired alias cannot evict the only reader group of a copied unbound value.
+/// ´test:unit:retired-copy-alias-keeps-reader-group´
+#[test]
+fn retired_copy_alias_keeps_reader_group() -> TestResult {
+    fn run<P: Scalar + 'static>() -> TestResult {
+        let mut heap = Heap::new(HeapLimits::default())?;
+        let original = heap.import_represented(
+            Extent::new(2, 1)?,
+            &nrz_bindings::Descriptor::ratio(),
+            &[P::ONE; 2],
+        )?;
+        let limits = crate::ExecutionLimits::default();
+        let mut bound = crate::Binding::new(
+            crate::binding_testing::operation(2, 1)?,
+            vec![original.value()],
+            limits,
+        )
+        .validate(&mut heap)?;
+        let (graph, coverage) = result_plan()?;
+        let readings = bound.predeclare_result_readings(
+            graph,
+            coverage,
+            DependencyPolicy::WholeBase,
+            &mut ledger()?,
+        )?;
+        let candidate = bound.evaluate(bound.normalized_inputs()?)?;
+        bound.publish(candidate)?;
+        let alias = heap.select_reading(&readings[1], &mut ledger()?)?;
+        heap.retire_by_symbol(alias.symbol(), &alias)?;
+        assert_eq!(heap.symbols.groups().len(), 1);
+        heap.replace_reading_entries(&readings[2], &[P::from_f64_nearest(3.0)], &mut ledger()?)?;
+        assert_eq!(readings[1].state(), SymbolState::Unavailable);
+        Ok(())
+    }
+    run::<f32>()?;
+    run::<f64>()
 }
 
 mod bounded;

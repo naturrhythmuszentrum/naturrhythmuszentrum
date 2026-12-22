@@ -12,11 +12,11 @@ use nrz_bindings::{
 use nrz_matrix::{
     AxisPhasePlan, AxisPhaseValueDeclaration, CheckedOperation, CompanionAdapter, CompanionRef,
     ConversionContract, CoordinateContract, ExecutionLimits, ForwardChain, ForwardError,
-    ForwardInput, ForwardOperation, ForwardRestore, Heap, LcDrivenContinuations, LcDrivenError,
-    LcDrivenLimits, LcDrivenPoint, LcDrivenStatistics, LcDrivenStatisticsDeclaration,
-    LcFrequencyDeclaration, LcImpedancePublication, LcSpectralBatch, LcSpectralBatchLimits,
-    LcSpectralEvaluation, LcSpectralRequest, LcSpectralSchema, LcSpectralStatus,
-    LcStatisticalDeclaration, Outcome, PhasorOperand, PhasorSolveDeclaration,
+    ForwardInput, ForwardOperation, ForwardRestore, ForwardStatus, Heap, LcDrivenContinuations,
+    LcDrivenError, LcDrivenLimits, LcDrivenPoint, LcDrivenStatistics,
+    LcDrivenStatisticsDeclaration, LcFrequencyDeclaration, LcImpedancePublication, LcSpectralBatch,
+    LcSpectralBatchLimits, LcSpectralEvaluation, LcSpectralRequest, LcSpectralSchema,
+    LcSpectralStatus, LcStatisticalDeclaration, Outcome, PhasorOperand, PhasorSolveDeclaration,
     PhasorSolvePublicationDeclaration, PiConstant, PublishedAxisPhaseValue, PublishedBundle,
     PublishedLcFrequency, PublishedLcImpedance, PublishedPhasorSolve, ReadingBinding,
     ReadingCoverage, ReciprocalDerivativeContract, SpectralError, ValueBinding,
@@ -313,6 +313,8 @@ pub struct LcEnergySlot<P: Scalar> {
     operations: [CheckedOperation; 6],
     /// Finite per-operation execution limits.
     limits: [ExecutionLimits; 6],
+    /// Explicit request for unsupported energy moments.
+    requested_moments: bool,
 }
 
 impl<P: Scalar> LcEnergySlot<P> {
@@ -325,6 +327,7 @@ impl<P: Scalar> LcEnergySlot<P> {
         elements: [ValueBinding<P>; 2],
         operations: [CheckedOperation; 6],
         limits: [ExecutionLimits; 6],
+        requested_moments: bool,
     ) -> Self {
         Self {
             source,
@@ -333,6 +336,7 @@ impl<P: Scalar> LcEnergySlot<P> {
             elements,
             operations,
             limits,
+            requested_moments,
         }
     }
 }
@@ -663,6 +667,12 @@ pub enum LcPlanError {
     /// State identity or one of the six checked native energy laws differs.
     #[error("LC plan restored-state energy declaration differs from the original law")]
     EnergyDefinition,
+    /// The selected state asks for statistical inputs that this deterministic chain cannot model.
+    #[error("LC plan restored-state energy has statistical state inputs")]
+    EnergyStatisticalState,
+    /// Energy moments require a separately checked complete joint state model.
+    #[error("LC plan restored-state energy moments are unavailable")]
+    EnergyMomentsUnavailable,
     /// The caller's cumulative exact Work or storage allowance refused.
     #[error("LC plan allowance refused: {0:?}")]
     Exact(#[from] Fault),
@@ -900,6 +910,17 @@ impl LcPlan {
         for (index, (slot, pair)) in self.slots.iter().zip(inputs).enumerate() {
             budget.work(1, AT)?;
             if let Some(energy) = &pair.energy {
+                if energy.requested_moments {
+                    return Err(LcPlanError::EnergyMomentsUnavailable);
+                }
+                for companion in energy.source.companions() {
+                    budget.work(1, AT)?;
+                    if companion.companion().kind()
+                        == nrz_bindings::readings::CompanionReadingKind::Covariance
+                    {
+                        return Err(LcPlanError::EnergyStatisticalState);
+                    }
+                }
                 if self.energy_recipe.is_none() {
                     return Err(LcPlanError::EnergyDefinition);
                 }
@@ -1351,6 +1372,17 @@ impl<P: Scalar + 'static> LcBoundPlan<P> {
             .projection_output(index)
     }
 
+    /// Fixed status of one projected energy operand.
+    #[must_use]
+    pub fn energy_projection_status(&self, point: u64, index: usize) -> Option<ForwardStatus> {
+        let row = self.row_for_point(point, None).ok()??;
+        self.energy
+            .iter()
+            .find(|(position, _)| *position == row)?
+            .1
+            .projection_status(index)
+    }
+
     /// A complete restored selection remains reachable after a later energy refusal.
     #[must_use]
     pub fn energy_restored_output(&self, point: u64, index: usize) -> Option<&ValueBinding<P>> {
@@ -1360,6 +1392,41 @@ impl<P: Scalar + 'static> LcBoundPlan<P> {
             .find(|(position, _)| *position == row)?
             .1
             .restored_output(index)
+    }
+
+    /// Fixed status of one restored energy selection.
+    #[must_use]
+    pub fn energy_selection_status(&self, point: u64, index: usize) -> Option<ForwardStatus> {
+        let row = self.row_for_point(point, None).ok()??;
+        self.energy
+            .iter()
+            .find(|(position, _)| *position == row)?
+            .1
+            .selection_status(index)
+    }
+
+    /// Fixed status of the shared normalization and restoration producer.
+    #[must_use]
+    pub fn energy_restore_status(&self, point: u64) -> Option<ForwardStatus> {
+        let row = self.row_for_point(point, None).ok()??;
+        Some(
+            self.energy
+                .iter()
+                .find(|(position, _)| *position == row)?
+                .1
+                .restore_status(),
+        )
+    }
+
+    /// Fixed status of one declared native energy operation.
+    #[must_use]
+    pub fn energy_operation_status(&self, point: u64, step: usize) -> Option<ForwardStatus> {
+        let row = self.row_for_point(point, None).ok()??;
+        self.energy
+            .iter()
+            .find(|(position, _)| *position == row)?
+            .1
+            .operation_status(step)
     }
 
     /// Advance the requested restored-state native chain by one declared operation.

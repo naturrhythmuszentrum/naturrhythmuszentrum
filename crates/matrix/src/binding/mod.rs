@@ -48,7 +48,10 @@ pub use adapters::{
     ReadingAdapterError, ReadingCoverage,
 };
 pub use error::OperationError;
-pub use forward::{ForwardChain, ForwardError, ForwardInput, ForwardOperation, ForwardRestore};
+pub use forward::{
+    ForwardChain, ForwardError, ForwardInput, ForwardOperation, ForwardProducer,
+    ForwardRefusalClass, ForwardRestore, ForwardStatus,
+};
 pub use lifecycle::{SymbolState, ValueBinding};
 pub use limits::ExecutionLimits;
 pub use live::{

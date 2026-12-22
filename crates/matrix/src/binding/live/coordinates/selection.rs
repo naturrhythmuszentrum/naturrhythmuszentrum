@@ -96,6 +96,13 @@ pub(crate) struct ProjectionOrigin {
 }
 
 impl ProjectionOrigin {
+    /// Retain the checked source behind one precision-erased projection origin.
+    pub(crate) fn from_reading<P: Scalar + 'static>(source: ReadingBinding<P>) -> Self {
+        Self {
+            source: Box::new(source),
+        }
+    }
+
     /// Retained exact source within the group limit.
     pub(crate) fn logical_extent(&self, limit: u64) -> Result<u64, HeapError> {
         let mut extent = crate::binding::live::extent::Measure::new(limit);
@@ -348,9 +355,9 @@ impl Heap {
         budget.with_retained_payload(bytes, AT, |budget| {
             let (values, assurance) = super::input::capture(self, &declaration.source, budget)?;
             let plan = Plan {
-                origin: SelectionOrigin::Deterministic(Rc::new(ProjectionOrigin {
-                    source: Box::new(declaration.source.clone()),
-                })),
+                origin: SelectionOrigin::Deterministic(Rc::new(ProjectionOrigin::from_reading(
+                    declaration.source.clone(),
+                ))),
                 assurance,
                 symbols: declaration.symbols.clone(),
                 coverage: declaration.coverage.clone(),

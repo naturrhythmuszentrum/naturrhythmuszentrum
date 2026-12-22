@@ -114,10 +114,10 @@ pub use binding::{
 };
 pub use binding::{
     Binding, Bound, CheckedOperation, CompanionSnapshot, ExecutionId, ExecutionLimits,
-    ForwardChain, ForwardError, ForwardInput, ForwardOperation, ForwardRestore, InputSnapshot,
-    InvariantCache, InvariantError, InvariantUse, InvariantValue, NormalizedInputs, NormalizedView,
-    OperationDraft, OperationError, OutputReservation, PhysicalView, RegionContract, SymbolState,
-    ValueBinding,
+    ForwardChain, ForwardError, ForwardInput, ForwardOperation, ForwardProducer,
+    ForwardRefusalClass, ForwardRestore, ForwardStatus, InputSnapshot, InvariantCache,
+    InvariantError, InvariantUse, InvariantValue, NormalizedInputs, NormalizedView, OperationDraft,
+    OperationError, OutputReservation, PhysicalView, RegionContract, SymbolState, ValueBinding,
 };
 
 pub use layout::{Layout, PackedRegion};

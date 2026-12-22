@@ -25,7 +25,7 @@ use nrz_bindings::{
         algebra::{Cas, Handle, request::Outcome},
     },
 };
-use nrz_matrix::{Heap, HeapLimits, LcSpectrum, ReadingBinding};
+use nrz_matrix::{DependencyPolicy, Heap, HeapLimits, LcSpectrum, ReadingBinding};
 use nrz_scalar::{LiteralLimits, Scalar};
 use std::rc::Rc;
 
@@ -219,7 +219,22 @@ impl Fixture {
         values: [[P; 3]; 2],
         budget: &mut Budget,
     ) -> TestResult<[ReadingBinding<P>; 2]> {
-        inputs::import(heap, self, values, budget)
+        inputs::import(heap, self, values, DependencyPolicy::WholeBase, budget)
+    }
+    /// Import the same two originals with a selected dependency policy.
+    #[allow(
+        dead_code,
+        reason = "the physics test uses this shared fixture; matrix test targets compile it separately"
+    )]
+    pub(crate) fn import_with_policy<P: Scalar + 'static>(
+        &self,
+        values: [[P; 3]; 2],
+        policy: DependencyPolicy,
+        budget: &mut Budget,
+    ) -> TestResult<(Heap, [ReadingBinding<P>; 2])> {
+        let mut heap = Heap::new(HeapLimits::default())?;
+        let bindings = inputs::import(&mut heap, self, values, policy, budget)?;
+        Ok((heap, bindings))
     }
     pub(crate) fn plan<P: Scalar>(
         &self,

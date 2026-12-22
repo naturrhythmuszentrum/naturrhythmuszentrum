@@ -74,6 +74,28 @@ pub(super) fn whole_with_policy(heap: &Heap, key: Key, query_policy: &Budget) ->
     let Ok(cover) = heap.symbols.cover(key) else {
         return Vec::new();
     };
+    let derived = match &cover.sponsor {
+        crate::binding::symbols::Sponsor::Readings(group)
+            if group.result_definition.is_some()
+                && group
+                    .tickets
+                    .first()
+                    .is_some_and(|ticket| ticket.key == key) =>
+        {
+            Some(Rc::clone(group))
+        }
+        _ => cover
+            .readers
+            .iter()
+            .find(|group| {
+                group.result_definition.is_some()
+                    && group
+                        .tickets
+                        .first()
+                        .is_some_and(|ticket| ticket.key == key)
+            })
+            .cloned(),
+    };
     let writes = vec![(key, (0..cover.versions.len()).collect())];
     let groups = heap.symbols.groups();
     let mut mapped = Writes {
@@ -114,7 +136,15 @@ pub(super) fn whole_with_policy(heap: &Heap, key: Key, query_policy: &Budget) ->
     let mut result = groups
         .into_iter()
         .map(|group| {
-            let affected = if failed.iter().any(|item| Rc::ptr_eq(item, &group)) {
+            let source_of_derived = derived.as_ref().is_some_and(|derived| {
+                derived
+                    .antecedents
+                    .iter()
+                    .any(|source| Rc::ptr_eq(&source.group, &group))
+            });
+            let affected = if source_of_derived && !depends_on_key(&group, key) {
+                Vec::new()
+            } else if failed.iter().any(|item| Rc::ptr_eq(item, &group)) {
                 (0..group.states.len()).collect()
             } else {
                 affected(&group, &mapped, query_policy)
@@ -125,6 +155,15 @@ pub(super) fn whole_with_policy(heap: &Heap, key: Key, query_policy: &Budget) ->
         .collect::<Vec<_>>();
     inherit(&mut result);
     result
+}
+
+/// A derived result cannot be an ancestor of an original reading on its graph.
+fn depends_on_key(group: &Group, key: Key) -> bool {
+    group.tickets.iter().any(|ticket| ticket.key == key)
+        || group
+            .antecedents
+            .iter()
+            .any(|source| source.group.tickets.iter().any(|ticket| ticket.key == key))
 }
 
 /// Mapping is bounded by the installed heap extent; compatibility has no Work ceiling.

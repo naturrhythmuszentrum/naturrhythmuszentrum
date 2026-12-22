@@ -64,6 +64,8 @@ impl<P: Scalar> ForwardRestore<P> {
     fn attach(
         &self,
         attached: &mut [Option<ValueBinding<P>>],
+        restore_status: &mut ForwardStatus,
+        selection_statuses: &mut [ForwardStatus],
         heap: &mut Heap,
         context: &ArithmeticContext,
         budget: &mut Budget,
@@ -75,21 +77,61 @@ impl<P: Scalar> ForwardRestore<P> {
             .selections
             .first()
             .ok_or(ForwardError::MissingProducer)?;
-        let normalized =
-            heap.normalize_reading(first.source(), first.contract(), context, budget)?;
-        let restored = heap.restore_reading(&normalized, context, budget)?;
-        for (selection, slot) in self.selections.iter().zip(attached.iter_mut()) {
-            match heap.attach_restored_selection(selection, &restored, context, budget) {
-                Ok(binding) => *slot = Some(binding),
-                Err(error) => {
-                    if let Some(fault) = exhausted_fault(&error) {
-                        return Err(ForwardError::Exact(fault.clone()));
-                    }
+        let normalized = heap
+            .normalize_reading(first.source(), first.contract(), context, budget)
+            .map_err(|error| {
+                let error = ForwardError::from(error);
+                mark_refusal(restore_status, ForwardProducer::Restore, &error);
+                selection_statuses.fill(ForwardStatus::BlockedBy(ForwardProducer::Restore));
+                error
+            })?;
+        let restored = heap
+            .restore_reading(&normalized, context, budget)
+            .map_err(|error| {
+                let error = ForwardError::from(error);
+                mark_refusal(restore_status, ForwardProducer::Restore, &error);
+                selection_statuses.fill(ForwardStatus::BlockedBy(ForwardProducer::Restore));
+                error
+            })?;
+        *restore_status = ForwardStatus::Published;
+        install_selections(attached, selection_statuses, |index| {
+            heap.attach_restored_selection(&self.selections[index], &restored, context, budget)
+                .map_err(ForwardError::from)
+        })
+    }
+}
+
+/// Install each complete selection before trying its sibling, keeping the first original refusal.
+fn install_selections<T>(
+    attached: &mut [Option<T>],
+    statuses: &mut [ForwardStatus],
+    mut attach: impl FnMut(usize) -> Result<T, ForwardError>,
+) -> Result<(), ForwardError> {
+    let mut first_refusal = None;
+    for (index, slot) in attached.iter_mut().enumerate() {
+        match attach(index) {
+            Ok(binding) => {
+                *slot = Some(binding);
+                statuses[index] = ForwardStatus::Published;
+            }
+            Err(error) => {
+                mark_refusal(
+                    &mut statuses[index],
+                    ForwardProducer::Selection(index),
+                    &error,
+                );
+                if cumulative_exhaustion(&error) {
+                    statuses[index + 1..]
+                        .fill(ForwardStatus::BlockedBy(ForwardProducer::Selection(index)));
+                    return Err(error);
+                }
+                if first_refusal.is_none() {
+                    first_refusal = Some(error);
                 }
             }
         }
-        Ok(())
     }
+    first_refusal.map_or(Ok(()), Err)
 }
 
 /// The caller's spent cumulative allowance anywhere in a refusal's source chain.
@@ -186,9 +228,15 @@ pub enum ForwardError {
     /// The named earlier producer refused, so this dependent step is unavailable.
     #[error("native forward chain depends on refused producer {0}")]
     BlockedBy(usize),
+    /// A named deterministic projection refused during the one batch attempt.
+    #[error("native forward chain depends on refused projection {0}")]
+    BlockedByProjection(usize),
     /// The one declared restored-state producer refused on its only attempt.
     #[error("native forward chain depends on a refused restored-state producer")]
     BlockedByRestore,
+    /// One named restored selection refused, so only its consumers are blocked.
+    #[error("native forward chain depends on refused restored selection {0}")]
+    BlockedBySelection(usize),
     /// Finite retained storage or allocation capacity refused.
     #[error("native forward chain capacity refused")]
     Capacity,
@@ -204,6 +252,76 @@ pub enum ForwardError {
     /// Heap selection or capacity refused.
     #[error("native forward heap refused: {0:?}")]
     Heap(#[from] crate::HeapError),
+}
+
+/// Position of one predeclared materialization producer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ForwardProducer {
+    /// One deterministic source projection.
+    Projection(usize),
+    /// The shared normalization and restoration producer.
+    Restore,
+    /// One selected value of the restored state.
+    Selection(usize),
+    /// One declared native operation.
+    Operation(usize),
+}
+
+/// Fixed refusal class retained without owning or cloning the original error.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ForwardRefusalClass {
+    /// Caller resource exhaustion.
+    Exhausted,
+    /// A coordinate, reading, or identity refusal.
+    Coordinate,
+    /// A heap publication refusal.
+    Heap,
+    /// A native operation refusal.
+    Operation,
+    /// Finite private capacity refused.
+    Capacity,
+    /// Another declaration or authentication refusal.
+    Authentication,
+}
+
+/// Read-only state of one preallocated producer slot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ForwardStatus {
+    /// This producer has not yet been attempted.
+    Pending,
+    /// The complete group is retained in its result slot.
+    Published,
+    /// The original error was returned or consumed by value once.
+    Refused {
+        /// Producer whose attempt refused.
+        producer: ForwardProducer,
+        /// Fixed class retained without the error payload.
+        class: ForwardRefusalClass,
+    },
+    /// An earlier producer refused, so this producer will not run.
+    BlockedBy(ForwardProducer),
+}
+
+/// Classify one original error without cloning it into chain state.
+fn refusal_class(error: &ForwardError) -> ForwardRefusalClass {
+    if cumulative_exhaustion(error) {
+        return ForwardRefusalClass::Exhausted;
+    }
+    match error {
+        ForwardError::Coordinate(_) => ForwardRefusalClass::Coordinate,
+        ForwardError::Heap(_) => ForwardRefusalClass::Heap,
+        ForwardError::Operation(_) => ForwardRefusalClass::Operation,
+        ForwardError::Capacity => ForwardRefusalClass::Capacity,
+        _ => ForwardRefusalClass::Authentication,
+    }
+}
+
+/// Retain the refusal's fixed identity and class while returning its payload by value.
+fn mark_refusal(status: &mut ForwardStatus, producer: ForwardProducer, error: &ForwardError) {
+    *status = ForwardStatus::Refused {
+        producer,
+        class: refusal_class(error),
+    };
 }
 
 /// Retained exact source of one operation operand.
@@ -283,20 +401,38 @@ pub struct ForwardChain<P: Scalar> {
     projections: Vec<DeterministicReadingProjection<P>>,
     /// Fresh published operands after their single materialization.
     projected: Vec<Option<ValueBinding<P>>>,
+    /// Terminal status of each deterministic projection.
+    projection_statuses: Vec<ForwardStatus>,
     /// Whether a failed projection attempt has already spent its opportunity.
     projection_attempted: bool,
     /// Checked native operations in dependency order.
     operations: Vec<DeclaredOperation<P>>,
     /// Attached restored values after the producer's one attempt.
     restored: Vec<Option<ValueBinding<P>>>,
+    /// Terminal status of the shared restore producer.
+    restore_status: ForwardStatus,
+    /// Terminal status of each restored selection.
+    selection_statuses: Vec<ForwardStatus>,
     /// Whether restoration has been attempted, including refusal.
     restore_attempted: bool,
     /// Published bindings or refusal per attempted operation.
     results: Vec<Option<Vec<ValueBinding<P>>>>,
+    /// Terminal status of each native operation.
+    operation_statuses: Vec<ForwardStatus>,
     /// Index of the next operation to attempt.
     next: usize,
     /// Whether cumulative exhaustion blocks further attempts.
     blocked: bool,
+}
+
+/// Reserve a fixed status inventory before any heap publication.
+fn pending_statuses(count: usize) -> Result<Vec<ForwardStatus>, ForwardError> {
+    let mut statuses = Vec::new();
+    statuses
+        .try_reserve_exact(count)
+        .map_err(|_| ForwardError::Capacity)?;
+    statuses.resize(count, ForwardStatus::Pending);
+    Ok(statuses)
 }
 
 impl<P: Scalar + 'static> ForwardChain<P> {
@@ -378,7 +514,11 @@ impl<P: Scalar + 'static> ForwardChain<P> {
                     .checked_mul(size_of::<Option<Vec<ValueBinding<P>>>>())
                     .and_then(|operations| bytes.checked_add(operations))
             })
-            .and_then(|bytes| bytes.checked_add(size_of::<bool>()))
+            .and_then(|bytes| {
+                slot_count
+                    .checked_mul(size_of::<ForwardStatus>())
+                    .and_then(|statuses| bytes.checked_add(statuses))
+            })
             .ok_or(ForwardError::Capacity)?;
         let bytes = u64::try_from(bytes)
             .map_err(|_| ForwardError::Capacity)?
@@ -602,25 +742,32 @@ impl<P: Scalar + 'static> ForwardChain<P> {
             .try_reserve_exact(projection_count)
             .map_err(|_| ForwardError::Capacity)?;
         projected.resize_with(projection_count, || None);
+        let projection_statuses = pending_statuses(projection_count)?;
         let mut restored = Vec::new();
         restored
             .try_reserve_exact(selection_count)
             .map_err(|_| ForwardError::Capacity)?;
         restored.resize_with(selection_count, || None);
+        let selection_statuses = pending_statuses(selection_count)?;
         let mut results = Vec::new();
         results
             .try_reserve_exact(operation_count)
             .map_err(|_| ForwardError::Capacity)?;
         results.resize_with(operation_count, || None);
+        let operation_statuses = pending_statuses(operation_count)?;
         Ok(Self {
             restore,
             projections,
             projected,
+            projection_statuses,
             projection_attempted: false,
             operations: declared,
             restored,
+            restore_status: ForwardStatus::Pending,
+            selection_statuses,
             restore_attempted: false,
             results,
+            operation_statuses,
             next: 0,
             blocked: false,
         })
@@ -638,6 +785,17 @@ impl<P: Scalar + 'static> ForwardChain<P> {
         budget: &mut Budget,
     ) -> Result<Option<Outcome<Vec<PublishedBundle<P>>>>, ForwardError> {
         if self.blocked {
+            if let Some((index, _)) = self
+                .projection_statuses
+                .iter()
+                .enumerate()
+                .find(|(_, status)| matches!(status, ForwardStatus::Refused { .. }))
+            {
+                return Err(ForwardError::BlockedByProjection(index));
+            }
+            if matches!(self.restore_status, ForwardStatus::Refused { .. }) {
+                return Err(ForwardError::BlockedByRestore);
+            }
             return Err(ForwardError::Blocked);
         }
         if self.next == self.operations.len() {
@@ -645,9 +803,80 @@ impl<P: Scalar + 'static> ForwardChain<P> {
         }
         let step = self.next;
         self.next += 1;
+        let restore_attempted = self.restore_attempted;
         let outcome = self.attach_step(step, heap, context, budget);
-        if let Err(error) = &outcome {
-            self.blocked = cumulative_exhaustion(error);
+        match &outcome {
+            Ok(_) => self.operation_statuses[step] = ForwardStatus::Published,
+            Err(error) => {
+                let consumes_refused_selection = self.operations[step].inputs.iter().any(|input| {
+                    matches!(input, DeclaredInput::Restored(index) if matches!(self.selection_statuses.get(*index), Some(ForwardStatus::Refused { .. })))
+                });
+                if !restore_attempted
+                    && self.restore_attempted
+                    && !cumulative_exhaustion(error)
+                    && self
+                        .selection_statuses
+                        .iter()
+                        .any(|status| matches!(status, ForwardStatus::Refused { .. }))
+                    && !consumes_refused_selection
+                {
+                    self.next = step;
+                    return outcome.map(Some);
+                }
+                self.operation_statuses[step] = if let Some((index, _)) = self
+                    .projection_statuses
+                    .iter()
+                    .enumerate()
+                    .find(|(_, status)| matches!(status, ForwardStatus::Refused { .. }))
+                {
+                    ForwardStatus::BlockedBy(ForwardProducer::Projection(index))
+                } else if matches!(self.restore_status, ForwardStatus::Refused { .. })
+                    && self.operations[step].inputs.iter().any(|input| matches!(input, DeclaredInput::Restored(_)))
+                {
+                    ForwardStatus::BlockedBy(ForwardProducer::Restore)
+                } else if let Some((index, _)) = self
+                    .selection_statuses
+                    .iter()
+                    .enumerate()
+                    .find(|(index, status)| {
+                        matches!(status, ForwardStatus::Refused { .. })
+                            && self.operations[step].inputs.iter().any(|input| {
+                                matches!(input, DeclaredInput::Restored(selected) if selected == index)
+                            })
+                    })
+                {
+                    ForwardStatus::BlockedBy(ForwardProducer::Selection(index))
+                } else {
+                    match error {
+                    ForwardError::BlockedByProjection(index) => {
+                        ForwardStatus::BlockedBy(ForwardProducer::Projection(*index))
+                    }
+                    ForwardError::BlockedBy(index) => {
+                        ForwardStatus::BlockedBy(ForwardProducer::Operation(*index))
+                    }
+                    ForwardError::BlockedByRestore => {
+                        ForwardStatus::BlockedBy(ForwardProducer::Restore)
+                    }
+                    ForwardError::BlockedBySelection(index) => {
+                        ForwardStatus::BlockedBy(ForwardProducer::Selection(*index))
+                    }
+                    _ => ForwardStatus::Refused {
+                        producer: ForwardProducer::Operation(step),
+                        class: refusal_class(error),
+                    },
+                    }
+                };
+                self.blocked = cumulative_exhaustion(error);
+                if self.blocked {
+                    let producer = match self.operation_statuses[step] {
+                        ForwardStatus::BlockedBy(producer) => producer,
+                        _ => ForwardProducer::Operation(step),
+                    };
+                    for status in &mut self.operation_statuses[step + 1..] {
+                        *status = ForwardStatus::BlockedBy(producer);
+                    }
+                }
+            }
         }
         outcome.map(Some)
     }
@@ -664,11 +893,33 @@ impl<P: Scalar + 'static> ForwardChain<P> {
         budget.work(1, AT)?;
         if !self.projection_attempted {
             self.projection_attempted = true;
-            for (projection, slot) in self.projections.iter().zip(&mut self.projected) {
-                *slot = Some(heap.attach_deterministic_reading(projection, budget)?);
+            for (index, projection) in self.projections.iter().enumerate() {
+                match heap.attach_deterministic_reading(projection, budget) {
+                    Ok(binding) => {
+                        self.projected[index] = Some(binding);
+                        self.projection_statuses[index] = ForwardStatus::Published;
+                    }
+                    Err(error) => {
+                        let error = ForwardError::Coordinate(error);
+                        mark_refusal(
+                            &mut self.projection_statuses[index],
+                            ForwardProducer::Projection(index),
+                            &error,
+                        );
+                        for blocked in &mut self.projection_statuses[index + 1..] {
+                            *blocked = ForwardStatus::BlockedBy(ForwardProducer::Projection(index));
+                        }
+                        return Err(error);
+                    }
+                }
             }
-        } else if self.projected.iter().any(Option::is_none) {
-            return Err(ForwardError::Blocked);
+        } else if let Some((index, _)) = self
+            .projection_statuses
+            .iter()
+            .enumerate()
+            .find(|(_, status)| matches!(status, ForwardStatus::Refused { .. }))
+        {
+            return Err(ForwardError::BlockedByProjection(index));
         }
         let needs_restore = declaration
             .inputs
@@ -676,8 +927,14 @@ impl<P: Scalar + 'static> ForwardChain<P> {
             .any(|input| matches!(input, DeclaredInput::Restored(_)));
         if needs_restore && !self.restore_attempted {
             self.restore_attempted = true;
-            self.restore
-                .attach(&mut self.restored, heap, context, budget)?;
+            self.restore.attach(
+                &mut self.restored,
+                &mut self.restore_status,
+                &mut self.selection_statuses,
+                heap,
+                context,
+                budget,
+            )?;
         }
         let mut inputs = Vec::new();
         inputs
@@ -719,10 +976,10 @@ impl<P: Scalar + 'static> ForwardChain<P> {
         let inputs = bound.normalized_inputs()?;
         let candidate = bound
             .evaluate(inputs)
-            .map_err(|failure| ForwardError::Operation(failure.cause().clone()))?;
+            .map_err(|failure| ForwardError::Operation(failure.into_cause()))?;
         let outcome = bound
             .publish(candidate)
-            .map_err(|failure| ForwardError::Operation(failure.cause().clone()))?;
+            .map_err(|failure| ForwardError::Operation(failure.into_cause()))?;
         self.results[step] = Some(bindings);
         Ok(outcome)
     }
@@ -739,15 +996,39 @@ impl<P: Scalar + 'static> ForwardChain<P> {
         self.projected.get(index)?.as_ref()
     }
 
+    /// Fixed status of one declared deterministic projection.
+    #[must_use]
+    pub fn projection_status(&self, index: usize) -> Option<ForwardStatus> {
+        self.projection_statuses.get(index).copied()
+    }
+
+    /// Fixed status of the shared restore producer.
+    #[must_use]
+    pub const fn restore_status(&self) -> ForwardStatus {
+        self.restore_status
+    }
+
     /// A complete restored selection retained after any later refusal.
     #[must_use]
     pub fn restored_output(&self, index: usize) -> Option<&ValueBinding<P>> {
         self.restored.get(index)?.as_ref()
     }
 
+    /// Fixed status of one declared restored selection.
+    #[must_use]
+    pub fn selection_status(&self, index: usize) -> Option<ForwardStatus> {
+        self.selection_statuses.get(index).copied()
+    }
+
+    /// Fixed status of one declared native operation.
+    #[must_use]
+    pub fn operation_status(&self, index: usize) -> Option<ForwardStatus> {
+        self.operation_statuses.get(index).copied()
+    }
+
     /// Require one completed restored selection for a declared consumer.
     fn restored_output_checked(&self, index: usize) -> Result<&ValueBinding<P>, ForwardError> {
-        restored_output(&self.restored, index)
+        restored_output_checked(&self.restored, &self.selection_statuses, index)
     }
 
     /// Exact predeclared value and companions, available before any attachment.
@@ -763,12 +1044,22 @@ impl<P: Scalar + 'static> ForwardChain<P> {
     }
 }
 
-/// A refused selection blocks only consumers of that declared output.
-fn restored_output<T>(values: &[Option<T>], index: usize) -> Result<&T, ForwardError> {
-    values
-        .get(index)
-        .and_then(Option::as_ref)
-        .ok_or(ForwardError::BlockedByRestore)
+/// Require a completed selection and name the refused producer when one is absent.
+fn restored_output_checked<'a, T>(
+    values: &'a [Option<T>],
+    statuses: &[ForwardStatus],
+    index: usize,
+) -> Result<&'a T, ForwardError> {
+    if let Some(binding) = values.get(index).and_then(Option::as_ref) {
+        return Ok(binding);
+    }
+    match statuses.get(index) {
+        Some(ForwardStatus::Refused { .. }) => Err(ForwardError::BlockedBySelection(index)),
+        Some(ForwardStatus::BlockedBy(ForwardProducer::Selection(producer))) => {
+            Err(ForwardError::BlockedBySelection(*producer))
+        }
+        _ => Err(ForwardError::BlockedByRestore),
+    }
 }
 
 /// Whether this refusal consumed a cumulative caller allowance.
@@ -815,7 +1106,10 @@ fn same_contract(
 
 #[cfg(test)]
 mod restored_output_tests {
-    use super::{AT, ForwardError, OperationError, cumulative_exhaustion, restored_output};
+    use super::{
+        AT, ForwardError, ForwardProducer, ForwardRefusalClass, ForwardStatus, OperationError,
+        cumulative_exhaustion, install_selections, restored_output_checked,
+    };
     use nrz_bindings::{Budget, Limits, readings::ReadingError};
 
     /// One refused projection does not hide a successful sibling in the retained table.
@@ -823,11 +1117,47 @@ mod restored_output_tests {
     #[test]
     fn one_refused_selection_does_not_hide_another() {
         let outcomes = [Some(7_u8), None];
-        assert!(matches!(restored_output(&outcomes, 0), Ok(value) if *value == 7));
+        let statuses = [
+            ForwardStatus::Published,
+            ForwardStatus::Refused {
+                producer: ForwardProducer::Selection(1),
+                class: ForwardRefusalClass::Capacity,
+            },
+        ];
+        assert!(
+            matches!(restored_output_checked(&outcomes, &statuses, 0), Ok(value) if *value == 7)
+        );
         assert!(matches!(
-            restored_output(&outcomes, 1),
-            Err(ForwardError::BlockedByRestore)
+            restored_output_checked(&outcomes, &statuses, 1),
+            Err(ForwardError::BlockedBySelection(1))
         ));
+    }
+
+    /// A non-exhaustion selection refusal leaves its independent sibling installed.
+    /// ´test:unit:forward-selection-refusal-preserves-sibling´
+    #[test]
+    fn selection_refusal_preserves_sibling() {
+        let mut attached = [None, None];
+        let mut statuses = [ForwardStatus::Pending; 2];
+        let original = install_selections(&mut attached, &mut statuses, |index| {
+            if index == 0 {
+                Err(ForwardError::WrongProducer)
+            } else {
+                Ok(7_u8)
+            }
+        });
+        assert!(matches!(original, Err(ForwardError::WrongProducer)));
+        assert_eq!(attached, [None, Some(7)]);
+        assert_eq!(
+            statuses,
+            [
+                ForwardStatus::Refused {
+                    producer: ForwardProducer::Selection(0),
+                    class: ForwardRefusalClass::Authentication,
+                },
+                ForwardStatus::Published,
+            ]
+        );
     }
 
     /// An operation's nested reading fault still stops the forward suffix.
