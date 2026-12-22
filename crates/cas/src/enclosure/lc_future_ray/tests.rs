@@ -9,6 +9,7 @@ use crate::enclosure::lc_future_union::{
     Faces, IdentitySourceInput, IdentitySourceMap, RayPieceInput, WrapRange,
     authenticated_ray_lines, check_ray_piece, identity_source_lines,
 };
+use crate::enclosure::lc_future_union::{growth, window};
 use crate::graph::{Draft, Reference};
 use crate::model::Environment;
 use crate::pi_bounds::PiBoundCertificate;
@@ -291,6 +292,58 @@ fn circular_union_replays_complete_ray_image_on_bounded_piece() -> TestResult {
             .strata
             .iter()
             .all(|face| face.as_ref().is_some_and(Faces::outer_full))
+    );
+    let window = window::check_outer_full_window(&cas, &input, &pi, &mut wide()?)?;
+    assert_eq!(window.faces().strata.len(), 3);
+    let tail = growth::check_outer_growth_tail(&cas, &original, &receipt, &end, &pi, &mut wide()?)?;
+    let full =
+        window::check_outer_full_ray(window.clone(), tail.clone(), &start, &pi, &mut wide()?)?;
+    assert_eq!(full.start(), &start);
+    assert_eq!(full.join(), &end);
+    let early_tail =
+        growth::check_outer_growth_tail(&cas, &original, &receipt, &start, &pi, &mut wide()?)?;
+    assert!(
+        window::check_outer_full_ray(window.clone(), early_tail, &start, &pi, &mut wide()?)
+            .is_err_and(
+                |fault| fault.kind == FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+            )
+    );
+    assert!(
+        window::check_outer_full_ray(window.clone(), tail, &end, &pi, &mut wide()?).is_err_and(
+            |fault| { fault.kind == FaultKind::Invalid(InvalidCode::UnsupportedCertificate) }
+        )
+    );
+    let mut alternate_request = original.clone();
+    alternate_request.reference = q(2, &mut wide()?)?;
+    alternate_request.safe_reference = PiAffine::rational(alternate_request.reference.clone());
+    let alternate = checked(&mut cas, &alternate_request)?;
+    let alternate_tail = growth::check_outer_growth_tail(
+        &cas,
+        &alternate_request,
+        &alternate,
+        &end,
+        &pi,
+        &mut wide()?,
+    )?;
+    assert!(
+        window::check_outer_full_ray(window, alternate_tail, &start, &pi, &mut wide()?).is_err_and(
+            |fault| fault.kind == FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+        )
+    );
+    let duplicate_expected = [original.clone(), original.clone()];
+    let duplicate_children = [receipt.clone(), receipt.clone()];
+    let duplicate_wraps = [wraps[0].clone(), wraps[0].clone()];
+    let duplicate = RayPieceInput {
+        expected: &duplicate_expected,
+        children: &duplicate_children,
+        wraps: &duplicate_wraps,
+        max_copies: 6,
+        ..input
+    };
+    assert!(
+        window::check_outer_full_window(&cas, &duplicate, &pi, &mut wide()?).is_err_and(|fault| {
+            fault.kind == FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+        })
     );
     let short = RayPieceInput {
         max_copies: 2,

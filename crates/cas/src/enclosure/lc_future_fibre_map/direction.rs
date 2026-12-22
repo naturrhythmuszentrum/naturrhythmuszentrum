@@ -13,6 +13,7 @@ use super::{
     AT, ExtendedFrame, MapAlgebra, MapBodies, child, domain, free_key, graph_term, invalid, steps,
 };
 use crate::budget::{Budget, BudgetKind};
+use crate::graph::Vertex;
 use crate::model::{AtomicSort, Operator, PredicateKind, Sort};
 use crate::proof_model::{DomainContract, Statement};
 use crate::substitution::Substitution;
@@ -48,6 +49,8 @@ pub(super) struct ReverseRootGuards {
     pub domain: Handle,
     /// Checked inclusion in every source premise used by the paths.
     pub source_inclusion: domain::GuardInclusion,
+    /// Checked true-face path fixing the original selector, when present.
+    pub fixed_inclusion: Option<domain::GuardInclusion>,
 }
 
 /// Require a closed path for every true guard of the lifted original root.
@@ -62,6 +65,7 @@ pub(super) fn check_root_reverse(
     header: &Handle,
     rate: &Handle,
     original_coordinates: &[Handle],
+    fixed_coordinates: &[Handle],
     fibre: &child::ChildFibre,
     map: &MapBodies,
     root: &Handle,
@@ -98,21 +102,189 @@ pub(super) fn check_root_reverse(
         budget,
     )?);
     let targets = domain::true_guard_targets(cas, header, root, budget)?;
-    check_predicates(
-        cas,
-        &domain,
-        rate,
-        &source,
-        &targets,
-        original_coordinates,
-        &map.lifting,
-        paths,
-        budget,
-    )?;
+    let fixed = fixed_integer_bindings(cas, fixed_coordinates, &targets, budget)?;
+    let fixed_inclusion = check_fixed_inclusion(cas, header, root, &fixed, budget)?;
+    check_fixed_guards(cas, root, &fixed, fixed_inclusion.as_ref(), budget)?;
+    if fixed.is_empty() {
+        check_predicates(
+            cas,
+            &domain,
+            rate,
+            &source,
+            &targets,
+            original_coordinates,
+            &map.lifting,
+            paths,
+            &[],
+            budget,
+        )?;
+    } else {
+        let count = original_coordinates
+            .len()
+            .checked_add(fixed.len())
+            .ok_or_else(invalid)?;
+        budget.check(BudgetKind::StagedVertices, count as u64, AT)?;
+        budget.check(
+            BudgetKind::StagedPayloadBytes,
+            (count as u64)
+                .checked_mul((size_of::<Handle>() * 2) as u64)
+                .ok_or_else(invalid)?,
+            AT,
+        )?;
+        budget.work((count as u64).checked_mul(2).ok_or_else(invalid)?, AT)?;
+        let mut variables = Vec::new();
+        let mut bodies = Vec::new();
+        variables
+            .try_reserve_exact(count)
+            .map_err(|_| Fault::allocation(AT))?;
+        bodies
+            .try_reserve_exact(count)
+            .map_err(|_| Fault::allocation(AT))?;
+        variables.extend_from_slice(original_coordinates);
+        bodies.extend_from_slice(&map.lifting);
+        for (variable, value, _) in &fixed {
+            variables.push(variable.clone());
+            bodies.push(value.clone());
+        }
+        check_predicates(
+            cas, &domain, rate, &source, &targets, &variables, &bodies, paths, &fixed, budget,
+        )?;
+    }
     Ok(ReverseRootGuards {
         domain,
         source_inclusion,
+        fixed_inclusion,
     })
+}
+
+/// Reuse the exact true-face walk for every fixed selector equality.
+fn check_fixed_inclusion(
+    cas: &mut Cas,
+    header: &Handle,
+    root: &Handle,
+    fixed: &[(Handle, Handle, Handle)],
+    budget: &mut Budget,
+) -> Result<Option<domain::GuardInclusion>, Fault> {
+    if fixed.is_empty() {
+        return Ok(None);
+    }
+    budget.check(
+        BudgetKind::StagedPayloadBytes,
+        (fixed.len() as u64)
+            .checked_mul(size_of::<Handle>() as u64)
+            .ok_or_else(invalid)?,
+        AT,
+    )?;
+    budget.work(fixed.len() as u64, AT)?;
+    let mut equalities = Vec::new();
+    equalities
+        .try_reserve_exact(fixed.len())
+        .map_err(|_| Fault::allocation(AT))?;
+    equalities.extend(fixed.iter().map(|(_, _, fact)| fact.clone()));
+    Ok(Some(domain::guard_inclusion_for_targets(
+        cas,
+        header,
+        root,
+        &equalities,
+        budget,
+    )?))
+}
+
+/// Apply each checked cell equality on the precise reverse implication domain.
+fn check_fixed_guards(
+    cas: &mut Cas,
+    root: &Handle,
+    fixed: &[(Handle, Handle, Handle)],
+    inclusion: Option<&domain::GuardInclusion>,
+    budget: &mut Budget,
+) -> Result<(), Fault> {
+    if let Some(inclusion) = inclusion {
+        for (coordinate, literal, equality) in fixed {
+            let value = crate::integer::literal(cas, literal, budget)?.ok_or_else(invalid)?;
+            steps::check(
+                cas,
+                &steps::Implication {
+                    source: coordinate.clone(),
+                    target: literal.clone(),
+                    domain: root.clone(),
+                },
+                steps::Step::FixedInteger {
+                    coordinate,
+                    value: &value,
+                    authority: steps::FixedIntegerAuthority::GuardPath {
+                        equality,
+                        inclusion,
+                    },
+                },
+                budget,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// A checked cell equality fixes each Integer selector omitted from the child.
+fn fixed_integer_bindings(
+    cas: &Cas,
+    coordinates: &[Handle],
+    targets: &[Handle],
+    budget: &mut Budget,
+) -> Result<Vec<(Handle, Handle, Handle)>, Fault> {
+    let scans = (coordinates.len() as u64)
+        .checked_mul(targets.len() as u64)
+        .ok_or_else(invalid)?;
+    budget.work(
+        scans
+            .checked_add(coordinates.len() as u64)
+            .ok_or_else(invalid)?,
+        AT,
+    )?;
+    budget.check(BudgetKind::StagedVertices, coordinates.len() as u64, AT)?;
+    budget.check(
+        BudgetKind::StagedPayloadBytes,
+        (coordinates.len() as u64)
+            .checked_mul((size_of::<Handle>() * 3) as u64)
+            .ok_or_else(invalid)?,
+        AT,
+    )?;
+    let mut fixed = Vec::new();
+    fixed
+        .try_reserve_exact(coordinates.len())
+        .map_err(|_| Fault::allocation(AT))?;
+    for coordinate in coordinates {
+        let mut found = None;
+        for target in targets {
+            let Vertex::Condition(fact) = cas.state.node(cas.checked(target, budget)?, budget)?
+            else {
+                continue;
+            };
+            if fact.kind != PredicateKind::Equal || !fact.scope.is_empty() {
+                continue;
+            }
+            let [left, right] = fact.arguments.as_slice() else {
+                continue;
+            };
+            let value = if *left == coordinate.logical_id() {
+                *right
+            } else if *right == coordinate.logical_id() {
+                *left
+            } else {
+                continue;
+            };
+            let Vertex::Expression(expression) = cas.state.node(value, budget)? else {
+                continue;
+            };
+            if expression.sort != Sort::Value(AtomicSort::Integer)
+                || !matches!(&expression.operator, Operator::Rational(_))
+                || found.is_some()
+            {
+                return Err(invalid());
+            }
+            found = Some((coordinate.clone(), cas.handle(value), target.clone()));
+        }
+        fixed.push(found.ok_or_else(invalid)?);
+    }
+    Ok(fixed)
 }
 
 /// Restrict one checked positive-rate phase identity to the complete source
@@ -214,6 +386,17 @@ pub(crate) struct OccurrencePath<'a> {
     pub(super) links: Vec<steps::Link<'a>>,
 }
 
+#[cfg(test)]
+impl OccurrencePath<'static> {
+    /// An exact unchanged source occurrence for sibling bridge controls.
+    pub(crate) fn identity_for_test(source: u32) -> Self {
+        Self {
+            source,
+            links: Vec::new(),
+        }
+    }
+}
+
 /// Check every target predicate under one complete source-fibre domain. The
 /// result is local transport only: the enclosing judgment still has to bind
 /// this source fibre to the independently expected root cell and check phase.
@@ -259,6 +442,7 @@ pub(super) fn check(
         variables,
         bodies,
         paths,
+        &[],
         budget,
     )?;
     Ok(source_domain)
@@ -308,6 +492,7 @@ fn check_predicates(
     variables: &[Handle],
     bodies: &[Handle],
     paths: &[OccurrencePath<'_>],
+    fixed: &[(Handle, Handle, Handle)],
     budget: &mut Budget,
 ) -> Result<(), Fault> {
     let count = target.len();
@@ -322,6 +507,12 @@ fn check_predicates(
     if paths.len() != count || variables.len() != bodies.len() {
         return Err(invalid());
     }
+    budget.work(
+        (count as u64)
+            .checked_mul(fixed.len() as u64)
+            .ok_or_else(invalid)?,
+        AT,
+    )?;
     budget.check(
         BudgetKind::StagedPayloadBytes,
         (variables.len() as u64)
@@ -341,12 +532,55 @@ fn check_predicates(
     }
     substitution.sort_by(|left, right| left.key.cmp(&right.key));
     for (predicate, path) in target.iter().zip(paths) {
+        if fixed.iter().any(|(_, _, fact)| fact == predicate) {
+            if path.source != 0 || !path.links.is_empty() {
+                return Err(invalid());
+            }
+            continue;
+        }
+        if fixed_selector_range(cas, predicate, fixed, budget)? {
+            if path.source != 0 || !path.links.is_empty() {
+                return Err(invalid());
+            }
+            continue;
+        }
         let antecedent = source.get(path.source as usize).ok_or_else(invalid)?;
         let pulled = cas.substitute(predicate, &substitution, budget)?;
         check_source_rate(&path.links, expected_rate, budget)?;
         steps::check_chain(cas, source_domain, antecedent, &pulled, &path.links, budget)?;
     }
     Ok(())
+}
+
+/// A checked equality on the root true-face makes its exact Integer range guard true.
+fn fixed_selector_range(
+    cas: &Cas,
+    predicate: &Handle,
+    fixed: &[(Handle, Handle, Handle)],
+    budget: &mut Budget,
+) -> Result<bool, Fault> {
+    budget.work(fixed.len() as u64 + 1, AT)?;
+    let Vertex::Condition(range) = cas.state.node(cas.checked(predicate, budget)?, budget)? else {
+        return Ok(false);
+    };
+    if range.kind != PredicateKind::IntegerRange || range.arguments.len() != 3 {
+        return Ok(false);
+    }
+    for (coordinate, literal, _) in fixed {
+        if range.arguments[0] != coordinate.logical_id() {
+            continue;
+        }
+        let value = crate::integer::literal(cas, literal, budget)?.ok_or_else(invalid)?;
+        let lower = crate::integer::literal(cas, &cas.handle(range.arguments[1]), budget)?
+            .ok_or_else(invalid)?;
+        let upper = crate::integer::literal(cas, &cas.handle(range.arguments[2]), budget)?
+            .ok_or_else(invalid)?;
+        return Ok(
+            lower.compare(&value, budget)? != std::cmp::Ordering::Greater
+                && value.compare(&upper, budget)? == std::cmp::Ordering::Less,
+        );
+    }
+    Ok(false)
 }
 
 /// A checked positive factor in a local step must be this source's rate.
@@ -393,6 +627,7 @@ mod tests {
             &frame.header,
             &frame.original.rate,
             &fibre.original.coordinates,
+            &[],
             fibre,
             map,
             root,
@@ -453,6 +688,7 @@ mod tests {
             &fibre.coordinates,
             &fibre.coordinates,
             &paths,
+            &[],
             &mut budget,
         )?;
         let frame = ExtendedFrame {
@@ -505,6 +741,7 @@ mod tests {
                 &fibre.coordinates,
                 &fibre.coordinates,
                 &paths[..paths.len() - 1],
+                &[],
                 &mut budget
             )
             .is_err_and(|fault| fault.kind

@@ -299,6 +299,24 @@ pub(crate) fn certificate(
         tag @ (15 | 16) => crate::decision_wire::decode_sign(tag, reader, records)?,
         14 => Certificate::Decision(Box::new(crate::decision_wire::decode(reader, records)?)),
         13 => Certificate::Emptiness(Box::new(crate::emptiness::decode(reader, records)?)),
+        23 => {
+            let context = object(reader, records)?;
+            let base = object(reader, records)?;
+            let domain = object(reader, records)?;
+            let selector = object(reader, records)?;
+            let lower = integer(reader)?;
+            let upper = integer(reader)?;
+            let cells = objects(reader, records, BudgetKind::RegionCells)?;
+            Certificate::SelectorPartition(Box::new(crate::region_check::SelectorPartition {
+                context,
+                base,
+                domain,
+                selector,
+                lower,
+                upper,
+                cells,
+            }))
+        }
         12 => Certificate::Solve(Box::new(crate::solving::SolveCertificate::decode(
             reader, records,
         )?)),

@@ -11,8 +11,8 @@
 )]
 
 mod child;
-mod direction;
-mod domain;
+pub(super) mod direction;
+pub(super) mod domain;
 mod map;
 pub(crate) mod relation;
 mod service;
@@ -858,6 +858,7 @@ fn check_affine_root(
 ) -> Result<RootAffineDirection, Fault> {
     let local = check_local_direction(cas, &attachment, direction, local_paths, budget)?;
     check_affine_root_scope(cas, expected, &attachment, &local, budget)?;
+    let fixed_coordinates = fixed_root_coordinates(expected, &attachment, budget)?;
     let root_scope = match direction {
         direction::Direction::Forward => {
             if !root_paths.is_empty() {
@@ -873,6 +874,13 @@ fn check_affine_root(
         }
         direction::Direction::Lifting => {
             let frame = attachment.frame.as_ref().ok_or_else(invalid)?;
+            let mut lifted_fixed = Vec::new();
+            lifted_fixed
+                .try_reserve_exact(fixed_coordinates.len())
+                .map_err(|_| Fault::allocation(AT))?;
+            for coordinate in &fixed_coordinates {
+                lifted_fixed.push(redeclare(cas, &frame.header, coordinate, budget)?);
+            }
             let child = attachment.child.as_ref().ok_or_else(invalid)?;
             let map = attachment.map.as_ref().ok_or_else(invalid)?;
             let root = attachment.extended_root.as_ref().ok_or_else(invalid)?;
@@ -881,6 +889,7 @@ fn check_affine_root(
                 &frame.header,
                 &frame.original.rate,
                 &child.original.coordinates,
+                &lifted_fixed,
                 child,
                 map,
                 root,
@@ -940,8 +949,6 @@ fn check_affine_root_scope(
         || expected.question.queries.as_slice()
             != std::slice::from_ref(&attachment.fibre.future_phase)
         || attachment.root_chain.path.len() != guard_count
-        || local.direction == direction::Direction::Lifting
-            && expected.question.variables != attachment.fibre.coordinates
     {
         return Err(invalid());
     }
@@ -955,6 +962,53 @@ fn check_affine_root_scope(
         return Err(invalid());
     }
     Ok(())
+}
+
+/// Keep every original bridge coordinate while identifying fixed Integer selectors.
+fn fixed_root_coordinates(
+    expected: &ExpectedAttachment<'_>,
+    attachment: &PendingAttachment,
+    budget: &mut Budget,
+) -> Result<Vec<Handle>, Fault> {
+    let variables = &expected.question.variables;
+    let roles = &attachment.bound.roles;
+    if variables.len() == attachment.fibre.coordinates.len()
+        && variables == &attachment.fibre.coordinates
+    {
+        return Ok(Vec::new());
+    }
+    if roles.len() != attachment.fibre.coordinates.len() || variables.len() < roles.len() {
+        return Err(invalid());
+    }
+    budget.work(
+        (variables.len() as u64)
+            .checked_mul(roles.len() as u64)
+            .ok_or_else(invalid)?,
+        AT,
+    )?;
+    budget.check(BudgetKind::StagedVertices, variables.len() as u64, AT)?;
+    budget.check(
+        BudgetKind::StagedPayloadBytes,
+        (variables.len() as u64)
+            .checked_mul(std::mem::size_of::<Handle>() as u64)
+            .ok_or_else(invalid)?,
+        AT,
+    )?;
+    for (coordinate, role) in attachment.fibre.coordinates.iter().zip(roles) {
+        if variables.get(*role as usize) != Some(coordinate) {
+            return Err(invalid());
+        }
+    }
+    let mut fixed = Vec::new();
+    fixed
+        .try_reserve_exact(variables.len() - roles.len())
+        .map_err(|_| Fault::allocation(AT))?;
+    for (index, variable) in variables.iter().enumerate() {
+        if !roles.contains(&u32::try_from(index).map_err(|_| invalid())?) {
+            fixed.push(variable.clone());
+        }
+    }
+    Ok(fixed)
 }
 
 /// Bind the timing graph identity to an independent root only when its whole
@@ -976,7 +1030,6 @@ fn check_timing_root(
         AT,
     )?;
     if attachment.frame.is_some()
-        || expected.question.variables != attachment.fibre.coordinates
         || expected.question.queries.as_slice()
             != std::slice::from_ref(&attachment.fibre.future_phase)
     {
@@ -985,7 +1038,17 @@ fn check_timing_root(
     let root_context = cas
         .state
         .context(cas.checked(&expected.question.context, budget)?, budget)?;
+    let cell = cas
+        .state
+        .region(cas.checked(expected.cell, budget)?, budget)?;
+    if cell.header != root_context.header_id
+        || !cell.scope.is_empty()
+        || cell.ambient != AmbientDomain::Assignments
+    {
+        return Err(invalid());
+    }
     let header = cas.handle(root_context.header_id);
+    let fixed_coordinates = fixed_root_coordinates(expected, &attachment, budget)?;
     let root_scope = match direction {
         direction::Direction::Forward => {
             if !root_paths.is_empty() {
@@ -1006,6 +1069,7 @@ fn check_timing_root(
             &header,
             &attachment.fibre.coordinates[0],
             &attachment.fibre.coordinates,
+            &fixed_coordinates,
             attachment.child.as_ref().ok_or_else(invalid)?,
             attachment.map.as_ref().ok_or_else(invalid)?,
             &attachment.root_domain,
@@ -2861,15 +2925,25 @@ mod tests {
     }
 
     pub(super) fn fixture() -> TestResult<(Cas, Handle, Coordinates, Handle, FutureRaySource)> {
+        fixture_with_selector(false)
+    }
+
+    fn fixture_with_selector(
+        selector: bool,
+    ) -> TestResult<(Cas, Handle, Coordinates, Handle, FutureRaySource)> {
         let mut cas = Cas::new(Limits::blind_cubic())?;
         let mut environment = Environment::default();
-        for name in [
+        let mut names = vec![
             "a", "alpha", "d", "s", "t", "delta", "k", "r", "gamma", "z", "w",
-        ] {
+        ];
+        if selector {
+            names.push("selector");
+        }
+        for name in names {
             environment.declarations.push(Declaration {
                 key: name.into(),
                 display_name: name.into(),
-                sort: if name == "k" {
+                sort: if name == "k" || name == "selector" {
                     Sort::Value(AtomicSort::Integer)
                 } else {
                     real()
@@ -3189,6 +3263,10 @@ mod tests {
 
     /// ´test:unit:lc-future-bridge-shared-child-edges´
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one shared-child fixture exercises exact bytes and every union leaf attachment guard"
+    )]
     fn two_bridges_keep_one_checked_child_owner() -> TestResult {
         let TimingBridgeCase {
             mut cas,
@@ -3224,6 +3302,33 @@ mod tests {
         )?;
         let relation = source.claim(&cas, &mut budget()?)?.1.clone();
         let before = cas.lc_future_fibre_map_prior_bytes();
+        let mut short_first = Budget::new(Limits {
+            output_bytes: 36_962,
+            ..Limits::blind_cubic()
+        })?;
+        let first_fault = cas
+            .retain_lc_future_fibre_map(
+                question.clone(),
+                relation.clone(),
+                &checked,
+                &[],
+                b"shared-child-first",
+                &mut short_first,
+            )
+            .expect_err("one-below first shared bridge bytes");
+        assert!(
+            matches!(
+                first_fault.kind,
+                crate::FaultKind::Exhausted {
+                    budget: BudgetKind::OutputBytes,
+                    limit: 36_962,
+                    needed: 36_963,
+                    ..
+                }
+            ),
+            "{first_fault:?}"
+        );
+        assert_eq!(cas.lc_future_fibre_map_prior_bytes(), before);
         let first = cas.retain_lc_future_fibre_map(
             question.clone(),
             relation.clone(),
@@ -3234,8 +3339,140 @@ mod tests {
         )?;
         let first_bytes = cas.lc_future_fibre_map_bytes(&first, &mut budget()?)?;
         assert_eq!(cas.lc_future_fibre_map_prior_bytes(), before + first_bytes);
+        let mut attachment_budget = budget()?;
+        crate::enclosure::lc_future_union::attachment::check_leaf_bridge(
+            &cas,
+            &question,
+            &cell,
+            &first,
+            &checked,
+            [0, 0],
+            relation::Conclusion::Forward,
+            &mut attachment_budget,
+        )?;
+        assert_eq!(attachment_budget.usage().work, 42);
+        assert!(
+            crate::enclosure::lc_future_union::attachment::check_leaf_bridge(
+                &cas,
+                &question,
+                &future,
+                &first,
+                &checked,
+                [0, 0],
+                relation::Conclusion::Forward,
+                &mut budget()?,
+            )
+            .is_err_and(|fault| fault.kind
+                == crate::FaultKind::Invalid(InvalidCode::UnsupportedCertificate))
+        );
+        let mut one_below_attachment = Budget::new(Limits {
+            work: 41,
+            ..Limits::blind_cubic()
+        })?;
+        assert!(matches!(
+            crate::enclosure::lc_future_union::attachment::check_leaf_bridge(
+                &cas,
+                &question,
+                &cell,
+                &first,
+                &checked,
+                [0, 0],
+                relation::Conclusion::Forward,
+                &mut one_below_attachment,
+            )
+            .expect_err("one-below leaf attachment Work")
+            .kind,
+            crate::FaultKind::Exhausted {
+                budget: BudgetKind::Work,
+                limit: 41,
+                needed: 42,
+                ..
+            }
+        ));
+        assert!(
+            crate::enclosure::lc_future_union::attachment::check_leaf_bridge(
+                &cas,
+                &question,
+                &cell,
+                &first,
+                &checked,
+                [0, 1],
+                relation::Conclusion::Forward,
+                &mut budget()?,
+            )
+            .is_err_and(|fault| fault.kind
+                == crate::FaultKind::Invalid(InvalidCode::UnsupportedCertificate))
+        );
+        assert!(
+            crate::enclosure::lc_future_union::attachment::check_leaf_bridge(
+                &cas,
+                &question,
+                &cell,
+                &first,
+                &checked,
+                [0, 0],
+                relation::Conclusion::Lifting,
+                &mut budget()?,
+            )
+            .is_err_and(|fault| fault.kind
+                == crate::FaultKind::Invalid(InvalidCode::UnsupportedCertificate))
+        );
+        assert!(
+            crate::enclosure::lc_future_union::attachment::check_leaf_bridge(
+                &cas,
+                &question,
+                &cell,
+                &first,
+                &checked,
+                [0, 0],
+                relation::Conclusion::Invertible,
+                &mut budget()?,
+            )
+            .is_err_and(|fault| fault.kind
+                == crate::FaultKind::Invalid(InvalidCode::UnsupportedCertificate))
+        );
+        let mut changed_question = question.clone();
+        changed_question.context = first.clone();
+        assert!(
+            crate::enclosure::lc_future_union::attachment::check_leaf_bridge(
+                &cas,
+                &changed_question,
+                &cell,
+                &first,
+                &checked,
+                [0, 0],
+                relation::Conclusion::Forward,
+                &mut budget()?,
+            )
+            .is_err_and(|fault| fault.kind
+                == crate::FaultKind::Invalid(InvalidCode::UnsupportedCertificate))
+        );
+        let mut short_second = Budget::new(Limits {
+            output_bytes: 40_555,
+            ..Limits::blind_cubic()
+        })?;
+        let second_fault = cas
+            .retain_lc_future_fibre_map(
+                question.clone(),
+                relation.clone(),
+                &checked,
+                &[],
+                b"shared-child-second",
+                &mut short_second,
+            )
+            .expect_err("one-below second shared bridge bytes");
+        assert!(matches!(
+            second_fault.kind,
+            crate::FaultKind::Exhausted {
+                budget: BudgetKind::OutputBytes,
+                limit: 40_555,
+                needed: 40_556,
+                ..
+            }
+        ));
+        assert_eq!(cas.lc_future_fibre_map_prior_bytes(), before + first_bytes);
         let second = cas.retain_lc_future_fibre_map(
-            question,
+            question.clone(),
             relation,
             &checked,
             &[],
@@ -3243,13 +3480,33 @@ mod tests {
             &mut budget()?,
         )?;
         let second_bytes = cas.lc_future_fibre_map_bytes(&second, &mut budget()?)?;
-        assert_eq!(first_bytes, 3_568);
-        assert_eq!(second_bytes, 3_569);
+        assert_eq!(first_bytes, 3_592);
+        assert_eq!(second_bytes, 3_593);
         assert_eq!(
             cas.lc_future_fibre_map_prior_bytes(),
             before + first_bytes + second_bytes
         );
         assert_ne!(first, second);
+        let mut alternate_request = child.clone();
+        alternate_request.reference = Rational::from_ratio(2, 1, &mut budget()?)?;
+        alternate_request.safe_reference = PiAffine::rational(alternate_request.reference.clone());
+        let alternate_receipt = cas.construct_lc_future_ray(&alternate_request, &mut budget()?)?;
+        let alternate_child =
+            cas.retain_checked_future_ray(alternate_receipt, &question.context, &mut budget()?)?;
+        assert!(
+            crate::enclosure::lc_future_union::attachment::check_leaf_bridge(
+                &cas,
+                &question,
+                &cell,
+                &first,
+                &alternate_child,
+                [0, 0],
+                relation::Conclusion::Forward,
+                &mut budget()?,
+            )
+            .is_err_and(|fault| fault.kind
+                == crate::FaultKind::Invalid(InvalidCode::UnsupportedCertificate))
+        );
         assert!(
             cas.lc_future_fibre_map_claim(&first, &mut budget()?)
                 .is_ok()
@@ -3356,8 +3613,8 @@ mod tests {
         )?;
         let work = measured.usage().work;
         let storage = cas.lc_future_fibre_map_bytes(result.judgment(), &mut budget()?)?;
-        assert_eq!(work, 524_518);
-        assert_eq!(storage, 20_733);
+        assert_eq!(work, 524_544);
+        assert_eq!(storage, 20_757);
         assert_eq!(before_storage, 12_614);
         let TimingBridgeCase {
             mut cas,
@@ -3404,8 +3661,8 @@ mod tests {
             crate::FaultKind::Exhausted {
                 reason: crate::error::Exhaustion::Limit,
                 budget: BudgetKind::Work,
-                limit: 524_517,
-                needed: 524_518,
+                limit: 524_543,
+                needed: 524_544,
             }
         ));
         assert!(short.usage().work > 0);
@@ -3437,7 +3694,7 @@ mod tests {
         };
         let short_bytes_prior = cas.lc_future_fibre_map_prior_bytes();
         let mut short_bytes = Budget::new(Limits {
-            output_bytes: 33_346,
+            output_bytes: 33_370,
             ..Limits::blind_cubic()
         })?;
         let fault = cas
@@ -3455,8 +3712,8 @@ mod tests {
                 crate::FaultKind::Exhausted {
                     reason: crate::error::Exhaustion::Limit,
                     budget: BudgetKind::OutputBytes,
-                    limit: 33_346,
-                    needed: 33_347,
+                    limit: 33_370,
+                    needed: 33_371,
                 }
             ),
             "{fault:?}"
@@ -3714,7 +3971,7 @@ mod tests {
             &bytes,
             &mut replay_budget,
         )?;
-        assert_eq!(replay_budget.usage().work, 541_662);
+        assert_eq!(replay_budget.usage().work, 541_688);
         assert_eq!(
             imported.claim(&cas, &mut budget()?)?.1.direction(),
             relation::Conclusion::Forward
@@ -3746,7 +4003,7 @@ mod tests {
         };
         let before = cas.lc_future_fibre_map_prior_bytes();
         let mut short_replay = Budget::new(Limits {
-            work: 541_661,
+            work: 541_687,
             ..Limits::blind_cubic()
         })?;
         let fault = cas
@@ -3764,8 +4021,8 @@ mod tests {
                 fault.kind,
                 crate::FaultKind::Exhausted {
                     budget: BudgetKind::Work,
-                    limit: 541_661,
-                    needed: 541_662,
+                    limit: 541_687,
+                    needed: 541_688,
                     ..
                 }
             ),
@@ -3782,7 +4039,7 @@ mod tests {
         reason = "the authenticated child and both independent root controls share one constructed source"
     )]
     fn exact_affine_root_scope_keeps_the_independent_question() -> TestResult {
-        let (mut cas, header, mut coords, future, _) = fixture()?;
+        let (mut cas, header, mut coords, future, _) = fixture_with_selector(true)?;
         coords.observations[0].time = None;
         let original = crate::enclosure::lc_affine_fibre::timing_clock_phase_test_request()?;
         let certificate = cas
@@ -3801,6 +4058,28 @@ mod tests {
             }],
         };
         let receipt = cas.construct_lc_future_ray(&child, &mut budget()?)?;
+        let selector = graph_term(
+            &mut cas,
+            &header,
+            Operator::Free("selector".into()),
+            Sort::Value(AtomicSort::Integer),
+            &[],
+            &mut budget()?,
+        )?;
+        let zero = graph_term(
+            &mut cas,
+            &header,
+            Operator::Rational(Rational::zero()),
+            Sort::Value(AtomicSort::Integer),
+            &[],
+            &mut budget()?,
+        )?;
+        let selector_equal = crate::testing::native::predicate(
+            &mut cas,
+            &header,
+            PredicateKind::Equal,
+            &[selector.clone(), zero],
+        )?;
         let fibre = elaborate(
             &mut cas,
             &header,
@@ -3810,7 +4089,7 @@ mod tests {
             &future,
             &mut budget()?,
         )?;
-        let cell = cas
+        let base = cas
             .admit(
                 &[Draft::Region(RegionDraft {
                     header: Reference::Existing(header.clone()),
@@ -3821,12 +4100,27 @@ mod tests {
                 &mut budget()?,
             )?
             .pop()
+            .ok_or("base")?;
+        let cell = cas
+            .admit(
+                &[Draft::Region(RegionDraft {
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression: RegionExpr::GuardTrue {
+                        base: Reference::Existing(base.clone()),
+                        predicate: Reference::Existing(selector_equal.clone()),
+                    },
+                })],
+                &mut budget()?,
+            )?
+            .pop()
             .ok_or("cell")?;
         let context = cas
             .admit(
                 &[Draft::Context(ContextDraft::Root {
                     header: Reference::Existing(header.clone()),
-                    admissible: Reference::Existing(cell.clone()),
+                    admissible: Reference::Existing(base.clone()),
                     assumptions: Vec::new(),
                 })],
                 &mut budget()?,
@@ -3843,7 +4137,12 @@ mod tests {
             .collect();
         let question = Question {
             context,
-            variables: fibre.coordinates.clone(),
+            variables: fibre
+                .coordinates
+                .iter()
+                .cloned()
+                .chain(std::iter::once(selector))
+                .collect(),
             constraints: constraints.clone(),
             predicates: constraints,
             denominators: vec![coords.rate.clone()],
@@ -3888,7 +4187,7 @@ mod tests {
         }
         assert_eq!(
             lifted_guards,
-            question.constraints.len() + question.denominators.len()
+            question.constraints.len() + question.denominators.len() + 1
         );
         let frame = attachment.frame.as_ref().ok_or("frame")?;
         let child_fibre = attachment.child.as_ref().ok_or("child fibre")?;
@@ -4168,6 +4467,51 @@ mod tests {
             .collect::<TestResult<_>>()?;
         let root = attachment.extended_root.as_ref().ok_or("extended root")?;
         let root_targets = domain::true_guard_targets(&cas, &frame.header, root, &mut budget()?)?;
+        let lifted_selector = redeclare(
+            &mut cas,
+            &frame.header,
+            question.variables.last().ok_or("selector")?,
+            &mut budget()?,
+        )?;
+        let selector_target = root_targets.last().ok_or("selector target")?;
+        let Vertex::Condition(selector_fact) = cas.state.node(
+            cas.checked(selector_target, &mut budget()?)?,
+            &mut budget()?,
+        )?
+        else {
+            return Err("selector target kind".into());
+        };
+        assert!(
+            selector_fact
+                .arguments
+                .contains(&lifted_selector.logical_id())
+        );
+        let literal_id = selector_fact.arguments[1];
+        let inclusion = domain::guard_inclusion_for_targets(
+            &mut cas,
+            &frame.header,
+            root,
+            std::slice::from_ref(selector_target),
+            &mut budget()?,
+        )?;
+        let literal = cas.handle(literal_id);
+        steps::check(
+            &mut cas,
+            &steps::Implication {
+                source: lifted_selector.clone(),
+                target: literal,
+                domain: root.clone(),
+            },
+            steps::Step::FixedInteger {
+                coordinate: &lifted_selector,
+                value: &Rational::zero(),
+                authority: steps::FixedIntegerAuthority::GuardPath {
+                    equality: selector_target,
+                    inclusion: &inclusion,
+                },
+            },
+            &mut budget()?,
+        )?;
         let nonzero = super::predicate(
             &mut cas,
             &frame.header,
@@ -4177,10 +4521,10 @@ mod tests {
         )?;
         let mut root_source = lifting_source.clone();
         root_source.push(nonzero);
-        assert_eq!(root_targets.len(), root_source.len());
+        assert_eq!(root_targets.len(), root_source.len() + 1);
         let mut root_proofs = Vec::new();
         let mut root_pulled = Vec::new();
-        for (index, target) in root_targets.iter().enumerate() {
+        for (index, target) in root_targets[..root_targets.len() - 1].iter().enumerate() {
             let source_index = root_source.len() - 1 - index;
             let pulled = cas.substitute(target, &lifting_substitutions, &mut budget()?)?;
             let proof = if root_source[source_index] == pulled {
@@ -4227,13 +4571,19 @@ mod tests {
                 })
             })
             .collect::<TestResult<_>>()?;
-        let lifted = cas.check_lc_future_fibre_map(
-            &expected,
-            direction::Direction::Lifting,
-            &lifting_paths,
-            &root_paths,
-            &mut budget()?,
-        )?;
+        root_paths.push(direction::OccurrencePath {
+            source: 0,
+            links: Vec::new(),
+        });
+        let lifted = cas
+            .check_lc_future_fibre_map(
+                &expected,
+                direction::Direction::Lifting,
+                &lifting_paths,
+                &root_paths,
+                &mut budget()?,
+            )
+            .expect("affine lifting on selected Integer cell");
         assert_eq!(
             lifted.claim(&cas, &mut budget()?)?.1.direction(),
             relation::Conclusion::Lifting
@@ -4275,6 +4625,83 @@ mod tests {
                 &mut budget()?
             )
             .expect_err("missing original guard")
+            .kind,
+            crate::error::FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+        );
+        let one = graph_term(
+            &mut cas,
+            &header,
+            Operator::Rational(Rational::one()),
+            Sort::Value(AtomicSort::Integer),
+            &[],
+            &mut budget()?,
+        )?;
+        let sibling_equal = crate::testing::native::predicate(
+            &mut cas,
+            &header,
+            PredicateKind::Equal,
+            &[question.variables.last().ok_or("selector")?.clone(), one],
+        )?;
+        let sibling = cas
+            .admit(
+                &[Draft::Region(RegionDraft {
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression: RegionExpr::GuardTrue {
+                        base: Reference::Existing(base.clone()),
+                        predicate: Reference::Existing(sibling_equal),
+                    },
+                })],
+                &mut budget()?,
+            )?
+            .pop()
+            .ok_or("sibling")?;
+        let changed = ExpectedAttachment {
+            cell: &sibling,
+            ..expected
+        };
+        let sibling_attachment = check_pending_attachment(&mut cas, &changed, &mut budget()?)?;
+        assert_eq!(
+            domain::root_chain(
+                &mut cas,
+                &question,
+                &cell,
+                &sibling_attachment.root_chain.domain,
+                &mut budget()?
+            )
+            .expect_err("sibling selector cell")
+            .kind,
+            crate::error::FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+        );
+        let false_face = cas
+            .admit(
+                &[Draft::Region(RegionDraft {
+                    header: Reference::Existing(header),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression: RegionExpr::GuardFalse {
+                        base: Reference::Existing(base),
+                        predicate: Reference::Existing(selector_equal),
+                    },
+                })],
+                &mut budget()?,
+            )?
+            .pop()
+            .ok_or("false face")?;
+        let changed = ExpectedAttachment {
+            cell: &false_face,
+            ..expected
+        };
+        assert_eq!(
+            cas.check_lc_future_fibre_map(
+                &changed,
+                direction::Direction::Lifting,
+                &lifting_paths,
+                &root_paths,
+                &mut budget()?
+            )
+            .expect_err("false selector face")
             .kind,
             crate::error::FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
         );
@@ -4885,7 +5312,11 @@ mod tests {
             return Err("timing source selected affine map".into());
         };
         assert_eq!(selected.domain, rooted.domain);
-        let retained = relation::from_checked(RootDirection::Timing(selected), expected.branch)?;
+        let retained = relation::from_checked(
+            RootDirection::Timing(selected),
+            expected.branch,
+            expected.cell,
+        )?;
         assert_eq!(retained.direction, relation::Conclusion::Forward);
         assert_eq!(retained.branch, expected.branch);
         assert_eq!(retained.root_domain, rooted.domain);
@@ -4988,6 +5419,116 @@ mod tests {
             isomorphism_relation.direction(),
             relation::Conclusion::Invertible
         );
+        for required in [
+            relation::Conclusion::Forward,
+            relation::Conclusion::Lifting,
+            relation::Conclusion::Invertible,
+        ] {
+            crate::enclosure::lc_future_union::attachment::check_leaf_bridge(
+                &cas,
+                expected.question,
+                expected.cell,
+                isomorphism.judgment(),
+                expected.checked,
+                expected.branch,
+                required,
+                &mut budget()?,
+            )?;
+        }
+        let pi = crate::pi_bounds::PiBoundCertificate {
+            version: 1,
+            terms: [2, 1],
+            sums: [
+                Rational::from_ratio(74, 375, &mut budget()?)?,
+                Rational::from_ratio(1, 239, &mut budget()?)?,
+            ],
+            lower: Rational::from_ratio(128, 41, &mut budget()?)?,
+            upper: Rational::from_ratio(640, 203, &mut budget()?)?,
+        }
+        .check(&mut budget()?)?;
+        let tail_begin = PiAffine::rational(Rational::from_ratio(10, 1, &mut budget()?)?);
+        let outer_tail = crate::enclosure::lc_future_union::growth::check_outer_growth_tail(
+            &cas,
+            expected.child,
+            expected.checked,
+            &tail_begin,
+            &pi,
+            &mut budget()?,
+        )?;
+        let physical_tail = crate::enclosure::lc_future_union::growth::check_physical_growth_tail(
+            &cas,
+            expected.question,
+            expected.cell.clone(),
+            isomorphism.judgment().clone(),
+            expected.branch,
+            outer_tail.clone(),
+            &start,
+            &pi,
+            &mut budget()?,
+        )?;
+        assert_eq!(physical_tail.begin(), &tail_begin);
+        assert_eq!(physical_tail.cell(), expected.cell);
+        assert_eq!(physical_tail.bridge(), isomorphism.judgment());
+        let finite_end = PiAffine::rational(Rational::from_ratio(1001, 100, &mut budget()?)?);
+        crate::enclosure::lc_future_union::check_single_leaf_full_ray(
+            &cas,
+            expected.question,
+            expected.cell,
+            expected.child,
+            expected.checked,
+            published.judgment(),
+            isomorphism.judgment(),
+            &tail_begin,
+            &finite_end,
+            &pi,
+            &mut budget()?,
+        )?;
+        assert!(
+            crate::enclosure::lc_future_union::growth::check_physical_growth_tail(
+                &cas,
+                expected.question,
+                expected.cell.clone(),
+                published.judgment().clone(),
+                expected.branch,
+                outer_tail.clone(),
+                &start,
+                &pi,
+                &mut budget()?,
+            )
+            .is_err_and(|fault| fault.kind
+                == crate::FaultKind::Invalid(InvalidCode::UnsupportedCertificate))
+        );
+        assert!(
+            crate::enclosure::lc_future_union::growth::check_physical_growth_tail(
+                &cas,
+                expected.question,
+                expected.cell.clone(),
+                isomorphism.judgment().clone(),
+                [0, 1],
+                outer_tail.clone(),
+                &start,
+                &pi,
+                &mut budget()?,
+            )
+            .is_err_and(|fault| fault.kind
+                == crate::FaultKind::Invalid(InvalidCode::UnsupportedCertificate))
+        );
+        let late_root = PiAffine::rational(Rational::from_ratio(11, 1, &mut budget()?)?);
+        assert!(
+            crate::enclosure::lc_future_union::growth::check_physical_growth_tail(
+                &cas,
+                expected.question,
+                expected.cell.clone(),
+                isomorphism.judgment().clone(),
+                expected.branch,
+                outer_tail,
+                &late_root,
+                &pi,
+                &mut budget()?,
+            )
+            .is_err_and(|fault| fault.kind
+                == crate::FaultKind::Invalid(InvalidCode::UnsupportedCertificate))
+        );
         let isomorphism_bytes = isomorphism.certificate(&cas, &mut budget()?)?;
         assert!(isomorphism_bytes.starts_with(b"NRZLFBI1"));
         let mut replay_budget = budget()?;
@@ -5001,10 +5542,10 @@ mod tests {
             &isomorphism_bytes,
             &mut replay_budget,
         )?;
-        assert_eq!(replay_budget.usage().work, 1_535_896);
+        assert_eq!(replay_budget.usage().work, 1_536_007);
         assert_eq!(imported_isomorphism.judgment(), isomorphism.judgment());
         let mut short_replay = Budget::new(Limits {
-            work: 1_535_895,
+            work: 1_536_006,
             ..Limits::blind_cubic()
         })?;
         let fault = cas
@@ -5024,8 +5565,8 @@ mod tests {
                 fault.kind,
                 crate::FaultKind::Exhausted {
                     budget: BudgetKind::Work,
-                    limit: 1_535_895,
-                    needed: 1_535_896,
+                    limit: 1_536_006,
+                    needed: 1_536_007,
                     ..
                 }
             ),

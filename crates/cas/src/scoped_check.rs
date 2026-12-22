@@ -295,6 +295,11 @@ fn rule_conditions(
         Primitive::RegionDecide if matches!(&draft.certificate, Certificate::Emptiness(_)) => {
             crate::emptiness::check(cas, draft, premises, budget)?
         }
+        Primitive::RegionDecide
+            if matches!(&draft.certificate, Certificate::SelectorPartition(_)) =>
+        {
+            crate::region_check::selector_partition(cas, draft, premises, budget)?
+        }
         Primitive::RegionDecide | Primitive::RegionConstruct => {
             if !premises.is_empty() || !draft.substitutions.is_empty() {
                 return Err(invalid());

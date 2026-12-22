@@ -36,6 +36,8 @@ pub(crate) struct Relation {
     pub(super) direction: Conclusion,
     /// Original and child branch positions in their authenticated requests.
     pub(super) branch: [u32; 2],
+    /// Exact guarded leaf cell on which this map was checked.
+    pub(super) cell: Handle,
     /// Complete independently expected root cell after its ordered guards.
     pub(super) root_domain: Handle,
     /// Every point of this reconstructed child fibre is in its own domain.
@@ -54,9 +56,16 @@ pub(crate) struct Relation {
 
 /// Move only checked content into a relation; pending local results have no
 /// constructor here and cannot be submitted as whole-root authority.
-pub(super) fn from_checked(value: RootDirection, branch: [u32; 2]) -> Result<Relation, Fault> {
+pub(super) fn from_checked(
+    value: RootDirection,
+    branch: [u32; 2],
+    cell: &Handle,
+) -> Result<Relation, Fault> {
     let (attachment, direction, root_domain) = match value {
-        RootDirection::Timing(checked) => (checked.attachment, checked.direction, checked.domain),
+        RootDirection::Timing(checked) => {
+            let root_domain = checked.attachment.root_domain.clone();
+            (checked.attachment, checked.direction, root_domain)
+        }
         RootDirection::Affine(checked) => {
             (checked.attachment, checked.direction, checked.root_domain)
         }
@@ -70,6 +79,7 @@ pub(super) fn from_checked(value: RootDirection, branch: [u32; 2]) -> Result<Rel
             direction::Direction::Lifting => Conclusion::Lifting,
         },
         branch,
+        cell: cell.clone(),
         root_domain,
         child_domain,
         original: attachment.fibre,
@@ -94,6 +104,16 @@ const fn fibre_bytes(value: &Fibre) -> u64 {
 }
 
 impl Relation {
+    /// Exact guarded original cell proved by this relation.
+    pub(crate) const fn cell(&self) -> &Handle {
+        &self.cell
+    }
+
+    /// Exact original and child branch positions proved by this bridge.
+    pub(crate) const fn branch(&self) -> [u32; 2] {
+        self.branch
+    }
+
     /// Request-derived ceiling for directly retained graph references.
     pub(crate) fn max_handle_count(&self) -> usize {
         const fn fibre_count(value: &Fibre) -> usize {
@@ -106,7 +126,7 @@ impl Relation {
         let frame_count = self.frame.as_ref().map_or(0, |frame| {
             1 + 4 + frame.original.observations.len() * 3 + 3 + frame.child.errors.len()
         });
-        2 + fibre_count(&self.original)
+        3 + fibre_count(&self.original)
             + fibre_count(&self.child.original)
             + self.child.variables.len()
             + self.child.occurrences.len() * 2
@@ -143,6 +163,7 @@ impl Relation {
             visit(&value.future_phase)?;
             Ok(())
         }
+        visit(&self.cell)?;
         visit(&self.root_domain)?;
         visit(&self.child_domain)?;
         fibre(&self.original, &mut visit)?;

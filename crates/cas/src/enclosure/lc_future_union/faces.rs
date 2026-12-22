@@ -1451,6 +1451,60 @@ mod tests {
         Ok(())
     }
 
+    /// `test:unit:lc-future-union-two-images-jointly-fill-finite-chart`.
+    #[test]
+    fn two_images_jointly_fill_each_others_angular_gap() -> TestResult {
+        let b = &mut budget()?;
+        let pi = pi(b)?;
+        let zero = PiAffine::rational(Rational::zero());
+        let four = PiAffine::rational(Rational::from_ratio(4, 1, b)?);
+        let tau = PiAffine {
+            base: Rational::zero(),
+            pi: Rational::from_ratio(2, 1, b)?,
+        };
+        let flat = Rational::zero();
+        let line = |point: &PiAffine| EndpointLine {
+            intercept: point.clone(),
+            slope: flat.clone(),
+        };
+        let left = ImageLine {
+            lower: line(&zero),
+            upper: line(&four),
+            k: flat.clone(),
+            owns_lower: true,
+            owns_upper: true,
+        };
+        let right = ImageLine {
+            lower: line(&four),
+            upper: line(&tau),
+            k: flat,
+            owns_lower: true,
+            owns_upper: false,
+        };
+        let start = zero;
+        let end = PiAffine::rational(Rational::one());
+        let cuts = [start.clone(), end.clone()];
+        for image in [&left, &right] {
+            let piece = check_piece(std::slice::from_ref(image), &start, &end, &cuts, &pi, b)?;
+            assert!(
+                piece
+                    .strata
+                    .iter()
+                    .any(|face| face.as_ref().is_some_and(|f| !f.outer_full()))
+            );
+        }
+        let joined = check_piece(&[left, right], &start, &end, &cuts, &pi, b)?;
+        assert!(
+            joined
+                .strata
+                .iter()
+                .all(|face| face.as_ref().is_some_and(Faces::outer_full))
+        );
+        assert_eq!(joined.singleton_gaps.len(), 0);
+        assert_eq!(joined.open_gaps.len(), 0);
+        Ok(())
+    }
+
     /// ´test:unit:lc-future-union-wrapped-time-crossing´
     #[test]
     fn wrapped_images_require_their_canonical_crossing_cut() -> TestResult {

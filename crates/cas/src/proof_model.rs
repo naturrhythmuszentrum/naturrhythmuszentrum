@@ -321,6 +321,8 @@ pub enum Certificate {
     DecisionDischarge,
     /// A trimmed graph of exact covers, local contradictions and checked empty lemmas.
     Emptiness(Box<crate::emptiness::EmptinessDag>),
+    /// A finite selector partition relative to one shared Assignments base.
+    SelectorPartition(Box<crate::region_check::SelectorPartition>),
     /// Untrusted typed solving evidence.
     Solve(Box<crate::solving::SolveCertificate>),
     /// Complete finite roots with independently checked inverse absolute Jacobians.

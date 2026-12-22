@@ -2,11 +2,13 @@
 //! Independent exact certificates and structural constructor laws for region judgments.
 
 use crate::budget::{Budget, BudgetKind};
-use crate::domain_model::RegionExpr;
+use crate::domain_model::{AmbientDomain, RegionExpr};
 use crate::error::{Fault, InvalidCode, Location};
-use crate::graph::{Cas, Handle, LogicalId, size};
+use crate::graph::{Cas, Handle, LogicalId, Vertex, size};
 use crate::model::{Operator, PredicateKind};
-use crate::proof_model::{Certificate, ConstructorLaw, Statement};
+use crate::proof_model::{
+    ApplicationDraft, Certificate, CheckedApplication, ConstructorLaw, ScopedConditions, Statement,
+};
 use crate::region::RegionCertificate;
 
 /// Exact set theorem location.
@@ -15,6 +17,183 @@ const AT: Location = Location::new("region theorem");
 /// A certificate or conclusion did not match its registered schema.
 const fn invalid() -> Fault {
     Fault::invalid(InvalidCode::Rule, AT)
+}
+
+/// A relative finite split retaining the checked base and ordered cell identities.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SelectorPartition {
+    /// Proof context for both resulting judgments.
+    pub context: Handle,
+    /// Original Assignments base, shared without numerical compilation.
+    pub base: Handle,
+    /// Base guarded by the inclusive selector range.
+    pub domain: Handle,
+    /// Original Integer question binder.
+    pub selector: Handle,
+    /// First included selector value.
+    pub lower: crate::number::Rational,
+    /// Last included selector value.
+    pub upper: crate::number::Rational,
+    /// Every equality face in increasing order.
+    pub cells: Vec<Handle>,
+}
+
+/// Check a partition solely from the Integer declaration and exact guard chain.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the relative partition is one closed certificate schema"
+)]
+pub(crate) fn selector_partition(
+    cas: &Cas,
+    draft: &ApplicationDraft,
+    premises: &[CheckedApplication],
+    budget: &mut Budget,
+) -> Result<ScopedConditions, Fault> {
+    let Certificate::SelectorPartition(value) = &draft.certificate else {
+        return Err(invalid());
+    };
+    if !premises.is_empty() || !draft.substitutions.is_empty() || draft.context != value.context {
+        return Err(invalid());
+    }
+    if !value.lower.is_integer() || !value.upper.is_integer() {
+        return Err(invalid());
+    }
+    let count = value
+        .upper
+        .sub(&value.lower, budget)?
+        .add(&crate::number::Rational::one(), budget)?
+        .integer_exponent(budget)?
+        .ok_or_else(invalid)?;
+    let count = usize::try_from(count).map_err(|_| invalid())?;
+    if count == 0 || count != value.cells.len() {
+        return Err(invalid());
+    }
+    let count_u64 = size(count, AT)?;
+    budget.check(BudgetKind::RegionCells, count_u64, AT)?;
+    budget.check(BudgetKind::StagedVertices, count_u64, AT)?;
+    budget.check(BudgetKind::StagedEdges, count_u64, AT)?;
+    budget.check(
+        BudgetKind::StagedPayloadBytes,
+        count_u64
+            .checked_mul(std::mem::size_of::<Handle>() as u64)
+            .ok_or_else(invalid)?,
+        AT,
+    )?;
+    budget.work(count_u64, AT)?;
+    let context = cas
+        .state
+        .context(cas.checked(&value.context, budget)?, budget)?;
+    let base_id = cas.checked(&value.base, budget)?;
+    let domain_id = cas.checked(&value.domain, budget)?;
+    let selector_id = cas.checked(&value.selector, budget)?;
+    let base = cas.state.region(base_id, budget)?;
+    let domain = cas.state.region(domain_id, budget)?;
+    let selector = cas.state.expression(selector_id, budget)?;
+    if base.ambient != AmbientDomain::Assignments
+        || domain.ambient != AmbientDomain::Assignments
+        || base.header != context.header_id
+        || domain.header != base.header
+        || domain.scope != base.scope
+        || selector.header != base.header
+        || selector.sort != crate::model::Sort::Value(crate::model::AtomicSort::Integer)
+        || !matches!(&selector.operator, crate::model::Operator::Free(_))
+    {
+        return Err(invalid());
+    }
+    let RegionExpr::GuardTrue {
+        base: guarded_base,
+        predicate: range_id,
+    } = domain.expression
+    else {
+        return Err(invalid());
+    };
+    if guarded_base != base_id {
+        return Err(invalid());
+    }
+    let Vertex::Condition(range) = cas.state.node(range_id, budget)? else {
+        return Err(invalid());
+    };
+    if range.kind != PredicateKind::IntegerRange
+        || range.arguments.len() != 3
+        || range.arguments[0] != selector_id
+    {
+        return Err(invalid());
+    }
+    let lower_id = cas.handle(range.arguments[1]);
+    let upper_id = cas.handle(range.arguments[2]);
+    if crate::integer::literal(cas, &lower_id, budget)?.as_ref() != Some(&value.lower)
+        || crate::integer::literal(cas, &upper_id, budget)?.as_ref()
+            != Some(&value.upper.add(&crate::number::Rational::one(), budget)?)
+    {
+        return Err(invalid());
+    }
+    let cell_fact = if let Statement::PredicateFact { region, predicate } = &draft.conclusion {
+        budget.work(count_u64, AT)?;
+        if value.cells.contains(region) {
+            let record = cas.state.region(region.logical_id(), budget)?;
+            matches!(record.expression, RegionExpr::GuardTrue { predicate: face, .. } if face == predicate.logical_id())
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    let cover_members_match = if let Statement::Cover { members, .. } = &draft.conclusion {
+        budget.work(count_u64.checked_mul(count_u64).ok_or_else(invalid)?, AT)?;
+        members.len() == count
+            && value
+                .cells
+                .iter()
+                .all(|cell| members.iter().filter(|member| *member == cell).count() == 1)
+    } else {
+        false
+    };
+    match &draft.conclusion {
+        Statement::Cover { domain, members }
+            if domain == &value.domain && members.len() == count && cover_members_match => {}
+        Statement::PredicateFact { region, predicate }
+            if region == &value.domain && predicate.logical_id() == range_id => {}
+        Statement::PredicateFact { .. } if cell_fact => {}
+        _ => return Err(invalid()),
+    }
+    let mut expected = value.lower.clone();
+    for cell_handle in &value.cells {
+        budget.work(3, AT)?;
+        let cell = cas
+            .state
+            .region(cas.checked(cell_handle, budget)?, budget)?;
+        if cell.header != base.header
+            || cell.scope != base.scope
+            || cell.ambient != AmbientDomain::Assignments
+        {
+            return Err(invalid());
+        }
+        let RegionExpr::GuardTrue {
+            base: parent,
+            predicate,
+        } = cell.expression
+        else {
+            return Err(invalid());
+        };
+        if parent != domain_id {
+            return Err(invalid());
+        }
+        let Vertex::Condition(equality) = cas.state.node(predicate, budget)? else {
+            return Err(invalid());
+        };
+        if equality.kind != PredicateKind::Equal
+            || equality.arguments.len() != 2
+            || equality.arguments[0] != selector_id
+        {
+            return Err(invalid());
+        }
+        let literal = cas.handle(equality.arguments[1]);
+        if crate::integer::literal(cas, &literal, budget)?.as_ref() != Some(&expected) {
+            return Err(invalid());
+        }
+        expected = expected.add(&crate::number::Rational::one(), budget)?;
+    }
+    Ok(ScopedConditions::default())
 }
 
 /// Ordered roots defining the exact rows of a region decision certificate.

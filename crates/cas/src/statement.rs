@@ -292,6 +292,10 @@ pub(crate) fn application(value: &CheckedApplication, out: &mut Encoder<'_>) -> 
 }
 
 /// Encode a closed auxiliary payload without interpreting it as proof.
+#[expect(
+    clippy::too_many_lines,
+    reason = "closed certificate variants share one tag table"
+)]
 pub(crate) fn certificate(
     value: &Certificate,
     out: &mut Encoder<'_>,
@@ -331,6 +335,20 @@ pub(crate) fn certificate(
         Certificate::Emptiness(value) => {
             out.byte(13)?;
             crate::emptiness::encode(value, out, &mut write)
+        }
+        Certificate::SelectorPartition(value) => {
+            out.byte(23)?;
+            write(&value.context, out)?;
+            write(&value.base, out)?;
+            write(&value.domain, out)?;
+            write(&value.selector, out)?;
+            out.number(&value.lower)?;
+            out.number(&value.upper)?;
+            out.count(value.cells.len())?;
+            for cell in &value.cells {
+                write(cell, out)?;
+            }
+            Ok(())
         }
         Certificate::Solve(value) => {
             out.byte(12)?;

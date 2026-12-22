@@ -109,6 +109,13 @@ fn visit_proofs(
         for edge in edges {
             visit(edge);
         }
+        if let RootScope::Lifting(reverse) = root_scope
+            && let Some(inclusion) = &reverse.fixed_inclusion
+        {
+            for edge in &inclusion.edges {
+                visit(edge);
+            }
+        }
     }
     for path in local.iter().chain(root) {
         for link in &path.links {
@@ -119,7 +126,14 @@ fn visit_proofs(
                 | steps::Step::CommonTranslation { equality } => visit(equality),
                 steps::Step::PositiveScale { positive, .. }
                 | steps::Step::PositiveDivide { positive, .. } => visit(positive),
-                steps::Step::FixedInteger { fact, .. } => visit(fact),
+                steps::Step::FixedInteger { authority, .. } => match authority {
+                    steps::FixedIntegerAuthority::Fact(fact) => visit(fact),
+                    steps::FixedIntegerAuthority::GuardPath { inclusion, .. } => {
+                        for edge in &inclusion.edges {
+                            visit(edge);
+                        }
+                    }
+                },
             }
         }
     }
@@ -160,7 +174,7 @@ fn retain(
     budget: &mut Budget,
 ) -> Result<Receipt, Fault> {
     let authorities = proofs(&checked, local, root, budget)?;
-    let relation = relation::from_checked(checked, expected.branch)?;
+    let relation = relation::from_checked(checked, expected.branch, expected.cell)?;
     let question_bytes = expected
         .question
         .heap_bytes()

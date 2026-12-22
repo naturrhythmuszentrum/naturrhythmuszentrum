@@ -68,14 +68,28 @@ pub(super) enum Step<'a> {
         /// Checked equality and definedness of the translated differences.
         equality: &'a VerifiedWitness,
     },
-    /// Replace a fixed Integer selector only under its checked equality fact.
+    /// Replace a fixed Integer selector under its exact equality authority.
     FixedInteger {
         /// Integer coordinate being fixed.
         coordinate: &'a Handle,
         /// Exact checked Integer cell value.
         value: &'a Rational,
-        /// Exact-domain equality of coordinate and value.
-        fact: &'a VerifiedWitness,
+        /// Checked exact-domain fact or true-face guard path.
+        authority: FixedIntegerAuthority<'a>,
+    },
+}
+
+/// Two closed ways to authenticate an Integer equality on the implication domain.
+#[derive(Clone, Copy)]
+pub(super) enum FixedIntegerAuthority<'a> {
+    /// A separately checked predicate fact.
+    Fact(&'a VerifiedWitness),
+    /// The exact true-face occurrence and every checked inclusion edge to it.
+    GuardPath {
+        /// Equality predicate retained in the guarded region.
+        equality: &'a Handle,
+        /// Checked path over the precise implication domain.
+        inclusion: &'a super::domain::GuardInclusion,
     },
 }
 
@@ -527,17 +541,58 @@ pub(super) fn check(
         Step::FixedInteger {
             coordinate,
             value,
-            fact,
+            authority,
         } => {
             cas.checked(coordinate, budget)?;
             value.check(budget, AT)?;
             if !value.is_integer() {
                 return Err(invalid());
             }
-            let application = checked_application(cas, fact, &implication.domain, budget)?;
-            let Statement::PredicateFact { region, predicate } = application.judgment.statement
-            else {
-                return Err(invalid());
+            let predicate = match authority {
+                FixedIntegerAuthority::Fact(fact) => {
+                    let application = checked_application(cas, fact, &implication.domain, budget)?;
+                    let Statement::PredicateFact { region, predicate } =
+                        application.judgment.statement
+                    else {
+                        return Err(invalid());
+                    };
+                    if region != implication.domain {
+                        return Err(invalid());
+                    }
+                    predicate
+                }
+                FixedIntegerAuthority::GuardPath {
+                    equality,
+                    inclusion,
+                } => {
+                    let header = cas.handle(
+                        cas.state
+                            .region(cas.checked(&implication.domain, budget)?, budget)?
+                            .header,
+                    );
+                    let checked = super::domain::guard_inclusion_for_targets(
+                        cas,
+                        &header,
+                        &implication.domain,
+                        std::slice::from_ref(equality),
+                        budget,
+                    )?;
+                    if inclusion.domain != implication.domain
+                        || inclusion.edges.len() != checked.edges.len()
+                    {
+                        return Err(invalid());
+                    }
+                    budget.work(checked.edges.len() as u64, AT)?;
+                    if inclusion
+                        .edges
+                        .iter()
+                        .zip(&checked.edges)
+                        .any(|(left, right)| left.proof() != right.proof())
+                    {
+                        return Err(invalid());
+                    }
+                    (*equality).clone()
+                }
             };
             let Vertex::Condition(equal) =
                 cas.state.node(cas.checked(&predicate, budget)?, budget)?
@@ -547,8 +602,7 @@ pub(super) fn check(
             let [variable, constant] = equal.arguments.as_slice() else {
                 return Err(invalid());
             };
-            if region != implication.domain
-                || equal.kind != PredicateKind::Equal
+            if equal.kind != PredicateKind::Equal
                 || *variable != coordinate.logical_id()
                 || crate::integer::literal(cas, &cas.handle(*constant), budget)?.as_ref()
                     != Some(value)
@@ -1376,7 +1430,7 @@ mod tests {
             .ok_or("context")?;
         let statement = Statement::PredicateFact {
             region: domain.clone(),
-            predicate: equality,
+            predicate: equality.clone(),
         };
         let certificate = crate::region_check::evidence(&mut cas, &statement, &mut budget)?;
         let fact = cas.check_proof(
@@ -1402,10 +1456,126 @@ mod tests {
             Step::FixedInteger {
                 coordinate: &turn,
                 value: &zero,
-                fact: &fact,
+                authority: FixedIntegerAuthority::Fact(&fact),
             },
             &mut budget,
         )?;
+        let assignments = cas
+            .admit(
+                &[Draft::Region(RegionDraft {
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression: RegionExpr::Ambient,
+                })],
+                &mut budget,
+            )?
+            .pop()
+            .ok_or("assignments")?;
+        let guarded = cas
+            .admit(
+                &[Draft::Region(RegionDraft {
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression: RegionExpr::GuardTrue {
+                        base: Reference::Existing(assignments.clone()),
+                        predicate: Reference::Existing(equality.clone()),
+                    },
+                })],
+                &mut budget,
+            )?
+            .pop()
+            .ok_or("guarded assignments")?;
+        let inclusion = super::super::domain::guard_inclusion_for_targets(
+            &mut cas,
+            &header,
+            &guarded,
+            std::slice::from_ref(&equality),
+            &mut budget,
+        )?;
+        let guarded_implication = Implication {
+            domain: guarded.clone(),
+            ..implication.clone()
+        };
+        check(
+            &mut cas,
+            &guarded_implication,
+            Step::FixedInteger {
+                coordinate: &turn,
+                value: &zero,
+                authority: FixedIntegerAuthority::GuardPath {
+                    equality: &equality,
+                    inclusion: &inclusion,
+                },
+            },
+            &mut budget,
+        )?;
+        let wrong_inclusion = super::super::domain::GuardInclusion {
+            domain: assignments.clone(),
+            edges: inclusion.edges.clone(),
+        };
+        assert!(
+            check(
+                &mut cas,
+                &guarded_implication,
+                Step::FixedInteger {
+                    coordinate: &turn,
+                    value: &zero,
+                    authority: FixedIntegerAuthority::GuardPath {
+                        equality: &equality,
+                        inclusion: &wrong_inclusion,
+                    },
+                },
+                &mut budget,
+            )
+            .is_err()
+        );
+        let omitted = super::super::domain::GuardInclusion {
+            domain: guarded,
+            edges: Vec::new(),
+        };
+        assert!(
+            check(
+                &mut cas,
+                &guarded_implication,
+                Step::FixedInteger {
+                    coordinate: &turn,
+                    value: &zero,
+                    authority: FixedIntegerAuthority::GuardPath {
+                        equality: &equality,
+                        inclusion: &omitted,
+                    },
+                },
+                &mut budget,
+            )
+            .is_err()
+        );
+        let false_face = cas
+            .admit(
+                &[Draft::Region(RegionDraft {
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression: RegionExpr::GuardFalse {
+                        base: Reference::Existing(assignments),
+                        predicate: Reference::Existing(equality.clone()),
+                    },
+                })],
+                &mut budget,
+            )?
+            .pop()
+            .ok_or("false face")?;
+        assert!(
+            super::super::domain::guard_inclusion_for_targets(
+                &mut cas,
+                &header,
+                &false_face,
+                std::slice::from_ref(&equality),
+                &mut budget,
+            )
+            .is_err()
+        );
         let one = Rational::one();
         let one_literal = graph_term(
             &mut cas,
@@ -1427,7 +1597,7 @@ mod tests {
                 Step::FixedInteger {
                     coordinate: &turn,
                     value: &one,
-                    fact: &fact,
+                    authority: FixedIntegerAuthority::Fact(&fact),
                 },
                 &mut budget,
             )
@@ -1447,7 +1617,7 @@ mod tests {
                 Step::FixedInteger {
                     coordinate: &turn,
                     value: &zero,
-                    fact: &fact,
+                    authority: FixedIntegerAuthority::Fact(&fact),
                 },
                 &mut budget
             )

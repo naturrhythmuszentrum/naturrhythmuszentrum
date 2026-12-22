@@ -46,6 +46,16 @@ impl Cas {
         handle: &Handle,
         budget: &mut Budget,
     ) -> Result<(&Question, &Relation), Fault> {
+        let (question, relation, _) = self.lc_future_fibre_map_attachment(handle, budget)?;
+        Ok((question, relation))
+    }
+
+    /// Authenticate a bridge together with its exact checked child reference.
+    pub(crate) fn lc_future_fibre_map_attachment(
+        &self,
+        handle: &Handle,
+        budget: &mut Budget,
+    ) -> Result<(&Question, &Relation, &Handle), Fault> {
         let id = self.checked(handle, budget)?;
         let Vertex::AnonymousLemma(node) = self.state.node(id, budget)? else {
             return Err(invalid());
@@ -80,7 +90,7 @@ impl Cas {
         if context != &node.question.context {
             return Err(invalid());
         }
-        Ok((&node.question, &node.relation))
+        Ok((&node.question, &node.relation, &node.child))
     }
 
     /// Borrow the canonical proposal only after authenticating its graph edge.

@@ -188,10 +188,6 @@ pub(super) struct GuardInclusion {
 
 /// Prove whole-domain inclusion into the rebuilt original source strips by
 /// tracing the root guard chain and matching every ordered source predicate.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the guard walk checks each retained inclusion against one root context"
-)]
 pub(super) fn forward_inclusion(
     cas: &mut Cas,
     extended: &Handle,
@@ -231,6 +227,18 @@ pub(super) fn forward_inclusion(
         std::slice::from_ref(rate),
         budget,
     )?);
+    guard_inclusion_for_targets(cas, extended, root, &targets, budget)
+}
+
+/// Authenticate a true-face guard path and retain each checked subset edge.
+pub(super) fn guard_inclusion_for_targets(
+    cas: &mut Cas,
+    extended: &Handle,
+    root: &Handle,
+    targets: &[Handle],
+    budget: &mut Budget,
+) -> Result<GuardInclusion, Fault> {
+    let target_count = targets.len();
     let context = cas
         .admit(
             &[Draft::Context(ContextDraft::Root {
@@ -316,7 +324,7 @@ pub(super) fn forward_inclusion(
 /// List every guarded target of a reverse implication in outer-to-inner
 /// order. A false face needs an independent checked regional implication;
 /// this first predicate path refuses it instead of treating its atom as true.
-pub(super) fn true_guard_targets(
+pub(crate) fn true_guard_targets(
     cas: &Cas,
     extended: &Handle,
     root: &Handle,
@@ -452,7 +460,7 @@ pub(super) fn root_chain(
 /// question are partition candidates, so only a checked cell may select them.
 /// Repeated constraints remain repeated steps. This defines a domain; it does
 /// not prove an implication.
-pub(super) fn complete(
+pub(crate) fn complete(
     cas: &mut Cas,
     question: &Question,
     cell: &Handle,

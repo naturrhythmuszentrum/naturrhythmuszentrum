@@ -17,20 +17,26 @@ use crate::pi_bounds::CheckedPiBounds;
 use crate::{Cas, Fault, InvalidCode, Location};
 use std::cmp::Ordering;
 
+pub(crate) mod attachment;
 mod cover;
+mod dependencies;
 mod faces;
 #[cfg(test)]
 mod fixture;
+pub(crate) mod growth;
 mod inventory;
+pub(crate) mod window;
 
-use faces::{EndpointLine, copy_coefficient, copy_endpoint, invalid};
 #[cfg(test)]
-use faces::{PieceFaces, PieceWindow, checked_lines_piece};
+pub(crate) use inventory::check_single_leaf_full_ray;
 
-#[cfg(not(test))]
-use faces::WrapRange;
 #[cfg(test)]
-pub(crate) use faces::{Faces, WrapRange};
+pub(crate) use faces::Faces;
+pub(crate) use faces::WrapRange;
+use faces::{
+    EndpointLine, PieceFaces, PieceWindow, checked_lines_piece, copy_coefficient, copy_endpoint,
+    invalid,
+};
 /// Resource and refusal site for finite circular-union checking.
 const AT: Location = Location::new("LC finite circular union faces");
 
@@ -268,7 +274,10 @@ pub(super) fn check_source_identity(
 ///
 /// # Errors
 /// Refuses changed children, missing wrap bands or incomplete time cuts.
-#[cfg(test)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "cited only by the pending union receipt owner")
+)]
 pub(crate) fn check_ray_piece(
     cas: &Cas,
     input: &RayPieceInput<'_>,

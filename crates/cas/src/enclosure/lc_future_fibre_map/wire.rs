@@ -43,9 +43,13 @@ fn handle_count(paths: &[direction::OccurrencePath<'_>]) -> Result<u64, Fault> {
                 steps::Step::RegionMeet { .. }
                 | steps::Step::EqualityTransport { .. }
                 | steps::Step::CommonTranslation { .. } => 1,
-                steps::Step::PositiveScale { .. }
-                | steps::Step::PositiveDivide { .. }
-                | steps::Step::FixedInteger { .. } => 2,
+                steps::Step::PositiveScale { .. } | steps::Step::PositiveDivide { .. } => 2,
+                steps::Step::FixedInteger { authority, .. } => match authority {
+                    steps::FixedIntegerAuthority::Fact(_) => 2,
+                    steps::FixedIntegerAuthority::GuardPath { inclusion, .. } => 2_u64
+                        .checked_add(u64::try_from(inclusion.edges.len()).map_err(|_| invalid())?)
+                        .ok_or_else(invalid)?,
+                },
             };
             count = count.checked_add(3 + extra).ok_or_else(invalid)?;
         }
@@ -85,10 +89,25 @@ fn capture_paths(
                     key(cas, positive.proof(), keys, live, budget)?;
                 }
                 steps::Step::FixedInteger {
-                    coordinate, fact, ..
+                    coordinate,
+                    authority,
+                    ..
                 } => {
                     key(cas, coordinate, keys, live, budget)?;
-                    key(cas, fact.proof(), keys, live, budget)?;
+                    match authority {
+                        steps::FixedIntegerAuthority::Fact(fact) => {
+                            key(cas, fact.proof(), keys, live, budget)?;
+                        }
+                        steps::FixedIntegerAuthority::GuardPath {
+                            equality,
+                            inclusion,
+                        } => {
+                            key(cas, equality, keys, live, budget)?;
+                            for edge in &inclusion.edges {
+                                key(cas, edge.proof(), keys, live, budget)?;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -111,8 +130,16 @@ fn paths(values: &[direction::OccurrencePath<'_>], out: &mut Encoder<'_>) -> Res
                 steps::Step::PositiveScale { .. } => out.byte(4)?,
                 steps::Step::PositiveDivide { .. } => out.byte(5)?,
                 steps::Step::CommonTranslation { .. } => out.byte(6)?,
-                steps::Step::FixedInteger { value, .. } => {
-                    out.byte(7)?;
+                steps::Step::FixedInteger {
+                    value, authority, ..
+                } => {
+                    match authority {
+                        steps::FixedIntegerAuthority::Fact(_) => out.byte(7)?,
+                        steps::FixedIntegerAuthority::GuardPath { inclusion, .. } => {
+                            out.byte(8)?;
+                            out.count(inclusion.edges.len())?;
+                        }
+                    }
                     out.number(value)?;
                 }
             }

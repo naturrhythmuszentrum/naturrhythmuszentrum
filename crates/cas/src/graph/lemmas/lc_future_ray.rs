@@ -309,6 +309,91 @@ mod tests {
             .ok_or("context")?)
     }
 
+    /// ´test:unit:lc-future-union-checked-growth-owner´
+    #[test]
+    fn checked_growth_uses_the_retained_child_and_final_ray() -> TestResult {
+        use crate::enclosure::lc_affine_fibre::PiAffine;
+        use crate::enclosure::lc_future_union::growth::check_outer_growth_tail;
+        use crate::pi_bounds::PiBoundCertificate;
+
+        let mut cas = Cas::new(Limits::blind_cubic())?;
+        let context = make_context(&mut cas)?;
+        let request = future_ray_test_request(&cas)?;
+        let receipt = cas.construct_lc_future_ray(&request, &mut budget()?)?;
+        let checked = cas.retain_checked_future_ray(receipt, &context, &mut budget()?)?;
+        let pi = PiBoundCertificate {
+            version: 1,
+            terms: [2, 1],
+            sums: [
+                crate::Rational::from_ratio(74, 375, &mut budget()?)?,
+                crate::Rational::from_ratio(1, 239, &mut budget()?)?,
+            ],
+            lower: crate::Rational::from_ratio(128, 41, &mut budget()?)?,
+            upper: crate::Rational::from_ratio(640, 203, &mut budget()?)?,
+        }
+        .check(&mut budget()?)?;
+        let begin = PiAffine::rational(crate::Rational::from_ratio(10, 1, &mut budget()?)?);
+        let mut measured = budget()?;
+        let tail = check_outer_growth_tail(&cas, &request, &checked, &begin, &pi, &mut measured)?;
+        assert_eq!(measured.usage().work, 13_954);
+        assert_eq!(tail.begin(), &begin);
+        assert_eq!(tail.child().handle(), checked.handle());
+        crate::enclosure::lc_future_union::growth::check_tail_after_root(
+            &tail,
+            &PiAffine::rational(crate::Rational::one()),
+            &pi,
+            &mut budget()?,
+        )?;
+        assert!(
+            crate::enclosure::lc_future_union::growth::check_tail_after_root(
+                &tail,
+                &PiAffine::rational(crate::Rational::from_ratio(11, 1, &mut budget()?)?),
+                &pi,
+                &mut budget()?,
+            )
+            .is_err_and(|fault| fault.kind
+                == crate::FaultKind::Invalid(crate::InvalidCode::UnsupportedCertificate))
+        );
+        let mut one_below = Budget::new(Limits {
+            work: 13_953,
+            ..Limits::blind_cubic()
+        })?;
+        assert!(matches!(
+            check_outer_growth_tail(&cas, &request, &checked, &begin, &pi, &mut one_below)
+                .expect_err("one-below growth Work")
+                .kind,
+            crate::FaultKind::Exhausted {
+                budget: BudgetKind::Work,
+                limit: 13_953,
+                needed: 13_954,
+                ..
+            }
+        ));
+        let before = PiAffine::rational(crate::Rational::from_ratio(-1, 1, &mut budget()?)?);
+        assert!(
+            crate::enclosure::lc_future_union::authenticated_ray_lines(
+                &cas,
+                std::slice::from_ref(&request),
+                std::slice::from_ref(&checked),
+                &before,
+                &pi,
+                &mut budget()?,
+            )
+            .is_err_and(|fault| fault.kind
+                == crate::FaultKind::Invalid(crate::InvalidCode::UnsupportedCertificate))
+        );
+        assert!(
+            check_outer_growth_tail(&cas, &request, &checked, &before, &pi, &mut budget()?)
+                .is_err()
+        );
+        let foreign = Cas::new(Limits::blind_cubic())?;
+        assert!(
+            check_outer_growth_tail(&foreign, &request, &checked, &begin, &pi, &mut budget()?)
+                .is_err()
+        );
+        Ok(())
+    }
+
     /// ´test:unit:lc-future-ray-graph-owner-and-context´
     #[test]
     fn checked_ray_refuses_foreign_receipt_and_context() -> TestResult {
