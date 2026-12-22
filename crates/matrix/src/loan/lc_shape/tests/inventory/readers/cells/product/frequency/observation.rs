@@ -31,12 +31,12 @@ struct Snapshot<P: Scalar> {
     image: Result<Image<P>, String>,
     /// Actual account delta.
     work: u64,
-    /// Actual companion loads and scalar kernel entries.
-    native: [usize; 2],
+    /// Typed refusal family from the actual public result.
+    refusal: Option<&'static str>,
 }
 
 /// Every demand retains joined Ready/Invalid/Undecided/refused attempts and literal tariffs.
-/// Disabled observation preserves values, errors, all budget dimensions and native activity.
+/// Disabled observation preserves values, typed refusals and all budget dimensions.
 /// ´test:unit:loan-lc-sign-attempt-outcomes´
 #[test]
 fn loan_lc_sign_attempt_outcomes() -> TestResult {
@@ -82,7 +82,7 @@ fn case_run<P: Scalar + 'static>(case: usize, demand: LcQuantityDemand) -> TestR
     let mut other = ExecutionAccount::new(Budget::new(Limits::default())?)?;
     let original = account.usage();
     let selected = if case == 8 { &mut other } else { &mut account };
-    let (required, _, _) = spec(demand);
+    let required = work_spec(demand);
     if case == 9 {
         let spend = selected.limits().work - selected.usage().work - (required - 1);
         selected.ledger.work(spend, crate::loan::AT)?;
@@ -91,7 +91,9 @@ fn case_run<P: Scalar + 'static>(case: usize, demand: LcQuantityDemand) -> TestR
     let mut attempts = Vec::new();
     for enabled in [true, false, true] {
         let injection = crate::loan::fault::Injection::after(0);
-        let (snapshot, records) = subscriber::measured(enabled, || {
+        crate::loan::fault::reset_reads();
+        crate::loan::fault::reset_scalars();
+        let run = || {
             sample(
                 &cells,
                 if case == 10 { None } else { Some(&prelude) },
@@ -99,13 +101,26 @@ fn case_run<P: Scalar + 'static>(case: usize, demand: LcQuantityDemand) -> TestR
                 if case == 7 { 12 } else { 3 },
                 demand,
             )
-        });
+        };
+        let (snapshot, records) = if enabled {
+            let (snapshot, records) = subscriber::measured(run);
+            (snapshot, Some(records))
+        } else {
+            (subscriber::disabled(run), None)
+        };
+        if case >= 6 {
+            assert_eq!(
+                [crate::loan::fault::reads(), crate::loan::fault::scalars()],
+                [0; 2]
+            );
+        }
         assert_eq!(crate::loan::fault::Injection::attempts(), 0);
         drop(injection);
-        let records = records
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if enabled {
+        if let Some(records) = records {
+            let records = records
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            records.assert_complete();
             attempts.push(evidence::check(
                 &records,
                 case,
@@ -114,11 +129,8 @@ fn case_run<P: Scalar + 'static>(case: usize, demand: LcQuantityDemand) -> TestR
                 &references,
                 &inventory,
             )?);
-        } else {
-            assert!(records.spans.is_empty());
-            assert!(records.events.is_empty());
+            drop(records);
         }
-        drop(records);
         if let Some(previous) = &previous {
             assert_eq!(&snapshot, previous);
         }
@@ -160,11 +172,25 @@ fn sample<P: Scalar + 'static>(
     cell: usize,
     demand: LcQuantityDemand,
 ) -> Snapshot<P> {
-    crate::loan::fault::reset_reads();
-    crate::loan::fault::reset_scalars();
     let mut before = account.usage();
-    let image = cells
-        .read_requested(cell, demand, prelude, account)
+    let result = cells.read_requested(cell, demand, prelude, account);
+    let refusal = match &result {
+        Err(crate::LcProductError::Kernel(_)) => Some("arithmetic"),
+        Err(crate::LcProductError::Loan(crate::LoanError::CoverageMismatch)) => Some("coverage"),
+        Err(crate::LcProductError::Loan(crate::LoanError::LayoutMismatch)) => {
+            Some("capacity-or-layout")
+        }
+        Err(crate::LcProductError::Loan(crate::LoanError::ForeignAccount)) => {
+            Some("foreign-account")
+        }
+        Err(crate::LcProductError::Loan(crate::LoanError::Budget(_))) => Some("budget"),
+        Err(crate::LcProductError::Loan(crate::LoanError::UnsupportedContract)) => {
+            Some("unsupported-contract")
+        }
+        Err(other) => panic!("unexpected refusal: {other:?}"),
+        Ok(_) => None,
+    };
+    let image = result
         .map(|result| {
             let (tau, rate) = match result.state() {
                 LcRequestedState::Ready { tau, rate, .. } => (Some(tau), rate),
@@ -187,7 +213,7 @@ fn sample<P: Scalar + 'static>(
     Snapshot {
         image,
         work,
-        native: [crate::loan::fault::reads(), crate::loan::fault::scalars()],
+        refusal,
     }
 }
 fn state<P: Scalar>(state: LcRequestedState<P>) -> String {
@@ -198,7 +224,7 @@ fn state<P: Scalar>(state: LcRequestedState<P>) -> String {
     }
 }
 
-/// Literal independent request inventory and complete-call expectations.
+/// Literal independent request inventory.
 pub(super) const DEMANDS: [LcQuantityDemand; 7] = [
     LcQuantityDemand::Omega,
     LcQuantityDemand::Frequency,
@@ -208,15 +234,39 @@ pub(super) const DEMANDS: [LcQuantityDemand; 7] = [
     LcQuantityDemand::FrequencyPeriod,
     LcQuantityDemand::All,
 ];
-/// Literal tariffs and scalar entries do not use the production dependency calculation.
-pub(super) const fn spec(demand: LcQuantityDemand) -> (u64, usize, &'static str) {
+/// Literal Work tariffs do not use the production dependency calculation.
+pub(super) const fn work_spec(demand: LcQuantityDemand) -> u64 {
     match demand {
-        LcQuantityDemand::Omega => (43, 3, "omega"),
-        LcQuantityDemand::Frequency => (45, 4, "frequency"),
-        LcQuantityDemand::Period => (44, 3, "period"),
-        LcQuantityDemand::OmegaFrequency => (45, 4, "omega-frequency"),
-        LcQuantityDemand::OmegaPeriod => (45, 4, "omega-period"),
-        LcQuantityDemand::FrequencyPeriod => (46, 5, "frequency-period"),
-        LcQuantityDemand::All => (46, 5, "omega-frequency-period"),
+        LcQuantityDemand::Omega => 43,
+        LcQuantityDemand::Frequency
+        | LcQuantityDemand::OmegaFrequency
+        | LcQuantityDemand::OmegaPeriod => 45,
+        LcQuantityDemand::Period => 44,
+        LcQuantityDemand::FrequencyPeriod | LcQuantityDemand::All => 46,
     }
+}
+/// Literal scalar-kernel entries for the native boundary controls.
+const fn kernel_spec(demand: LcQuantityDemand) -> usize {
+    match demand {
+        LcQuantityDemand::Omega | LcQuantityDemand::Period => 3,
+        LcQuantityDemand::Frequency
+        | LcQuantityDemand::OmegaFrequency
+        | LcQuantityDemand::OmegaPeriod => 4,
+        LcQuantityDemand::FrequencyPeriod | LcQuantityDemand::All => 5,
+    }
+}
+pub(super) const fn label(demand: LcQuantityDemand) -> &'static str {
+    match demand {
+        LcQuantityDemand::Omega => "omega",
+        LcQuantityDemand::Frequency => "frequency",
+        LcQuantityDemand::Period => "period",
+        LcQuantityDemand::OmegaFrequency => "omega-frequency",
+        LcQuantityDemand::OmegaPeriod => "omega-period",
+        LcQuantityDemand::FrequencyPeriod => "frequency-period",
+        LcQuantityDemand::All => "omega-frequency-period",
+    }
+}
+/// Work, scalar-kernel and label columns for the native boundary controls.
+pub(super) const fn spec(demand: LcQuantityDemand) -> (u64, usize, &'static str) {
+    (work_spec(demand), kernel_spec(demand), label(demand))
 }

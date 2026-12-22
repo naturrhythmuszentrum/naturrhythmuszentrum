@@ -10,6 +10,7 @@ use tracing::{
     field::{Field, Visit},
     span::{Attributes, Id, Record},
 };
+pub(super) static DISPATCHERS: Mutex<()> = Mutex::new(());
 
 /// Captured structured fields with the original entered parent and Work interval.
 #[derive(Default, Debug)]
@@ -49,12 +50,10 @@ pub(super) struct Records {
     pub(super) events: Vec<Entry>,
     /// Synchronous entered stack, including nested Work phases.
     stack: Vec<u64>,
+    pub(super) lost: bool,
 }
-/// A current-dispatcher toggle tests observation without changing production calls.
 struct Observer {
-    /// All observation is disabled when false.
-    enabled: bool,
-    /// Test-owned bounded-by-fixture storage.
+    /// Test-owned bounded storage.
     records: Arc<Mutex<Records>>,
 }
 impl Observer {
@@ -67,7 +66,7 @@ impl Observer {
 }
 impl Subscriber for Observer {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        self.enabled && matches!(metadata.target(), "nrz::lc" | "nrz::work")
+        matches!(metadata.target(), "nrz::lc" | "nrz::work")
     }
     fn register_callsite(
         &self,
@@ -86,6 +85,10 @@ impl Subscriber for Observer {
             ..Entry::default()
         };
         attributes.record(&mut entry);
+        if records.spans.len() >= 256 {
+            records.lost = true;
+            return Id::from_u64(257);
+        }
         records.spans.push(entry);
         Id::from_u64(
             u64::try_from(records.spans.len())
@@ -94,12 +97,14 @@ impl Subscriber for Observer {
         )
     }
     fn record(&self, id: &Id, values: &Record<'_>) {
-        if let Some(entry) = self
-            .records()
+        let mut records = self.records();
+        if let Some(entry) = records
             .spans
             .get_mut(usize::try_from(id.into_u64() - 1).unwrap_or(usize::MAX))
         {
             values.record(entry);
+        } else {
+            records.lost = true;
         }
     }
     fn event(&self, event: &Event<'_>) {
@@ -113,25 +118,63 @@ impl Subscriber for Observer {
             ..Entry::default()
         };
         event.record(&mut entry);
-        records.events.push(entry);
+        if records.events.len() >= 256 {
+            records.lost = true;
+        } else {
+            records.events.push(entry);
+        }
     }
     fn record_follows_from(&self, _id: &Id, _follows: &Id) {}
     fn enter(&self, id: &Id) {
-        self.records().stack.push(id.into_u64());
+        let mut records = self.records();
+        if let Some(entry) = records
+            .spans
+            .get_mut(usize::try_from(id.into_u64() - 1).unwrap_or(usize::MAX))
+        {
+            if let Some(work) = entry.work {
+                entry.work = Some([work[1]; 2]);
+            }
+            records.stack.push(id.into_u64());
+        } else {
+            records.lost = true;
+        }
     }
     fn exit(&self, id: &Id) {
-        assert_eq!(self.records().stack.pop(), Some(id.into_u64()));
+        let mut records = self.records();
+        if records.stack.pop() != Some(id.into_u64()) {
+            records.lost = true;
+        }
+        if records
+            .spans
+            .get(usize::try_from(id.into_u64() - 1).unwrap_or(usize::MAX))
+            .is_none()
+        {
+            records.lost = true;
+        }
     }
 }
 /// Run the unchanged production path under one scoped current dispatcher.
-pub(super) fn measured<T>(enabled: bool, run: impl FnOnce() -> T) -> (T, Arc<Mutex<Records>>) {
+pub(super) fn measured<T>(run: impl FnOnce() -> T) -> (T, Arc<Mutex<Records>>) {
+    let _guard = DISPATCHERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let records = Arc::new(Mutex::new(Records::default()));
     let observer = Observer {
-        enabled,
         records: Arc::clone(&records),
     };
-    (
-        crate::observer_dispatch::with_observer(observer, run),
-        records,
-    )
+    let result = crate::observer_dispatch::with_observer(observer, run);
+    (result, records)
+}
+/// Run the same production path with observation disabled.
+pub(super) fn disabled<T>(run: impl FnOnce() -> T) -> T {
+    let _guard = DISPATCHERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    tracing::subscriber::with_default(tracing::subscriber::NoSubscriber::default(), run)
+}
+impl Records {
+    pub(super) fn assert_complete(&self) {
+        assert!(!self.lost);
+        assert_eq!(self.stack, [] as [u64; 0]);
+    }
 }

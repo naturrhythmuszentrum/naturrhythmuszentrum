@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Literal outcomes and independently obtained publication receipts check trace evidence.
 
-use super::{Snapshot, TestResult, subscriber::Records};
+use super::{
+    Snapshot, TestResult,
+    subscriber::{Entry, Records},
+};
 use crate::{HostChannel, LcInputInventory, LcShapeTile};
 use nrz_scalar::Scalar;
 
@@ -14,18 +17,29 @@ pub(super) fn check<P: Scalar + 'static>(
     tiles: &[&LcShapeTile<'_, P>],
     inventory: &LcInputInventory<P, 5>,
 ) -> TestResult<u64> {
-    let (required, kernels, label) = super::spec(demand);
+    let required = super::work_spec(demand);
+    let label = super::label(demand);
     let work = if matches!(case, 8 | 9) { 0 } else { required };
-    let native = match case {
-        0 => [15, kernels],
-        1 | 2 | 4 => [15, 0],
-        3 | 5 => [15, 1],
-        _ => [0, 0],
-    };
     assert_eq!(snapshot.work, work);
-    assert_eq!(snapshot.native, native);
-    assert_eq!(records.events.len(), 7);
-    let barrier = records.spans.first().ok_or("barrier")?;
+    assert_eq!(
+        snapshot.refusal,
+        match case {
+            5 => Some("arithmetic"),
+            6 => Some("coverage"),
+            7 => Some("capacity-or-layout"),
+            8 => Some("foreign-account"),
+            9 => Some("budget"),
+            10 => Some("unsupported-contract"),
+            _ => None,
+        }
+    );
+    let (barrier_index, barrier) = records
+        .spans
+        .iter()
+        .enumerate()
+        .find(|(_, span)| span.name == "nrz.barrier")
+        .ok_or("barrier")?;
+    let barrier_id = u64::try_from(barrier_index + 1)?;
     assert_eq!(barrier.name, "nrz.barrier");
     assert_eq!(barrier.fields["family"], "lc");
     assert_eq!(barrier.fields["revision"], "2");
@@ -50,36 +64,72 @@ pub(super) fn check<P: Scalar + 'static>(
     assert_ne!(attempt, 0);
     let interval = barrier.work.ok_or("barrier work")?;
     assert_eq!(interval[1] - interval[0], work);
-    assert_eq!(records.spans.len(), if case == 8 { 1 } else { 2 });
-    if case != 8 {
-        let phase = &records.spans[1];
-        assert_eq!(phase.name, "nrz.work.phase");
-        assert_eq!(phase.parent, Some(1));
+    if case == 8 {
+        assert!(
+            records
+                .spans
+                .iter()
+                .all(|span| span.name != "nrz.work.phase")
+        );
+    } else {
+        let phase = records
+            .spans
+            .iter()
+            .find(|span| {
+                span.name == "nrz.work.phase"
+                    && span
+                        .fields
+                        .get("operation")
+                        .is_some_and(|operation| operation == "LC requested quantities")
+            })
+            .ok_or("work phase")?;
+        assert_eq!(phase.parent, Some(barrier_id));
         let interval = phase.work.ok_or("phase work")?;
         assert_eq!(interval[1] - interval[0], work);
-        assert!(phase.fields.contains_key("ledger"));
+        assert_ne!(phase.fields["ledger"], "0");
     }
+    assert!(!records.events.is_empty());
     for event in &records.events {
-        assert_eq!(event.parent, Some(1));
+        assert_eq!(event.parent, Some(barrier_id));
         assert_eq!(event.fields["attempt"], attempt.to_string());
     }
-    let first = &records.events[0];
-    assert_eq!(first.name, "nrz.decision");
-    assert_eq!(first.fields["outcome"], "attempted");
-    assert_eq!(first.fields["work"], interval[0].to_string());
-    claims(records, tiles, inventory)?;
-    terminal(records, case, snapshot)?;
+    let decisions: Vec<_> = records
+        .events
+        .iter()
+        .filter(|event| event.name == "nrz.decision")
+        .collect();
+    let [attempted, last] = decisions.as_slice() else {
+        return Err("one attempted and one terminal decision".into());
+    };
+    assert_eq!(attempted.fields["outcome"], "attempted");
+    assert_eq!(attempted.fields["work"], interval[0].to_string());
+    claims(records, attempt, tiles, inventory)?;
+    terminal(last, barrier, case, snapshot)?;
     Ok(attempt)
 }
 
 /// Every current publication, including the unused repeated role, has its exact original schema.
 fn claims<P: Scalar + 'static>(
     records: &Records,
+    attempt: u64,
     tiles: &[&LcShapeTile<'_, P>],
     inventory: &LcInputInventory<P, 5>,
 ) -> TestResult {
-    for (position, (event, tile)) in records.events[1..6].iter().zip(tiles).enumerate() {
-        assert_eq!(event.name, "nrz.claim");
+    let claims: Vec<_> = records
+        .events
+        .iter()
+        .filter(|event| {
+            event.name == "nrz.claim" && event.fields.get("attempt") == Some(&attempt.to_string())
+        })
+        .collect();
+    assert_eq!(claims.len(), tiles.len());
+    for (position, tile) in tiles.iter().enumerate() {
+        let matched: Vec<_> = claims
+            .iter()
+            .filter(|event| event.fields.get("position") == Some(&position.to_string()))
+            .collect();
+        assert_eq!(matched.len(), 1);
+        let event = matched[0];
         assert_eq!(event.fields["position"], position.to_string());
         assert_eq!(
             event.fields["schema"],
@@ -109,7 +159,8 @@ fn claims<P: Scalar + 'static>(
 
 /// Literal conclusions distinguish domain outcomes from capability, availability and budget refusal.
 fn terminal<P: Scalar + 'static>(
-    records: &Records,
+    event: &Entry,
+    barrier: &Entry,
     case: usize,
     snapshot: &Snapshot<P>,
 ) -> TestResult {
@@ -146,8 +197,6 @@ fn terminal<P: Scalar + 'static>(
         9 => ("refused", "none", "budget", "none"),
         _ => ("refused", "none", "unsupported-contract", "none"),
     };
-    let event = &records.events[6];
-    assert_eq!(event.name, "nrz.decision");
     for (field, value) in [
         ("outcome", outcome),
         ("target", target),
@@ -156,11 +205,11 @@ fn terminal<P: Scalar + 'static>(
     ] {
         assert_eq!(event.fields[field], value);
     }
-    assert_eq!(records.spans[0].fields["outcome"], outcome);
-    assert_eq!(records.spans[0].fields["reason"], reason);
+    assert_eq!(barrier.fields["outcome"], outcome);
+    assert_eq!(barrier.fields["reason"], reason);
     assert_eq!(
         event.fields["work"],
-        records.spans[0].work.ok_or("final work")?[1].to_string()
+        barrier.work.ok_or("final work")?[1].to_string()
     );
     if case < 5 {
         let image = snapshot

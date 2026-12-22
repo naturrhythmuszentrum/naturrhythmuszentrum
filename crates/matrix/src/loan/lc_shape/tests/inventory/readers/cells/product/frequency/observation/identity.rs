@@ -107,7 +107,7 @@ pub(super) fn observe<P: Scalar + 'static>(
         .readers(heap, &references, account)?
         .into_cells(account)?
         .into_product(positions, account)?;
-    let (snapshot, records) = subscriber::measured(true, || {
+    let (snapshot, records) = subscriber::measured(|| {
         sample(
             &cells,
             Some(prelude),
@@ -117,7 +117,6 @@ pub(super) fn observe<P: Scalar + 'static>(
         )
     });
     assert_eq!(snapshot.work, 46);
-    assert_eq!(snapshot.native, [15, 5]);
     assert_eq!(
         snapshot.image.as_ref().map_err(|_| "ready image")?.state,
         "Ready"
@@ -125,20 +124,52 @@ pub(super) fn observe<P: Scalar + 'static>(
     let records = records
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let barrier = &records.spans[0];
+    records.assert_complete();
+    let (barrier_index, barrier) = records
+        .spans
+        .iter()
+        .enumerate()
+        .find(|(_, span)| span.name == "nrz.barrier")
+        .ok_or("barrier")?;
     assert_eq!(barrier.fields["inductance"], positions[0].to_string());
+    let attempt = barrier.fields["attempt"].clone();
+    let mut claims: Vec<_> = records
+        .events
+        .iter()
+        .filter(|event| event.name == "nrz.claim" && event.fields.get("attempt") == Some(&attempt))
+        .map(|event| {
+            assert_eq!(
+                event.parent,
+                Some(u64::try_from(barrier_index + 1).expect("span identity"))
+            );
+            event.fields.clone()
+        })
+        .collect();
+    claims.sort_by_key(|claim| {
+        claim
+            .get("position")
+            .and_then(|position| position.parse::<usize>().ok())
+    });
+    assert_eq!(claims.len(), 5);
+    for (position, claim) in claims.iter().enumerate() {
+        assert_eq!(claim["position"], position.to_string());
+    }
     let closure = Closure {
         schema: barrier.fields["schema"].clone(),
-        claims: records
-            .events
-            .iter()
-            .filter(|event| event.name == "nrz.claim")
-            .map(|event| event.fields.clone())
-            .collect(),
+        claims,
         snapshot,
-        attempt: barrier.fields["attempt"].clone(),
+        attempt,
     };
-    assert_eq!(closure.claims.len(), 5);
     drop(records);
+    let disabled = subscriber::disabled(|| {
+        sample(
+            &cells,
+            Some(prelude),
+            account,
+            3,
+            crate::LcQuantityDemand::All,
+        )
+    });
+    assert_eq!(disabled, closure.snapshot);
     Ok(closure)
 }
