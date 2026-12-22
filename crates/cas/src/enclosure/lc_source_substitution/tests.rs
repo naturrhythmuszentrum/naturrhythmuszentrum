@@ -29,6 +29,220 @@ fn ledger() -> Result<Budget, Fault> {
     Budget::new(Limits::default())
 }
 
+/// A shared original closure counts repeated source uses without re-expanding nodes.
+#[test]
+fn indexed_substitution_original_measure() -> TestResult {
+    let (mut cas, request) = source_request_fixture(Tag::MappedCover)?;
+    let root = cas.construct_lc_root(&request.root, &mut ledger()?)?;
+    let measured = crate::wire_build::measure_originals(
+        &cas,
+        request.root.handles().chain(request.handles()),
+        2,
+        &mut ledger()?,
+    )?;
+    let proof_bytes = cas.lc_root_wire(&root.judgment, &mut ledger()?)?.len() as u64;
+    assert_eq!(
+        (
+            measured.vertices,
+            measured.incidences,
+            measured.rational_bits,
+            proof_bytes
+        ),
+        (30, 112, 5, 7_036)
+    );
+    assert_eq!(1 + measured.remainder(proof_bytes)?, 7_184);
+    let mut exact = Budget::new(Limits {
+        work: 7_184,
+        ..Limits::default()
+    })?;
+    let query =
+        crate::exact_cache::discover("substitution", &mut exact, |_| Ok((measured, proof_bytes)))?;
+    assert_eq!(exact.usage().work, 7_184);
+    let mut short = Budget::new(Limits {
+        work: 7_183,
+        ..Limits::default()
+    })?;
+    assert!(
+        crate::exact_cache::discover("substitution", &mut short, |_| {
+            Ok((measured, proof_bytes))
+        })
+        .is_err()
+    );
+    assert_eq!(short.usage().work, 1);
+    let mut retention = Budget::new(Limits {
+        work: 7_184,
+        ..Limits::default()
+    })?;
+    query.retain("substitution", &mut retention)?;
+    assert_eq!(retention.usage().work, 7_184);
+    let mut short_retention = Budget::new(Limits {
+        work: 7_183,
+        ..Limits::default()
+    })?;
+    assert!(query.retain("substitution", &mut short_retention).is_err());
+    assert_eq!(short_retention.usage().work, 1);
+    let mut repeated = request.clone();
+    repeated.constraints.push(request.constraints[0].clone());
+    let shared = crate::wire_build::measure_originals(
+        &cas,
+        repeated.root.handles().chain(repeated.handles()),
+        2,
+        &mut ledger()?,
+    )?;
+    assert_eq!(shared.vertices, measured.vertices);
+    assert_eq!(shared.incidences, measured.incidences + 1);
+    assert_eq!(shared.rational_bits, measured.rational_bits);
+    Ok(())
+}
+
+/// Mirrored cache observation leaves both indexed families' results and charges unchanged.
+#[expect(
+    clippy::too_many_lines,
+    reason = "both indexed families share one observer comparison"
+)]
+#[test]
+fn indexed_cache_observer_equivalence() -> TestResult {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tracing::metadata::Metadata;
+    use tracing::span::{Attributes, Id, Record};
+    use tracing::subscriber::Interest;
+    use tracing::{Event, Subscriber};
+
+    struct CacheSubscriber(Arc<AtomicBool>);
+    impl Subscriber for CacheSubscriber {
+        fn register_callsite(&self, metadata: &'static Metadata<'static>) -> Interest {
+            if self.enabled(metadata) {
+                Interest::sometimes()
+            } else {
+                Interest::never()
+            }
+        }
+        fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+            metadata.target() == "nrz::work"
+                && (metadata.name().starts_with("nrz.cache.")
+                    || metadata.name().starts_with("nrz.root."))
+        }
+        fn new_span(&self, _: &Attributes<'_>) -> Id {
+            Id::from_u64(1)
+        }
+        fn record(&self, _: &Id, _: &Record<'_>) {}
+        fn record_follows_from(&self, _: &Id, _: &Id) {}
+        fn event(&self, event: &Event<'_>) {
+            if event.metadata().name().starts_with("nrz.cache.") {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+        fn enter(&self, _: &Id) {}
+        fn exit(&self, _: &Id) {}
+    }
+    let (mut plain, request) = source_request_fixture(Tag::MappedCover)?;
+    let (mut watched, watched_request) = source_request_fixture(Tag::MappedCover)?;
+    let mut plain_session = ExactCacheSession::new();
+    let mut watched_session = ExactCacheSession::new();
+    let mut plain_warm = ExactWarmIndex::new();
+    let mut watched_warm = ExactWarmIndex::new();
+    let mut plain_budget = ledger()?;
+    let mut watched_budget = ledger()?;
+    let plain_result = crate::testing::work_trace::without_observation(|| -> TestResult<_> {
+        let root = plain.construct_lc_root_indexed_with_warm(
+            &mut plain_session,
+            &mut plain_warm,
+            &request.root,
+            &mut plain_budget,
+        )?;
+        let substitution = plain.construct_lc_source_substitution_indexed_with_warm(
+            &mut plain_session,
+            &mut plain_warm,
+            &request,
+            &root,
+            &mut plain_budget,
+        )?;
+        Ok((
+            root.probe_receipt()
+                .ok_or("root probes")?
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+            substitution
+                .probe_receipt()
+                .ok_or("substitution probes")?
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+        ))
+    });
+    let plain_probes = plain_result?;
+    let seen = Arc::new(AtomicBool::new(false));
+    let _guard = crate::testing::work_trace::dispatcher_guard();
+    let watched_probes = tracing::subscriber::with_default(
+        CacheSubscriber(Arc::clone(&seen)),
+        || -> TestResult<_> {
+            tracing::callsite::rebuild_interest_cache();
+            let root = watched.construct_lc_root_indexed_with_warm(
+                &mut watched_session,
+                &mut watched_warm,
+                &watched_request.root,
+                &mut watched_budget,
+            )?;
+            let substitution = watched.construct_lc_source_substitution_indexed_with_warm(
+                &mut watched_session,
+                &mut watched_warm,
+                &watched_request,
+                &root,
+                &mut watched_budget,
+            )?;
+            Ok((
+                root.probe_receipt()
+                    .ok_or("root probes")?
+                    .iter()
+                    .copied()
+                    .collect::<Vec<_>>(),
+                substitution
+                    .probe_receipt()
+                    .ok_or("substitution probes")?
+                    .iter()
+                    .copied()
+                    .collect::<Vec<_>>(),
+            ))
+        },
+    )?;
+    assert!(seen.load(Ordering::Relaxed));
+    assert_eq!(plain_probes, watched_probes);
+    assert_eq!(plain_budget.usage(), watched_budget.usage());
+    assert_eq!(plain.counts(), watched.counts());
+    assert_eq!(plain_session.len(), watched_session.len());
+    assert_eq!(plain_warm.len(), watched_warm.len());
+    Ok(())
+}
+
+/// A session hit pays one reached warm retention after discovery.
+#[test]
+fn indexed_session_hit_promotes_to_warm() -> TestResult {
+    let (mut cas, request) = source_request_fixture(Tag::MappedCover)?;
+    let mut session = ExactCacheSession::new();
+    let root = cas.construct_lc_root_indexed(&mut session, &request.root, &mut ledger()?)?;
+    cas.construct_lc_source_substitution_indexed(&mut session, &request, &root, &mut ledger()?)?;
+    let mut warm = ExactWarmIndex::new();
+    let mut root_budget = ledger()?;
+    cas.construct_lc_root_indexed_with_warm(
+        &mut session,
+        &mut warm,
+        &request.root,
+        &mut root_budget,
+    )?;
+    assert_eq!(root_budget.usage().work, 143_663);
+    let mut sub_budget = ledger()?;
+    cas.construct_lc_source_substitution_indexed_with_warm(
+        &mut session,
+        &mut warm,
+        &request,
+        &root,
+        &mut sub_budget,
+    )?;
+    assert_eq!(sub_budget.usage().work, 176_612);
+    Ok(())
+}
+
 /// The admitted scalar parameter sort.
 fn real() -> Sort {
     Sort::Value(AtomicSort::Scalar(Field::Real))
@@ -346,7 +560,7 @@ fn exact_cache_root_mutable_second_preparation() -> TestResult {
     assert_eq!(session.len(), 1);
     assert_eq!(session.last_serial(), first_serial);
     assert!(warm.usage().work < cold.usage().work);
-    assert_eq!(warm.usage().work, 163_995);
+    assert_eq!(warm.usage().work, 143_561);
     assert_eq!(session.retained_bytes(), 6_949);
     Ok(())
 }
@@ -376,12 +590,12 @@ fn exact_cache_substitution_mutable_second_preparation() -> TestResult {
             .map(|(_, receipt)| receipt.inclusive)
             .sum::<u64>()
     };
-    assert_eq!(phase_work("scope-key"), 154_897);
+    assert_eq!(phase_work("scope-key"), 148_171);
     assert_eq!(phase_work("root-proof-key"), 14_073);
-    assert_eq!(phase_work("proof-encoding-key"), 13_777);
-    assert_eq!(phase_work("probe"), 41_006);
+    assert_eq!(phase_work("proof-encoding-key"), 0);
+    assert_eq!(phase_work("probe"), 0);
     assert_eq!(phase_work("authentication"), 0);
-    assert_eq!(phase_work("copy"), 13_811);
+    assert_eq!(phase_work("copy"), 0);
     assert!(
         report
             .receipts
@@ -401,7 +615,7 @@ fn exact_cache_substitution_mutable_second_preparation() -> TestResult {
     assert_eq!(probes[0].reason, crate::exact_cache::ProbeReason::Kind);
     assert_eq!(probes[1].reason, crate::exact_cache::ProbeReason::Selected);
     assert!(warm.usage().work < cold.usage().work);
-    assert_eq!(warm.usage().work, 237_564);
+    assert_eq!(warm.usage().work, 169_428);
     assert_eq!(session.retained_bytes(), 13_778);
     Ok(())
 }
@@ -434,7 +648,7 @@ fn exact_cache_root_substitution_mutations() -> TestResult {
     let statement = wire::scope(&cas, &request, &mut ledger()?)?;
     assert!(
         session
-            .lookup(
+            .lookup_prepaid(
                 crate::exact_cache::Kind::Substitution,
                 &statement,
                 Some(b"wrong complete proof"),
@@ -454,6 +668,12 @@ fn exact_cache_root_substitution_mutations() -> TestResult {
     let readmitted = cas.construct_lc_root_indexed(&mut session, &request.root, &mut ledger()?)?;
     assert_eq!(readmitted.judgment, root.judgment);
     assert!(session.last_serial() > old_serial);
+    let mut other_request = request.root.clone();
+    other_request.positions[0] = 3;
+    let other_root = cas.construct_lc_root(&other_request, &mut ledger()?)?;
+    assert!(matches!(cas.construct_lc_source_substitution_indexed(
+        &mut session, &request, &other_root, &mut ledger()?,
+    ), Err(error) if matches!(error.kind, crate::FaultKind::Invalid(crate::InvalidCode::UnsupportedCertificate))));
     let foreign = source_fixture(Tag::Box)?.2;
     assert!(matches!(cas.construct_lc_source_substitution_indexed(
         &mut session, &request, &foreign, &mut ledger()?,
@@ -574,7 +794,7 @@ fn exact_cache_ordered_probes_batch_collision() -> TestResult {
     let mut one = ledger()?;
     assert!(
         session
-            .lookup(
+            .lookup_prepaid(
                 crate::exact_cache::Kind::Substitution,
                 &statement,
                 Some(b"wrong complete proof"),
@@ -592,7 +812,7 @@ fn exact_cache_ordered_probes_batch_collision() -> TestResult {
     let mut two = ledger()?;
     assert!(
         session
-            .lookup(
+            .lookup_prepaid(
                 crate::exact_cache::Kind::Substitution,
                 &statement,
                 Some(b"wrong complete proof"),
@@ -774,8 +994,8 @@ fn exact_cache_root_substitution_boundaries() -> TestResult {
         cas.construct_lc_source_substitution_indexed(&mut session, &request, &root, &mut short,)
             .is_err()
     );
-    assert_eq!(work, 237_564);
-    assert_eq!(short.usage().work, 223_760);
+    assert_eq!(work, 169_428);
+    assert_eq!(short.usage().work, 162_399);
     assert_eq!(cas.counts(), before);
     let output = cas
         .retained_judgment_bytes()
@@ -819,8 +1039,8 @@ fn exact_cache_root_substitution_boundaries() -> TestResult {
         cas.construct_lc_root_indexed(&mut session, &request.root, &mut root_short)
             .is_err()
     );
-    assert_eq!(root_work, 163_995);
-    assert_eq!(root_short.usage().work, 157_157);
+    assert_eq!(root_work, 143_561);
+    assert_eq!(root_short.usage().work, 143_564);
 
     check_crowded_byte_limits(&mut cas, &request, &root, &mut session, output, work)?;
     Ok(())
@@ -847,7 +1067,7 @@ fn exact_cache_warm_before_store_and_eviction() -> TestResult {
     let serial = warm.last_serial();
     let mut both_hit = ledger()?;
     cas.construct_lc_root_indexed_with_warm(&mut session, &mut warm, &request.root, &mut both_hit)?;
-    assert_eq!(both_hit.usage().work, 163_995);
+    assert_eq!(both_hit.usage().work, 143_561);
     assert_eq!(warm.len(), 1);
     assert_eq!(warm.last_serial(), serial);
     let mut fresh = ExactCacheSession::new();
@@ -872,14 +1092,14 @@ fn exact_cache_warm_before_store_and_eviction() -> TestResult {
     assert_eq!(warm.len(), 1);
     assert!(warm.unpin(serial.ok_or("missing warm serial")?));
     let scope = wire::scope(&cas, &request, &mut ledger()?)?;
-    let mut short = Budget::new(Limits {
+    let short = Budget::new(Limits {
         payload_bytes: 13_374,
         staged_payload_bytes: 13_469,
         output_bytes: 6_305,
         ..Limits::default()
     })?;
     let fault = warm
-        .reserve(&scope, &mut short)
+        .reserve_prepaid(&scope, &short, 0, 0)
         .expect_err("one below physical staged peak");
     assert!(matches!(
         fault.kind,
@@ -888,14 +1108,14 @@ fn exact_cache_warm_before_store_and_eviction() -> TestResult {
             ..
         }
     ));
-    let mut short_residence = Budget::new(Limits {
+    let short_residence = Budget::new(Limits {
         payload_bytes: 13_373,
         staged_payload_bytes: 13_470,
         output_bytes: 6_305,
         ..Limits::default()
     })?;
     let fault = warm
-        .reserve(&scope, &mut short_residence)
+        .reserve_prepaid(&scope, &short_residence, 0, 0)
         .expect_err("one below physical retained backing");
     assert!(matches!(
         fault.kind,
@@ -904,13 +1124,16 @@ fn exact_cache_warm_before_store_and_eviction() -> TestResult {
             ..
         }
     ));
-    let mut exact = Budget::new(Limits {
+    let exact = Budget::new(Limits {
         payload_bytes: 13_374,
         staged_payload_bytes: 13_470,
         output_bytes: 6_305,
         ..Limits::default()
     })?;
-    assert_eq!(warm.reserve(&scope, &mut exact)?.staged_bytes(), 6_305);
+    assert_eq!(
+        warm.reserve_prepaid(&scope, &exact, 0, 0)?.staged_bytes(),
+        6_305
+    );
     cas.construct_lc_source_substitution_indexed_with_warm(
         &mut substitution,
         &mut warm,
@@ -1023,7 +1246,7 @@ fn exact_cache_warm_late_publication_refusal() -> TestResult {
     assert_eq!(warm.last_evicted_serial(), None);
     assert!(warm.pinned_for_test(1));
     let scope = wire::scope(&cas, &request, &mut ledger()?)?;
-    let proposal = warm.reserve(&scope, &mut ledger()?)?;
+    let proposal = warm.reserve_prepaid(&scope, &ledger()?, 0, 0)?;
     proposal.admit(
         Kind::Substitution,
         Arc::from([0_u8, 0_u8]),
@@ -1051,7 +1274,7 @@ fn exact_cache_warm_proposal_rollback() -> TestResult {
     warm.seed_unrelated(&cas, &root.judgment, 1)?;
     let former = warm.last_serial().ok_or("warm serial")?;
     let scope = wire::scope(&cas, &request, &mut ledger()?)?;
-    let proposal = warm.reserve(&scope, &mut ledger()?)?;
+    let proposal = warm.reserve_prepaid(&scope, &ledger()?, 0, 0)?;
     assert_eq!(proposal.staged_bytes(), 6_305);
     drop(proposal);
     assert!(
@@ -1203,15 +1426,15 @@ fn exact_cache_warm_byte_work_neighbors() -> TestResult {
     )?;
     let root_work = root_hit.usage().work;
     let sub_work = sub_hit.usage().work;
-    assert_eq!(root_cold.usage().work, 328_768);
-    assert_eq!(root_work, 163_995);
-    assert_eq!(sub_cold.usage().work, 294_156);
-    assert_eq!(sub_work, 237_564);
+    assert_eq!(root_cold.usage().work, 294_630);
+    assert_eq!(root_work, 143_561);
+    assert_eq!(sub_cold.usage().work, 240_533);
+    assert_eq!(sub_work, 169_428);
     assert_eq!(root_ordinary.usage().work, 150_865);
     assert_eq!(sub_ordinary.usage().work, 196_587);
     assert_eq!(warm.retained_bytes(), 13_794);
     let scope = wire::scope(&cas, &request, &mut ledger()?)?;
-    let mut exact_bytes = Budget::new(Limits {
+    let exact_bytes = Budget::new(Limits {
         payload_bytes: 6_933,
         staged_payload_bytes: 6_933,
         output_bytes: 6_837,
@@ -1220,35 +1443,47 @@ fn exact_cache_warm_byte_work_neighbors() -> TestResult {
     let mut local_warm = ExactWarmIndex::new();
     assert_eq!(
         local_warm
-            .reserve(&scope, &mut exact_bytes)?
+            .reserve_prepaid(&scope, &exact_bytes, 0, 0)?
             .retained_bytes(),
         6_837
     );
-    let mut short_bytes = Budget::new(Limits {
+    let short_bytes = Budget::new(Limits {
         payload_bytes: 6_933,
         staged_payload_bytes: 6_933,
         output_bytes: 6_836,
         ..Limits::default()
     })?;
-    assert!(local_warm.reserve(&scope, &mut short_bytes).is_err());
-    let mut short_payload = Budget::new(Limits {
+    assert!(
+        local_warm
+            .reserve_prepaid(&scope, &short_bytes, 0, 0)
+            .is_err()
+    );
+    let short_payload = Budget::new(Limits {
         payload_bytes: 6_932,
         staged_payload_bytes: 6_933,
         output_bytes: 6_837,
         ..Limits::default()
     })?;
-    assert!(local_warm.reserve(&scope, &mut short_payload).is_err());
-    let mut short_staged = Budget::new(Limits {
+    assert!(
+        local_warm
+            .reserve_prepaid(&scope, &short_payload, 0, 0)
+            .is_err()
+    );
+    let short_staged = Budget::new(Limits {
         payload_bytes: 6_933,
         staged_payload_bytes: 6_932,
         output_bytes: 6_837,
         ..Limits::default()
     })?;
-    assert!(local_warm.reserve(&scope, &mut short_staged).is_err());
+    assert!(
+        local_warm
+            .reserve_prepaid(&scope, &short_staged, 0, 0)
+            .is_err()
+    );
     let mut crowded_reserve = ExactWarmIndex::new();
     crowded_reserve.seed_unrelated(&cas, &request.targets[0], 64)?;
-    let mut crowded_budget = ledger()?;
-    crowded_reserve.reserve(&scope, &mut crowded_budget)?;
+    let crowded_budget = ledger()?;
+    crowded_reserve.reserve_prepaid(&scope, &crowded_budget, 0, 0)?;
     assert_eq!(crowded_budget.usage().work, exact_bytes.usage().work);
     for (work, root_call) in [(root_work, true), (sub_work, false)] {
         let mut exact = Budget::new(Limits {
@@ -1299,7 +1534,7 @@ fn exact_cache_warm_byte_work_neighbors() -> TestResult {
         assert!(refused);
         assert_eq!(
             short.usage().work,
-            if root_call { 157_157 } else { 223_760 }
+            if root_call { 143_564 } else { 162_399 }
         );
     }
     let root_peak = warm_staged_limit(|budget| {
@@ -1495,10 +1730,10 @@ fn lc_substitution_indexed_key_storage_peaks() -> TestResult {
         16_632
     );
 
-    for (work, expected, count) in [
-        (154_897, 55_435, 16),
-        (168_970, 72_067, 64),
-        (182_747, 79_372, 64),
+    for (phase, work, expected, count) in [
+        ("scope", 155_355, 55_435, 16),
+        ("root-proof-copy", 169_427, 72_067, 64),
+        ("proof-encoding-and-probes", 169_428, 92_971, 64),
     ] {
         let mut lower = 0_u64;
         let mut upper = Limits::default().staged_payload_bytes;
@@ -1516,8 +1751,8 @@ fn lc_substitution_indexed_key_storage_peaks() -> TestResult {
                 other => return Err(format!("unexpected key refusal: {other:?}").into()),
             }
         }
-        // The larger fixed index exposes the copy and encoded-key overlaps.
-        assert_eq!(upper, expected, "key phase at {work} Work");
+        // Encoding and lookup add no Work after the root-proof copy.
+        assert_eq!(upper, expected, "{phase} at {work} Work");
         assert!(matches!(
             attempt(upper, work, count)?,
             crate::FaultKind::Exhausted {
@@ -1557,20 +1792,20 @@ fn check_crowded_warm_history() -> TestResult {
     )?;
     assert_eq!(warm.history_len(), 1);
     let scope = wire::scope(&cas, &request, &mut ledger()?)?;
-    let mut empty_budget = ledger()?;
+    let empty_budget = ledger()?;
     let mut empty = ExactWarmIndex::new();
-    let empty_proposal = empty.reserve(&scope, &mut empty_budget)?;
+    let empty_proposal = empty.reserve_prepaid(&scope, &empty_budget, 0, 0)?;
     assert_eq!(empty_proposal.retained_bytes(), 6_305);
-    let mut budget = ledger()?;
-    let proposal = warm.reserve(&scope, &mut budget)?;
+    let budget = ledger()?;
+    let proposal = warm.reserve_prepaid(&scope, &budget, 0, 0)?;
     assert_eq!(proposal.retained_bytes(), 6_305);
-    assert_eq!(budget.usage().work, 6_306);
+    assert_eq!(budget.usage().work, 0);
     assert_eq!(empty_budget.usage().work, budget.usage().work);
     let mut many = ExactWarmIndex::with_limits(6_500, 3);
     many.seed_unrelated(&cas, &root.judgment, 3)?;
     assert!(many.pin(1));
-    let mut many_budget = ledger()?;
-    let many_proposal = many.reserve(&scope, &mut many_budget)?;
+    let many_budget = ledger()?;
+    let many_proposal = many.reserve_prepaid(&scope, &many_budget, 0, 0)?;
     assert_eq!(many_budget.usage().work, budget.usage().work);
     assert_eq!(many_proposal.staged_bytes(), 6_305);
     many_proposal.admit(
@@ -1583,13 +1818,31 @@ fn check_crowded_warm_history() -> TestResult {
     assert_eq!(many.last_evicted_serial(), Some(2));
     assert_eq!(many.len(), 2);
     assert!(many.unpin(1));
-    let mut short_work = Budget::new(Limits {
-        work: 6_305,
+    let measured = crate::wire_build::measure_originals(
+        &cas,
+        request.root.handles().chain(request.handles()),
+        2,
+        &mut ledger()?,
+    )?;
+    let proof_bytes = cas.lc_root_wire(&root.judgment, &mut ledger()?)?.len() as u64;
+    let retention_work = 1 + measured.remainder(proof_bytes)?;
+    assert_eq!(retention_work, 7_154);
+    let query = crate::exact_cache::discover("substitution", &mut ledger()?, |_| {
+        Ok((measured, proof_bytes))
+    })?;
+    let mut exact_work = Budget::new(Limits {
+        work: retention_work,
         ..Limits::default()
     })?;
-    assert!(
-        matches!(warm.reserve(&scope, &mut short_work), Err(error) if matches!(error.kind, crate::FaultKind::Exhausted { budget: crate::budget::BudgetKind::Work, .. }))
-    );
+    query.retain("warm", &mut exact_work)?;
+    assert_eq!(exact_work.usage().work, retention_work);
+    let mut short_work = Budget::new(Limits {
+        work: retention_work - 1,
+        ..Limits::default()
+    })?;
+    assert!(matches!(query.retain("warm", &mut short_work), Err(error)
+        if matches!(error.kind, crate::FaultKind::Exhausted { budget: crate::budget::BudgetKind::Work, .. })));
+    assert_eq!(short_work.usage().work, 1);
     assert_eq!(warm.history_len(), 1);
     Ok(())
 }

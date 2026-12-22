@@ -9,27 +9,16 @@ use crate::encoding::Encoder;
 use crate::wire_read::Reader;
 use crate::{Cas, Fault, InvalidCode};
 
-/// Bind every original slot to canonical syntax, including the complete conditional context.
-pub(super) fn scope(cas: &Cas, request: &Request, budget: &mut Budget) -> Result<Vec<u8>, Fault> {
-    let result = scope_with_charge(cas, request, budget, true);
-    tracing::event!(name: "nrz.root.wire", target: "nrz::work", tracing::Level::TRACE,
-        family = "lc-root", operation = "index", tariff_revision = 1_u8,
-        action = "scope-bytes", phase = "scope", unit = "bytes", attempt = 1_u64,
-        count = result.as_ref().map_or(0, Vec::len),
-        outcome = if result.is_ok() { "completed" } else { "refused" },
-        complete = result.is_ok(), loss = result.is_err());
-    result
-}
-
 /// Build the root-owned scope with its local entry and sink writes prepaid.
 pub(super) fn scope_prepaid(
     cas: &Cas,
     request: &Request,
     budget: &mut Budget,
+    operation: &'static str,
 ) -> Result<Vec<u8>, Fault> {
-    let result = scope_with_charge(cas, request, budget, false);
+    let result = scope_inner(cas, request, budget, operation);
     tracing::event!(name: "nrz.root.wire", target: "nrz::work", tracing::Level::TRACE,
-        family = "lc-root", operation = "root", tariff_revision = 1_u8,
+        family = "lc-root", operation, tariff_revision = 1_u8,
         action = "scope-bytes", phase = "scope", unit = "bytes", attempt = 1_u64,
         count = result.as_ref().map_or(0, Vec::len),
         outcome = if result.is_ok() { "completed" } else { "refused" },
@@ -37,21 +26,21 @@ pub(super) fn scope_prepaid(
     result
 }
 
-/// Keep the indexed cache prefix charged while permitting root prepayment.
-fn scope_with_charge(
+/// Mirror visited syntax after the prepaid scope has run.
+fn scope_inner(
     cas: &Cas,
     request: &Request,
     budget: &mut Budget,
-    charge_work: bool,
+    operation: &'static str,
 ) -> Result<Vec<u8>, Fault> {
     let mut visited = crate::wire_build::SyntaxVisits::default();
-    let result = scope_inner(cas, request, budget, charge_work, &mut visited);
+    let result = scope_records(cas, request, budget, &mut visited);
     for (action, count, unit) in [
         ("scope-records", visited.records, "records"),
         ("scope-references", visited.references, "references"),
     ] {
         tracing::event!(name: "nrz.root.wire", target: "nrz::work", tracing::Level::TRACE,
-            family = "lc-root", operation = if charge_work { "index" } else { "root" },
+            family = "lc-root", operation,
             tariff_revision = 1_u8, phase = "scope", action, count, unit,
             attempt = 1_u64, outcome = if result.is_ok() { "completed" } else { "refused" },
             complete = result.is_ok(), loss = count == u64::MAX);
@@ -60,11 +49,10 @@ fn scope_with_charge(
 }
 
 /// Count the records and references reached by ordinary charged syntax-key children.
-fn scope_inner(
+fn scope_records(
     cas: &Cas,
     request: &Request,
     budget: &mut Budget,
-    charge_work: bool,
     visited: &mut crate::wire_build::SyntaxVisits,
 ) -> Result<Vec<u8>, Fault> {
     super::capacity(request, budget)?;
@@ -77,9 +65,6 @@ fn scope_inner(
         .saturating_add(1)
         .saturating_mul(size_of::<Vec<u8>>() as u64);
     budget.check(BudgetKind::StagedPayloadBytes, headers, AT)?;
-    if charge_work {
-        budget.work(1, AT)?;
-    }
     let mut blobs = Vec::new();
     blobs
         .try_reserve_exact(count)
@@ -99,10 +84,7 @@ fn scope_inner(
         blobs.push(blob);
     }
     budget.with_retained_payload(live, AT, |budget| {
-        let mut out = Encoder::witness(budget, AT);
-        if !charge_work {
-            out = out.for_discovery();
-        }
+        let mut out = Encoder::witness(budget, AT).for_discovery();
         out.unsigned(u64::from(request.arithmetic))?;
         out.count(request.inputs.len())?;
         out.count(request.constraints.len())?;

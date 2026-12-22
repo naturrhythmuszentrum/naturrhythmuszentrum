@@ -23,7 +23,12 @@ fn lc_root_registered_composition_oracle() -> TestResult {
         replayed.request(&receiver.cas, &mut ledger()?)?,
         &receiver.request
     );
-    let scope = super::super::wire::scope(&receiver.cas, &receiver.request, &mut ledger()?)?;
+    let scope = super::super::wire::scope_prepaid(
+        &receiver.cas,
+        &receiver.request,
+        &mut ledger()?,
+        "root",
+    )?;
     let bytes = certificate.to_bytes(&mut ledger()?)?;
     let claim = super::super::wire::decode(&receiver.request, &scope, &bytes, &mut ledger()?)?;
     assert_eq!(claim.universal, expected_binders(&receiver.request));
@@ -146,7 +151,12 @@ fn lc_root_registered_native_antecedent_oracle() -> TestResult {
         .construct_lc_root(&source.request, &mut ledger()?)?;
     let certificate = receipt.certificate(&source.cas, &mut ledger()?)?;
     let mut receiver = fixture()?;
-    let scope = super::super::wire::scope(&receiver.cas, &receiver.request, &mut ledger()?)?;
+    let scope = super::super::wire::scope_prepaid(
+        &receiver.cas,
+        &receiver.request,
+        &mut ledger()?,
+        "root",
+    )?;
     let bytes = certificate.to_bytes(&mut ledger()?)?;
     let original = super::super::wire::decode(&receiver.request, &scope, &bytes, &mut ledger()?)?;
     let reencoded = super::super::wire::encode(&original, &scope, &mut ledger()?)?;

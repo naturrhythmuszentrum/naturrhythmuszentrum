@@ -4,6 +4,59 @@
 use super::super::service::Certificate;
 use super::*;
 
+/// Indexed discovery reserves unrelated retained judgments during closure acquisition.
+#[test]
+fn lc_root_indexed_unrelated_judgment_measure_prefix() -> TestResult {
+    let mut f = fixture()?;
+    let mut other = f.request.clone();
+    other.positions[0] = 3;
+    f.cas.construct_lc_root(&other, &mut ledger()?)?;
+    let mut session = crate::exact_cache::ExactCacheSession::new();
+    let mut budget = Budget::new(Limits {
+        staged_payload_bytes: 11_981 + 504 + 8_110 - 1,
+        ..Limits::default()
+    })?;
+    let error = f
+        .cas
+        .construct_lc_root_indexed(&mut session, &f.request, &mut budget)
+        .expect_err("measurement prefix accepted");
+    assert!(matches!(
+        error.kind,
+        crate::FaultKind::Exhausted {
+            budget: BudgetKind::StagedPayloadBytes,
+            ..
+        }
+    ));
+    assert_eq!(budget.usage().work, 1);
+    let mut crowded = fixture()?;
+    let mut session = crate::exact_cache::ExactCacheSession::new();
+    let mut warm = crate::exact_cache::ExactWarmIndex::new();
+    session.seed_unrelated(&crowded.cas, &crowded.request.targets[0], 64)?;
+    warm.seed_unrelated(&crowded.cas, &crowded.request.targets[0], 64)?;
+    let graph = crowded.cas.counts().payload_bytes;
+    let request_bytes = super::super::request_bytes(&crowded.request);
+    let indexes = session
+        .allocated_bytes()
+        .saturating_add(warm.allocated_bytes());
+    let mut budget = Budget::new(Limits {
+        staged_payload_bytes: graph.saturating_add(request_bytes).saturating_add(indexes) - 1,
+        ..Limits::default()
+    })?;
+    let error = crowded
+        .cas
+        .construct_lc_root_indexed_with_warm(&mut session, &mut warm, &crowded.request, &mut budget)
+        .expect_err("crowded measurement reserve accepted");
+    assert!(matches!(
+        error.kind,
+        crate::FaultKind::Exhausted {
+            budget: BudgetKind::StagedPayloadBytes,
+            ..
+        }
+    ));
+    assert_eq!(budget.usage().work, 1);
+    Ok(())
+}
+
 /// A durable receipt retains the entire conditional inventory and replays into fresh originals.
 /// ´test:unit:lc-root-registered-replay´
 /// ´claim:cas:lc-root-registered-replay´
@@ -111,7 +164,7 @@ fn lc_root_observer_equivalence() -> TestResult {
 #[test]
 fn lc_root_registered_mutations() -> TestResult {
     let mut f = fixture()?;
-    let scope = super::super::wire::scope(&f.cas, &f.request, &mut ledger()?)?;
+    let scope = super::super::wire::scope_prepaid(&f.cas, &f.request, &mut ledger()?, "root")?;
     for mutation in 0..7 {
         let mut candidate = proposed(&f)?;
         match mutation {
@@ -525,7 +578,10 @@ fn lc_root_realization_schema() -> TestResult {
 
     impl Subscriber for RootSubscriber {
         fn register_callsite(&self, metadata: &'static Metadata<'static>) -> Interest {
-            if metadata.target() == "nrz::work" && metadata.name().starts_with("nrz.root.") {
+            if metadata.target() == "nrz::work"
+                && (metadata.name().starts_with("nrz.root.")
+                    || metadata.name().starts_with("nrz.cache."))
+            {
                 Interest::sometimes()
             } else {
                 Interest::never()
@@ -533,7 +589,9 @@ fn lc_root_realization_schema() -> TestResult {
         }
 
         fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-            metadata.target() == "nrz::work" && metadata.name().starts_with("nrz.root.")
+            metadata.target() == "nrz::work"
+                && (metadata.name().starts_with("nrz.root.")
+                    || metadata.name().starts_with("nrz.cache."))
         }
 
         fn new_span(&self, _attributes: &Attributes<'_>) -> Id {
@@ -602,6 +660,50 @@ fn lc_root_realization_schema() -> TestResult {
                 .check_lc_root(&receiver.request, &malformed, &mut ledger()?)
                 .is_err()
         );
+        let mut indexed = fixture()?;
+        let mut session = crate::exact_cache::ExactCacheSession::new();
+        let mut warm = crate::exact_cache::ExactWarmIndex::new();
+        indexed.cas.construct_lc_root_indexed_with_warm(
+            &mut session,
+            &mut warm,
+            &indexed.request,
+            &mut ledger()?,
+        )?;
+        indexed.cas.construct_lc_root_indexed_with_warm(
+            &mut session,
+            &mut warm,
+            &indexed.request,
+            &mut ledger()?,
+        )?;
+        let mut refused = Budget::new(Limits {
+            work: 1,
+            ..Limits::default()
+        })?;
+        assert!(
+            indexed
+                .cas
+                .construct_lc_root_indexed_with_warm(
+                    &mut session,
+                    &mut warm,
+                    &indexed.request,
+                    &mut refused
+                )
+                .is_err()
+        );
+        let originals = crate::wire_build::measure_originals(
+            &indexed.cas,
+            indexed.request.handles(),
+            2,
+            &mut ledger()?,
+        )?;
+        let mut retention_refusal = Budget::new(Limits {
+            work: 103,
+            ..Limits::default()
+        })?;
+        let query =
+            crate::exact_cache::discover("root", &mut retention_refusal, |_| Ok((originals, 0)))?;
+        assert!(query.retain("root", &mut retention_refusal).is_err());
+        assert_eq!(retention_refusal.usage().work, 103);
         Ok(())
     })?;
     let seen = seen
@@ -670,6 +772,58 @@ fn lc_root_realization_schema() -> TestResult {
             "missing {action}"
         );
     }
+    for (name, action) in [
+        ("nrz.cache.discovery", "typed-closure"),
+        ("nrz.cache.discovery", "tariff"),
+        ("nrz.cache.lookup", "candidate-probes"),
+        ("nrz.cache.lookup", "statement-comparison"),
+        ("nrz.cache.lookup", "reason-selected"),
+        ("nrz.cache.retention", "key-copy"),
+        ("nrz.cache.retention", "planned-victims"),
+        ("nrz.cache.retention", "backing-growth"),
+        ("nrz.cache.retention", "committed-victims"),
+    ] {
+        assert!(
+            seen.iter().any(|event| event.name == name
+                && event
+                    .fields
+                    .0
+                    .get("action")
+                    .is_some_and(|value| value.contains(action))),
+            "missing {name}:{action}"
+        );
+    }
+    assert!(seen.iter().any(|event| {
+        event.name == "nrz.cache.discovery"
+            && event
+                .fields
+                .0
+                .get("outcome")
+                .is_some_and(|value| value.contains("refused"))
+            && event
+                .fields
+                .0
+                .get("complete")
+                .is_some_and(|value| value.contains("false"))
+    }));
+    assert!(seen.iter().any(|event| {
+        event.name == "nrz.cache.retention"
+            && event
+                .fields
+                .0
+                .get("action")
+                .is_some_and(|value| value.contains("admission"))
+            && event
+                .fields
+                .0
+                .get("outcome")
+                .is_some_and(|value| value.contains("refused"))
+            && event
+                .fields
+                .0
+                .get("complete")
+                .is_some_and(|value| value.contains("false"))
+    }));
     assert!(seen.iter().any(|event| {
         event.name == "nrz.root.realization"
             && event
@@ -677,6 +831,19 @@ fn lc_root_realization_schema() -> TestResult {
                 .0
                 .get("operation")
                 .is_some_and(|value| value.contains("construct"))
+    }));
+    assert!(seen.iter().any(|event| {
+        event.name == "nrz.root.wire"
+            && event
+                .fields
+                .0
+                .get("action")
+                .is_some_and(|value| value.contains("scope-bytes"))
+            && event
+                .fields
+                .0
+                .get("operation")
+                .is_some_and(|value| value.contains("index"))
     }));
     assert!(seen.iter().any(|event| {
         event

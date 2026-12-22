@@ -151,12 +151,12 @@ fn lc_root_cache_cold_warm_replay() -> TestResult {
         &source.request,
         &mut cold_budget,
     )?;
-    assert_eq!(cold_budget.usage().work, 328_768);
+    assert_eq!(cold_budget.usage().work, 294_630);
     let before = source.cas.counts();
 
     let mut fresh_session = crate::exact_cache::ExactCacheSession::new();
     let mut hit_budget = Budget::new(Limits {
-        work: 164_002,
+        work: 143_568,
         ..Limits::default()
     })?;
     hit_budget.work(7, AT)?;
@@ -166,7 +166,7 @@ fn lc_root_cache_cold_warm_replay() -> TestResult {
         &source.request,
         &mut hit_budget,
     )?;
-    assert_eq!(hit_budget.usage().work, 164_002);
+    assert_eq!(hit_budget.usage().work, 143_568);
     assert_eq!(hit.judgment, cold.judgment);
     assert_eq!(source.cas.counts(), before);
     assert!(fresh_session.is_empty());
@@ -178,7 +178,7 @@ fn lc_root_cache_cold_warm_replay() -> TestResult {
     );
 
     let mut short = Budget::new(Limits {
-        work: 164_001,
+        work: 143_567,
         ..Limits::default()
     })?;
     short.work(7, AT)?;
@@ -198,7 +198,7 @@ fn lc_root_cache_cold_warm_replay() -> TestResult {
             ..
         }
     ));
-    assert_eq!(short.usage().work, 157_157);
+    assert_eq!(short.usage().work, 143_564);
     assert_eq!(source.cas.counts(), before);
 
     let certificate = hit.certificate(&source.cas, &mut ledger()?)?;
@@ -375,7 +375,7 @@ fn lc_root_cache_eviction_refusals() -> TestResult {
         assert_eq!(warm.len(), warm_len);
         assert_eq!(warm.last_serial(), Some(serial));
         assert_eq!(first.request(&f.cas, &mut ledger()?)?, &f.request);
-        assert_eq!(budget.usage().work, 170_952);
+        assert_eq!(budget.usage().work, 143_772);
     }
     Ok(())
 }
@@ -415,13 +415,13 @@ fn lc_root_cache_admission_victim_boundaries() -> TestResult {
             Limits::default().staged_payload_bytes,
         )?;
         result?;
-        assert_eq!(work, 328_775);
+        assert_eq!(work, 294_637);
         if many {
             assert!(victims > 1);
         } else {
             assert_eq!(victims, 0);
         }
-        let (short, spent, _) = attempt(many, 328_774, Limits::default().staged_payload_bytes)?;
+        let (short, spent, _) = attempt(many, 294_636, Limits::default().staged_payload_bytes)?;
         let fault = short.expect_err("one below cumulative admission Work");
         assert!(matches!(
             fault.kind,
@@ -430,7 +430,7 @@ fn lc_root_cache_admission_victim_boundaries() -> TestResult {
                 ..
             }
         ));
-        assert_eq!(spent, 328_773);
+        assert_eq!(spent, 294_635);
 
         let mut lower = 0_u64;
         let mut upper = Limits::default().staged_payload_bytes;
@@ -463,7 +463,7 @@ fn lc_root_cache_admission_victim_boundaries() -> TestResult {
                 ..
             }
         ));
-        assert_eq!(spent, 321_729);
+        assert_eq!(spent, 287_591);
     }
     Ok(())
 }
@@ -492,7 +492,7 @@ fn lc_root_cache_late_refusal_epoch_reset() -> TestResult {
         &mut full,
     )?;
     let exact = full.usage().work;
-    assert_eq!(exact, 328_775);
+    assert_eq!(exact, 294_637);
 
     let mut f = fixture()?;
     let mut session = crate::exact_cache::ExactCacheSession::new();
@@ -524,7 +524,7 @@ fn lc_root_cache_late_refusal_epoch_reset() -> TestResult {
             ..
         }
     ));
-    assert_eq!(short.usage().work, 328_773);
+    assert_eq!(short.usage().work, 294_635);
     assert!(short.usage().arithmetic_steps > 0);
     assert_eq!(f.cas.counts(), before);
     assert_eq!(session.len(), session_len);

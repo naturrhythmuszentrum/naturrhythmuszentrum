@@ -194,6 +194,57 @@ impl Cas {
         if let Some(index) = warm.as_deref_mut() {
             index.bind_owner(self)?;
         }
+        let query = crate::exact_cache::discover("substitution", budget, |budget| {
+            for count in [
+                request.root.inputs.len(),
+                request.root.constraints.len(),
+                request.sources.len(),
+                request.constraints.len(),
+                request.substitution.len(),
+            ] {
+                budget.check(BudgetKind::MatrixEntries, count as u64, AT)?;
+            }
+            if root.request(self, budget)? != &request.root {
+                return Err(Fault::invalid(InvalidCode::UnsupportedCertificate, AT));
+            }
+            let proof_bytes = u64::try_from(self.lc_root_wire(&root.judgment, budget)?.len())
+                .map_err(|_| Fault::capacity(BudgetKind::Work, AT))?;
+            let graph = self
+                .counts()
+                .payload_bytes
+                .saturating_sub(self.retained_judgment_bytes());
+            let judgments =
+                crate::exact_cache::unregistered_graph_bytes(self, budget).saturating_sub(graph);
+            let handles = request
+                .sources
+                .capacity()
+                .saturating_add(request.constraints.capacity())
+                .saturating_add(request.substitution.capacity())
+                .saturating_add(request.root.inputs.capacity())
+                .saturating_add(request.root.constraints.capacity());
+            let request_bytes = (size_of::<Request>() as u64)
+                .saturating_add((handles as u64).saturating_mul(size_of::<crate::Handle>() as u64));
+            let indexes = crate::exact_cache::storage_sum(&[
+                session.allocated_bytes(),
+                warm.as_ref().map_or(0, |index| index.allocated_bytes()),
+            ])?;
+            budget.with_retained_payload(
+                graph
+                    .saturating_add(request_bytes)
+                    .saturating_add(judgments)
+                    .saturating_add(indexes),
+                AT,
+                |budget| {
+                    crate::wire_build::measure_originals(
+                        self,
+                        request.root.handles().chain(request.handles()),
+                        2,
+                        budget,
+                    )
+                    .map(|measure| (measure, proof_bytes))
+                },
+            )
+        })?;
         {
             let key_owners = crate::exact_cache::storage_sum(&[
                 crate::exact_cache::unregistered_graph_bytes(self, budget),
@@ -202,7 +253,7 @@ impl Cas {
             ])?;
             let scope = budget.with_work_phase("lc-substitution-index", "scope-key", |budget| {
                 budget.with_retained_payload(key_owners, AT, |budget| {
-                    wire::scope(self, request, budget)
+                    wire::scope_prepaid(self, request, budget)
                 })
             })?;
             let root_wire =
@@ -242,7 +293,7 @@ impl Cas {
                     // The encoder's growing proof-key Vec controls the measured phase;
                     // the source and root keys and both indexes overlap that growth.
                     budget.with_retained_payload(retained, AT, |budget| {
-                        wire::encode(&scope, &root_wire, budget)
+                        wire::encode_prepaid(&scope, &root_wire, budget)
                     })
                 },
             )?;
@@ -265,7 +316,7 @@ impl Cas {
                         wire.capacity() as u64,
                     ])?;
                     let outcome = budget.with_retained_payload(other, AT, |budget| {
-                        index.lookup(
+                        index.lookup_prepaid(
                             crate::exact_cache::Kind::Substitution,
                             &scope,
                             Some(&wire),
@@ -296,7 +347,7 @@ impl Cas {
                         .saturating_sub(size_of::<crate::exact_cache::ProbeReceipt>() as u64),
                 ])?;
                 let outcome = budget.with_retained_payload(other, AT, |budget| {
-                    session.lookup(
+                    session.lookup_prepaid(
                         crate::exact_cache::Kind::Substitution,
                         &scope,
                         Some(&wire),
@@ -339,6 +390,9 @@ impl Cas {
                     let warm_proposal = if warm_hit {
                         None
                     } else {
+                        if warm.is_some() {
+                            query.retain("warm", budget)?;
+                        }
                         // The warm key and replacement slot control admission;
                         // the graph, other index and trace coexist with them.
                         let trace = probe_receipt.allocated_bytes().saturating_add(16);
@@ -357,12 +411,7 @@ impl Cas {
                         ])?;
                         warm.as_deref_mut()
                             .map(|index| {
-                                index.reserve_with_context(
-                                    &scope,
-                                    budget,
-                                    staged_other,
-                                    payload_other,
-                                )
+                                index.reserve_prepaid(&scope, budget, staged_other, payload_other)
                             })
                             .transpose()?
                     };
@@ -389,6 +438,7 @@ impl Cas {
                                 &retained.root,
                                 &retained.wire,
                                 budget,
+                                true,
                             )
                         })?;
                     budget.check(
@@ -412,6 +462,7 @@ impl Cas {
             }
             // Each proposal reserves key and replacement Vec backing before
             // publication, while both key wires and the trace remain live.
+            query.retain("session", budget)?;
             let trace = probe_receipt.allocated_bytes().saturating_add(16);
             let session_staged_other = crate::exact_cache::storage_sum(&[
                 crate::exact_cache::unregistered_graph_bytes(self, budget),
@@ -426,7 +477,7 @@ impl Cas {
                 warm.as_ref().map_or(0, |index| index.allocated_bytes()),
                 trace,
             ])?;
-            let proposal = session.reserve_with_context(
+            let proposal = session.reserve_prepaid(
                 &scope,
                 budget,
                 session_staged_other,
@@ -434,6 +485,7 @@ impl Cas {
             )?;
             let warm_proposal = warm
                 .map(|index| {
+                    query.retain("warm", budget)?;
                     let staged_other = crate::exact_cache::storage_sum(&[
                         crate::exact_cache::unregistered_graph_bytes(self, budget),
                         session.allocated_bytes(),
@@ -449,7 +501,7 @@ impl Cas {
                         scope.len() as u64,
                         trace,
                     ])?;
-                    index.reserve_with_context(&scope, budget, staged_other, payload_other)
+                    index.reserve_prepaid(&scope, budget, staged_other, payload_other)
                 })
                 .transpose()?;
             let warm_retained = warm_proposal
@@ -472,7 +524,7 @@ impl Cas {
             let (mut receipt, judgment, proof) =
                 budget.with_retained_payload(publication_storage, AT, |budget| {
                     check::verify(self, request, root, budget)?;
-                    let receipt = retain(self, request, root, &wire, budget)?;
+                    let receipt = retain(self, request, root, &wire, budget, false)?;
                     let (judgment, proof) =
                         budget.with_retained_payload(receipt.retained_bytes(), AT, |budget| {
                             self.transaction(budget, |cas, budget| {
@@ -529,7 +581,7 @@ impl Cas {
         let scope = wire::scope(self, request, budget)?;
         let root_wire = root.certificate(self, budget)?.to_bytes(budget)?;
         let wire = wire::encode(&scope, &root_wire, budget)?;
-        retain(self, request, root, &wire, budget)
+        retain(self, request, root, &wire, budget, false)
     }
 
     /// Replay against a receiver's expected original claim and registered root law.
@@ -549,7 +601,7 @@ impl Cas {
         self.transaction(budget, |candidate, budget| {
             let root = candidate.check_lc_root(&expected.root, &root_certificate, budget)?;
             check::verify(candidate, expected, &root, budget)?;
-            retain(candidate, expected, &root, &certificate.0, budget)
+            retain(candidate, expected, &root, &certificate.0, budget, false)
         })
     }
 }
@@ -561,6 +613,7 @@ fn retain(
     root: &lc_root::Receipt,
     wire: &[u8],
     budget: &mut Budget,
+    prepaid: bool,
 ) -> Result<Receipt, Fault> {
     let handles = request.handles().count() + request.root.handles().count();
     let arrays = request.sources.len()
@@ -573,7 +626,9 @@ fn retain(
         .saturating_add(wire.len() as u64);
     budget.check(BudgetKind::StagedPayloadBytes, bytes, AT)?;
     budget.check(BudgetKind::OutputBytes, bytes, AT)?;
-    budget.work((handles as u64).saturating_add(wire.len() as u64), AT)?;
+    if !prepaid {
+        budget.work((handles as u64).saturating_add(wire.len() as u64), AT)?;
+    }
     let mut copy = Vec::new();
     copy.try_reserve_exact(wire.len())
         .map_err(|_| Fault::allocation(AT))?;

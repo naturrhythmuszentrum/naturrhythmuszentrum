@@ -6,7 +6,88 @@ use std::sync::Arc;
 use crate::budget::{Budget, BudgetKind};
 use crate::error::FaultKind;
 use crate::graph::{Cas, Handle, size};
+use crate::wire_build::OriginalMeasure;
 use crate::{Fault, InvalidCode, Location};
+
+/// Immutable request measure shared by discovery and reached retentions.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CacheMeasure {
+    /// Distinct original records and ordered uses.
+    originals: OriginalMeasure,
+    /// Authenticated root transcript extent for substitution.
+    proof_bytes: u64,
+}
+
+impl CacheMeasure {
+    /// Remainder after the separately paid entry unit.
+    fn remainder(self) -> Result<u64, Fault> {
+        self.originals.remainder(self.proof_bytes)
+    }
+
+    /// Pay one separate retention before planning or backing inspection.
+    pub(crate) fn retain(self, operation: &'static str, budget: &mut Budget) -> Result<(), Fault> {
+        let entry = budget.work(1, AT);
+        let result = entry.and_then(|()| budget.work(self.remainder()?, AT));
+        tracing::event!(name: "nrz.cache.retention", target: "nrz::work", tracing::Level::TRACE,
+            family = "exact-cache", operation, tariff_revision = 1_u8, phase = "retention",
+            action = "admission", count = u64::from(result.is_ok()), unit = "steps",
+            attempt = 1_u64, outcome = if result.is_ok() { "completed" } else { "refused" },
+            complete = result.is_ok(), loss = false);
+        result
+    }
+}
+
+/// Pay discovery entry before acquiring any variable original or index backing.
+pub(crate) fn discover(
+    operation: &'static str,
+    budget: &mut Budget,
+    acquire: impl FnOnce(&mut Budget) -> Result<(OriginalMeasure, u64), Fault>,
+) -> Result<CacheMeasure, Fault> {
+    let entry = budget.work(1, AT);
+    tracing::event!(name: "nrz.cache.discovery", target: "nrz::work", tracing::Level::TRACE,
+        family = "exact-cache", operation, tariff_revision = 1_u8, phase = "entry",
+        action = "entry", count = u64::from(entry.is_ok()), unit = "steps",
+        attempt = 1_u64, outcome = if entry.is_ok() { "completed" } else { "refused" },
+        complete = entry.is_ok(), loss = false);
+    entry?;
+    let measured = acquire(budget);
+    tracing::event!(name: "nrz.cache.discovery", target: "nrz::work", tracing::Level::TRACE,
+        family = "exact-cache", operation, tariff_revision = 1_u8, phase = "measure",
+        action = "typed-closure", count = measured.as_ref().map_or(0, |(value, _)| value.vertices),
+        unit = "vertices", attempt = 1_u64,
+        outcome = if measured.is_ok() { "completed" } else { "refused" },
+        complete = measured.is_ok(), loss = measured.is_err());
+    let (originals, proof_bytes) = measured?;
+    let query = CacheMeasure {
+        originals,
+        proof_bytes,
+    };
+    let debit = query
+        .remainder()
+        .and_then(|remainder| budget.work(remainder, AT));
+    tracing::event!(name: "nrz.cache.discovery", target: "nrz::work", tracing::Level::TRACE,
+        family = "exact-cache", operation, tariff_revision = 1_u8, phase = "discovery",
+        action = "tariff", count = u64::from(debit.is_ok()), unit = "steps",
+        attempt = 1_u64, outcome = if debit.is_ok() { "completed" } else { "refused" },
+        complete = debit.is_ok(), loss = false);
+    debit?;
+    Ok(query)
+}
+
+/// Mirror bounded reservation activity after the owner has attempted it.
+fn emit_reservation(
+    tier: &'static str,
+    action: &'static str,
+    count: u64,
+    unit: &'static str,
+    complete: bool,
+) {
+    tracing::event!(name: "nrz.cache.retention", target: "nrz::work", tracing::Level::TRACE,
+        family = "exact-cache", operation = tier, tariff_revision = 1_u8, phase = "reservation",
+        action, count, unit, attempt = 1_u64,
+        outcome = if complete { "completed" } else { "refused" },
+        complete, loss = !complete || count == u64::MAX);
+}
 
 /// Location reported for local index failures.
 const AT: Location = Location::new("exact LC judgment index");
@@ -284,6 +365,10 @@ impl WarmProposal<'_> {
         });
         index.next_serial += 1;
         index.bytes = index.bytes.saturating_add(bytes);
+        tracing::event!(name: "nrz.cache.retention", target: "nrz::work", tracing::Level::TRACE,
+            family = "exact-cache", operation = "warm", tariff_revision = 1_u8,
+            phase = "publication", action = "committed-victims", count = evict_count as u64,
+            unit = "records", attempt = 1_u64, outcome = "completed", complete = true, loss = false);
     }
 }
 
@@ -428,9 +513,15 @@ impl ExactWarmIndex {
     /// Bulk-drop this owner's index without map maintenance or logical Work.
     /// Graph judgments remain store-owned.
     pub fn release(&mut self) {
+        let released = self.entries.len() as u64;
         self.entries = Vec::new();
         self.history = Vec::new();
         self.bytes = 0;
+        tracing::event!(name: "nrz.cache.retention", target: "nrz::work", tracing::Level::TRACE,
+            family = "exact-cache", operation = "warm", tariff_revision = 1_u8,
+            phase = "release", action = "released-references", count = released,
+            unit = "records", attempt = 1_u64, outcome = "completed",
+            complete = true, loss = false);
     }
 
     /// Bind one store and invalidate old rollback generations.
@@ -439,6 +530,11 @@ impl ExactWarmIndex {
         if self.epoch != cas.memo_epoch || cas.memo_epoch == u64::MAX {
             self.release();
             self.epoch = cas.memo_epoch;
+            tracing::event!(name: "nrz.cache.retention", target: "nrz::work", tracing::Level::TRACE,
+                family = "exact-cache", operation = "warm", tariff_revision = 1_u8,
+                phase = "prepare", action = "epoch-reset", count = 1_u64,
+                unit = "steps", attempt = 1_u64, outcome = "completed",
+                complete = true, loss = false);
         }
         Ok(())
     }
@@ -455,8 +551,8 @@ impl ExactWarmIndex {
         Ok(())
     }
 
-    /// Compare a complete statement and proof, then authenticate the graph node.
-    pub(crate) fn lookup(
+    /// Probe after one request-derived discovery tariff.
+    pub(crate) fn lookup_prepaid(
         &self,
         kind: Kind,
         statement: &[u8],
@@ -475,25 +571,41 @@ impl ExactWarmIndex {
             root,
             budget,
             eligible,
+            "warm",
         )
     }
 
-    /// Preflight capacity and an oldest-first eviction plan, without releasing authority.
-    /// The returned proposal borrows the index until it is discarded or admitted.
-    #[cfg(test)]
-    pub(crate) fn reserve(
+    /// Reserve after paying one query-derived retention tariff.
+    pub(crate) fn reserve_prepaid(
         &mut self,
         statement: &[u8],
-        budget: &mut Budget,
+        budget: &Budget,
+        staged_other: u64,
+        payload_other: u64,
     ) -> Result<WarmProposal<'_>, Fault> {
-        self.reserve_with_context(statement, budget, 0, 0)
+        let before = self.allocated_bytes();
+        let result = self.reserve_inner(statement, budget, staged_other, payload_other);
+        let complete = result.is_ok();
+        let copied = result
+            .as_ref()
+            .map_or(0, |proposal| proposal.statement.len() as u64);
+        let planned = result
+            .as_ref()
+            .map_or(0, |proposal| proposal.evict_count as u64);
+        let backing = result.as_ref().map_or(0, |proposal| {
+            proposal.index.allocated_bytes().saturating_sub(before)
+        });
+        emit_reservation("warm", "key-copy", copied, "bytes", complete);
+        emit_reservation("warm", "planned-victims", planned, "records", complete);
+        emit_reservation("warm", "backing-growth", backing, "bytes", complete);
+        result
     }
 
-    /// Reserve beside the other staged and retained owners of this request.
-    pub(crate) fn reserve_with_context(
+    /// Perform warm capacity checks and allocation after the caller's Work decision.
+    fn reserve_inner(
         &mut self,
         statement: &[u8],
-        budget: &mut Budget,
+        budget: &Budget,
         staged_other: u64,
         payload_other: u64,
     ) -> Result<WarmProposal<'_>, Fault> {
@@ -568,7 +680,6 @@ impl ExactWarmIndex {
         let payload = storage_sum(&[after, payload_other])?;
         budget.check(BudgetKind::StagedPayloadBytes, staged_peak, AT)?;
         budget.check(BudgetKind::PayloadBytes, payload, AT)?;
-        budget.work(bytes.saturating_add(1), AT)?;
         let mut key = Vec::new();
         key.try_reserve_exact(statement.len())
             .map_err(|_| Fault::allocation(AT))?;
@@ -743,6 +854,11 @@ impl ExactCacheSession {
             self.entries = None;
             self.bytes = 0;
             self.epoch = cas.memo_epoch;
+            tracing::event!(name: "nrz.cache.retention", target: "nrz::work", tracing::Level::TRACE,
+                family = "exact-cache", operation = "session", tariff_revision = 1_u8,
+                phase = "prepare", action = "epoch-reset", count = 1_u64,
+                unit = "steps", attempt = 1_u64, outcome = "completed",
+                complete = true, loss = false);
         }
         Ok(())
     }
@@ -759,8 +875,8 @@ impl ExactCacheSession {
         Ok(())
     }
 
-    /// Inspect every admitted reference in order using full byte comparisons.
-    pub(crate) fn lookup(
+    /// Probe after one request-derived discovery tariff.
+    pub(crate) fn lookup_prepaid(
         &self,
         kind: Kind,
         statement: &[u8],
@@ -779,6 +895,7 @@ impl ExactCacheSession {
             root,
             budget,
             eligible,
+            "session",
         )
     }
 
@@ -791,22 +908,31 @@ impl ExactCacheSession {
             .map(|entry| Arc::clone(&entry.proof))
     }
 
-    /// Reserve all fallible local capacity before graph publication.
-    /// Exact one-slot growth limits local over-allocation; relocation is uncharged real-time work.
-    #[cfg(test)]
-    pub(crate) fn reserve(
+    /// Reserve after paying one query-derived retention tariff.
+    pub(crate) fn reserve_prepaid(
         &mut self,
         statement: &[u8],
-        budget: &mut Budget,
+        budget: &Budget,
+        staged_other: u64,
+        payload_other: u64,
     ) -> Result<Proposal, Fault> {
-        self.reserve_with_context(statement, budget, 0, 0)
+        let before = self.allocated_bytes();
+        let result = self.reserve_inner(statement, budget, staged_other, payload_other);
+        let complete = result.is_ok();
+        let copied = result
+            .as_ref()
+            .map_or(0, |proposal| proposal.statement.len() as u64);
+        let backing = self.allocated_bytes().saturating_sub(before);
+        emit_reservation("session", "key-copy", copied, "bytes", complete);
+        emit_reservation("session", "backing-growth", backing, "bytes", complete);
+        result
     }
 
-    /// Reserve beside the other staged and retained owners of this request.
-    pub(crate) fn reserve_with_context(
+    /// Perform session capacity checks and allocation after the caller's Work decision.
+    fn reserve_inner(
         &mut self,
         statement: &[u8],
-        budget: &mut Budget,
+        budget: &Budget,
         staged_other: u64,
         payload_other: u64,
     ) -> Result<Proposal, Fault> {
@@ -843,7 +969,6 @@ impl ExactCacheSession {
             storage_sum(&[after, payload_other])?,
             AT,
         )?;
-        budget.work(added.saturating_add(1), AT)?;
         let mut key = Vec::new();
         key.try_reserve_exact(statement.len())
             .map_err(|_| Fault::allocation(AT))?;
@@ -877,6 +1002,10 @@ impl ExactCacheSession {
         });
         self.next_serial += 1;
         self.bytes = self.bytes.saturating_add(proposal.bytes);
+        tracing::event!(name: "nrz.cache.retention", target: "nrz::work", tracing::Level::TRACE,
+            family = "exact-cache", operation = "session", tariff_revision = 1_u8,
+            phase = "publication", action = "admitted-reference", count = 1_u64,
+            unit = "records", attempt = 1_u64, outcome = "completed", complete = true, loss = false);
     }
 
     /// Admission order is stable and never refreshed by a hit.
@@ -952,6 +1081,71 @@ enum CandidateEligibility {
     Ineligible(ProbeReason, Option<Fault>),
 }
 
+/// Count one lookup's visits and dispositions.
+#[derive(Default)]
+struct LookupCounts {
+    /// Ordered entries inspected before selection or refusal.
+    probes: u64,
+    /// Statement bytes submitted to complete comparison.
+    statement_bytes: u64,
+    /// Proof bytes submitted to complete comparison.
+    proof_bytes: u64,
+    /// Candidate semantic authentication attempts.
+    eligibility: u64,
+    /// Selected references.
+    selected: u64,
+    /// Ordered counts for the seven semantic probe dispositions.
+    dispositions: [u64; 7],
+}
+
+/// Compare a complete key while counting bytes actually inspected.
+fn same_bytes(left: &[u8], right: &[u8], compared: &mut u64) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    for (a, b) in left.iter().zip(right) {
+        *compared = compared.saturating_add(1);
+        if a != b {
+            return false;
+        }
+    }
+    true
+}
+
+/// Emit one bounded summary per lookup category, including refused prefixes.
+fn emit_lookup(tier: &'static str, kind: Kind, counts: &LookupCounts, complete: bool) {
+    for (action, count, unit) in [
+        ("candidate-probes", counts.probes, "records"),
+        ("statement-comparison", counts.statement_bytes, "bytes"),
+        ("proof-comparison", counts.proof_bytes, "bytes"),
+        ("eligibility", counts.eligibility, "handles"),
+        ("selected", counts.selected, "handles"),
+    ] {
+        tracing::event!(name: "nrz.cache.lookup", target: "nrz::work", tracing::Level::TRACE,
+            family = "exact-cache", operation = tier, kind = ?kind,
+            tariff_revision = 1_u8, phase = "lookup",
+            action, count, unit, attempt = 1_u64,
+            outcome = if complete { "completed" } else { "refused" },
+            complete, loss = count == u64::MAX);
+    }
+    for (action, count) in [
+        ("reason-kind", counts.dispositions[0]),
+        ("reason-statement", counts.dispositions[1]),
+        ("reason-proof", counts.dispositions[2]),
+        ("reason-root", counts.dispositions[3]),
+        ("reason-claim", counts.dispositions[4]),
+        ("reason-refused", counts.dispositions[5]),
+        ("reason-selected", counts.dispositions[6]),
+    ] {
+        tracing::event!(name: "nrz.cache.lookup", target: "nrz::work", tracing::Level::TRACE,
+            family = "exact-cache", operation = tier, kind = ?kind,
+            tariff_revision = 1_u8, phase = "disposition",
+            action, count, unit = "records", attempt = 1_u64,
+            outcome = if complete { "completed" } else { "refused" },
+            complete, loss = count == u64::MAX);
+    }
+}
+
 /// Scan one immutable index view after one request-derived discovery debit.
 #[expect(
     clippy::too_many_arguments,
@@ -967,57 +1161,74 @@ fn lookup_entries<'a>(
     root: Option<&Handle>,
     budget: &mut Budget,
     mut eligible: impl FnMut(&Handle, &mut Budget) -> Result<bool, Fault>,
+    tier: &'static str,
 ) -> Result<LookupOutcome, Fault> {
-    budget.work(
-        size(statement.len(), AT)?.saturating_add(proof.map_or(0, |bytes| bytes.len() as u64)),
-        AT,
-    )?;
-    let mut probes = probe_records(count, retained, budget)?;
-    let mut first_refusal = None;
-    for entry in entries {
-        let reason = if entry.kind != kind {
-            ProbeReason::Kind
-        } else if entry.statement != statement {
-            ProbeReason::Statement
-        } else if proof.is_some_and(|bytes| entry.proof.get(2..) != Some(bytes)) {
-            ProbeReason::Proof
-        } else if entry.root.as_ref() != root {
-            ProbeReason::Root
-        } else {
-            match candidate_eligible(&entry.judgment, budget, &mut eligible)? {
-                CandidateEligibility::Eligible => ProbeReason::Selected,
-                CandidateEligibility::Ineligible(reason, refusal) => {
-                    if first_refusal.is_none() {
-                        first_refusal = refusal;
+    let mut counts = LookupCounts::default();
+    let result = (|| {
+        let mut probes = probe_records(count, retained, budget)?;
+        let mut first_refusal = None;
+        for entry in entries {
+            counts.probes = counts.probes.saturating_add(1);
+            let reason = if entry.kind == kind {
+                if !same_bytes(&entry.statement, statement, &mut counts.statement_bytes) {
+                    ProbeReason::Statement
+                } else if proof.is_some_and(|bytes| {
+                    entry
+                        .proof
+                        .get(2..)
+                        .is_none_or(|stored| !same_bytes(stored, bytes, &mut counts.proof_bytes))
+                }) {
+                    ProbeReason::Proof
+                } else if entry.root.as_ref() != root {
+                    ProbeReason::Root
+                } else {
+                    counts.eligibility = counts.eligibility.saturating_add(1);
+                    match candidate_eligible(&entry.judgment, budget, &mut eligible)? {
+                        CandidateEligibility::Eligible => ProbeReason::Selected,
+                        CandidateEligibility::Ineligible(reason, refusal) => {
+                            if first_refusal.is_none() {
+                                first_refusal = refusal;
+                            }
+                            reason
+                        }
                     }
-                    reason
                 }
-            }
-        };
-        probes.push(ProbeRecord {
-            serial: entry.serial,
-            kind: entry.kind,
-            judgment_serial: entry.judgment.logical_id().serial,
-            reason,
-        });
-        if reason == ProbeReason::Selected {
-            budget.work(
-                size(statement.len(), AT)?
-                    .saturating_add(proof.map_or(0, |_| entry.proof.len() as u64)),
-                AT,
-            )?;
-            return Ok(LookupOutcome {
-                selected: Some(entry.judgment.clone()),
-                first_refusal,
-                probes,
+            } else {
+                ProbeReason::Kind
+            };
+            probes.push(ProbeRecord {
+                serial: entry.serial,
+                kind: entry.kind,
+                judgment_serial: entry.judgment.logical_id().serial,
+                reason,
             });
+            let reason_index = match reason {
+                ProbeReason::Kind => 0,
+                ProbeReason::Statement => 1,
+                ProbeReason::Proof => 2,
+                ProbeReason::Root => 3,
+                ProbeReason::Claim => 4,
+                ProbeReason::Refused(_) => 5,
+                ProbeReason::Selected => 6,
+            };
+            counts.dispositions[reason_index] = counts.dispositions[reason_index].saturating_add(1);
+            if reason == ProbeReason::Selected {
+                counts.selected = counts.selected.saturating_add(1);
+                return Ok(LookupOutcome {
+                    selected: Some(entry.judgment.clone()),
+                    first_refusal,
+                    probes,
+                });
+            }
         }
-    }
-    Ok(LookupOutcome {
-        selected: None,
-        first_refusal,
-        probes,
-    })
+        Ok(LookupOutcome {
+            selected: None,
+            first_refusal,
+            probes,
+        })
+    })();
+    emit_lookup(tier, kind, &counts, result.is_ok());
+    result
 }
 
 /// Interpret one bounded candidate query without treating a Work refusal as ineligibility.
@@ -1054,6 +1265,57 @@ mod tests {
     use crate::budget::Limits;
     use crate::graph::{LogicalId, VertexKind};
 
+    /// Discovery and each retention pay one entry before their checked remainder.
+    #[test]
+    fn measured_cache_tariff_boundaries() -> Result<(), Fault> {
+        let originals = OriginalMeasure {
+            vertices: 24,
+            incidences: 72,
+            rational_bits: 5,
+        };
+        let expected = 1 + 24 + 72 + 5;
+        let mut exact = Budget::new(Limits {
+            work: expected,
+            ..Limits::default()
+        })?;
+        let query = discover("root", &mut exact, |_| Ok((originals, 0)))?;
+        assert_eq!(exact.usage().work, expected);
+        let mut short = Budget::new(Limits {
+            work: expected - 1,
+            ..Limits::default()
+        })?;
+        assert!(discover("root", &mut short, |_| Ok((originals, 0))).is_err());
+        assert_eq!(short.usage().work, 1);
+        let mut retained = Budget::new(Limits {
+            work: expected,
+            ..Limits::default()
+        })?;
+        query.retain("session", &mut retained)?;
+        assert_eq!(retained.usage().work, expected);
+        let mut refusal = Budget::new(Limits {
+            work: expected - 1,
+            ..Limits::default()
+        })?;
+        assert!(query.retain("warm", &mut refusal).is_err());
+        assert_eq!(refusal.usage().work, 1);
+        let mut prior = Budget::new(Limits {
+            work: expected + 7,
+            ..Limits::default()
+        })?;
+        prior.work(7, AT)?;
+        query.retain("warm", &mut prior)?;
+        assert_eq!(prior.usage().work, expected + 7);
+        let overflow = CacheMeasure {
+            originals: OriginalMeasure {
+                vertices: u64::MAX,
+                ..OriginalMeasure::default()
+            },
+            proof_bytes: 1,
+        };
+        assert!(overflow.remainder().is_err());
+        Ok(())
+    }
+
     /// ´test:unit:exact-cache-candidate-query-work-locality´
     #[test]
     fn candidate_query_work_locality() -> Result<(), Fault> {
@@ -1083,10 +1345,10 @@ mod tests {
             ..ExactCacheSession::new()
         };
         let mut clean = Budget::new(Limits::default())?;
-        let hit = clean_session.lookup(Kind::Root, &[7], None, None, &mut clean, query)?;
+        let hit = clean_session.lookup_prepaid(Kind::Root, &[7], None, None, &mut clean, query)?;
         assert!(hit.selected.is_some());
         let mut stale = Budget::new(Limits::default())?;
-        let hit = stale_session.lookup(Kind::Root, &[7], None, None, &mut stale, query)?;
+        let hit = stale_session.lookup_prepaid(Kind::Root, &[7], None, None, &mut stale, query)?;
         assert!(hit.selected.is_some());
         assert_eq!(stale.usage().work, clean.usage().work);
         assert_eq!(hit.probes.len(), 4);
@@ -1114,10 +1376,10 @@ mod tests {
             ..ExactWarmIndex::new()
         };
         let mut clean = Budget::new(Limits::default())?;
-        let hit = clean_warm.lookup(Kind::Root, &[7], None, None, &mut clean, query)?;
+        let hit = clean_warm.lookup_prepaid(Kind::Root, &[7], None, None, &mut clean, query)?;
         assert!(hit.selected.is_some());
         let mut stale = Budget::new(Limits::default())?;
-        let hit = stale_warm.lookup(Kind::Root, &[7], None, None, &mut stale, query)?;
+        let hit = stale_warm.lookup_prepaid(Kind::Root, &[7], None, None, &mut stale, query)?;
         assert!(hit.selected.is_some());
         assert_eq!(stale.usage().work, clean.usage().work);
         assert_eq!(hit.probes.len(), 4);
@@ -1143,12 +1405,12 @@ mod tests {
         let mut session = ExactCacheSession::new();
         let session_peak =
             session.allocated_bytes() + statement.len() as u64 + size_of::<Entry>() as u64;
-        let mut short = Budget::new(Limits {
+        let short = Budget::new(Limits {
             staged_payload_bytes: session_peak - 1,
             ..Limits::default()
         })?;
         let fault = session
-            .reserve(&statement, &mut short)
+            .reserve_prepaid(&statement, &short, 0, 0)
             .expect_err("one below session allocation peak");
         assert!(matches!(
             fault.kind,
@@ -1159,19 +1421,19 @@ mod tests {
         ));
         assert_eq!(short.usage().work, 0);
         assert!(session.is_empty());
-        let mut exact = Budget::new(Limits {
+        let exact = Budget::new(Limits {
             staged_payload_bytes: session_peak,
             ..Limits::default()
         })?;
-        session.reserve(&statement, &mut exact)?;
+        session.reserve_prepaid(&statement, &exact, 0, 0)?;
 
         let mut session = ExactCacheSession::new();
-        let mut short_payload = Budget::new(Limits {
+        let short_payload = Budget::new(Limits {
             payload_bytes: session_peak - 1,
             ..Limits::default()
         })?;
         let fault = session
-            .reserve(&statement, &mut short_payload)
+            .reserve_prepaid(&statement, &short_payload, 0, 0)
             .expect_err("one below session physical residence");
         assert!(matches!(
             fault.kind,
@@ -1181,21 +1443,21 @@ mod tests {
             }
         ));
         assert!(session.is_empty());
-        let mut exact_payload = Budget::new(Limits {
+        let exact_payload = Budget::new(Limits {
             payload_bytes: session_peak,
             ..Limits::default()
         })?;
-        session.reserve(&statement, &mut exact_payload)?;
+        session.reserve_prepaid(&statement, &exact_payload, 0, 0)?;
 
         let mut warm = ExactWarmIndex::with_limits(1_000, 1);
         let warm_peak =
             warm.allocated_bytes() + statement.len() as u64 + size_of::<WarmEntry>() as u64;
-        let mut short = Budget::new(Limits {
+        let short = Budget::new(Limits {
             staged_payload_bytes: warm_peak - 1,
             ..Limits::default()
         })?;
         let fault = warm
-            .reserve(&statement, &mut short)
+            .reserve_prepaid(&statement, &short, 0, 0)
             .expect_err("one below warm allocation peak");
         assert!(matches!(
             fault.kind,
@@ -1206,11 +1468,11 @@ mod tests {
         ));
         assert_eq!(short.usage().work, 0);
         assert!(warm.is_empty());
-        let mut exact = Budget::new(Limits {
+        let exact = Budget::new(Limits {
             staged_payload_bytes: warm_peak,
             ..Limits::default()
         })?;
-        warm.reserve(&statement, &mut exact)?;
+        warm.reserve_prepaid(&statement, &exact, 0, 0)?;
         Ok(())
     }
 
@@ -1246,7 +1508,7 @@ mod tests {
             output_bytes: 7,
             ..Limits::default()
         })?;
-        let selected = session.lookup(
+        let selected = session.lookup_prepaid(
             Kind::Root,
             &[7],
             None,
@@ -1273,7 +1535,7 @@ mod tests {
                 ..
             })
         ));
-        assert_eq!(budget.usage().work, 2);
+        assert_eq!(budget.usage().work, 0);
         assert_eq!(selected.probes.len(), 2);
         assert_eq!(selected.probes[0].serial, 0);
         assert_eq!(selected.probes[0].judgment_serial, 0);
@@ -1293,7 +1555,7 @@ mod tests {
             ..Limits::default()
         })?;
         let fault = session
-            .lookup(Kind::Root, &[7], None, None, &mut short_probe, |_, _| {
+            .lookup_prepaid(Kind::Root, &[7], None, None, &mut short_probe, |_, _| {
                 panic!("probe capacity must refuse before candidate inspection")
             })
             .expect_err("one below the probe peak");
@@ -1304,7 +1566,7 @@ mod tests {
                 ..
             }
         ));
-        assert_eq!(short_probe.usage().work, 1);
+        assert_eq!(short_probe.usage().work, 0);
 
         session.entries.as_mut().expect("fixture entries").pop();
         let mut refused = Budget::new(Limits {
@@ -1312,10 +1574,11 @@ mod tests {
             ..Limits::default()
         })?;
         refused.work(3, AT)?;
-        let outcome = session.lookup(Kind::Root, &[7], None, None, &mut refused, |_, budget| {
-            budget.check(BudgetKind::OutputBytes, 8, AT)?;
-            Ok(true)
-        })?;
+        let outcome =
+            session.lookup_prepaid(Kind::Root, &[7], None, None, &mut refused, |_, budget| {
+                budget.check(BudgetKind::OutputBytes, 8, AT)?;
+                Ok(true)
+            })?;
         assert!(outcome.selected.is_none());
         let fault = outcome
             .first_refusal
@@ -1327,7 +1590,7 @@ mod tests {
                 ..
             }
         ));
-        assert_eq!(refused.usage().work, 4);
+        assert_eq!(refused.usage().work, 3);
         Ok(())
     }
 }

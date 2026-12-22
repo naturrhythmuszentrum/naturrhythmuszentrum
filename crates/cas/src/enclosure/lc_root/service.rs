@@ -217,6 +217,28 @@ impl Cas {
         if let Some(index) = warm.as_deref_mut() {
             index.bind_owner(self)?;
         }
+        let query = crate::exact_cache::discover("root", budget, |budget| {
+            super::capacity(request, budget)?;
+            let graph = self
+                .counts()
+                .payload_bytes
+                .saturating_sub(self.retained_judgment_bytes());
+            let judgments =
+                crate::exact_cache::unregistered_graph_bytes(self, budget).saturating_sub(graph);
+            let live = super::request_bytes(request).saturating_add(judgments);
+            let indexes = crate::exact_cache::storage_sum(&[
+                session.allocated_bytes(),
+                warm.as_ref().map_or(0, |index| index.allocated_bytes()),
+            ])?;
+            budget.with_retained_payload(
+                graph.saturating_add(live).saturating_add(indexes),
+                AT,
+                |budget| {
+                    crate::wire_build::measure_originals(self, request.handles(), 2, budget)
+                        .map(|measure| (measure, 0))
+                },
+            )
+        })?;
         {
             let key_owners = crate::exact_cache::storage_sum(&[
                 crate::exact_cache::unregistered_graph_bytes(self, budget),
@@ -226,7 +248,7 @@ impl Cas {
             let statement =
                 budget.with_work_phase("lc-root-index", "key-construction", |budget| {
                     budget.with_retained_payload(key_owners, AT, |budget| {
-                        super::wire::scope(self, request, budget)
+                        super::wire::scope_prepaid(self, request, budget, "index")
                     })
                 })?;
             session.prepare(self)?;
@@ -246,7 +268,7 @@ impl Cas {
                         statement.capacity() as u64,
                     ])?;
                     let outcome = budget.with_retained_payload(other, AT, |budget| {
-                        index.lookup(
+                        index.lookup_prepaid(
                             crate::exact_cache::Kind::Root,
                             &statement,
                             None,
@@ -273,7 +295,7 @@ impl Cas {
                         .saturating_sub(size_of::<crate::exact_cache::ProbeReceipt>() as u64),
                 ])?;
                 let outcome = budget.with_retained_payload(other, AT, |budget| {
-                    session.lookup(
+                    session.lookup_prepaid(
                         crate::exact_cache::Kind::Root,
                         &statement,
                         None,
@@ -312,6 +334,9 @@ impl Cas {
                     let warm_proposal = if warm_hit {
                         None
                     } else {
+                        if warm.is_some() {
+                            query.retain("warm", budget)?;
+                        }
                         // The incoming warm key and slot set admission's peak;
                         // session backing and the completed trace remain live.
                         let trace = probe_receipt.allocated_bytes().saturating_add(16);
@@ -328,7 +353,7 @@ impl Cas {
                         ])?;
                         warm.as_deref_mut()
                             .map(|index| {
-                                index.reserve_with_context(
+                                index.reserve_prepaid(
                                     &statement,
                                     budget,
                                     staged_other,
@@ -374,6 +399,7 @@ impl Cas {
             }
             // Publication may later dominate, but each proposal allocates its
             // key and replacement Vec backing while the trace stays live.
+            query.retain("session", budget)?;
             let trace = probe_receipt.allocated_bytes().saturating_add(16);
             let session_staged_other = crate::exact_cache::storage_sum(&[
                 crate::exact_cache::unregistered_graph_bytes(self, budget),
@@ -386,7 +412,7 @@ impl Cas {
                 warm.as_ref().map_or(0, |index| index.allocated_bytes()),
                 trace,
             ])?;
-            let proposal = session.reserve_with_context(
+            let proposal = session.reserve_prepaid(
                 &statement,
                 budget,
                 session_staged_other,
@@ -394,6 +420,7 @@ impl Cas {
             )?;
             let warm_proposal = warm
                 .map(|index| {
+                    query.retain("warm", budget)?;
                     let staged_other = crate::exact_cache::storage_sum(&[
                         crate::exact_cache::unregistered_graph_bytes(self, budget),
                         session.allocated_bytes(),
@@ -407,7 +434,7 @@ impl Cas {
                         statement.len() as u64,
                         trace,
                     ])?;
-                    index.reserve_with_context(&statement, budget, staged_other, payload_other)
+                    index.reserve_prepaid(&statement, budget, staged_other, payload_other)
                 })
                 .transpose()?;
             let warm_retained = warm_proposal
@@ -616,7 +643,7 @@ fn prepare(
     })?;
     let scope = budget.with_retained_payload(request_bytes(request), AT, |budget| {
         budget.with_work_phase("lc-root", "scope", |budget| {
-            super::wire::scope_prepaid(cas, request, budget)
+            super::wire::scope_prepaid(cas, request, budget, "root")
         })
     })?;
     budget.with_retained_payload(

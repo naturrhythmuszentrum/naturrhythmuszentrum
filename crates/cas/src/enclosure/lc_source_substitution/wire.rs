@@ -14,11 +14,32 @@ const fn invalid() -> Fault {
 
 /// Build a canonical statement from the receiver's own original syntax.
 pub(super) fn scope(cas: &Cas, request: &Request, budget: &mut Budget) -> Result<Vec<u8>, Fault> {
+    scope_with_charge(cas, request, budget, true)
+}
+
+/// Build an indexed key with its local framing prepaid by discovery.
+pub(super) fn scope_prepaid(
+    cas: &Cas,
+    request: &Request,
+    budget: &mut Budget,
+) -> Result<Vec<u8>, Fault> {
+    scope_with_charge(cas, request, budget, false)
+}
+
+/// Share one bounded scope encoder across charged and discovery-owned entries.
+fn scope_with_charge(
+    cas: &Cas,
+    request: &Request,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<Vec<u8>, Fault> {
     let count = request.handles().count();
     budget.check(BudgetKind::MatrixEntries, count as u64, AT)?;
     let mut live = (count as u64).saturating_mul(size_of::<Vec<u8>>() as u64);
     budget.check(BudgetKind::StagedPayloadBytes, live, AT)?;
-    budget.work(1, AT)?;
+    if charge_work {
+        budget.work(1, AT)?;
+    }
     let mut keys = Vec::new();
     keys.try_reserve_exact(count)
         .map_err(|_| Fault::allocation(AT))?;
@@ -32,6 +53,9 @@ pub(super) fn scope(cas: &Cas, request: &Request, budget: &mut Budget) -> Result
     }
     budget.with_retained_payload(live, AT, |budget| {
         let mut out = Encoder::witness(budget, AT);
+        if !charge_work {
+            out = out.for_discovery();
+        }
         out.raw(b"NRZLCS01")?;
         out.unsigned(u64::from(request.revision))?;
         out.byte(match request.tag {
@@ -51,7 +75,29 @@ pub(super) fn scope(cas: &Cas, request: &Request, budget: &mut Budget) -> Result
 
 /// Encode the complete source statement and registered root transcript.
 pub(super) fn encode(scope: &[u8], root: &[u8], budget: &mut Budget) -> Result<Vec<u8>, Fault> {
+    encode_with_charge(scope, root, budget, true)
+}
+
+/// Encode indexed proof framing through the discovery sink.
+pub(super) fn encode_prepaid(
+    scope: &[u8],
+    root: &[u8],
+    budget: &mut Budget,
+) -> Result<Vec<u8>, Fault> {
+    encode_with_charge(scope, root, budget, false)
+}
+
+/// Share proof framing without changing its byte admission checks.
+fn encode_with_charge(
+    scope: &[u8],
+    root: &[u8],
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<Vec<u8>, Fault> {
     let mut out = Encoder::witness(budget, AT);
+    if !charge_work {
+        out = out.for_discovery();
+    }
     out.raw(b"NRZLSS01")?;
     out.count(scope.len())?;
     out.raw(scope)?;
