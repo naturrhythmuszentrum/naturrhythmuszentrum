@@ -185,6 +185,7 @@ pub(crate) fn declare_named_point_roles(
     owner: &Rc<CheckedDeclarations>,
     original: &Rc<CheckedExpression>,
     lowerings: &[Rc<CheckedTrigLowering>],
+    function_count: usize,
     entries: &[(u32, u32)],
     source_count: usize,
     shape: [u32; 2],
@@ -217,13 +218,12 @@ pub(crate) fn declare_named_point_roles(
     let mut roles = Vec::new();
     roles
         .try_reserve_exact(
-            lowerings
-                .len()
+            function_count
                 .checked_mul(5)
                 .ok_or(AdmissionError::ResourceLimit)?,
         )
         .map_err(|_| AdmissionError::ResourceLimit)?;
-    for function in 0..lowerings.len() {
+    for function in 0..function_count {
         let center =
             declare_in_store(&receiver, &Descriptor::ratio(), shape, [true, true], budget)?;
         let lower = declare_in_store(

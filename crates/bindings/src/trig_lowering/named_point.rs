@@ -8,11 +8,12 @@ use nrz_cas::{
     limits::{Budget, BudgetKind},
 };
 
+use crate::admission::{NamedPointEntryData, NamedPointEntryTable};
 use crate::admission::{NamedPointOrigin, NamedPointSupport, declare_named_point_roles};
 use crate::{
-    AdmissionError, CheckedDeclarations, CheckedExpression, CheckedNumericalInputSources,
-    Descriptor, LcWaveformBinding, NamedPointTarget, QuantitySymbol, SnapshotError,
-    UncertaintyMode, uncertainty,
+    AdmissionError, CheckedDeclarations, CheckedExpression, CheckedNumericalInputEntries,
+    CheckedNumericalInputSources, Descriptor, LcWaveformBinding, NamedPointTarget, QuantitySymbol,
+    SnapshotError, UncertaintyMode, uncertainty,
 };
 
 use super::{CheckedTrigLowering, TrigBuiltin, TrigLoweringError};
@@ -68,6 +69,339 @@ pub struct CheckedSincosNamedPoint {
 pub struct CheckedSincosInterval {
     /// The sealed receiving store and original correspondence.
     point: CheckedSincosNamedPoint,
+}
+
+/// Lowerings and support certified for one distinct numerical-input row.
+#[derive(Debug)]
+pub struct SincosEntryRow {
+    /// Original argument checked by this row's numerical map.
+    pub original: Rc<CheckedExpression>,
+    /// Named singleton or closed conditional interval.
+    pub support: NamedPointSupport,
+}
+
+/// One shared receiving declaration for all logical tile entries.
+#[derive(Debug)]
+pub struct CheckedSincosNamedPointEntries {
+    /// Checked input schedule with independently expected entry bindings.
+    input: Rc<CheckedNumericalInputEntries>,
+    /// Ordered function lowerings retained once for each component.
+    component_lowerings: Vec<Rc<[Rc<CheckedTrigLowering>]>>,
+    /// Fresh receiving symbols in function and role order.
+    outputs: Vec<QuantitySymbol>,
+    /// Checked request-derived retained-byte bound.
+    retained_bytes: usize,
+}
+
+impl CheckedSincosNamedPointEntries {
+    /// Seal each distinct row, then declare the five roles once per function.
+    /// # Errors
+    /// Refuses a foreign row, function, interval shape or exhausted resources.
+    /// Matrix checks each interval against its selected law's certified support.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "resource preflight and row authentication precede one atomic role declaration"
+    )]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the owned row inventory carries its retained allocation capacity into byte preflight"
+    )]
+    pub fn new(
+        owner: &Rc<CheckedDeclarations>,
+        input: Rc<CheckedNumericalInputEntries>,
+        functions: &[TrigBuiltin],
+        component_lowerings: Vec<Vec<Rc<CheckedTrigLowering>>>,
+        rows: Vec<SincosEntryRow>,
+        budget: &mut Budget,
+    ) -> Result<Self, NamedPointError> {
+        budget.work(1, AT)?;
+        if rows.len() != input.row_count()
+            || component_lowerings.len()
+                != usize::try_from(input.shape()[1]).map_err(|_| NamedPointError::Count)?
+            || !matches!(
+                functions,
+                [TrigBuiltin::Sine | TrigBuiltin::Cosine]
+                    | [TrigBuiltin::Sine, TrigBuiltin::Cosine]
+            )
+        {
+            return Err(NamedPointError::Correspondence);
+        }
+        let shape = input.shape();
+        let cells = usize::try_from(shape[0]).map_err(|_| NamedPointError::Count)?;
+        let components = usize::try_from(shape[1]).map_err(|_| NamedPointError::Count)?;
+        let count = cells
+            .checked_mul(components)
+            .ok_or(NamedPointError::Count)?;
+        let roles = functions
+            .len()
+            .checked_mul(5)
+            .ok_or(NamedPointError::Count)?;
+        let visits = rows
+            .len()
+            .checked_add(count)
+            .and_then(|n| n.checked_add(roles))
+            .and_then(|n| n.checked_add(components))
+            .ok_or(NamedPointError::Count)?;
+        budget.work(
+            u64::try_from(visits).map_err(|_| NamedPointError::Count)?,
+            AT,
+        )?;
+        let ratio = Descriptor::ratio();
+        let radius = uncertainty(UncertaintyMode::Radius, &ratio, None, None)
+            .map_err(|_| NamedPointError::Correspondence)?;
+        let names = functions
+            .len()
+            .checked_mul(
+                ratio
+                    .measure()
+                    .name()
+                    .len()
+                    .checked_mul(3)
+                    .and_then(|n| n.checked_add(radius.measure().name().len().checked_mul(2)?))
+                    .ok_or(NamedPointError::Count)?,
+            )
+            .ok_or(NamedPointError::Count)?;
+        let endpoint_bytes = (0..components)
+            .try_fold(0_usize, |total, component| {
+                (0..cells).try_fold(total, |total, cell| {
+                    let ordinal = input.row_ordinal(cell, component)?;
+                    let row = rows.get(ordinal)?;
+                    let NamedPointSupport::DeclaredInterval { lower, upper, .. } = &row.support
+                    else {
+                        return Some(total);
+                    };
+                    [lower, upper].into_iter().try_fold(total, |sum, endpoint| {
+                        let (numerator, denominator) = endpoint.component_bits();
+                        let limbs = numerator
+                            .div_ceil(64)
+                            .checked_add(denominator.div_ceil(64))?;
+                        sum.checked_add(usize::try_from(limbs.checked_mul(8)?).ok()?)
+                    })
+                })
+            })
+            .ok_or(NamedPointError::Count)?;
+        let row_bytes = rows
+            .capacity()
+            .checked_mul(size_of::<SincosEntryRow>())
+            .ok_or(NamedPointError::Count)?;
+        let component_bytes = component_lowerings
+            .iter()
+            .try_fold(
+                component_lowerings
+                    .capacity()
+                    .checked_mul(size_of::<Vec<Rc<CheckedTrigLowering>>>())
+                    .ok_or(NamedPointError::Count)?,
+                |sum, lowerings| {
+                    sum.checked_add(
+                        lowerings
+                            .capacity()
+                            .checked_mul(size_of::<Rc<CheckedTrigLowering>>())?,
+                    )
+                },
+            )
+            .ok_or(NamedPointError::Count)?;
+        let bytes = size_of::<Self>()
+            .checked_add(
+                count
+                    .checked_mul(2)
+                    .and_then(|n| n.checked_mul(size_of::<NamedPointEntryData>()))
+                    .ok_or(NamedPointError::Count)?,
+            )
+            .and_then(|n| {
+                n.checked_add(
+                    components
+                        .checked_mul(functions.len())?
+                        .checked_mul(size_of::<Rc<CheckedTrigLowering>>())?,
+                )
+            })
+            .and_then(|n| {
+                n.checked_add(count.checked_mul(2)?.checked_mul(size_of::<(u32, u32)>())?)
+            })
+            .and_then(|n| n.checked_add(roles.checked_mul(size_of::<QuantitySymbol>())?))
+            .and_then(|n| {
+                n.checked_add(NamedPointOrigin::planned_backing_bytes(
+                    0, roles, count, 0, names,
+                )?)
+            })
+            .and_then(|n| n.checked_add(endpoint_bytes.checked_mul(2)?))
+            .and_then(|n| n.checked_add(row_bytes))
+            .and_then(|n| n.checked_add(component_bytes))
+            .and_then(|n| {
+                n.checked_add(components.checked_mul(size_of::<Rc<[Rc<CheckedTrigLowering>]>>())?)
+            })
+            .and_then(|n| n.checked_add(components.checked_mul(2 * size_of::<usize>())?))
+            .and_then(|n| n.checked_add(2 * size_of::<usize>()))
+            .ok_or(NamedPointError::Count)?;
+        budget.check(
+            BudgetKind::OutputBytes,
+            u64::try_from(bytes).map_err(|_| NamedPointError::Count)?,
+            AT,
+        )?;
+        for (component, lowerings) in component_lowerings.iter().enumerate() {
+            let original = input
+                .component_original(component)
+                .ok_or(NamedPointError::Correspondence)?;
+            if lowerings.len() != functions.len() {
+                return Err(NamedPointError::Correspondence);
+            }
+            for (lowering, builtin) in lowerings.iter().zip(functions) {
+                if !Rc::ptr_eq(lowering.owner(), owner) || !Rc::ptr_eq(lowering.operand(), original)
+                {
+                    return Err(NamedPointError::Correspondence);
+                }
+                lowering.check_expected(owner, *builtin, original, &Descriptor::ratio(), budget)?;
+            }
+        }
+        for (index, row) in rows.iter().enumerate() {
+            let source = input
+                .distinct_row(index)
+                .ok_or(NamedPointError::Correspondence)?;
+            if !std::ptr::eq(source.input().owner(), owner.as_ref())
+                || !source.input().has_original(&row.original)
+                || matches!(&row.support, NamedPointSupport::Indexed(_))
+            {
+                return Err(NamedPointError::Correspondence);
+            }
+            if let NamedPointSupport::DeclaredInterval {
+                lower,
+                upper,
+                lower_closed,
+                upper_closed,
+            } = &row.support
+                && (!lower_closed
+                    || !upper_closed
+                    || source.source_count() != 1
+                    || !matches!(source.input().nodes(), [crate::NumericalInputNode::Leaf(0)])
+                    || lower.compare(upper, budget)?.is_gt())
+            {
+                return Err(NamedPointError::Correspondence);
+            }
+        }
+        let component_lowerings: Vec<Rc<[Rc<CheckedTrigLowering>]>> =
+            component_lowerings.into_iter().map(Rc::from).collect();
+        let mut table = Vec::new();
+        let mut entries = Vec::new();
+        table
+            .try_reserve_exact(count)
+            .map_err(|_| NamedPointError::Count)?;
+        entries
+            .try_reserve_exact(count)
+            .map_err(|_| NamedPointError::Count)?;
+        for (component, lowerings) in component_lowerings.iter().enumerate() {
+            for cell in 0..cells {
+                let ordinal = input
+                    .row_ordinal(cell, component)
+                    .ok_or(NamedPointError::Correspondence)?;
+                let row = rows.get(ordinal).ok_or(NamedPointError::Correspondence)?;
+                let original = input
+                    .component_original(component)
+                    .ok_or(NamedPointError::Correspondence)?;
+                table.push(NamedPointEntryData {
+                    original: Rc::clone(original),
+                    lowerings: Rc::clone(lowerings),
+                    witness_row: ordinal,
+                    support: row.support.clone(),
+                });
+                entries.push((
+                    u32::try_from(cell).map_err(|_| NamedPointError::Count)?,
+                    u32::try_from(component).map_err(|_| NamedPointError::Count)?,
+                ));
+            }
+        }
+        let original = input
+            .component_original(0)
+            .ok_or(NamedPointError::Correspondence)?;
+        let (origin, outputs) = declare_named_point_roles(
+            owner,
+            original,
+            &[],
+            functions.len(),
+            &entries,
+            0,
+            shape,
+            NamedPointSupport::Indexed(NamedPointEntryTable::new(shape, table.into())),
+            budget,
+        )?;
+        let actual_names = outputs
+            .iter()
+            .try_fold(0_usize, |sum, symbol| {
+                sum.checked_add(symbol.descriptor().measure().name().len())
+            })
+            .ok_or(NamedPointError::Count)?;
+        let actual_backing = NamedPointOrigin::planned_backing_bytes(
+            origin.lowerings().len(),
+            outputs.len(),
+            count,
+            0,
+            actual_names,
+        )
+        .ok_or(NamedPointError::Count)?;
+        let component_backing = component_lowerings
+            .iter()
+            .try_fold(
+                component_lowerings
+                    .capacity()
+                    .checked_mul(size_of::<Rc<[Rc<CheckedTrigLowering>]>>())
+                    .ok_or(NamedPointError::Count)?,
+                |sum, lowerings| {
+                    sum.checked_add(
+                        lowerings
+                            .len()
+                            .checked_mul(size_of::<Rc<CheckedTrigLowering>>())?
+                            .checked_add(2 * size_of::<usize>())?,
+                    )
+                },
+            )
+            .ok_or(NamedPointError::Count)?;
+        let actual = size_of::<Self>()
+            .checked_add(
+                outputs
+                    .capacity()
+                    .checked_mul(size_of::<QuantitySymbol>())
+                    .ok_or(NamedPointError::Count)?,
+            )
+            .and_then(|n| n.checked_add(actual_backing))
+            .and_then(|n| n.checked_add(component_backing))
+            .and_then(|n| n.checked_add(count.checked_mul(size_of::<NamedPointEntryData>())?))
+            .and_then(|n| n.checked_add(2 * size_of::<usize>()))
+            .and_then(|n| n.checked_add(endpoint_bytes))
+            .ok_or(NamedPointError::Count)?;
+        budget.check(
+            BudgetKind::OutputBytes,
+            u64::try_from(actual).map_err(|_| NamedPointError::Count)?,
+            AT,
+        )?;
+        Ok(Self {
+            input,
+            component_lowerings,
+            outputs,
+            retained_bytes: actual,
+        })
+    }
+
+    /// One shared ordered set of role symbols.
+    #[must_use]
+    pub fn outputs(&self) -> &[QuantitySymbol] {
+        &self.outputs
+    }
+
+    /// Sealed numerical entry table used by every role.
+    #[must_use]
+    pub const fn input(&self) -> &Rc<CheckedNumericalInputEntries> {
+        &self.input
+    }
+
+    /// Checked lowerings retained for one component, even at empty capacity.
+    #[must_use]
+    pub fn component_lowerings(&self, component: usize) -> Option<&[Rc<CheckedTrigLowering>]> {
+        self.component_lowerings.get(component).map(Rc::as_ref)
+    }
+
+    /// Direct retained owner, role, component-lowering and shared entry-table bytes.
+    #[must_use]
+    pub const fn retained_bytes(&self) -> usize {
+        self.retained_bytes
+    }
 }
 
 impl CheckedSincosInterval {
@@ -261,7 +595,7 @@ impl CheckedSincosNamedPoint {
             .checked_mul(5)
             .ok_or(NamedPointError::Count)?;
         let interval_backing = match &support {
-            NamedPointSupport::Singleton => 0,
+            NamedPointSupport::Singleton | NamedPointSupport::Indexed(_) => 0,
             NamedPointSupport::DeclaredInterval { lower, upper, .. } => [lower, upper]
                 .into_iter()
                 .try_fold(0_u64, |sum, endpoint| {
@@ -367,6 +701,7 @@ impl CheckedSincosNamedPoint {
             owner,
             original,
             functions,
+            functions.len(),
             entries,
             bindings.len(),
             shape,

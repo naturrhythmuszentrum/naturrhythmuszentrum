@@ -28,6 +28,8 @@ mod symbols;
 pub use binding::SymbolBinding;
 pub(crate) use graph::declare_named_point_roles;
 pub use inventory::{ManagedChannel, ManagedInventory, ManagedRole, ManagedSymbol, ManagedTarget};
+pub(crate) use named_point::NamedPointEntryData;
+pub use named_point::NamedPointEntryTable;
 pub(crate) use named_point::NamedPointOrigin;
 pub use named_point::{NamedPointRole, NamedPointSupport, NamedPointTarget};
 pub use parameters::{ParameterEntry, ParameterSymbol, ParameterTarget};

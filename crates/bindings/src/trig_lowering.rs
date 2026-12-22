@@ -464,6 +464,12 @@ impl CheckedTrigLowering {
     pub const fn owner(&self) -> &Rc<CheckedDeclarations> {
         &self.owner
     }
+
+    /// Exact checked operand instance named by this lowering.
+    #[must_use]
+    pub const fn operand(&self) -> &Rc<CheckedExpression> {
+        &self.operand
+    }
 }
 
 /// Charge one wrapper record and each visited or retained logical payload byte before copying.
@@ -500,4 +506,7 @@ fn wrapper_charge(
     Ok(())
 }
 mod named_point;
-pub use named_point::{CheckedSincosInterval, CheckedSincosNamedPoint, NamedPointError};
+pub use named_point::{
+    CheckedSincosInterval, CheckedSincosNamedPoint, CheckedSincosNamedPointEntries,
+    NamedPointError, SincosEntryRow,
+};

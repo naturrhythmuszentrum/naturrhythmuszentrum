@@ -2,12 +2,13 @@
 //! Ordered original-source images authenticate selected readings across graph owners.
 
 use super::CheckedNumericalInput;
-use crate::{AdmissionError, readings::ReadingSource};
+use crate::{AdmissionError, BindingSymbols, readings::ReadingSource};
 use nrz_cas::{
     Cas, Handle, Location,
     limits::{Budget, BudgetKind},
     syntax::{AtomicSort, Field, Operator, Sort},
 };
+use std::mem::size_of;
 
 /// Resource location for request-local source correspondence replay.
 const AT: Location = Location::new("bindings numerical input sources");
@@ -43,6 +44,8 @@ pub struct CheckedNumericalInputSources {
     input: CheckedNumericalInput,
     /// Exact graph source roots in leaf order, never inferred from equal values.
     roots: Vec<Handle>,
+    /// Ordered definition ordinal for every original leaf occurrence.
+    family_ordinals: Vec<usize>,
 }
 
 impl CheckedNumericalInput {
@@ -184,11 +187,109 @@ impl CheckedNumericalInput {
             .ok_or(AdmissionError::ResourceLimit)?;
         budget.check(BudgetKind::OutputBytes, actual_bytes as u64, AT)?;
         drop(original_cas);
-        Ok(CheckedNumericalInputSources { input: self, roots })
+        Ok(CheckedNumericalInputSources {
+            input: self,
+            roots,
+            family_ordinals: Vec::new(),
+        })
     }
 }
 
 impl CheckedNumericalInputSources {
+    /// Authenticate and retain each leaf's ordered source-family definition.
+    pub(crate) fn attach_source_families(
+        &mut self,
+        definitions: &[BindingSymbols],
+        ordinals: &[usize],
+        budget: &mut Budget,
+    ) -> Result<(), AdmissionError> {
+        let count = u64::try_from(ordinals.len()).map_err(|_| AdmissionError::ResourceLimit)?;
+        budget.work(
+            count
+                .checked_add(
+                    count
+                        .checked_mul(count.saturating_sub(1))
+                        .and_then(|n| n.checked_div(2))
+                        .ok_or(AdmissionError::ResourceLimit)?,
+                )
+                .ok_or(AdmissionError::ResourceLimit)?,
+            AT,
+        )?;
+        if ordinals.len() != self.input.leaves.len() {
+            return Err(AdmissionError::ValueMismatch);
+        }
+        let mut attached = Vec::new();
+        attached
+            .try_reserve_exact(ordinals.len())
+            .map_err(|_| AdmissionError::ResourceLimit)?;
+        for (index, ordinal) in ordinals.iter().copied().enumerate() {
+            let definition = definitions
+                .get(ordinal)
+                .ok_or(AdmissionError::ValueMismatch)?;
+            let leaf = &self.input.leaves[index];
+            let reading = leaf
+                .symbols
+                .value()
+                .reading()
+                .ok_or(AdmissionError::ValueMismatch)?;
+            let defined = definition
+                .value()
+                .reading()
+                .ok_or(AdmissionError::ValueMismatch)?;
+            if !leaf.symbols.value().shares_graph(definition.value())
+                || reading.family().root() != defined.family().root()
+                || reading.family().context() != defined.family().context()
+                || self.roots[index] != *defined.family().root()
+            {
+                return Err(AdmissionError::ValueMismatch);
+            }
+            attached.push(ordinal);
+        }
+        for (index, leaf) in self.input.leaves.iter().enumerate() {
+            for (other, prior) in self.input.leaves[..index].iter().enumerate() {
+                if leaf.original_key == prior.original_key && attached[index] != attached[other] {
+                    return Err(AdmissionError::ValueMismatch);
+                }
+            }
+        }
+        budget.check(
+            BudgetKind::OutputBytes,
+            u64::try_from(
+                attached
+                    .capacity()
+                    .checked_mul(size_of::<usize>())
+                    .ok_or(AdmissionError::ResourceLimit)?,
+            )
+            .map_err(|_| AdmissionError::ResourceLimit)?,
+            AT,
+        )?;
+        self.family_ordinals = attached;
+        Ok(())
+    }
+
+    /// Ordered source-family definition for one original leaf occurrence.
+    #[must_use]
+    pub fn family_ordinal(&self, leaf: usize) -> Option<usize> {
+        self.family_ordinals.get(leaf).copied()
+    }
+    /// Actual backing owned by this row beyond its inline table slot.
+    pub(crate) fn retained_backing_bytes(&self) -> Option<usize> {
+        super::retained_bytes(
+            self.input.leaves.capacity(),
+            self.input.original_leaves.capacity(),
+            self.input.nodes.capacity(),
+        )
+        .ok()?
+        .checked_sub(size_of::<CheckedNumericalInput>())?
+        .checked_add(self.roots.capacity().checked_mul(size_of::<Handle>())?)
+        .and_then(|n| {
+            n.checked_add(
+                self.family_ordinals
+                    .capacity()
+                    .checked_mul(size_of::<usize>())?,
+            )
+        })
+    }
     /// Checked original syntax and ordered physical source correspondence.
     #[must_use]
     pub const fn input(&self) -> &CheckedNumericalInput {

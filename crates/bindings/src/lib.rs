@@ -94,9 +94,10 @@ pub use nrz_cas::limits::{Budget, Limits, LimitsOverride};
 
 pub use admission::{
     AdmissionError, BindingSymbols, CompanionKind, CopyWitness, HomogeneousRecipe, ManagedChannel,
-    ManagedInventory, ManagedRole, ManagedSymbol, ManagedTarget, NamedPointRole, NamedPointSupport,
-    NamedPointTarget, ParameterEntry, ParameterSymbol, ParameterTarget, QuantitySymbol,
-    SquarePairHeader, SquarePairSymbols, SymbolBinding, SymbolKind, SymbolSchema,
+    ManagedInventory, ManagedRole, ManagedSymbol, ManagedTarget, NamedPointEntryTable,
+    NamedPointRole, NamedPointSupport, NamedPointTarget, ParameterEntry, ParameterSymbol,
+    ParameterTarget, QuantitySymbol, SquarePairHeader, SquarePairSymbols, SymbolBinding,
+    SymbolKind, SymbolSchema,
 };
 
 pub use checked::{CheckedExpression, CompanionEvidence, NodeEvidence};
@@ -148,7 +149,8 @@ pub use lc_relation::{
 };
 pub use measure::{Conversion, Measure, Scale};
 pub use numerical_input::{
-    CheckedNumericalInput, CheckedNumericalInputSources, NumericalInputNode, NumericalInputRequest,
+    CheckedNumericalInput, CheckedNumericalInputEntries, CheckedNumericalInputSources,
+    NumericalInputEntry, NumericalInputNode, NumericalInputRequest,
 };
 pub use pairing::{
     EvaluationDescriptor, EvaluationKind, NamedReference, PairingError, PairingKind, PairingSide,
@@ -168,8 +170,9 @@ pub use sensitivity::{
     SensitivityRecipe, SensitivityWork, SolveSymbols,
 };
 pub use trig_lowering::{
-    CheckedSincosInterval, CheckedSincosNamedPoint, CheckedTrigAllocation, CheckedTrigLowering,
-    NamedPointError, TrigAllocationError, TrigApplication, TrigBuiltin, TrigLoweringError,
+    CheckedSincosInterval, CheckedSincosNamedPoint, CheckedSincosNamedPointEntries,
+    CheckedTrigAllocation, CheckedTrigLowering, NamedPointError, SincosEntryRow,
+    TrigAllocationError, TrigApplication, TrigBuiltin, TrigLoweringError,
 };
 
 #[cfg(test)]

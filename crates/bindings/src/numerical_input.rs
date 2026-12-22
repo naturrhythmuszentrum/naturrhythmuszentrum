@@ -5,13 +5,13 @@
 //! matrix owner must authenticate live versioned leaves before application.
 
 use crate::{
-    AdmissionError, CheckedDeclarations, CheckedExpression, LcWaveformBinding,
+    AdmissionError, BindingSymbols, CheckedDeclarations, CheckedExpression, LcWaveformBinding,
     LcWaveformDeclaration, LcWaveformDeclarationToken, Role,
 };
 use nrz_cas::limits::{Budget, BudgetKind};
 use nrz_cas::syntax::{AtomicSort, Field, Operator, Sort};
 use nrz_cas::{Cas, Handle, Location, Rational};
-use std::rc::Rc;
+use std::{mem::size_of, rc::Rc};
 
 mod sources;
 pub use sources::CheckedNumericalInputSources;
@@ -81,6 +81,403 @@ pub struct CheckedNumericalInput {
     original_leaves: Vec<Option<Handle>>,
     /// Checked finite topological schedule.
     nodes: Vec<NumericalInputNode>,
+}
+
+/// One explicit logical entry selects a previously checked row.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NumericalInputEntry {
+    /// Column-major cell ordinal.
+    pub cell: usize,
+    /// Component ordinal within the cell.
+    pub component: usize,
+    /// Ordinal of the checked row, allowing an explicit broadcast.
+    pub row: usize,
+}
+
+/// A finite checked table of original numerical source selections.
+#[derive(Debug)]
+pub struct CheckedNumericalInputEntries {
+    /// Checked tile dimensions in cell and component order.
+    shape: [u32; 2],
+    /// Original argument owned by each component, including empty capacity.
+    originals: Vec<Rc<CheckedExpression>>,
+    /// Independently authenticated distinct source rows.
+    rows: Vec<CheckedNumericalInputSources>,
+    /// Column-major ordinal of the source row selected by each entry.
+    entries: Vec<usize>,
+    /// Ordered source-family definitions; leaf ordinals refer to this table.
+    source_families: Vec<BindingSymbols>,
+}
+
+impl CheckedNumericalInputEntries {
+    /// Check every distinct row and every logical cell/component selection.
+    ///
+    /// The table is column-major, with cells varying inside each component.
+    /// Reuse of a row is expressed by its ordinal, never inferred from values.
+    /// # Errors
+    /// Refuses missing, duplicate, foreign or out-of-order selections and
+    /// exhausted request-derived Work or storage limits.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the tile, independent expectations, and caller ledger are separate admission inputs"
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the finite table preflight and row authentication seal one atomic owner"
+    )]
+    fn new_unvalidated(
+        shape: [u32; 2],
+        owner: &Rc<CheckedDeclarations>,
+        component_originals: &[Rc<CheckedExpression>],
+        requests: Vec<NumericalInputRequest<'_>>,
+        selections: &[NumericalInputEntry],
+        source_families: &[BindingSymbols],
+        family_ordinals: &[&[usize]],
+        budget: &mut Budget,
+    ) -> Result<Self, AdmissionError> {
+        budget.work(1, AT)?;
+        if shape[1] == 0 {
+            return Err(AdmissionError::ValueMismatch);
+        }
+        let cells = usize::try_from(shape[0]).map_err(|_| AdmissionError::ResourceLimit)?;
+        let components = usize::try_from(shape[1]).map_err(|_| AdmissionError::ResourceLimit)?;
+        if component_originals.len() != components {
+            return Err(AdmissionError::ValueMismatch);
+        }
+        let count = cells
+            .checked_mul(components)
+            .ok_or(AdmissionError::ResourceLimit)?;
+        if selections.len() != count
+            || family_ordinals.len() != requests.len()
+            || (cells == 0 && (!requests.is_empty() || !source_families.is_empty()))
+        {
+            return Err(AdmissionError::ValueMismatch);
+        }
+        budget.check(BudgetKind::MatrixEntries, count as u64, AT)?;
+        budget.check(BudgetKind::MatrixEntries, requests.len() as u64, AT)?;
+        budget.check(BudgetKind::MatrixEntries, components as u64, AT)?;
+        budget.check(BudgetKind::MatrixEntries, source_families.len() as u64, AT)?;
+        let family_bytes = source_families
+            .len()
+            .checked_mul(size_of::<BindingSymbols>())
+            .ok_or(AdmissionError::ResourceLimit)?;
+        let bytes = size_of::<Self>()
+            .checked_add(
+                count
+                    .checked_mul(size_of::<usize>())
+                    .ok_or(AdmissionError::ResourceLimit)?,
+            )
+            .and_then(|total| {
+                total.checked_add(
+                    requests
+                        .len()
+                        .checked_mul(size_of::<CheckedNumericalInputSources>())?,
+                )
+            })
+            .and_then(|total| total.checked_add(requests.len()))
+            .and_then(|total| total.checked_add(family_bytes))
+            .and_then(|total| total.checked_add(source_families.len()))
+            .and_then(|total| {
+                total.checked_add(family_ordinals.iter().try_fold(0_usize, |sum, ordinals| {
+                    sum.checked_add(ordinals.len().checked_mul(size_of::<usize>())?)
+                })?)
+            })
+            .and_then(|total| {
+                total.checked_add(components.checked_mul(size_of::<Rc<CheckedExpression>>())?)
+            })
+            .ok_or(AdmissionError::ResourceLimit)?;
+        budget.check(BudgetKind::OutputBytes, bytes as u64, AT)?;
+        let visits = count
+            .checked_add(requests.len())
+            .and_then(|total| total.checked_add(components))
+            .ok_or(AdmissionError::ResourceLimit)?;
+        budget.work(
+            u64::try_from(visits).map_err(|_| AdmissionError::ResourceLimit)?,
+            AT,
+        )?;
+        for original in component_originals {
+            owner
+                .validate_checked(original)
+                .map_err(|_| AdmissionError::ValueMismatch)?;
+        }
+        let mut used = Vec::new();
+        used.try_reserve_exact(requests.len())
+            .map_err(|_| AdmissionError::ResourceLimit)?;
+        used.resize(requests.len(), false);
+        for (index, entry) in selections.iter().enumerate() {
+            if entry.cell != index % cells
+                || entry.component != index / cells
+                || entry.row >= requests.len()
+            {
+                return Err(AdmissionError::ValueMismatch);
+            }
+            if !Rc::ptr_eq(
+                &requests[entry.row].original,
+                &component_originals[entry.component],
+            ) || !Rc::ptr_eq(&requests[entry.row].owner, owner)
+            {
+                return Err(AdmissionError::ValueMismatch);
+            }
+            used[entry.row] = true;
+        }
+        if used.iter().any(|used| !used) {
+            return Err(AdmissionError::ValueMismatch);
+        }
+        let family_pairs = source_families
+            .len()
+            .checked_mul(source_families.len().saturating_sub(1))
+            .and_then(|n| n.checked_div(2))
+            .ok_or(AdmissionError::ResourceLimit)?;
+        let citations = family_ordinals
+            .iter()
+            .try_fold(0_usize, |sum, ordinals| sum.checked_add(ordinals.len()))
+            .ok_or(AdmissionError::ResourceLimit)?;
+        let family_visits = source_families
+            .len()
+            .checked_add(family_pairs)
+            .and_then(|n| n.checked_add(citations))
+            .ok_or(AdmissionError::ResourceLimit)?;
+        budget.work(
+            u64::try_from(family_visits).map_err(|_| AdmissionError::ResourceLimit)?,
+            AT,
+        )?;
+        let mut cited = Vec::new();
+        cited
+            .try_reserve_exact(source_families.len())
+            .map_err(|_| AdmissionError::ResourceLimit)?;
+        cited.resize(source_families.len(), false);
+        for ordinals in family_ordinals {
+            for &ordinal in *ordinals {
+                *cited
+                    .get_mut(ordinal)
+                    .ok_or(AdmissionError::ValueMismatch)? = true;
+            }
+        }
+        if cited.iter().any(|used| !used) {
+            return Err(AdmissionError::ValueMismatch);
+        }
+        for (index, definition) in source_families.iter().enumerate() {
+            let reading = definition
+                .value()
+                .reading()
+                .ok_or(AdmissionError::ValueMismatch)?;
+            for prior in &source_families[..index] {
+                let earlier = prior
+                    .value()
+                    .reading()
+                    .ok_or(AdmissionError::ValueMismatch)?;
+                if definition.value().shares_graph(prior.value())
+                    && reading.family().root() == earlier.family().root()
+                    && reading.family().context() == earlier.family().context()
+                {
+                    return Err(AdmissionError::ValueMismatch);
+                }
+            }
+        }
+        let pair_visits = requests
+            .len()
+            .checked_mul(requests.len().saturating_sub(1))
+            .and_then(|n| n.checked_div(2))
+            .ok_or(AdmissionError::ResourceLimit)?;
+        budget.work(
+            u64::try_from(pair_visits).map_err(|_| AdmissionError::ResourceLimit)?,
+            AT,
+        )?;
+        for (index, request) in requests.iter().enumerate() {
+            for prior in &requests[..index] {
+                if Rc::ptr_eq(&request.declaration, &prior.declaration)
+                    || std::ptr::eq(request.token, prior.token)
+                {
+                    return Err(AdmissionError::ValueMismatch);
+                }
+            }
+        }
+        let mut originals = Vec::new();
+        originals
+            .try_reserve_exact(components)
+            .map_err(|_| AdmissionError::ResourceLimit)?;
+        originals.extend_from_slice(component_originals);
+        let mut rows = Vec::new();
+        rows.try_reserve_exact(requests.len())
+            .map_err(|_| AdmissionError::ResourceLimit)?;
+        let mut total_bytes = size_of::<Self>()
+            .checked_add(
+                originals
+                    .capacity()
+                    .checked_mul(size_of::<Rc<CheckedExpression>>())
+                    .ok_or(AdmissionError::ResourceLimit)?,
+            )
+            .and_then(|n| {
+                n.checked_add(
+                    rows.capacity()
+                        .checked_mul(size_of::<CheckedNumericalInputSources>())?,
+                )
+            })
+            .and_then(|n| n.checked_add(count.checked_mul(size_of::<usize>())?))
+            .and_then(|n| n.checked_add(used.capacity()))
+            .and_then(|n| n.checked_add(family_bytes))
+            .and_then(|n| n.checked_add(cited.capacity()))
+            .ok_or(AdmissionError::ResourceLimit)?;
+        for (request, ordinals) in requests.into_iter().zip(family_ordinals) {
+            if ordinals.len() != request.leaves.len() {
+                return Err(AdmissionError::ValueMismatch);
+            }
+            let mut row = CheckedNumericalInput::new(request, budget)?
+                .authenticate_reading_sources(budget)?;
+            row.attach_source_families(source_families, ordinals, budget)?;
+            total_bytes = total_bytes
+                .checked_add(
+                    row.retained_backing_bytes()
+                        .ok_or(AdmissionError::ResourceLimit)?,
+                )
+                .ok_or(AdmissionError::ResourceLimit)?;
+            budget.check(BudgetKind::OutputBytes, total_bytes as u64, AT)?;
+            rows.push(row);
+        }
+        let mut entries = Vec::new();
+        entries
+            .try_reserve_exact(count)
+            .map_err(|_| AdmissionError::ResourceLimit)?;
+        entries.extend(selections.iter().map(|entry| entry.row));
+        let mut families = Vec::new();
+        families
+            .try_reserve_exact(source_families.len())
+            .map_err(|_| AdmissionError::ResourceLimit)?;
+        families.extend_from_slice(source_families);
+        let table = Self {
+            shape,
+            originals,
+            rows,
+            entries,
+            source_families: families,
+        };
+        budget.check(BudgetKind::OutputBytes, table.retained_bytes() as u64, AT)?;
+        Ok(table)
+    }
+
+    /// Seal each selected row against independently expected entry leaf bindings.
+    /// # Errors
+    /// Refuses a substituted source, entry or leaf order and preserves spent Work.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the tile, independent expectations, and caller ledger are separate admission inputs"
+    )]
+    pub fn new(
+        shape: [u32; 2],
+        owner: &Rc<CheckedDeclarations>,
+        component_originals: &[Rc<CheckedExpression>],
+        requests: Vec<NumericalInputRequest<'_>>,
+        selections: &[NumericalInputEntry],
+        expected: &[&[LcWaveformBinding]],
+        source_families: &[BindingSymbols],
+        family_ordinals: &[&[usize]],
+        budget: &mut Budget,
+    ) -> Result<Self, AdmissionError> {
+        let table = Self::new_unvalidated(
+            shape,
+            owner,
+            component_originals,
+            requests,
+            selections,
+            source_families,
+            family_ordinals,
+            budget,
+        )?;
+        if expected.len() != table.entries.len() {
+            return Err(AdmissionError::ValueMismatch);
+        }
+        let visits = expected
+            .iter()
+            .try_fold(0_u64, |sum, leaves| {
+                sum.checked_add(u64::try_from(leaves.len()).ok()?)
+            })
+            .ok_or(AdmissionError::ResourceLimit)?;
+        budget.work(visits, AT)?;
+        for (index, leaves) in expected.iter().enumerate() {
+            let row = table
+                .rows
+                .get(table.entries[index])
+                .ok_or(AdmissionError::ValueMismatch)?;
+            if leaves.len() != row.source_count() {
+                return Err(AdmissionError::ValueMismatch);
+            }
+            for (position, binding) in leaves.iter().enumerate() {
+                row.input().check_leaf(position, binding, budget)?;
+            }
+        }
+        Ok(table)
+    }
+
+    /// Return the checked row selected at one logical entry.
+    #[must_use]
+    pub fn row(&self, cell: usize, component: usize) -> Option<&CheckedNumericalInputSources> {
+        self.row_ordinal(cell, component)
+            .and_then(|row| self.rows.get(row))
+    }
+
+    /// Explicit checked-row ordinal at one attached logical entry.
+    #[must_use]
+    pub fn row_ordinal(&self, cell: usize, component: usize) -> Option<usize> {
+        let cells = usize::try_from(self.shape[0]).ok()?;
+        let index = component.checked_mul(cells)?.checked_add(cell)?;
+        (cell < cells && component < self.originals.len()).then_some(())?;
+        self.entries.get(index).copied()
+    }
+
+    /// Number of independently checked rows.
+    #[must_use]
+    pub const fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// One independently checked row, before explicit broadcasts are applied.
+    #[must_use]
+    pub fn distinct_row(&self, ordinal: usize) -> Option<&CheckedNumericalInputSources> {
+        self.rows.get(ordinal)
+    }
+
+    /// Independently checked original for one component, including empty capacity.
+    #[must_use]
+    pub fn component_original(&self, component: usize) -> Option<&Rc<CheckedExpression>> {
+        self.originals.get(component)
+    }
+
+    /// Checked tile shape.
+    #[must_use]
+    pub const fn shape(&self) -> [u32; 2] {
+        self.shape
+    }
+
+    /// Ordered unique source-family definitions, each cited by a checked row leaf.
+    #[must_use]
+    pub fn source_families(&self) -> &[BindingSymbols] {
+        &self.source_families
+    }
+
+    /// Actual retained owner, row and table-vector backing bytes.
+    #[must_use]
+    pub fn retained_bytes(&self) -> usize {
+        let vectors = self
+            .originals
+            .capacity()
+            .saturating_mul(size_of::<Rc<CheckedExpression>>())
+            .saturating_add(
+                self.rows
+                    .capacity()
+                    .saturating_mul(size_of::<CheckedNumericalInputSources>()),
+            )
+            .saturating_add(self.entries.capacity().saturating_mul(size_of::<usize>()));
+        let vectors = vectors.saturating_add(
+            self.source_families
+                .capacity()
+                .saturating_mul(size_of::<BindingSymbols>()),
+        );
+        self.rows
+            .iter()
+            .fold(size_of::<Self>().saturating_add(vectors), |total, row| {
+                total.saturating_add(row.retained_backing_bytes().unwrap_or(usize::MAX))
+            })
+    }
 }
 
 impl CheckedNumericalInput {
