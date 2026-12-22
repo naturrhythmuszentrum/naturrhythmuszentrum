@@ -81,6 +81,7 @@ pub(crate) fn describe_with_charge(
         layer: Layer::Logic,
         space: None,
         payload: Vec::new(),
+        rational_bits: 0,
         references: Vec::new(),
         sets: Vec::new(),
         row_sets: Vec::new(),
@@ -156,6 +157,7 @@ pub(crate) fn describe_with_charge(
     } else {
         describe_entity(cas, value, selection_cover, &mut record, &mut out)?;
     }
+    record.rational_bits = out.rational_bits();
     record.payload = out.finish();
     Ok(record)
 }
@@ -181,6 +183,7 @@ fn describe_local(
         layer: Layer::Logic,
         space: None,
         payload: Vec::new(),
+        rational_bits: 0,
         references: Vec::new(),
         sets: Vec::new(),
         row_sets: Vec::new(),
@@ -358,6 +361,7 @@ fn describe_local(
         }
         _ => return Err(invalid()),
     }
+    record.rational_bits = out.rational_bits();
     record.payload = out.finish();
     Ok(record)
 }

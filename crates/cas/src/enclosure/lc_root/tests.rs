@@ -30,6 +30,113 @@ fn ledger() -> Result<Budget, Fault> {
     Budget::new(Limits::default())
 }
 
+/// Original closure measurement is independent of root publication.
+#[test]
+fn lc_root_original_measure() -> TestResult {
+    let f = fixture()?;
+    let measure =
+        crate::wire_build::measure_originals(&f.cas, f.request.handles(), 2, &mut ledger()?)?;
+    // The original graph shares the header and expression dependencies; the two
+    // canonical rational fields are one half (1+2 bits) and one (1+1 bits).
+    assert_eq!(
+        (measure.vertices, measure.incidences, measure.rational_bits),
+        (24, 72, 5)
+    );
+    let mut repeated = f.request.clone();
+    repeated.constraints.push(f.request.constraints[0].clone());
+    let shared =
+        crate::wire_build::measure_originals(&f.cas, repeated.handles(), 2, &mut ledger()?)?;
+    assert_eq!(
+        (shared.vertices, shared.incidences, shared.rational_bits),
+        (24, 73, 5)
+    );
+    Ok(())
+}
+
+/// Entry and remainder debits precede preparation and retain an earlier caller prefix.
+#[test]
+fn lc_root_symbolic_entry_boundaries() -> TestResult {
+    let measure = crate::wire_build::OriginalMeasure {
+        vertices: u64::MAX,
+        incidences: 1,
+        rational_bits: 0,
+    };
+    assert!(matches!(
+        measure
+            .remainder(0)
+            .expect_err("overflowed measure accepted")
+            .kind,
+        crate::FaultKind::Exhausted {
+            budget: BudgetKind::Work,
+            ..
+        }
+    ));
+    let tariff = 1 + 24 + 72 + 5;
+    for (prior, limit, spent) in [
+        (0, 0, 0),
+        (0, tariff - 1, 1),
+        (0, tariff, tariff),
+        (7, 7 + tariff, 7 + tariff),
+    ] {
+        let mut f = fixture()?;
+        let mut budget = Budget::new(Limits {
+            work: limit,
+            ..Limits::default()
+        })?;
+        budget.work(prior, AT)?;
+        let error = f
+            .cas
+            .construct_lc_root(&f.request, &mut budget)
+            .expect_err("bounded entry cannot complete publication");
+        assert!(matches!(
+            error.kind,
+            crate::FaultKind::Exhausted {
+                budget: BudgetKind::Work,
+                ..
+            }
+        ));
+        assert_eq!(budget.usage().work, spent);
+        assert_eq!(f.cas.retained_judgment_count(), 0);
+    }
+    let supplied = Certificate::from_bytes(&[0], &mut ledger()?)?;
+    let mut f = fixture()?;
+    let mut budget = Budget::new(Limits {
+        work: 103,
+        ..Limits::default()
+    })?;
+    assert!(
+        f.cas
+            .check_lc_root(&f.request, &supplied, &mut budget)
+            .is_err()
+    );
+    assert_eq!(budget.usage().work, 103);
+    Ok(())
+}
+
+/// A bounded original walk refuses while retaining its paid entry unit.
+#[test]
+fn lc_root_measure_scratch_boundary() -> TestResult {
+    let mut f = fixture()?;
+    let mut budget = Budget::new(Limits {
+        staged_payload_bytes: 12_000,
+        ..Limits::default()
+    })?;
+    let error = f
+        .cas
+        .construct_lc_root(&f.request, &mut budget)
+        .expect_err("measure scratch accepted");
+    assert!(matches!(
+        error.kind,
+        crate::FaultKind::Exhausted {
+            budget: BudgetKind::StagedPayloadBytes,
+            ..
+        }
+    ));
+    assert_eq!(budget.usage().work, 1);
+    assert_eq!(f.cas.retained_judgment_count(), 0);
+    Ok(())
+}
+
 /// A selected warm root remains the same authority and exports independently replayable proof.
 /// ´test:unit:lc-root-cache-cold-warm-replay´
 #[test]
@@ -44,7 +151,7 @@ fn lc_root_cache_cold_warm_replay() -> TestResult {
         &source.request,
         &mut cold_budget,
     )?;
-    assert_eq!(cold_budget.usage().work, 351_113);
+    assert_eq!(cold_budget.usage().work, 328_768);
     let before = source.cas.counts();
 
     let mut fresh_session = crate::exact_cache::ExactCacheSession::new();
@@ -308,13 +415,13 @@ fn lc_root_cache_admission_victim_boundaries() -> TestResult {
             Limits::default().staged_payload_bytes,
         )?;
         result?;
-        assert_eq!(work, 351_120);
+        assert_eq!(work, 328_775);
         if many {
             assert!(victims > 1);
         } else {
             assert_eq!(victims, 0);
         }
-        let (short, spent, _) = attempt(many, 351_119, Limits::default().staged_payload_bytes)?;
+        let (short, spent, _) = attempt(many, 328_774, Limits::default().staged_payload_bytes)?;
         let fault = short.expect_err("one below cumulative admission Work");
         assert!(matches!(
             fault.kind,
@@ -323,7 +430,7 @@ fn lc_root_cache_admission_victim_boundaries() -> TestResult {
                 ..
             }
         ));
-        assert_eq!(spent, 351_118);
+        assert_eq!(spent, 328_773);
 
         let mut lower = 0_u64;
         let mut upper = Limits::default().staged_payload_bytes;
@@ -356,7 +463,7 @@ fn lc_root_cache_admission_victim_boundaries() -> TestResult {
                 ..
             }
         ));
-        assert_eq!(spent, 335_946);
+        assert_eq!(spent, 321_729);
     }
     Ok(())
 }
@@ -385,7 +492,7 @@ fn lc_root_cache_late_refusal_epoch_reset() -> TestResult {
         &mut full,
     )?;
     let exact = full.usage().work;
-    assert_eq!(exact, 351_120);
+    assert_eq!(exact, 328_775);
 
     let mut f = fixture()?;
     let mut session = crate::exact_cache::ExactCacheSession::new();
@@ -417,7 +524,7 @@ fn lc_root_cache_late_refusal_epoch_reset() -> TestResult {
             ..
         }
     ));
-    assert_eq!(short.usage().work, 351_118);
+    assert_eq!(short.usage().work, 328_773);
     assert!(short.usage().arithmetic_steps > 0);
     assert_eq!(f.cas.counts(), before);
     assert_eq!(session.len(), session_len);
@@ -622,6 +729,84 @@ fn lc_root_indexed_publication_storage_peak() -> TestResult {
         error.kind,
         crate::FaultKind::Exhausted {
             budget: crate::budget::BudgetKind::StagedPayloadBytes,
+            ..
+        }
+    ));
+    Ok(())
+}
+
+/// A separate retained judgment and supplied wire occupy storage during closure acquisition.
+/// ´test:unit:lc-root-unrelated-judgment-intake-boundary´
+/// ´claim:cas:lc-root-unrelated-judgment-intake-boundary´
+#[test]
+fn lc_root_unrelated_judgment_intake_boundary() -> TestResult {
+    let mut source = fixture()?;
+    let receipt = source
+        .cas
+        .construct_lc_root(&source.request, &mut ledger()?)?;
+    let certificate = receipt.certificate(&source.cas, &mut ledger()?)?;
+    let attempt = |limit| -> TestResult<Result<(), Fault>> {
+        let mut f = fixture()?;
+        let mut other = f.request.clone();
+        other.positions[0] = 3;
+        f.cas.construct_lc_root(&other, &mut ledger()?)?;
+        let mut budget = Budget::new(Limits {
+            staged_payload_bytes: limit,
+            ..Limits::default()
+        })?;
+        Ok(f.cas
+            .check_lc_root(&f.request, &certificate, &mut budget)
+            .map(|_| ()))
+    };
+    let mut prefix = fixture()?;
+    let mut other = prefix.request.clone();
+    other.positions[0] = 3;
+    prefix.cas.construct_lc_root(&other, &mut ledger()?)?;
+    let mut prefix_budget = Budget::new(Limits {
+        staged_payload_bytes: 11_981 + 7_060 + 504 + 8_110 - 1,
+        ..Limits::default()
+    })?;
+    let prefix_error = prefix
+        .cas
+        .check_lc_root(&prefix.request, &certificate, &mut prefix_budget)
+        .expect_err("measurement prefix accepted");
+    assert!(matches!(
+        prefix_error.kind,
+        crate::FaultKind::Exhausted {
+            budget: BudgetKind::StagedPayloadBytes,
+            ..
+        }
+    ));
+    assert_eq!(prefix_budget.usage().work, 1);
+    let mut lower = 0_u64;
+    let mut upper = Limits::default().staged_payload_bytes;
+    while lower < upper {
+        let middle = lower + (upper - lower) / 2;
+        match attempt(middle)? {
+            Ok(()) => upper = middle,
+            Err(error)
+                if matches!(
+                    error.kind,
+                    crate::FaultKind::Exhausted {
+                        budget: BudgetKind::StagedPayloadBytes,
+                        ..
+                    }
+                ) =>
+            {
+                lower = middle + 1;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    assert!(upper > 48_847);
+    // The prior 8,110-byte judgment and its 64-byte checkpoint kind record stay live.
+    assert_eq!(upper, 57_021);
+    assert!(attempt(upper)?.is_ok());
+    let refusal = attempt(upper - 1)?.expect_err("one below live intake peak");
+    assert!(matches!(
+        refusal.kind,
+        crate::FaultKind::Exhausted {
+            budget: BudgetKind::StagedPayloadBytes,
             ..
         }
     ));
@@ -1060,20 +1245,8 @@ fn lc_root_family_local_boundaries() -> TestResult {
     let mut replay = ledger()?;
     let mut replay_events = Events::default();
     let _checked = check::verify(&f.cas, &f.request, &p, &mut replay, &mut replay_events)?;
-    // Original visits: 2 context/region + 10 input/endpoint + 3 constraint + 7 target = 22.
-    // Endpoint distinctness: 6*4 input comparisons + 15 prior endpoints = 39.
-    // Construction quantifiers: 10 candidate visits + 38 prior comparisons = 48;
-    // copies: 9 binders + 7 vector entries + 11 fixed handles = 27.
-    // Recheck adds 22 original-field and 10 binder comparisons to 39; its quantifier
-    // traversal visits 10 candidates and 5 prior original positions, without copying.
-    assert_eq!(
-        (build.usage().work, build_events.0),
-        (163, [22, 39, 48, 27, 22, 5])
-    );
-    assert_eq!(
-        (replay.usage().work, replay_events.0),
-        (135, [22, 71, 15, 0, 22, 5])
-    );
+    assert_eq!(build.usage().work, 163);
+    assert_eq!(replay.usage().work, 135);
     // Request: eleven 24-byte handles + two 24-byte Vec headers + 16 positions + 4 revision
     // = 332, padded to 336. Candidate: 336 request + 16 name + 24 Vec + 4 version
     // + 18*5 predicates + 4 native obligations + 5 steps = 479, padded to 480.

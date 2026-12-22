@@ -128,10 +128,10 @@ fn quantify(
         .try_reserve_exact(request.inputs.len().saturating_add(6))
         .map_err(|_| Fault::allocation(AT))?;
     for handle in request.inputs.iter().chain(&request.endpoints) {
-        event(budget, events, Event::Quantifier)?;
+        event(budget, events, Event::QuantifierCandidate)?;
         let mut present = false;
         for prior in &result {
-            event(budget, events, Event::Quantifier)?;
+            event(budget, events, Event::QuantifierPrior)?;
             if prior == handle {
                 present = true;
                 break;

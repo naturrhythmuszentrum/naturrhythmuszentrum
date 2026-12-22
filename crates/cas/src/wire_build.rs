@@ -112,6 +112,8 @@ pub(crate) struct Record {
     pub(crate) space: Option<Entity>,
     /// Payload after the common prefix, with zero reference placeholders.
     pub(crate) payload: Vec<u8>,
+    /// Canonical rational magnitude bits emitted in this record's payload.
+    pub(crate) rational_bits: u64,
     /// Every strictly backward dependency and its payload position.
     pub(crate) references: Vec<(usize, Entity)>,
     /// Reference ranges whose members are mathematically unordered.
@@ -131,6 +133,214 @@ struct PendingRecord {
     rule_index: Option<u32>,
     /// Complete framed bytes once every child has an immutable index in this table.
     canonical: Option<Vec<u8>>,
+}
+
+/// Original typed closure measures, before canonical wire coalescing.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct OriginalMeasure {
+    /// Distinct authenticated typed records reached from the request.
+    pub(crate) vertices: u64,
+    /// Top-level, selected-position and outgoing dependency uses.
+    pub(crate) incidences: u64,
+    /// Canonical numerator and denominator magnitude bits of those records.
+    pub(crate) rational_bits: u64,
+}
+
+/// Saturating diagnostic visits in one charged syntax-key traversal.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct SyntaxVisits {
+    /// Distinct source records actually described.
+    pub(crate) records: u64,
+    /// Outgoing typed dependencies visited by those records.
+    pub(crate) references: u64,
+}
+
+impl OriginalMeasure {
+    /// Checked root-owned remainder after the separately paid entry unit.
+    pub(crate) fn remainder(self, supplied_bytes: u64) -> Result<u64, Fault> {
+        self.vertices
+            .checked_add(self.incidences)
+            .and_then(|amount| amount.checked_add(self.rational_bits))
+            .and_then(|amount| amount.checked_add(supplied_bytes))
+            .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
+    }
+}
+
+/// Traverse original authenticated identities once, retaining graph-read charges.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the bounded worklist and its storage checks share one live closure"
+)]
+pub(crate) fn measure_originals<'a>(
+    cas: &Cas,
+    handles: impl Iterator<Item = &'a crate::graph::Handle>,
+    positions: u64,
+    budget: &mut Budget,
+) -> Result<OriginalMeasure, Fault> {
+    let mut pending = Vec::new();
+    let mut measure = OriginalMeasure {
+        incidences: positions,
+        ..OriginalMeasure::default()
+    };
+    for handle in handles {
+        let id = cas.checked(handle, budget)?;
+        measure.incidences = measure
+            .incidences
+            .checked_add(1)
+            .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
+        let next = pending
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
+        budget.check(
+            BudgetKind::StagedPayloadBytes,
+            size(next, AT)?
+                .checked_mul(size_of::<(Entity, u64)>() as u64)
+                .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?,
+            AT,
+        )?;
+        pending.try_reserve(1).map_err(|_| Fault::allocation(AT))?;
+        pending.push((Entity::Object(id), 0_u64));
+    }
+    let mut visited = BTreeSet::new();
+    let mut visited_bytes = 0_u64;
+    let mut edges = 0_u64;
+    while let Some((entity, depth)) = pending.pop() {
+        budget.check(BudgetKind::Depth, depth, AT)?;
+        let key = key_with_charge(cas, &entity, budget, false)?;
+        if visited.contains(&key) {
+            continue;
+        }
+        // A tree node retains its key and bounded link/colour bookkeeping.
+        let next_vertices = measure
+            .vertices
+            .checked_add(1)
+            .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
+        budget.check(BudgetKind::Vertices, next_vertices, AT)?;
+        visited_bytes = visited_bytes
+            .checked_add(size_of::<Key>() as u64 + 4 * size_of::<usize>() as u64)
+            .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
+        budget.check(
+            BudgetKind::StagedPayloadBytes,
+            Some(visited_bytes)
+                .and_then(|bytes| {
+                    bytes.checked_add(
+                        size(pending.capacity(), AT)
+                            .ok()?
+                            .checked_mul(size_of::<(Entity, u64)>() as u64)?,
+                    )
+                })
+                .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?,
+            AT,
+        )?;
+        visited.insert(key);
+        measure.vertices = next_vertices;
+        let record = crate::wire_records::describe_with_charge(cas, &entity, budget, false)?;
+        measure.rational_bits = measure
+            .rational_bits
+            .checked_add(record.rational_bits)
+            .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
+        let dependencies = record
+            .references
+            .len()
+            .checked_add(usize::from(record.space.is_some()))
+            .and_then(|count| {
+                record
+                    .row_sets
+                    .iter()
+                    .try_fold(count, |sum, (_, _, row)| sum.checked_add(row.len()))
+            })
+            .ok_or_else(|| Fault::capacity(BudgetKind::Edges, AT))?;
+        // Only this record is live: prior descriptions have been released.
+        let record_bytes = live_record_bytes(&record)?;
+        measure.incidences = measure
+            .incidences
+            .checked_add(size(dependencies, AT)?)
+            .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
+        edges = edges
+            .checked_add(size(dependencies, AT)?)
+            .ok_or_else(|| Fault::capacity(BudgetKind::Edges, AT))?;
+        budget.check(BudgetKind::Edges, edges, AT)?;
+        let next_depth = depth
+            .checked_add(1)
+            .ok_or_else(|| Fault::capacity(BudgetKind::Depth, AT))?;
+        if dependencies != 0 {
+            budget.check(BudgetKind::Depth, next_depth, AT)?;
+        }
+        let pending_count = pending
+            .len()
+            .checked_add(dependencies)
+            .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
+        budget.check(
+            BudgetKind::StagedPayloadBytes,
+            record_bytes
+                .checked_add(visited_bytes)
+                .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?
+                .checked_add(
+                    size(pending_count, AT)?
+                        .checked_mul(size_of::<(Entity, u64)>() as u64)
+                        .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?,
+                )
+                .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?,
+            AT,
+        )?;
+        pending
+            .try_reserve(dependencies)
+            .map_err(|_| Fault::allocation(AT))?;
+        for (_, child) in record.references {
+            pending.push((child, next_depth));
+        }
+        if let Some(space) = record.space {
+            pending.push((space, next_depth));
+        }
+        for (_, _, row) in record.row_sets {
+            pending.extend(row.into_iter().map(|child| (child, next_depth)));
+        }
+        let pending_bytes = size(pending.capacity(), AT)?
+            .checked_mul(size_of::<(Entity, u64)>() as u64)
+            .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
+        budget.check(
+            BudgetKind::StagedPayloadBytes,
+            visited_bytes
+                .checked_add(pending_bytes)
+                .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?,
+            AT,
+        )?;
+    }
+    Ok(measure)
+}
+
+/// Backing retained by the current description until its edges enter the worklist.
+fn live_record_bytes(record: &Record) -> Result<u64, Fault> {
+    let mut bytes = size_of::<Record>() as u64;
+    for (capacity, width) in [
+        (record.payload.capacity(), 1),
+        (record.references.capacity(), size_of::<(usize, Entity)>()),
+        (record.sets.capacity(), size_of::<Vec<usize>>()),
+        (
+            record.row_sets.capacity(),
+            size_of::<(usize, usize, Vec<Entity>)>(),
+        ),
+    ] {
+        bytes = bytes
+            .checked_add(
+                size(capacity, AT)?
+                    .checked_mul(size(width, AT)?)
+                    .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?,
+            )
+            .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
+    }
+    for set in &record.sets {
+        bytes = bytes
+            .checked_add(size(set.capacity(), AT)?.saturating_mul(size_of::<usize>() as u64))
+            .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
+    }
+    for (_, _, row) in &record.row_sets {
+        bytes = bytes
+            .checked_add(size(row.capacity(), AT)?.saturating_mul(size_of::<Entity>() as u64))
+            .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
+    }
+    Ok(bytes)
 }
 
 impl PendingRecord {
@@ -222,6 +432,7 @@ fn gather(
     root: Entity,
     budget: &mut Budget,
     charge_work: bool,
+    visits: &mut SyntaxVisits,
 ) -> Result<BTreeMap<Key, PendingRecord>, Fault> {
     crate::wire_memo::prepare(cas, budget);
     let mut records = BTreeMap::new();
@@ -278,6 +489,14 @@ fn gather(
         } else {
             crate::wire_memo::record_with_charge(cas, &entity, &id, budget, charge_work)?
         };
+        visits.records = visits.records.saturating_add(1);
+        visits.references = record.row_sets.iter().fold(
+            visits
+                .references
+                .saturating_add(record.references.len() as u64)
+                .saturating_add(u64::from(record.space.is_some())),
+            |count, (_, _, row)| count.saturating_add(row.len() as u64),
+        );
         let footprint = if budget.witness_records.enabled {
             crate::wire_memo::key_bytes(&id)?
                 .checked_add(128)
@@ -553,8 +772,19 @@ fn indexed_table_with_charge(
     budget: &mut Budget,
     charge_work: bool,
 ) -> Result<IndexedTable, Fault> {
+    indexed_table_with_visits(cas, root, budget, charge_work, &mut SyntaxVisits::default())
+}
+
+/// Keep diagnostic counts on the same charged table path without changing its tariff.
+fn indexed_table_with_visits(
+    cas: &Cas,
+    root: Entity,
+    budget: &mut Budget,
+    charge_work: bool,
+    visits: &mut SyntaxVisits,
+) -> Result<IndexedTable, Fault> {
     let root_key = key_with_charge(cas, &root, budget, charge_work)?;
-    let mut records = gather(cas, root, budget, charge_work)?;
+    let mut records = gather(cas, root, budget, charge_work, visits)?;
     let rules: BTreeSet<_> = records
         .values()
         .filter_map(|record| record.source.rule)
@@ -739,7 +969,18 @@ fn judgment_key_with_charge(
 
 /// Build a complete portable syntax key without exposing allocation-dependent logical identifiers.
 pub(crate) fn syntax_key(cas: &Cas, id: LogicalId, budget: &mut Budget) -> Result<Vec<u8>, Fault> {
-    let (records, root, rules) = table(cas, Entity::Object(id), budget)?;
+    syntax_key_with_visits(cas, id, budget, &mut SyntaxVisits::default())
+}
+
+/// Return charged syntax bytes and bounded realization visits for a scope caller.
+pub(crate) fn syntax_key_with_visits(
+    cas: &Cas,
+    id: LogicalId,
+    budget: &mut Budget,
+    visits: &mut SyntaxVisits,
+) -> Result<Vec<u8>, Fault> {
+    let (records, root, rules, _) =
+        indexed_table_with_visits(cas, Entity::Object(id), budget, true, visits)?;
     envelope(records, root, &rules, b"NRZSYN04", budget)
 }
 
@@ -920,6 +1161,7 @@ mod tests {
             layer: Layer::Logic,
             space: None,
             payload: vec![0; 8],
+            rational_bits: 0,
             references: vec![(0, Entity::Object(left)), (4, Entity::Object(right))],
             sets: vec![vec![0, 1]],
             row_sets: Vec::new(),
@@ -1232,6 +1474,7 @@ mod tests {
             layer: Layer::Logic,
             space: None,
             payload: vec![tag; 64],
+            rational_bits: 0,
             references: Vec::new(),
             sets: Vec::new(),
             row_sets: Vec::new(),

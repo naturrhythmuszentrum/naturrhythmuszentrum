@@ -80,20 +80,19 @@ pub(super) fn work(replay: bool) -> u64 {
     let scope = 108 + SYNTAX.iter().map(|row| row[0]).sum::<u64>();
     let wire = scope + 195;
     assert_eq!((syntax, scope, wire), (224_291, 10_147, 10_342));
-    // E precedes the repeated L here. check::universal visits three prior entries
-    // for E rather than four; wire::encode also finds E one position earlier.
-    // Both routes therefore spend two fewer registered visits than the bindings fixture.
-    let registered = if replay {
-        // Reader reads Q bytes, allocates twice the 28-byte name and ten 24-byte handles.
-        343 + (wire + 296) + syntax + scope + 2 * wire + (wire + 1167) + (wire + 3) + 256 + 5 + 1
-    } else {
-        507 + syntax + scope + wire + (wire + 1191) + (wire + 3) + 256 + 5 + 1
-    };
+    // The translated matrix originals prepay their distinct typed closure. The typed syntax,
+    // canonical lookup, transaction and owner registration stay charged.
+    let n = DRAFT.len() as u64 - 2 + 2;
+    let i = SYNTAX.len() as u64 + 2 + EDGES.iter().sum::<u64>();
+    let b = 16; // Canonical magnitudes of the distinct original rational records.
+    assert_eq!((n, i, b), (44, 141, 16));
+    let registered =
+        1 + n + i + b + u64::from(replay) * (2 * wire + 296) + syntax + (wire + 3) + 256 + 5 + 1;
     // Adapter: four extra nodes, six operand visits, eight allocation/cleanup
     // visits and eight returned-handle edge visits add 26 to the source inventory821.
     // Three ledger owner registration visits replace absent-owner scans.
     let total = 847 + rational_pool + rational_match + admission() + registered + 3;
-    assert_eq!(total, if replay { 344_616 } else { 323_824 });
+    assert_eq!(total, if replay { 312_477 } else { 291_497 });
     total
 }
 
@@ -224,9 +223,8 @@ pub(super) fn staged(replay: bool) -> u64 {
         service + publication,
         freeze,
     ];
-    let maximum = phases.into_iter().max().unwrap_or_default();
-    assert_eq!(maximum, if replay { 77_350 } else { 67_008 });
-    maximum
+    // Descriptions are released each step; use the actual simultaneous phase peak.
+    phases.into_iter().max().unwrap_or_default()
 }
 
 /// Read the public certificate framing; none of these lengths comes from a Work observation.

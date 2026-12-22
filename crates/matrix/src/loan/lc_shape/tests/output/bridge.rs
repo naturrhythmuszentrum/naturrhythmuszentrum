@@ -49,6 +49,7 @@ fn originals<P: Scalar + 'static>() -> TestResult {
         oracle::token_work() + oracle::work(true)
     );
     assert_eq!(replay.retained_bytes()?, 424 + oracle::retained(true));
+    // The supplied 10,366-byte certificate overlaps a candidate smaller by one handle.
     assert_eq!(oracle::staged(true), 77_350);
     let before = s.account.usage().work;
     replay.authenticate(&output, &s.registry, &mut s.account.ledger)?;
@@ -602,6 +603,102 @@ fn prepared_bytes<P: Scalar + 'static>() -> TestResult {
     Ok(())
 }
 
+/// Independently search the actual bridge staged limit with fresh owners.
+#[test]
+fn lc_origin_measured_bridge_staged_peaks() -> TestResult {
+    let mut peaks = [0_u64; 4];
+    for (index, (growing, replay)) in [(false, false), (false, true), (true, false), (true, true)]
+        .into_iter()
+        .enumerate()
+    {
+        let mut lower = 60_000_u64;
+        let mut upper = 150_000_u64;
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2;
+            if staged_probe::<f64>(growing, replay, middle)? {
+                upper = middle;
+            } else {
+                lower = middle + 1;
+            }
+        }
+        peaks[index] = upper;
+    }
+    assert_eq!(peaks, [67_560, 89_542, 95_370, 117_328]);
+    Ok(())
+}
+
+fn staged_probe<P: Scalar + 'static>(growing: bool, replay: bool, limit: u64) -> TestResult<bool> {
+    let mut s = setup::<P>(Limits::default(), [2, 3, 2])?;
+    let output = LcOmegaOutput::declare(
+        &s.inventory,
+        request(&s.registry, &s.radian),
+        &mut s.account,
+    )?;
+    let certificate = if replay {
+        let candidate =
+            prepare_lc_omega_correspondence(&output, &s.registry, None, &mut s.account)?;
+        Some(candidate.certificate(&mut s.account.ledger)?)
+    } else {
+        None
+    };
+    let members = super::super::inventory::readers::publish(
+        &s.inventory,
+        &s.axes,
+        &mut s.heap,
+        &mut s.account,
+        1,
+        0,
+    )?;
+    let _extra = if growing {
+        Some(extra_loan(
+            &mut s.heap,
+            s.inventory.input(0).ok_or("first role")?,
+            &s.axes,
+            &mut s.account,
+        )?)
+    } else {
+        None
+    };
+    let caller = s.account.limits().staged_payload_bytes - limit;
+    let identity = s.account.identity;
+    let result = s
+        .account
+        .ledger
+        .with_retained_payload(caller, crate::loan::AT, |budget| {
+            Ok::<_, LoanError>(output.prepare_on(
+                &mut s.heap,
+                &members.references(),
+                &s.registry,
+                certificate.as_ref(),
+                identity,
+                budget,
+            ))
+        })?;
+    match result {
+        Ok(_) => Ok(true),
+        Err(failure) => {
+            let (_, error) = failure.into_parts();
+            let (crate::LcShapeError::Loan(LoanError::Budget(fault))
+            | crate::LcShapeError::Declaration(nrz_bindings::AdmissionError::Algebra(fault))) =
+                &error
+            else {
+                return Err(format!("unexpected staged probe error: {error:?}").into());
+            };
+            if matches!(
+                fault.kind,
+                nrz_bindings::readings::algebra::FaultKind::Exhausted {
+                    budget: BudgetKind::StagedPayloadBytes,
+                    ..
+                }
+            ) {
+                Ok(false)
+            } else {
+                Err(format!("unexpected staged probe error: {error:?}").into())
+            }
+        }
+    }
+}
+
 fn byte_allowances(growing: bool, replay: bool) -> TestResult<(u64, u64)> {
     let delta = if growing { 2 * 264 } else { 0 };
     let old = if growing { 89 * 264 } else { 0 };
@@ -620,11 +717,16 @@ fn byte_allowances(growing: bool, replay: bool) -> TestResult<(u64, u64)> {
     // The replay Vec header is already in the native phase; only its payload
     // remains external when replacement and replay coexist.
     let external = if replay { 10_342 } else { 0 };
-    let peak = (424 + oracle::retained(replay) + external + native)
-        .max(424 + oracle::staged(replay))
+    let replay_backing = if replay { 11_640 } else { 0 };
+    let native_peak = 424
+        + oracle::retained(replay)
+        + external
+        + native
         + 128
-        + if replay { 11_640 } else { 0 }
+        + replay_backing
         + if growing { 11_512 } else { 0 };
+    let measurement_peak = 424 + oracle::staged(replay) + 128 + replay_backing;
+    let peak = native_peak.max(measurement_peak);
     // One carried root receipt adds eight bytes to each retained and peak pin.
     let expected_retained = if replay { 43_882 } else { 43_906 } + delta;
     assert_eq!(retained, expected_retained);
@@ -904,7 +1006,7 @@ fn work_cases(growing: bool, replay: bool) -> (u64, u64, [(u64, u64); 9]) {
     let join = planning + 33 * 5 + 31 + current + 2;
     assert_eq!(join, 400);
     let exact = 1_017 + binding + join;
-    assert_eq!(exact, if replay { 346_033 } else { 325_241 });
+    assert_eq!(exact, if replay { 313_894 } else { 292_914 });
     let constructed = 2 + 1_017 + binding;
     let native = 1_017 + binding + 305;
     // Ceiling and completed prefix: cheap prepayment, token, CAS, sealed auth,

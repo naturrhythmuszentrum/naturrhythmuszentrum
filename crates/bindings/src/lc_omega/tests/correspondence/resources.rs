@@ -112,6 +112,31 @@ fn bytes(
         CALLER + ORIGINAL + oracle::staged(replay) + 128
     };
     if kind == BudgetKind::StagedPayloadBytes {
+        let mut lower = 1_000_000_u64;
+        let mut upper = 1_200_000_u64;
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2;
+            let mut budget = Budget::new(Limits {
+                staged_payload_bytes: middle,
+                ..Limits::default()
+            })?;
+            match run(token, certificate, &mut budget) {
+                Ok(_) => upper = middle,
+                Err(AdmissionError::Algebra(fault))
+                    if matches!(
+                        fault.kind,
+                        nrz_cas::FaultKind::Exhausted {
+                            budget: BudgetKind::StagedPayloadBytes,
+                            ..
+                        }
+                    ) =>
+                {
+                    lower = middle + 1;
+                }
+                Err(error) => return Err(Box::new(error)),
+            }
+        }
+        assert_eq!(lower, exact);
         assert_eq!(exact, if replay { 1_074_816 } else { 1_064_697 });
         assert_eq!(exact - 1, if replay { 1_074_815 } else { 1_064_696 });
     }

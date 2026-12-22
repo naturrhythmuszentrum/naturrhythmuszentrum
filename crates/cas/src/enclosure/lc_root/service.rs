@@ -462,6 +462,10 @@ impl Cas {
 }
 
 /// Restrict permanent storage and reserve the shared original graph once for the entire attempt.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the root transaction and its phase-boundary observations share one live attempt"
+)]
 fn run(
     cas: &mut Cas,
     request: &Request,
@@ -476,35 +480,117 @@ fn run(
         .payload_bytes
         .saturating_sub(cas.retained_judgment_bytes());
     let external = certificate.map_or(0, Certificate::retained_bytes);
-    let result =
-        budget.with_retained_payload(original_graph.saturating_add(external), AT, |budget| {
-            cas.transaction(budget, |cas, budget| {
+    let judgments =
+        crate::exact_cache::unregistered_graph_bytes(cas, budget).saturating_sub(original_graph);
+    let live = request_bytes(request).saturating_add(judgments);
+    let result = crate::work_observation::observe!(budget, AT, {
+        let entry = budget.work(1, AT);
+        tracing::event!(name: "nrz.root.realization", target: "nrz::work", tracing::Level::TRACE,
+            family = "lc-root", operation = if certificate.is_some() { "check" } else { "construct" },
+            tariff_revision = 1_u8, action = "entry", phase = "entry", unit = "steps", attempt = 1_u64,
+            count = usize::from(entry.is_ok()),
+            outcome = if entry.is_ok() { "completed" } else { "refused" },
+            complete = entry.is_ok(), loss = false);
+        entry.and_then(|()| {
+            budget.with_retained_payload(original_graph.saturating_add(external), AT, |budget| {
                 capacity(request, budget)?;
-                cas.judgment_reservation(cas.retained_judgment_bytes(), budget, AT)?;
-                let (candidate, wire) = budget.with_retained_payload(0, AT, |budget| {
-                    prepare(cas, request, certificate, budget)
-                })?;
-                let live = request_bytes(request)
-                    .saturating_add(wire.capacity() as u64)
-                    .saturating_add(size_of::<Vec<u8>>() as u64)
-                    .saturating_add(size_of::<Receipt>() as u64);
-                budget.with_retained_payload(live, AT, |budget| {
-                    budget.with_work_phase("lc-root", "publication", |budget| {
-                        cas.retain_lc_root(candidate, &wire, indexed, additional_output, budget)
-                            .map(|(judgment, proof)| {
-                                (
-                                    Receipt {
-                                        judgment,
-                                        owner: Arc::clone(&cas.memo_owner),
-                                        cache_probes: None,
-                                    },
-                                    proof,
-                                )
-                            })
+                let acquired = budget.with_retained_payload(live, AT, |budget| {
+                    crate::wire_build::measure_originals(cas, request.handles(), 2, budget)
+                });
+                if acquired.is_err() {
+                    tracing::event!(name: "nrz.root.measure", target: "nrz::work", tracing::Level::TRACE,
+                        family = "lc-root", operation = if certificate.is_some() { "check" } else { "construct" },
+                        tariff_revision = 1_u8, action = "typed-closure", phase = "measure",
+                        unit = "vertices", attempt = 1_u64, count = 0_u64,
+                        outcome = "refused", complete = false, loss = true);
+                }
+                let measures = acquired?;
+                let supplied = if let Some(certificate) = certificate {
+                    let length = u64::try_from(certificate.0.len())
+                        .map_err(|_| Fault::capacity(BudgetKind::Work, AT))?;
+                    budget.check(BudgetKind::WitnessBytes, length, AT)?;
+                    budget.check(
+                        BudgetKind::StagedPayloadBytes,
+                        live,
+                        AT,
+                    )?;
+                    length
+                } else {
+                    0
+                };
+                let remainder = measures.remainder(supplied)?;
+                let debit = budget.work(remainder, AT);
+                tracing::event!(name: "nrz.root.measure", target: "nrz::work", tracing::Level::TRACE,
+                    family = "lc-root", operation = if certificate.is_some() { "check" } else { "construct" },
+                    tariff_revision = 1_u8, action = "typed-closure", phase = "measure", unit = "vertices", attempt = 1_u64,
+                    count = measures.vertices,
+                    vertices = measures.vertices, incidences = measures.incidences,
+                    rational_bits = measures.rational_bits, supplied_bytes = supplied,
+                    outcome = if debit.is_ok() { "completed" } else { "refused" },
+                    complete = debit.is_ok(), loss = false);
+                debit?;
+                cas.transaction(budget, |cas, budget| {
+                    cas.judgment_reservation(cas.retained_judgment_bytes(), budget, AT)?;
+                    let (candidate, wire) = budget.with_retained_payload(0, AT, |budget| {
+                        prepare(cas, request, certificate, budget)
+                    })?;
+                    let live = request_bytes(request)
+                        .saturating_add(wire.capacity() as u64)
+                        .saturating_add(size_of::<Vec<u8>>() as u64)
+                        .saturating_add(size_of::<Receipt>() as u64);
+                    budget.with_retained_payload(live, AT, |budget| {
+                        budget.with_work_phase("lc-root", "publication", |budget| {
+                            let before = cas.counts();
+                            let attempted_edges = candidate.original.handles().count();
+                            let result = cas
+                                .retain_lc_root(candidate, &wire, indexed, additional_output, budget)
+                                .map(|(judgment, proof)| {
+                                    (
+                                        Receipt {
+                                            judgment,
+                                            owner: Arc::clone(&cas.memo_owner),
+                                            cache_probes: None,
+                                        },
+                                        proof,
+                                    )
+                                });
+                            let after = cas.counts();
+                            tracing::event!(name: "nrz.root.publication", target: "nrz::work", tracing::Level::TRACE,
+                                family = "lc-root", operation = if certificate.is_some() { "check" } else { "construct" },
+                                tariff_revision = 1_u8, action = "retained-vertices", phase = "publication", unit = "vertices", attempt = 1_u64,
+                                count = after.vertices.saturating_sub(before.vertices),
+                                attempted_vertices = 1_u64, attempted_edges,
+                                acquired_vertices = after.vertices.saturating_sub(before.vertices),
+                                acquired_edges = after.edges.saturating_sub(before.edges),
+                                outcome = if result.is_ok() { "completed" } else { "refused" },
+                                complete = result.is_ok(), loss = false);
+                            tracing::event!(name: "nrz.root.publication", target: "nrz::work", tracing::Level::TRACE,
+                                family = "lc-root", operation = if certificate.is_some() { "check" } else { "construct" },
+                                tariff_revision = 1_u8, action = "retained-edges", phase = "publication", unit = "edges", attempt = 1_u64,
+                                count = after.edges.saturating_sub(before.edges),
+                                outcome = if result.is_ok() { "completed" } else { "refused" },
+                                complete = result.is_ok(), loss = false);
+                            result
+                        })
                     })
                 })
             })
-        });
+        })
+    });
+    tracing::event!(name: "nrz.root.realization", target: "nrz::work", tracing::Level::TRACE,
+        family = "lc-root", operation = if certificate.is_some() { "check" } else { "construct" },
+        tariff_revision = 1_u8, action = "attempt", phase = "root", unit = "steps", attempt = 1_u64,
+        count = usize::from(result.is_ok()),
+        outcome = if result.is_ok() { "completed" } else { "refused" },
+        complete = result.is_ok(), loss = false);
+    // Publication has no fallible suffix after append, so failed attempts release
+    // no acquired root vertex; the transaction can still discard temporary owners.
+    tracing::event!(name: "nrz.root.publication", target: "nrz::work", tracing::Level::TRACE,
+        family = "lc-root", operation = if certificate.is_some() { "check" } else { "construct" },
+        tariff_revision = 1_u8, action = "rollback-releases", phase = "rollback", unit = "vertices",
+        attempt = 1_u64, count = 0_u64,
+        outcome = if result.is_ok() { "completed" } else { "refused" },
+        complete = result.is_ok(), loss = false);
     budget.restore_limits(previous);
     result
 }
@@ -516,13 +602,21 @@ fn prepare(
     certificate: Option<&Certificate>,
     budget: &mut Budget,
 ) -> Result<(Candidate, Vec<u8>), Fault> {
+    let action = if certificate.is_some() {
+        "check"
+    } else {
+        "construct"
+    };
     // Reauthenticate before serializing a potentially foreign original inventory.
     budget.with_work_phase("lc-root", "originals", |budget| {
-        super::claim::validate(cas, request, budget, &mut Events::default())
+        let mut events = Events::prepaid(action);
+        let result = super::claim::validate(cas, request, budget, &mut events);
+        events.emit("originals", result.is_ok());
+        result
     })?;
     let scope = budget.with_retained_payload(request_bytes(request), AT, |budget| {
         budget.with_work_phase("lc-root", "scope", |budget| {
-            super::wire::scope(cas, request, budget)
+            super::wire::scope_prepaid(cas, request, budget)
         })
     })?;
     budget.with_retained_payload(
@@ -537,7 +631,10 @@ fn prepare(
                         |budget| super::wire::decode(request, &scope, &certificate.0, budget),
                     )
                 } else {
-                    super::claim::construct(cas, request, budget, &mut Events::default())
+                    let mut events = Events::prepaid("construct");
+                    let result = super::claim::construct(cas, request, budget, &mut events);
+                    events.emit("candidate", result.is_ok());
+                    result
                 }
             })?;
             let wire = budget.with_retained_payload(
@@ -545,13 +642,24 @@ fn prepare(
                 AT,
                 |budget| {
                     budget.with_work_phase("lc-root", "encoding", |budget| {
-                        super::wire::encode(&candidate, &scope, budget)
+                        super::wire::encode_prepaid(&candidate, &scope, budget)
                     })
                 },
             )?;
             if let Some(certificate) = certificate {
-                budget.work(wire.len() as u64, AT)?;
-                if wire != certificate.0 {
+                let mut compared = 0_u64;
+                let equal = wire.len() == certificate.0.len()
+                    && wire.iter().zip(&certificate.0).all(|(left, right)| {
+                        compared += 1;
+                        left == right
+                    });
+                tracing::event!(name: "nrz.root.wire", target: "nrz::work", tracing::Level::TRACE,
+                    family = "lc-root", operation = "check", tariff_revision = 1_u8,
+                    phase = "comparison", action = "compared-wire-bytes", count = compared,
+                    unit = "bytes", attempt = 1_u64,
+                    outcome = if equal { "completed" } else { "refused" },
+                    complete = equal, loss = false);
+                if !equal {
                     return Err(invalid());
                 }
             }
@@ -560,14 +668,11 @@ fn prepare(
                 AT,
                 |budget| {
                     budget.with_work_phase("lc-root", "checking", |budget| {
-                        super::check::verify(
-                            cas,
-                            request,
-                            &candidate,
-                            budget,
-                            &mut Events::default(),
-                        )
-                        .map(|_| ())
+                        let mut events = Events::prepaid("check");
+                        let result =
+                            super::check::verify(cas, request, &candidate, budget, &mut events);
+                        events.emit("checking", result.is_ok());
+                        result.map(|_| ())
                     })
                 },
             )?;

@@ -55,6 +55,56 @@ fn lc_root_registered_replay() -> TestResult {
     Ok(())
 }
 
+/// Observer installation preserves construction and replay results, charges, and retention.
+/// ´test:unit:lc-root-observer-equivalence´
+/// ´claim:cas:lc-root-observer-equivalence´
+#[test]
+fn lc_root_observer_equivalence() -> TestResult {
+    let mut plain = fixture()?;
+    let mut watched = fixture()?;
+    let mut plain_build = ledger()?;
+    let mut watched_build = ledger()?;
+    let plain_receipt = crate::testing::work_trace::without_observation(|| {
+        plain
+            .cas
+            .construct_lc_root(&plain.request, &mut plain_build)
+    })?;
+    let (watched_receipt, report) = crate::testing::work_trace::observed(128, || {
+        watched
+            .cas
+            .construct_lc_root(&watched.request, &mut watched_build)
+    });
+    let watched_receipt = watched_receipt?;
+    assert!(report.complete);
+    assert_eq!(plain_build.usage(), watched_build.usage());
+    assert_eq!(plain.cas.counts(), watched.cas.counts());
+    let plain_wire = plain_receipt.certificate(&plain.cas, &mut ledger()?)?;
+    let watched_wire = watched_receipt.certificate(&watched.cas, &mut ledger()?)?;
+    assert_eq!(plain_wire, watched_wire);
+
+    let mut plain_receiver = fixture()?;
+    let mut watched_receiver = fixture()?;
+    let mut plain_check = ledger()?;
+    let mut watched_check = ledger()?;
+    crate::testing::work_trace::without_observation(|| {
+        plain_receiver
+            .cas
+            .check_lc_root(&plain_receiver.request, &plain_wire, &mut plain_check)
+    })?;
+    let (result, report) = crate::testing::work_trace::observed(128, || {
+        watched_receiver.cas.check_lc_root(
+            &watched_receiver.request,
+            &watched_wire,
+            &mut watched_check,
+        )
+    });
+    result?;
+    assert!(report.complete);
+    assert_eq!(plain_check.usage(), watched_check.usage());
+    assert_eq!(plain_receiver.cas.counts(), watched_receiver.cas.counts());
+    Ok(())
+}
+
 /// Registered replay refuses altered law fields and other receipt categories without publishing.
 /// ´test:unit:lc-root-registered-mutations´
 /// ´claim:cas:lc-root-registered-mutations´
@@ -176,7 +226,7 @@ fn lc_root_registered_boundaries() -> TestResult {
     assert_eq!(receiver.cas.retained_judgment_bytes(), 8086);
     assert_eq!(
         (build.usage().work, replay.usage().work),
-        (173_210, 187_385)
+        (150_865, 165_209)
     );
     let events = |rows: Vec<crate::testing::work_trace::Row>| {
         rows.into_iter()
@@ -191,16 +241,11 @@ fn lc_root_registered_boundaries() -> TestResult {
     assert_eq!(
         events(build_rows),
         expected(&[
-            ("LC root family checker", 13_881),
+            ("LC root family checker", 102),
             ("LC root judgment publication", 7039),
-            ("candidate", 163),
-            ("checking", 135),
-            ("encoding", 78),
-            ("originals", 61),
             ("proof transaction", 257),
-            ("publication", 8136),
+            ("publication", 8),
             ("rational encoding", 128),
-            ("scope", 1),
             ("typed witness DAG", 137_965),
             ("typed witness record", 5366),
         ])
@@ -208,16 +253,11 @@ fn lc_root_registered_boundaries() -> TestResult {
     assert_eq!(
         events(replay_rows),
         expected(&[
-            ("LC root family checker", 13_881),
+            ("LC root family checker", 7138),
             ("LC root judgment publication", 7039),
-            ("candidate", 18),
-            ("checking", 135),
-            ("encoding", 78),
-            ("originals", 61),
-            ("proof transaction", 7293),
-            ("publication", 8112),
+            ("proof transaction", 257),
+            ("publication", 8),
             ("rational encoding", 128),
-            ("scope", 1),
             ("typed witness DAG", 137_965),
             ("typed witness record", 5366),
             ("witness decoding", 7308),
@@ -225,21 +265,57 @@ fn lc_root_registered_boundaries() -> TestResult {
     );
     // G=11_981, checkpoint=5*64, request=504, wire=13_794+24, receipt=32.
     // Transfer: candidate888 + 2*7038 key buffers + 16 Arc counts + 24 Vec + 16 Arc.
-    // Append: retained8110 + (18*4+24) dependency buffer. Transfer is the larger peak.
+    // Append: retained8110 + (18*4+24) dependency buffer; compare both peaks.
     // Replay retains the supplied 7036+24 bytes and reserves one fewer binder handle (24).
-    boundaries(&certificate, 0, 173_210, 41_811)?;
+    let build_bytes = minimum_staged(&certificate, false)?;
+    let replay_bytes = minimum_staged(&certificate, true)?;
+    assert_eq!((build_bytes, replay_bytes), (41_811, 48_847));
+    boundaries(&certificate, 0, 150_865, build_bytes)?;
     // The receiving service reserves this getter, not a separately copied buffer.
     assert_eq!(certificate.retained_bytes(), 7036 + 24);
-    assert_eq!(41_811 + certificate.retained_bytes() - 24, 48_847);
-    boundaries(
-        &certificate,
-        1,
-        187_385,
-        41_811 + certificate.retained_bytes() - 24,
-    )?;
+    assert_eq!(
+        build_bytes + certificate.retained_bytes() - size_of::<Handle>() as u64,
+        replay_bytes
+    );
+    boundaries(&certificate, 1, 165_209, replay_bytes)?;
     rollback()?;
     shared_ledger()?;
     Ok(())
+}
+
+/// Find the exact staged boundary independently of the checked documentation figure.
+fn minimum_staged(certificate: &Certificate, replay: bool) -> TestResult<u64> {
+    let mut lower = 0_u64;
+    let mut upper = 60_000_u64;
+    while lower < upper {
+        let middle = lower + (upper - lower) / 2;
+        let mut f = fixture()?;
+        let mut budget = Budget::new(Limits {
+            staged_payload_bytes: middle,
+            ..Limits::default()
+        })?;
+        let result = if replay {
+            f.cas.check_lc_root(&f.request, certificate, &mut budget)
+        } else {
+            f.cas.construct_lc_root(&f.request, &mut budget)
+        };
+        match result {
+            Ok(_) => upper = middle,
+            Err(error)
+                if matches!(
+                    error.kind,
+                    crate::FaultKind::Exhausted {
+                        budget: BudgetKind::StagedPayloadBytes,
+                        ..
+                    }
+                ) =>
+            {
+                lower = middle + 1;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(upper)
 }
 
 /// Fresh attempts preserve the caller prefix and publish only at the exact admitted boundary.
@@ -369,6 +445,25 @@ fn golden(bytes: &[u8]) {
 /// Unknown versions and malformed framing cannot bypass the typed registered checker.
 fn framing(f: &mut Fixture, scope: &[u8]) -> TestResult {
     let original = super::super::wire::encode(&proposed(f)?, scope, &mut ledger()?)?;
+    let count_at = original
+        .windows(scope.len())
+        .position(|window| window == scope)
+        .ok_or("scope absent from wire")?
+        + scope.len();
+    let mut oversized = original.clone();
+    oversized[count_at..count_at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    let oversized = Certificate::from_bytes(&oversized, &mut ledger()?)?;
+    let error = f
+        .cas
+        .check_lc_root(&f.request, &oversized, &mut ledger()?)
+        .expect_err("oversized binder count accepted");
+    assert!(matches!(
+        error.kind,
+        crate::FaultKind::Exhausted {
+            budget: BudgetKind::MatrixEntries,
+            ..
+        }
+    ));
     for offset in [40, 52] {
         let mut changed = original.clone();
         changed[offset] = 2;
@@ -392,5 +487,234 @@ fn framing(f: &mut Fixture, scope: &[u8]) -> TestResult {
             .is_err()
     );
     assert_eq!(f.cas.retained_judgment_count(), 0);
+    Ok(())
+}
+
+/// Observe root event identity, units and explicit incomplete refused prefixes.
+/// ´test:unit:lc-root-realization-schema´
+/// ´claim:cas:lc-root-realization-schema´
+#[expect(
+    clippy::too_many_lines,
+    reason = "the focused subscriber and its event-field assertions share one control"
+)]
+#[test]
+fn lc_root_realization_schema() -> TestResult {
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+    use tracing::field::{Field, Visit};
+    use tracing::span::{Attributes, Id, Record};
+    use tracing::subscriber::Interest;
+    use tracing::{Event, Metadata, Subscriber};
+
+    #[derive(Debug, Default)]
+    struct Fields(BTreeMap<String, String>);
+
+    impl Visit for Fields {
+        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+            self.0.insert(field.name().to_owned(), format!("{value:?}"));
+        }
+    }
+
+    #[derive(Debug)]
+    struct Seen {
+        name: String,
+        fields: Fields,
+    }
+
+    struct RootSubscriber(Arc<Mutex<Vec<Seen>>>);
+
+    impl Subscriber for RootSubscriber {
+        fn register_callsite(&self, metadata: &'static Metadata<'static>) -> Interest {
+            if metadata.target() == "nrz::work" && metadata.name().starts_with("nrz.root.") {
+                Interest::sometimes()
+            } else {
+                Interest::never()
+            }
+        }
+
+        fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+            metadata.target() == "nrz::work" && metadata.name().starts_with("nrz.root.")
+        }
+
+        fn new_span(&self, _attributes: &Attributes<'_>) -> Id {
+            Id::from_u64(1)
+        }
+
+        fn record(&self, _span: &Id, _values: &Record<'_>) {}
+
+        fn record_follows_from(&self, _span: &Id, _follows: &Id) {}
+
+        fn event(&self, event: &Event<'_>) {
+            let mut fields = Fields::default();
+            event.record(&mut fields);
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(Seen {
+                    name: event.metadata().name().to_owned(),
+                    fields,
+                });
+        }
+
+        fn enter(&self, _span: &Id) {}
+
+        fn exit(&self, _span: &Id) {}
+    }
+
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let observer = RootSubscriber(Arc::clone(&seen));
+    let _guard = crate::testing::work_trace::dispatcher_guard();
+    tracing::subscriber::with_default(observer, || -> TestResult {
+        tracing::callsite::rebuild_interest_cache();
+        let mut bounded = Budget::new(Limits {
+            vertices: 1,
+            ..Limits::default()
+        })?;
+        let mut measured = fixture()?;
+        let refusal = measured
+            .cas
+            .construct_lc_root(&measured.request, &mut bounded)
+            .expect_err("vertex limit accepted");
+        assert!(
+            matches!(
+                refusal.kind,
+                crate::FaultKind::Exhausted {
+                    budget: crate::budget::BudgetKind::Vertices,
+                    ..
+                }
+            ),
+            "{refusal:?}"
+        );
+        assert_eq!(bounded.usage().work, 1);
+        let mut source = fixture()?;
+        let receipt = source
+            .cas
+            .construct_lc_root(&source.request, &mut ledger()?)?;
+        let certificate = receipt.certificate(&source.cas, &mut ledger()?)?;
+        let mut receiver = fixture()?;
+        receiver
+            .cas
+            .check_lc_root(&receiver.request, &certificate, &mut ledger()?)?;
+        let malformed = Certificate::from_bytes(&[0], &mut ledger()?)?;
+        assert!(
+            receiver
+                .cas
+                .check_lc_root(&receiver.request, &malformed, &mut ledger()?)
+                .is_err()
+        );
+        Ok(())
+    })?;
+    let seen = seen
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!(!seen.is_empty());
+    for event in seen.iter() {
+        for field in [
+            "family",
+            "operation",
+            "tariff_revision",
+            "action",
+            "phase",
+            "unit",
+            "attempt",
+            "count",
+            "outcome",
+            "complete",
+            "loss",
+        ] {
+            assert!(
+                event.fields.0.contains_key(field),
+                "{}: {field}",
+                event.name
+            );
+        }
+    }
+    for unit in [
+        "records",
+        "references",
+        "comparisons",
+        "handles",
+        "relations",
+        "steps",
+        "bytes",
+        "vertices",
+        "edges",
+    ] {
+        assert!(seen.iter().any(|event| {
+            event
+                .fields
+                .0
+                .get("unit")
+                .is_some_and(|value| value.contains(unit))
+        }));
+    }
+    for action in [
+        "compared-wire-bytes",
+        "lookup-comparisons",
+        "copied-key-bytes",
+        "rollback-releases",
+        "scope-records",
+        "scope-references",
+        "binder-selection",
+        "quantifier-candidate",
+        "quantifier-prior",
+    ] {
+        assert!(
+            seen.iter().any(|event| {
+                event
+                    .fields
+                    .0
+                    .get("action")
+                    .is_some_and(|value| value.contains(action))
+            }),
+            "missing {action}"
+        );
+    }
+    assert!(seen.iter().any(|event| {
+        event.name == "nrz.root.realization"
+            && event
+                .fields
+                .0
+                .get("operation")
+                .is_some_and(|value| value.contains("construct"))
+    }));
+    assert!(seen.iter().any(|event| {
+        event
+            .fields
+            .0
+            .get("outcome")
+            .is_some_and(|value| value.contains("refused"))
+            && event
+                .fields
+                .0
+                .get("complete")
+                .is_some_and(|value| value.contains("false"))
+    }));
+    assert!(
+        seen.iter().any(|event| {
+            event.name == "nrz.root.measure"
+                && event
+                    .fields
+                    .0
+                    .get("outcome")
+                    .is_some_and(|value| value.contains("refused"))
+                && event
+                    .fields
+                    .0
+                    .get("complete")
+                    .is_some_and(|value| value.contains("false"))
+                && event
+                    .fields
+                    .0
+                    .get("loss")
+                    .is_some_and(|value| value.contains("true"))
+        }),
+        "measure events: {:?}",
+        seen.iter()
+            .filter(|event| event.name == "nrz.root.measure")
+            .map(|event| &event.fields.0)
+            .collect::<Vec<_>>()
+    );
+    drop(seen);
     Ok(())
 }

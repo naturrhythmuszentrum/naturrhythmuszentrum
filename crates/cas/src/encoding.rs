@@ -21,6 +21,8 @@ pub(crate) struct Encoder<'a> {
     limit: BudgetKind,
     /// Largest checked name, retained with a frozen canonical signature.
     name_bytes: usize,
+    /// Canonical rational magnitude bits emitted by this sink.
+    rational_bits: u64,
     /// Candidate discovery keeps byte checks while its enclosing entry prepayment funds writes.
     charge_work: bool,
 }
@@ -31,6 +33,11 @@ impl<'a> Encoder<'a> {
         self.bytes.len()
     }
 
+    /// Canonical numerator and denominator magnitude bits emitted so far.
+    pub(crate) const fn rational_bits(&self) -> u64 {
+        self.rational_bits
+    }
+
     /// Start an empty structural key.
     pub(crate) const fn new(budget: &'a mut Budget, at: Location) -> Self {
         Self {
@@ -39,6 +46,7 @@ impl<'a> Encoder<'a> {
             at,
             limit: BudgetKind::PayloadBytes,
             name_bytes: 0,
+            rational_bits: 0,
             charge_work: true,
         }
     }
@@ -51,6 +59,7 @@ impl<'a> Encoder<'a> {
             at,
             limit: BudgetKind::OutputBytes,
             name_bytes: 0,
+            rational_bits: 0,
             charge_work: true,
         }
     }
@@ -63,6 +72,7 @@ impl<'a> Encoder<'a> {
             at,
             limit: BudgetKind::WitnessBytes,
             name_bytes: 0,
+            rational_bits: 0,
             charge_work: true,
         }
     }
@@ -166,12 +176,20 @@ impl<'a> Encoder<'a> {
 
     /// Encode an exact number using the same canonical magnitude representation.
     pub(crate) fn number(&mut self, value: &crate::number::Rational) -> Result<(), Fault> {
+        let (numerator, denominator) = value.component_bits();
+        let total = self
+            .rational_bits
+            .checked_add(numerator)
+            .and_then(|bits| bits.checked_add(denominator))
+            .ok_or_else(|| Fault::capacity(BudgetKind::Work, self.at))?;
         let bytes = if self.charge_work {
             value.structural_bytes(self.budget)?
         } else {
             value.structural_bytes_discovery(self.budget)?
         };
-        self.raw(&bytes)
+        self.raw(&bytes)?;
+        self.rational_bits = total;
+        Ok(())
     }
 }
 
@@ -577,6 +595,21 @@ mod trig_tests {
     use crate::error::{FaultKind, InvalidCode, Location};
     use crate::limits::{Budget, Limits};
     use crate::wire_read::Reader;
+
+    /// Canonical zero contributes no numerator magnitude and one denominator bit.
+    /// ´test:unit:root-zero-rational-measure´
+    /// ´claim:cas:root-zero-rational-measure´
+    #[test]
+    fn root_zero_rational_measure() -> Result<(), Box<dyn std::error::Error>> {
+        let zero = crate::number::Rational::zero();
+        assert_eq!(zero.component_bits(), (0, 1));
+        let mut budget = Budget::new(Limits::default())?;
+        let mut encoder =
+            Encoder::witness(&mut budget, Location::new("zero measure test")).for_discovery();
+        encoder.number(&zero)?;
+        assert_eq!(encoder.rational_bits(), 1);
+        Ok(())
+    }
 
     /// Closed trigonometric tags are payload-free and never reuse an existing inventory slot.
     /// ´test:unit:trig-wire-tags´

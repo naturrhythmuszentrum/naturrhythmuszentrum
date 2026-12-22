@@ -140,7 +140,7 @@ struct Checked<'a> {
     candidate: &'a Candidate,
 }
 
-/// Local event categories, each charged before its operation on the original ledger.
+/// Local event categories, charged standalone or covered by root prepayment.
 #[derive(Clone, Copy)]
 #[repr(usize)]
 enum Event {
@@ -148,8 +148,10 @@ enum Event {
     Original,
     /// Compare one ordered candidate field or source handle.
     Compare,
-    /// Visit one quantifier candidate or prior entry while preserving first occurrence.
-    Quantifier,
+    /// Visit one quantifier candidate while preserving first occurrence.
+    QuantifierCandidate,
+    /// Compare one quantifier candidate with a prior binder.
+    QuantifierPrior,
     /// Copy one handle into a newly reserved local record.
     Copy,
     /// Construct or check one compiled mathematical/native relation.
@@ -160,11 +162,40 @@ enum Event {
 
 /// Fixed event inventory; observing it cannot affect authority or allocate a transcript.
 #[derive(Debug, Default, Eq, PartialEq)]
-struct Events([u64; 6]);
+struct Events([u64; 7], bool, &'static str);
 
-/// Charge first, then record a completed event; exhaustion never refunds prior visits.
+impl Events {
+    /// Record root-owned realization after the symbolic entry is paid.
+    const fn prepaid(action: &'static str) -> Self {
+        Self([0; 7], true, action)
+    }
+
+    /// Publish one bounded aggregate per realized category at the phase boundary.
+    fn emit(&self, phase: &'static str, success: bool) {
+        for (index, count) in self.0.iter().enumerate() {
+            let (category, unit) = match index {
+                0 => ("original", "records"),
+                1 => ("compare", "comparisons"),
+                2 => ("quantifier-candidate", "handles"),
+                3 => ("quantifier-prior", "comparisons"),
+                4 => ("copy", "handles"),
+                5 => ("relation", "relations"),
+                _ => ("expansion", "steps"),
+            };
+            tracing::event!(name: "nrz.root.realization", target: "nrz::work", tracing::Level::TRACE,
+                family = "lc-root", operation = self.2, tariff_revision = 1_u8,
+                phase, action = category, count = *count, unit, attempt = 1_u64,
+                outcome = if success { "completed" } else { "refused" },
+                complete = success, loss = false);
+        }
+    }
+}
+
+/// Charge standalone work before recording a completed realization event.
 fn event(budget: &mut Budget, events: &mut Events, kind: Event) -> Result<(), Fault> {
-    budget.work(1, AT)?;
+    if !events.1 {
+        budget.work(1, AT)?;
+    }
     let count = &mut events.0[kind as usize];
     *count = count
         .checked_add(1)
@@ -215,6 +246,13 @@ fn capacity(request: &Request, budget: &Budget) -> Result<(), Fault> {
         request.constraints.len() as u64,
         AT,
     )?;
+    if request
+        .positions
+        .iter()
+        .any(|position| *position >= request.inputs.len())
+    {
+        return Err(invalid());
+    }
     budget.check(BudgetKind::StagedPayloadBytes, bytes(request), AT)
 }
 

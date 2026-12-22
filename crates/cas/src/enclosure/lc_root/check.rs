@@ -86,10 +86,10 @@ fn universal(
 ) -> Result<(), Fault> {
     let mut cursor = 0;
     for (index, input) in expected.inputs.iter().enumerate() {
-        event(budget, events, Event::Quantifier)?;
+        event(budget, events, Event::QuantifierCandidate)?;
         let mut repeated = false;
         for earlier in &expected.inputs[..index] {
-            event(budget, events, Event::Quantifier)?;
+            event(budget, events, Event::QuantifierPrior)?;
             if earlier == input {
                 repeated = true;
                 break;
@@ -104,7 +104,7 @@ fn universal(
         }
     }
     for endpoint in &expected.endpoints {
-        event(budget, events, Event::Quantifier)?;
+        event(budget, events, Event::QuantifierCandidate)?;
         event(budget, events, Event::Compare)?;
         if proposed.universal.get(cursor) != Some(endpoint) {
             return Err(invalid());

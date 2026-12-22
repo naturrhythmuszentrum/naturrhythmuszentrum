@@ -11,6 +11,62 @@ use crate::{Cas, Fault, InvalidCode};
 
 /// Bind every original slot to canonical syntax, including the complete conditional context.
 pub(super) fn scope(cas: &Cas, request: &Request, budget: &mut Budget) -> Result<Vec<u8>, Fault> {
+    let result = scope_with_charge(cas, request, budget, true);
+    tracing::event!(name: "nrz.root.wire", target: "nrz::work", tracing::Level::TRACE,
+        family = "lc-root", operation = "index", tariff_revision = 1_u8,
+        action = "scope-bytes", phase = "scope", unit = "bytes", attempt = 1_u64,
+        count = result.as_ref().map_or(0, Vec::len),
+        outcome = if result.is_ok() { "completed" } else { "refused" },
+        complete = result.is_ok(), loss = result.is_err());
+    result
+}
+
+/// Build the root-owned scope with its local entry and sink writes prepaid.
+pub(super) fn scope_prepaid(
+    cas: &Cas,
+    request: &Request,
+    budget: &mut Budget,
+) -> Result<Vec<u8>, Fault> {
+    let result = scope_with_charge(cas, request, budget, false);
+    tracing::event!(name: "nrz.root.wire", target: "nrz::work", tracing::Level::TRACE,
+        family = "lc-root", operation = "root", tariff_revision = 1_u8,
+        action = "scope-bytes", phase = "scope", unit = "bytes", attempt = 1_u64,
+        count = result.as_ref().map_or(0, Vec::len),
+        outcome = if result.is_ok() { "completed" } else { "refused" },
+        complete = result.is_ok(), loss = result.is_err());
+    result
+}
+
+/// Keep the indexed cache prefix charged while permitting root prepayment.
+fn scope_with_charge(
+    cas: &Cas,
+    request: &Request,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<Vec<u8>, Fault> {
+    let mut visited = crate::wire_build::SyntaxVisits::default();
+    let result = scope_inner(cas, request, budget, charge_work, &mut visited);
+    for (action, count, unit) in [
+        ("scope-records", visited.records, "records"),
+        ("scope-references", visited.references, "references"),
+    ] {
+        tracing::event!(name: "nrz.root.wire", target: "nrz::work", tracing::Level::TRACE,
+            family = "lc-root", operation = if charge_work { "index" } else { "root" },
+            tariff_revision = 1_u8, phase = "scope", action, count, unit,
+            attempt = 1_u64, outcome = if result.is_ok() { "completed" } else { "refused" },
+            complete = result.is_ok(), loss = count == u64::MAX);
+    }
+    result
+}
+
+/// Count the records and references reached by ordinary charged syntax-key children.
+fn scope_inner(
+    cas: &Cas,
+    request: &Request,
+    budget: &mut Budget,
+    charge_work: bool,
+    visited: &mut crate::wire_build::SyntaxVisits,
+) -> Result<Vec<u8>, Fault> {
     super::capacity(request, budget)?;
     let count = request
         .inputs
@@ -21,7 +77,9 @@ pub(super) fn scope(cas: &Cas, request: &Request, budget: &mut Budget) -> Result
         .saturating_add(1)
         .saturating_mul(size_of::<Vec<u8>>() as u64);
     budget.check(BudgetKind::StagedPayloadBytes, headers, AT)?;
-    budget.work(1, AT)?;
+    if charge_work {
+        budget.work(1, AT)?;
+    }
     let mut blobs = Vec::new();
     blobs
         .try_reserve_exact(count)
@@ -29,7 +87,12 @@ pub(super) fn scope(cas: &Cas, request: &Request, budget: &mut Budget) -> Result
     let mut live = headers;
     for handle in request.handles() {
         let blob = budget.with_retained_payload(live, AT, |budget| {
-            crate::wire_build::syntax_key(cas, cas.checked(handle, budget)?, budget)
+            crate::wire_build::syntax_key_with_visits(
+                cas,
+                cas.checked(handle, budget)?,
+                budget,
+                visited,
+            )
         })?;
         live = live.saturating_add(blob.capacity() as u64);
         budget.check(BudgetKind::StagedPayloadBytes, live, AT)?;
@@ -37,6 +100,9 @@ pub(super) fn scope(cas: &Cas, request: &Request, budget: &mut Budget) -> Result
     }
     budget.with_retained_payload(live, AT, |budget| {
         let mut out = Encoder::witness(budget, AT);
+        if !charge_work {
+            out = out.for_discovery();
+        }
         out.unsigned(u64::from(request.arithmetic))?;
         out.count(request.inputs.len())?;
         out.count(request.constraints.len())?;
@@ -52,10 +118,45 @@ pub(super) fn scope(cas: &Cas, request: &Request, budget: &mut Budget) -> Result
 }
 
 /// Encode the proposed mathematical fields, not a producer-selected receipt identity.
+#[cfg(test)]
 pub(super) fn encode(
     candidate: &Candidate,
     scope: &[u8],
     budget: &mut Budget,
+) -> Result<Vec<u8>, Fault> {
+    let mut visits = 0;
+    encode_with_charge(candidate, scope, budget, true, &mut visits)
+}
+
+/// Encode a root candidate after its symbolic entry has been paid.
+pub(super) fn encode_prepaid(
+    candidate: &Candidate,
+    scope: &[u8],
+    budget: &mut Budget,
+) -> Result<Vec<u8>, Fault> {
+    let mut visits = 0_u64;
+    let result = encode_with_charge(candidate, scope, budget, false, &mut visits);
+    tracing::event!(name: "nrz.root.wire", target: "nrz::work", tracing::Level::TRACE,
+        family = "lc-root", operation = "root", tariff_revision = 1_u8,
+        action = "encode-bytes", phase = "encode", unit = "bytes", attempt = 1_u64,
+        count = result.as_ref().map_or(0, Vec::len),
+        outcome = if result.is_ok() { "completed" } else { "refused" },
+        complete = result.is_ok(), loss = result.is_err());
+    tracing::event!(name: "nrz.root.wire", target: "nrz::work", tracing::Level::TRACE,
+        family = "lc-root", operation = "root", tariff_revision = 1_u8,
+        action = "binder-selection", phase = "encode", unit = "comparisons", attempt = 1_u64,
+        count = visits, outcome = if result.is_ok() { "completed" } else { "refused" },
+        complete = result.is_ok(), loss = visits == u64::MAX);
+    result
+}
+
+/// Preserve standalone controls' charged encoder path.
+fn encode_with_charge(
+    candidate: &Candidate,
+    scope: &[u8],
+    budget: &mut Budget,
+    charge_work: bool,
+    visits: &mut u64,
 ) -> Result<Vec<u8>, Fault> {
     let mut indices = Vec::new();
     let bytes = (candidate.universal.len() as u64)
@@ -68,7 +169,10 @@ pub(super) fn encode(
     for binder in &candidate.universal {
         let mut found = None;
         for (index, original) in candidate.original.handles().enumerate() {
-            budget.work(1, AT)?;
+            *visits = visits.saturating_add(1);
+            if charge_work {
+                budget.work(1, AT)?;
+            }
             if original == binder {
                 found = Some(index);
                 break;
@@ -78,6 +182,9 @@ pub(super) fn encode(
     }
     budget.with_retained_payload(bytes, AT, |budget| {
         let mut out = Encoder::witness(budget, AT);
+        if !charge_work {
+            out = out.for_discovery();
+        }
         out.raw(b"NRZLCR01")?;
         out.name(candidate.recipe)?;
         out.unsigned(u64::from(candidate.version))?;
@@ -142,7 +249,27 @@ pub(super) fn decode(
     bytes: &[u8],
     budget: &mut Budget,
 ) -> Result<Candidate, Fault> {
-    let original = super::claim::copy(request, budget, &mut Events::default())?;
+    let result = decode_inner(request, scope, bytes, budget);
+    tracing::event!(name: "nrz.root.wire", target: "nrz::work", tracing::Level::TRACE,
+        family = "lc-root", operation = "check", tariff_revision = 1_u8,
+        action = "decode-bytes", phase = "decode", unit = "bytes", attempt = 1_u64,
+        count = if result.is_ok() { bytes.len() } else { 0 },
+        outcome = if result.is_ok() { "completed" } else { "refused" },
+        complete = result.is_ok(), loss = result.is_err());
+    result
+}
+
+/// Keep charged reader operations inside the root's decoded-byte observation.
+fn decode_inner(
+    request: &Request,
+    scope: &[u8],
+    bytes: &[u8],
+    budget: &mut Budget,
+) -> Result<Candidate, Fault> {
+    let mut events = Events::prepaid("check");
+    let original = super::claim::copy(request, budget, &mut events);
+    events.emit("decode-copy", original.is_ok());
+    let original = original?;
     let mut reader = Reader::new(bytes, budget)?;
     if reader.take(8)? != b"NRZLCR01" || reader.name()? != RECIPE {
         return Err(invalid());

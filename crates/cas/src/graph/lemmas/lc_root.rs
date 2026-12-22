@@ -104,22 +104,51 @@ impl Cas {
             transfer.max(append_peak),
             AT,
         )?;
-        budget.work(bytes, AT)?;
         let mut key = Vec::new();
         key.try_reserve_exact(wire.len().saturating_add(2))
             .map_err(|_| Fault::allocation(AT))?;
         key.push(VertexKind::AnonymousLemma.tag());
         key.push(6);
         key.extend_from_slice(wire);
+        tracing::event!(name: "nrz.root.publication", target: "nrz::work", tracing::Level::TRACE,
+            family = "lc-root", operation = if indexed { "indexed" } else { "root" },
+            tariff_revision = 1_u8, phase = "key-copy", action = "copied-key-bytes",
+            count = key.len(), unit = "bytes", attempt = 1_u64,
+            outcome = "completed", complete = true, loss = false);
         let key: Arc<[u8]> = key.into();
         let floor = budget.work_tariff(|| {
             size(key.len(), AT)?
                 .checked_add(1)
                 .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))
         })?;
-        let existing = budget.with_work_phase("lc-root", "lookup", |budget| {
+        let before_lookup = self.interning_snapshot();
+        let lookup = budget.with_work_phase("lc-root", "lookup", |budget| {
             self.state.intern.get(key.as_ref(), floor, budget, AT)
-        })?;
+        });
+        let after_lookup = self.interning_snapshot();
+        for (action, count, unit) in [
+            (
+                "lookup-comparisons",
+                after_lookup
+                    .comparisons
+                    .saturating_sub(before_lookup.comparisons),
+                "comparisons",
+            ),
+            (
+                "lookup-compared-bytes",
+                after_lookup
+                    .compared_bytes
+                    .saturating_sub(before_lookup.compared_bytes),
+                "bytes",
+            ),
+        ] {
+            tracing::event!(name: "nrz.root.publication", target: "nrz::work", tracing::Level::TRACE,
+                family = "lc-root", operation = if indexed { "indexed" } else { "root" },
+                tariff_revision = 1_u8, phase = "lookup", action, count, unit,
+                attempt = 1_u64, outcome = if lookup.is_ok() { "completed" } else { "refused" },
+                complete = lookup.is_ok(), loss = after_lookup.comparisons == u64::MAX || after_lookup.compared_bytes == u64::MAX);
+        }
+        let existing = lookup?;
         if let Some(id) = existing.copied() {
             budget.check(
                 BudgetKind::OutputBytes,
@@ -143,7 +172,6 @@ impl Cas {
             .try_reserve_exact(count)
             .map_err(|_| Fault::allocation(AT))?;
         for handle in candidate.original.handles() {
-            budget.work(1, AT)?;
             dependencies.push(self.state.index(self.checked(handle, budget)?, budget)?);
         }
         let source = self

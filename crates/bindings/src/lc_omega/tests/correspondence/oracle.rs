@@ -65,15 +65,17 @@ pub(super) fn work(replay: bool) -> u64 {
     let scope = 108 + SYNTAX.iter().map(|row| row[0]).sum::<u64>();
     let wire = scope + 195;
     assert_eq!((syntax, scope, wire), (217_160, 9_924, 10_119));
-    let registered = if replay {
-        // Reader reads Q bytes, allocates twice the 28-byte name and ten 24-byte handles.
-        345 + (wire + 296) + syntax + scope + 2 * wire + (wire + 1167) + (wire + 3) + 256 + 5 + 1
-    } else {
-        509 + syntax + scope + wire + (wire + 1191) + (wire + 3) + 256 + 5 + 1
-    };
+    // Two duplicate drafts coalesce; top-level slots and every graph edge remain incidences.
+    let n = DRAFT.len() as u64 - 2 + 2;
+    let i = SYNTAX.len() as u64 + 2 + EDGES.iter().sum::<u64>();
+    let b = 8; // Canonical magnitudes of the distinct original rational records.
+    assert_eq!((n, i, b), (40, 129, 8));
+    let root_tariff = 1 + n + i + b;
+    let registered =
+        root_tariff + u64::from(replay) * (2 * wire + 296) + syntax + (wire + 3) + 256 + 5 + 1;
     // Five owner registration visits replace the prior absent-owner scans.
     let total = 821 + rational_pool + rational_match + admission() + registered + 3;
-    assert_eq!(total, if replay { 331_187 } else { 310_841 });
+    assert_eq!(total, if replay { 299_691 } else { 279_157 });
     total
 }
 
@@ -219,6 +221,7 @@ pub(super) fn staged(replay: bool) -> u64 {
             ]
         }
     );
+    // Descriptions are released each step; publication is the simultaneous peak.
     let maximum = phases.into_iter().max().unwrap_or_default();
     assert_eq!(maximum, if replay { 74_227 } else { 64_108 });
     maximum
