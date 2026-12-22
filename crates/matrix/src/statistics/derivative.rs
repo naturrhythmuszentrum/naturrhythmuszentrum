@@ -4,8 +4,8 @@
 use super::StatisticsError;
 use crate::{CheckedOperation, Elementwise, OperationError, binding::NativeRecipe};
 use nrz_bindings::{
-    CheckedSensitivity, Context, Declaration, Descriptor, Evidence, SensitivityError,
-    SensitivityRecipe,
+    CheckedSensitivity, Context, Declaration, Descriptor, Evidence, LocalUnaryMember,
+    SensitivityError, SensitivityRecipe,
 };
 use std::rc::Rc;
 
@@ -113,20 +113,27 @@ fn refusal(cause: SensitivityError) -> OperationError {
     StatisticsError::Sensitivity(Rc::new(cause)).into()
 }
 
-/// Build the host Square pair's checked seed from its checked member operation.
+/// Build one checked seed for the selected native unary law.
 /// # Errors
-/// Refuses a non-Square operation or an invalid original fixed-coordinate proof.
-pub(crate) fn check_square_pair(
+/// Refuses a mismatched operation or invalid original coordinate context.
+pub(crate) fn check_unary_pair(
     operation: &CheckedOperation,
     coordinate: &Descriptor,
     identity_seed: bool,
+    member: LocalUnaryMember,
+    coordinate_name: &str,
 ) -> Result<CheckedSensitivity, OperationError> {
+    let function = match member {
+        LocalUnaryMember::Square => Elementwise::Square,
+        LocalUnaryMember::Reciprocal => Elementwise::Reciprocal,
+    };
     if !matches!(&operation.recipe, NativeRecipe::Kernel(contract)
-        if matches!(&contract.recipe, crate::kernels::contract::Recipe::Elementwise(Elementwise::Square)))
+        if matches!(&contract.recipe, crate::kernels::contract::Recipe::Elementwise(found) if *found == function))
     {
         return Err(StatisticsError::Contract.into());
     }
-    if identity_seed {
+    // The existing Square identity entry has its own checked proof path and charges.
+    if member == LocalUnaryMember::Square && identity_seed {
         return Rc::try_unwrap(check(operation)?.ok_or(StatisticsError::Contract)?)
             .map_err(|_| StatisticsError::Contract.into());
     }
@@ -134,12 +141,25 @@ pub(crate) fn check_square_pair(
         .outputs()
         .first()
         .ok_or(StatisticsError::Contract)?;
-    let builder = square_pair_context(operation, coordinate, false)?;
+    let builder = unary_pair_context(operation, coordinate, identity_seed)?;
+    let (label, syntax, recipe) = match member {
+        LocalUnaryMember::Square => ("matrix Square pair", "x^2", SensitivityRecipe::Square),
+        LocalUnaryMember::Reciprocal => (
+            "matrix Reciprocal pair",
+            "1/x",
+            SensitivityRecipe::Reciprocal,
+        ),
+    };
     let original = builder
-        .parse("matrix Square pair", "x^2")
+        .parse(label, syntax)
         .map_err(|cause| refusal(cause.into()))?;
     let proof = builder
-        .check_square_pair(&original, "s", &nrz_bindings::LimitsOverride::default())
+        .check_unary_pair(
+            recipe,
+            &original,
+            coordinate_name,
+            &nrz_bindings::LimitsOverride::default(),
+        )
         .map_err(refusal)?;
     if proof.inputs() != std::slice::from_ref(coordinate)
         || proof.outputs() != std::slice::from_ref(output.descriptor())
@@ -152,7 +172,7 @@ pub(crate) fn check_square_pair(
 /// Build the identical checked declaration context used by the local-chain root.
 /// # Errors
 /// Refuses an incomplete operation or an invalid source declaration.
-pub(crate) fn square_pair_context(
+pub(crate) fn unary_pair_context(
     operation: &CheckedOperation,
     coordinate: &Descriptor,
     identity_seed: bool,
