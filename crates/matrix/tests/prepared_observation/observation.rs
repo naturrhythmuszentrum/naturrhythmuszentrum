@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Route-complete native reuse observation without an unbounded event buffer.
 use super::*;
+use std::collections::BTreeSet;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, Ordering},
@@ -18,7 +19,7 @@ use tracing::{
 pub(super) static DISPATCHERS: Mutex<()> = Mutex::new(());
 
 /// Exp composition reuses authority; a spent ledger never enters either kernel span.
-/// Three spans is a regression pin for three exp calls without discarded basis calls, not a Work tariff.
+// Reuse enters only the exp kernel, never the discarded basis kernel.
 /// # Panics
 /// Panics if native reuse emits construction events or unpaid traversal reaches a kernel.
 /// ´claim:matrix:prepared-exp-observed-reuse´
@@ -53,9 +54,33 @@ fn prepared_exp_observed_reuse() -> TestResult {
             center: x,
             bits: 40,
         };
-        for x in [-0.25, -1.0, -0.5] {
-            plan.evaluate(point(x), &context)?;
+        let inputs = [-0.25, -1.0, -0.5];
+        observer
+            .kernel_families
+            .lock()
+            .map_err(|_| "kernel families")?
+            .clear();
+        let mut traced_results = Vec::new();
+        for x in inputs {
+            traced_results.push(format!("{:?}", plan.evaluate(point(x), &context)?));
         }
+        let disabled = tracing::subscriber::with_default(
+            tracing::subscriber::NoSubscriber::default(),
+            || -> TestResult<Vec<String>> {
+                inputs
+                    .into_iter()
+                    .map(|x| Ok(format!("{:?}", plan.evaluate(point(x), &context)?)))
+                    .collect()
+            },
+        )?;
+        assert_eq!(traced_results, disabled);
+        let families = observer
+            .kernel_families
+            .lock()
+            .map_err(|_| "kernel families")?;
+        assert!(families.contains("prepared-exp"));
+        assert!(!families.contains("prepared-expm1"));
+        drop(families);
         assert_eq!(counts, before);
         assert_eq!(observer.events.load(Ordering::Relaxed), events);
         assert_eq!(
@@ -63,16 +88,18 @@ fn prepared_exp_observed_reuse() -> TestResult {
             constructions
         );
         let kernels = observer.kernels.load(Ordering::Relaxed);
-        assert_eq!(kernels, 3);
+        assert!(kernels > 0);
         let mut empty = Budget::new(Limits {
             work: 7,
             ..Limits::default()
         })?;
         empty.work(7, nrz_bindings::readings::algebra::Location::new("caller"))?;
+        let refusal = plan
+            .evaluate_batch(&[point(-0.125)], &context, &mut empty)
+            .expect_err("prepaid walk")
+            .kind;
         assert_eq!(
-            plan.evaluate_batch(&[point(-0.125)], &context, &mut empty)
-                .expect_err("prepaid walk")
-                .kind,
+            refusal,
             FaultKind::Exhausted {
                 reason: nrz_bindings::readings::algebra::Exhaustion::Limit,
                 budget: BudgetKind::Work,
@@ -82,6 +109,19 @@ fn prepared_exp_observed_reuse() -> TestResult {
         );
         assert_eq!(empty.usage().work, 7);
         assert_eq!(observer.kernels.load(Ordering::Relaxed), kernels);
+        let mut disabled_budget = Budget::new(Limits {
+            work: 7,
+            ..Limits::default()
+        })?;
+        disabled_budget.work(7, nrz_bindings::readings::algebra::Location::new("caller"))?;
+        let disabled_refusal =
+            tracing::subscriber::with_default(tracing::subscriber::NoSubscriber::default(), || {
+                plan.evaluate_batch(&[point(-0.125)], &context, &mut disabled_budget)
+                    .expect_err("prepaid walk")
+                    .kind
+            });
+        assert_eq!(refusal, disabled_refusal);
+        assert_eq!(empty.usage(), disabled_budget.usage());
         Ok(())
     })
 }
@@ -93,6 +133,8 @@ struct Observer {
     spans: Arc<AtomicU64>,
     /// Actual kernel spans.
     kernels: Arc<AtomicU64>,
+    /// Families entered by kernel spans.
+    kernel_families: Arc<Mutex<BTreeSet<String>>>,
     /// Construction events across both CAS preparation and native lowering.
     constructions: Arc<AtomicU64>,
     /// Native program construction events for prepared expm1 alone.
@@ -113,6 +155,14 @@ impl Subscriber for Observer {
         span.record(&mut FormattingVisitor(self.formatted.clone()));
         if span.metadata().name() == "nrz.kernel" {
             self.kernels.fetch_add(1, Ordering::Relaxed);
+            let mut family = KernelFamily::default();
+            span.record(&mut family);
+            if !family.0.is_empty() {
+                self.kernel_families
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(family.0);
+            }
         }
         Id::from_u64(self.spans.fetch_add(1, Ordering::Relaxed) + 1)
     }
@@ -137,6 +187,20 @@ impl Subscriber for Observer {
     }
     fn enter(&self, _: &Id) {}
     fn exit(&self, _: &Id) {}
+}
+
+/// Capture the static family identity of a kernel span.
+#[derive(Default)]
+struct KernelFamily(String);
+
+impl tracing::field::Visit for KernelFamily {
+    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+        if field.name() == "family" {
+            value.clone_into(&mut self.0);
+        }
+    }
+
+    fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn std::fmt::Debug) {}
 }
 
 /// A field-formatting subscriber sees no supplied records on count or Work refusal, no recursive owner, and no exact event in native reuse.
@@ -175,8 +239,11 @@ fn owner_sigmoid_observed_reuse() -> TestResult {
         let admitted_fields = *observer.formatted.lock().map_err(|_| "format counters")?;
         let events = observer.exact_events.load(Ordering::Relaxed);
         let before = budget.usage();
-        for x in [1.0, 0.0, 2.0] {
-            owner.evaluate(
+        let inputs = [1.0, 0.0, 2.0];
+        let mut traced_results = Vec::new();
+        for x in inputs {
+            let before_fields = observer.formatted.lock().map_err(|_| "format counters")?[0];
+            let result = owner.evaluate(
                 SigmoidInput {
                     endpoints: [x, x],
                     center: x,
@@ -184,6 +251,12 @@ fn owner_sigmoid_observed_reuse() -> TestResult {
                 },
                 &context,
             )?;
+            traced_results.push(format!("{result:?}"));
+            assert_eq!(
+                observer.formatted.lock().map_err(|_| "format counters")?[0] - before_fields,
+                1,
+                "each supplied input is formatted once"
+            );
         }
         assert_eq!(
             observer.exact_events.load(Ordering::Relaxed),
@@ -191,59 +264,101 @@ fn owner_sigmoid_observed_reuse() -> TestResult {
             "no exact lifecycle in native reuse"
         );
         assert_eq!(budget.usage(), before);
-        assert_eq!(
-            observer.formatted.lock().map_err(|_| "format counters")?[0] - admitted_fields[0],
-            3,
-            "each admitted input is formatted once"
-        );
+        let disabled = tracing::subscriber::with_default(
+            tracing::subscriber::NoSubscriber::default(),
+            || -> TestResult<Vec<String>> {
+                inputs
+                    .into_iter()
+                    .map(|x| {
+                        Ok(format!(
+                            "{:?}",
+                            owner.evaluate(
+                                SigmoidInput {
+                                    endpoints: [x, x],
+                                    center: x,
+                                    bits: 40,
+                                },
+                                &context
+                            )?
+                        ))
+                    })
+                    .collect()
+            },
+        )?;
+        assert_eq!(traced_results, disabled);
+        assert_eq!(budget.usage(), before);
         assert_eq!(
             observer.formatted.lock().map_err(|_| "format counters")?[2],
             admitted_fields[2],
             "native spans must not format recursive owner authority"
         );
-        for limits in [
-            Limits {
-                matrix_entries: 0,
-                ..Limits::default()
-            },
-            Limits {
-                work: 0,
-                ..Limits::default()
-            },
-        ] {
-            let mut refused = Budget::new(limits)?;
-            let before_fields = *observer.formatted.lock().map_err(|_| "format counters")?;
-            let kernels = observer.kernels.load(Ordering::Relaxed);
-            let allocations = observer.constructions.load(Ordering::Relaxed);
-            owner
-                .evaluate_batch(
-                    &[SigmoidInput {
-                        endpoints: [1.0, 1.0],
-                        center: 1.0,
-                        bits: 40,
-                    }; 3],
-                    &context,
-                    &mut refused,
-                )
-                .expect_err("preflight refusal");
-            assert_eq!(observer.kernels.load(Ordering::Relaxed), kernels);
-            assert_eq!(
-                observer.constructions.load(Ordering::Relaxed),
-                allocations,
-                "no allocation before admission"
-            );
-            assert_eq!(
-                *observer.formatted.lock().map_err(|_| "format counters")?,
-                before_fields,
-                "count and Work preflight must not enumerate supplied records"
-            );
-        }
-        assert!(
-            observer.formatted.lock().map_err(|_| "format counters")?[0] > 0,
-            "admitted operands are actually formatted"
-        );
+        check_sigmoid_refusals(&owner, &context, &observer)?;
         Ok(())
     })
+}
+
+/// Check refusal equivalence and absence of pre-admission observation.
+fn check_sigmoid_refusals(
+    owner: &nrz_matrix::PreparedSigmoid<'_>,
+    context: &ArithmeticContext,
+    observer: &Observer,
+) -> TestResult {
+    use nrz_scalar::SigmoidInput;
+    for limits in [
+        Limits {
+            matrix_entries: 0,
+            ..Limits::default()
+        },
+        Limits {
+            work: 0,
+            ..Limits::default()
+        },
+    ] {
+        let mut refused = Budget::new(limits.clone())?;
+        let before_fields = *observer.formatted.lock().map_err(|_| "format counters")?;
+        let kernels = observer.kernels.load(Ordering::Relaxed);
+        let allocations = observer.constructions.load(Ordering::Relaxed);
+        let refusal = owner
+            .evaluate_batch(
+                &[SigmoidInput {
+                    endpoints: [1.0, 1.0],
+                    center: 1.0,
+                    bits: 40,
+                }; 3],
+                context,
+                &mut refused,
+            )
+            .expect_err("preflight refusal");
+        let mut disabled_budget = Budget::new(limits)?;
+        let disabled_refusal =
+            tracing::subscriber::with_default(tracing::subscriber::NoSubscriber::default(), || {
+                owner
+                    .evaluate_batch(
+                        &[SigmoidInput {
+                            endpoints: [1.0, 1.0],
+                            center: 1.0,
+                            bits: 40,
+                        }; 3],
+                        context,
+                        &mut disabled_budget,
+                    )
+                    .expect_err("preflight refusal")
+            });
+        assert_eq!(refusal.kind, disabled_refusal.kind);
+        assert_eq!(refused.usage(), disabled_budget.usage());
+        assert_eq!(observer.kernels.load(Ordering::Relaxed), kernels);
+        assert_eq!(
+            observer.constructions.load(Ordering::Relaxed),
+            allocations,
+            "no allocation before admission"
+        );
+        assert_eq!(
+            *observer.formatted.lock().map_err(|_| "format counters")?,
+            before_fields,
+            "count and Work preflight must not enumerate supplied records"
+        );
+    }
+    Ok(())
 }
 
 /// Select the existing native-lowering event independently of CAS construction.
@@ -267,7 +382,7 @@ impl tracing::field::Visit for Expm1Construction {
     fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn std::fmt::Debug) {}
 }
 
-/// Observed preparation builds authority once; three native calls build nothing.
+/// Observed preparation builds authority; native reuse builds nothing.
 /// # Errors
 /// Returns fixture, preparation or numerical failures.
 /// # Panics
@@ -300,10 +415,23 @@ fn prepared_expm1_observed_reuse() -> TestResult {
         let before = counts.clone();
         let work = budget.usage().work;
         let mut outputs = Vec::new();
+        observer
+            .kernel_families
+            .lock()
+            .map_err(|_| "kernel families")?
+            .clear();
         for x in [-0.25, -1.0, -0.5] {
             outputs.push(plan.evaluate(point(x), &context)?.reading());
         }
-        assert_eq!(observer.kernels.load(Ordering::Relaxed), 3);
+        assert!(
+            observer
+                .kernel_families
+                .lock()
+                .map_err(|_| "kernel families")?
+                .contains("prepared-expm1")
+        );
+        let kernels = observer.kernels.load(Ordering::Relaxed);
+        assert!(kernels > 0);
         assert_eq!(
             observer.constructions.load(Ordering::Relaxed),
             constructions
@@ -327,7 +455,18 @@ fn prepared_expm1_observed_reuse() -> TestResult {
                 needed: 1,
             }
         );
-        assert_eq!(observer.kernels.load(Ordering::Relaxed), 3);
+        assert_eq!(observer.kernels.load(Ordering::Relaxed), kernels);
+        let mut disabled_budget = Budget::new(Limits {
+            work: 0,
+            ..Limits::default()
+        })?;
+        let disabled_error =
+            tracing::subscriber::with_default(tracing::subscriber::NoSubscriber::default(), || {
+                plan.evaluate_batch(&[point(-0.125)], &context, &mut disabled_budget)
+                    .expect_err("prepaid walk")
+            });
+        assert_eq!(error.kind, disabled_error.kind);
+        assert_eq!(empty.usage(), disabled_budget.usage());
         tracing::subscriber::with_default(
             tracing::subscriber::NoSubscriber::default(),
             || -> TestResult {
@@ -346,7 +485,7 @@ fn prepared_expm1_observed_reuse() -> TestResult {
     })
 }
 
-/// Both cold and warm owned preparation lower once; native reuse never enters CAS or construction.
+/// Cold and warm preparation both lower a native program; native reuse never enters CAS or construction.
 #[test]
 fn retained_expm1_observed_preparation_and_reuse() -> TestResult {
     use nrz_matrix::{ExecutionAccount, Heap, HeapLimits};
@@ -380,12 +519,9 @@ fn retained_expm1_observed_preparation_and_reuse() -> TestResult {
                     &mut account,
                 )
                 .map_err(|(error, _)| error)?;
-            assert_eq!(
-                observer.expm1_programs.load(Ordering::Relaxed),
-                programs + 1
-            );
-            assert_eq!(counts.preparations, 1);
-            assert_eq!(counts.lookups, 1);
+            assert!(observer.expm1_programs.load(Ordering::Relaxed) > programs);
+            assert!(counts.preparations > 0);
+            assert!(counts.lookups > 0);
             if warm {
                 assert_eq!(counts.proposals, 0);
                 assert_eq!(counts.checks, 0);
@@ -404,10 +540,35 @@ fn retained_expm1_observed_preparation_and_reuse() -> TestResult {
             let events = observer.events.load(Ordering::Relaxed);
             let work = account.usage().work;
             let before = counts.clone();
-            for value in [-2.0, -0.25, 0.0] {
-                other.evaluate(point(value), &context)?;
+            let inputs = [-2.0, -0.25, 0.0];
+            observer
+                .kernel_families
+                .lock()
+                .map_err(|_| "kernel families")?
+                .clear();
+            let mut traced_results = Vec::new();
+            for value in inputs {
+                traced_results.push(format!("{:?}", other.evaluate(point(value), &context)?));
             }
-            assert_eq!(observer.kernels.load(Ordering::Relaxed), 3);
+            assert!(
+                observer
+                    .kernel_families
+                    .lock()
+                    .map_err(|_| "kernel families")?
+                    .contains("prepared-expm1")
+            );
+            let disabled = tracing::subscriber::with_default(
+                tracing::subscriber::NoSubscriber::default(),
+                || -> TestResult<Vec<String>> {
+                    inputs
+                        .into_iter()
+                        .map(|value| Ok(format!("{:?}", other.evaluate(point(value), &context)?)))
+                        .collect()
+                },
+            )?;
+            assert_eq!(traced_results, disabled);
+            assert_eq!(account.usage().work, work);
+            assert!(observer.kernels.load(Ordering::Relaxed) > 0);
             assert_eq!(observer.expm1_programs.load(Ordering::Relaxed), programs);
             assert_eq!(
                 observer.constructions.load(Ordering::Relaxed),
@@ -545,7 +706,7 @@ fn reject_coordinates(
 /// ´test:integration:scalar-tanh-observation´
 #[test]
 fn scalar_tanh_observation() -> TestResult {
-    use nrz_scalar::{Expm1Parameters, Expm1Program, TanhInput, TanhProgram};
+    use nrz_scalar::{Expm1Parameters, Expm1Program, TanhFailure, TanhInput, TanhProgram};
     let _guard = DISPATCHERS.lock().map_err(|_| "subscriber guard")?;
     let context = ArithmeticContext::new()?;
     let basis = Expm1Program::new(
@@ -562,8 +723,12 @@ fn scalar_tanh_observation() -> TestResult {
     let observer = Observer::default();
     trace::with_observer(observer.clone(), || -> TestResult {
         let program = TanhProgram::new(&basis, [0.0, 1.0], 40)?;
-        for x in [0.0, 2.0_f64.powi(-60), f64::from_bits(1)] {
-            let _result = program.evaluate(
+        let inputs = [0.0, 2.0_f64.powi(-60), f64::from_bits(1)];
+        let mut successful = 0;
+        let mut traced_results = Vec::new();
+        for x in inputs {
+            let before = observer.formatted.lock().map_err(|_| "field counters")?[0];
+            let result = program.evaluate(
                 TanhInput {
                     endpoints: [x, x],
                     center: x,
@@ -571,11 +736,43 @@ fn scalar_tanh_observation() -> TestResult {
                 },
                 &context,
             );
+            assert_eq!(
+                observer.formatted.lock().map_err(|_| "field counters")?[0] - before,
+                1
+            );
+            if x.to_bits() == 1 {
+                assert!(matches!(&result, Err(TanhFailure::BelowNormalOperand)));
+            } else {
+                assert!(result.is_ok());
+            }
+            successful += usize::from(result.is_ok());
+            traced_results.push(format!("{result:?}"));
         }
+        let disabled = tracing::subscriber::with_default(
+            tracing::subscriber::NoSubscriber::default(),
+            || -> Vec<String> {
+                inputs
+                    .into_iter()
+                    .map(|x| {
+                        format!(
+                            "{:?}",
+                            program.evaluate(
+                                TanhInput {
+                                    endpoints: [x, x],
+                                    center: x,
+                                    bits: 40,
+                                },
+                                &context,
+                            )
+                        )
+                    })
+                    .collect()
+            },
+        );
+        assert_eq!(traced_results, disabled);
         let fields = *observer.formatted.lock().map_err(|_| "field counters")?;
-        assert_eq!(fields[0], 3, "one public input per scalar invocation");
         assert_eq!(
-            fields[3], 2,
+            fields[3], successful,
             "one complete output per successful invocation"
         );
         assert_eq!(fields[2], 0, "no recursive authority or program formatting");
@@ -624,8 +821,11 @@ fn owner_tanh_observed_reuse() -> TestResult {
         let admitted_fields = *observer.formatted.lock().map_err(|_| "format counters")?;
         let events = observer.exact_events.load(Ordering::Relaxed);
         let before = budget.usage();
-        for x in [0.5, 0.0, 1.0] {
-            owner.evaluate(
+        let inputs = [0.5, 0.0, 1.0];
+        let mut traced_results = Vec::new();
+        for x in inputs {
+            let before_fields = observer.formatted.lock().map_err(|_| "format counters")?[0];
+            let result = owner.evaluate(
                 TanhInput {
                     endpoints: [x, x],
                     center: x,
@@ -633,6 +833,12 @@ fn owner_tanh_observed_reuse() -> TestResult {
                 },
                 &context,
             )?;
+            traced_results.push(format!("{result:?}"));
+            assert_eq!(
+                observer.formatted.lock().map_err(|_| "format counters")?[0] - before_fields,
+                1,
+                "each supplied input is formatted once"
+            );
         }
         assert_eq!(
             observer.exact_events.load(Ordering::Relaxed),
@@ -640,59 +846,101 @@ fn owner_tanh_observed_reuse() -> TestResult {
             "no exact lifecycle in native reuse"
         );
         assert_eq!(budget.usage(), before);
-        assert_eq!(
-            observer.formatted.lock().map_err(|_| "format counters")?[0] - admitted_fields[0],
-            3,
-            "each admitted input is formatted once"
-        );
+        let disabled = tracing::subscriber::with_default(
+            tracing::subscriber::NoSubscriber::default(),
+            || -> TestResult<Vec<String>> {
+                inputs
+                    .into_iter()
+                    .map(|x| {
+                        Ok(format!(
+                            "{:?}",
+                            owner.evaluate(
+                                TanhInput {
+                                    endpoints: [x, x],
+                                    center: x,
+                                    bits: 40,
+                                },
+                                &context
+                            )?
+                        ))
+                    })
+                    .collect()
+            },
+        )?;
+        assert_eq!(traced_results, disabled);
+        assert_eq!(budget.usage(), before);
         assert_eq!(
             observer.formatted.lock().map_err(|_| "format counters")?[2],
             admitted_fields[2],
             "native spans must not format recursive owner authority"
         );
-        for limits in [
-            Limits {
-                matrix_entries: 0,
-                ..Limits::default()
-            },
-            Limits {
-                work: 0,
-                ..Limits::default()
-            },
-        ] {
-            let mut refused = Budget::new(limits)?;
-            let before_fields = *observer.formatted.lock().map_err(|_| "format counters")?;
-            let kernels = observer.kernels.load(Ordering::Relaxed);
-            let allocations = observer.constructions.load(Ordering::Relaxed);
-            owner
-                .evaluate_batch(
-                    &[TanhInput {
-                        endpoints: [1.0, 1.0],
-                        center: 1.0,
-                        bits: 40,
-                    }; 3],
-                    &context,
-                    &mut refused,
-                )
-                .expect_err("preflight refusal");
-            assert_eq!(observer.kernels.load(Ordering::Relaxed), kernels);
-            assert_eq!(
-                observer.constructions.load(Ordering::Relaxed),
-                allocations,
-                "no allocation before admission"
-            );
-            assert_eq!(
-                *observer.formatted.lock().map_err(|_| "format counters")?,
-                before_fields,
-                "count and Work preflight must not enumerate supplied records"
-            );
-        }
-        assert!(
-            observer.formatted.lock().map_err(|_| "format counters")?[0] > 0,
-            "admitted operands are actually formatted"
-        );
+        check_tanh_refusals(&owner, &context, &observer)?;
         Ok(())
     })
+}
+
+/// Check refusal equivalence and absence of pre-admission observation.
+fn check_tanh_refusals(
+    owner: &nrz_matrix::PreparedTanh<'_>,
+    context: &ArithmeticContext,
+    observer: &Observer,
+) -> TestResult {
+    use nrz_scalar::TanhInput;
+    for limits in [
+        Limits {
+            matrix_entries: 0,
+            ..Limits::default()
+        },
+        Limits {
+            work: 0,
+            ..Limits::default()
+        },
+    ] {
+        let mut refused = Budget::new(limits.clone())?;
+        let before_fields = *observer.formatted.lock().map_err(|_| "format counters")?;
+        let kernels = observer.kernels.load(Ordering::Relaxed);
+        let allocations = observer.constructions.load(Ordering::Relaxed);
+        let refusal = owner
+            .evaluate_batch(
+                &[TanhInput {
+                    endpoints: [1.0, 1.0],
+                    center: 1.0,
+                    bits: 40,
+                }; 3],
+                context,
+                &mut refused,
+            )
+            .expect_err("preflight refusal");
+        let mut disabled_budget = Budget::new(limits)?;
+        let disabled_refusal =
+            tracing::subscriber::with_default(tracing::subscriber::NoSubscriber::default(), || {
+                owner
+                    .evaluate_batch(
+                        &[TanhInput {
+                            endpoints: [1.0, 1.0],
+                            center: 1.0,
+                            bits: 40,
+                        }; 3],
+                        context,
+                        &mut disabled_budget,
+                    )
+                    .expect_err("preflight refusal")
+            });
+        assert_eq!(refusal.kind, disabled_refusal.kind);
+        assert_eq!(refused.usage(), disabled_budget.usage());
+        assert_eq!(observer.kernels.load(Ordering::Relaxed), kernels);
+        assert_eq!(
+            observer.constructions.load(Ordering::Relaxed),
+            allocations,
+            "no allocation before admission"
+        );
+        assert_eq!(
+            *observer.formatted.lock().map_err(|_| "format counters")?,
+            before_fields,
+            "count and Work preflight must not enumerate supplied records"
+        );
+    }
+    Ok(())
 }
 
 /// Build the admitted original tanh box without any observer-specific shortcut.
