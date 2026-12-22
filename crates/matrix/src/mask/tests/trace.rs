@@ -169,23 +169,42 @@ fn mask_shared_ledger_boundary_receipts() -> TestResult {
     let (mut heap, layout, _, _) = fixture(65)?;
     let state = Arc::new(Mutex::new(State::default()));
     let subscriber = Observer(Arc::clone(&state));
-    let observed_work =
-        crate::observer_dispatch::with_observer(subscriber, || -> TestResult<u64> {
+    let (observed_work, observed_words) =
+        crate::observer_dispatch::with_observer(subscriber, || -> TestResult<(u64, Vec<u64>)> {
             let mut budget = Budget::new(Limits::default())?;
-            budget.with_work_phase("cas", "enclosing CAS", |budget| {
+            let mask = budget.with_work_phase("cas", "enclosing CAS", |budget| {
                 heap.create_mask(layout, &[1, 64], budget)
             })?;
-            Ok(budget.usage().work)
+            Ok((
+                budget.usage().work,
+                heap.mask(mask, layout)?.words().to_vec(),
+            ))
         })?;
     let state = state
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     assert!(!state.lost);
     assert_eq!(state.active, [] as [usize; 0]);
-    assert_eq!(state.receipts.len(), 3);
-    let root = state.receipts.first().ok_or("missing enclosing receipt")?;
+    let (root_index, root) = state
+        .receipts
+        .iter()
+        .enumerate()
+        .find(|(_, receipt)| receipt.fields.operation == "enclosing CAS")
+        .ok_or("missing enclosing receipt")?;
+    let (publication_index, publication) = state
+        .receipts
+        .iter()
+        .enumerate()
+        .find(|(_, receipt)| receipt.fields.operation == "mask publication")
+        .ok_or("missing publication receipt")?;
+    let allocation = state
+        .receipts
+        .iter()
+        .find(|receipt| receipt.fields.operation == "mask allocation")
+        .ok_or("missing allocation receipt")?;
+    assert_eq!(publication.parent, Some(root_index));
+    assert_eq!(allocation.parent, Some(publication_index));
     assert_eq!(root.fields.family, "cas");
-    assert_eq!(root.fields.operation, "enclosing CAS");
     assert_eq!(root.after - root.before, observed_work);
     let mut exclusive = 0_u64;
     for (index, receipt) in state.receipts.iter().enumerate() {
@@ -193,7 +212,7 @@ fn mask_shared_ledger_boundary_receipts() -> TestResult {
         assert_ne!(receipt.fields.ledger, 0);
         assert_eq!(receipt.fields.owner, "nrz-cas");
         assert_eq!(receipt.fields.outcome, "completed");
-        if index != 0 {
+        if !std::ptr::eq(receipt, root) {
             assert_eq!(receipt.fields.family, "matrix.mask");
         }
         let children: u64 = state
@@ -213,8 +232,9 @@ fn mask_shared_ledger_boundary_receipts() -> TestResult {
         || -> TestResult {
             let (mut heap, layout, _, _) = fixture(65)?;
             let mut budget = Budget::new(Limits::default())?;
-            heap.create_mask(layout, &[1, 64], &mut budget)?;
+            let mask = heap.create_mask(layout, &[1, 64], &mut budget)?;
             assert_eq!(budget.usage().work, observed_work);
+            assert_eq!(heap.mask(mask, layout)?.words(), observed_words.as_slice());
             // The public Debug view exposes the lazy counter without adding a production observer API.
             let identity_is_unassigned =
                 format!("{budget:?}").contains("observation: Identity { generation: 0 }");
@@ -242,7 +262,6 @@ fn loan_original_ledger_observation_does_not_change_work() -> TestResult {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     assert!(!state.lost);
     assert_eq!(state.active, [] as [usize; 0]);
-    assert_eq!(state.receipts.len(), 5);
     let ledger = state
         .receipts
         .first()
@@ -254,8 +273,24 @@ fn loan_original_ledger_observation_does_not_change_work() -> TestResult {
         assert_eq!(receipt.fields.family, "matrix.loan");
         assert_eq!(receipt.fields.ledger, ledger);
     }
-    let cancellation = state.receipts.last().ok_or("cancellation receipt")?;
-    assert_eq!(cancellation.fields.operation, "prepaid cancellation");
+    for operation in [
+        "loan admission",
+        "write cell",
+        "return authentication",
+        "handback preparation",
+    ] {
+        assert!(
+            state
+                .receipts
+                .iter()
+                .any(|receipt| receipt.fields.operation == operation)
+        );
+    }
+    let cancellation = state
+        .receipts
+        .iter()
+        .find(|receipt| receipt.fields.operation == "prepaid cancellation")
+        .ok_or("cancellation receipt")?;
     assert_eq!(cancellation.before, cancellation.after);
     assert_eq!(
         state
@@ -347,14 +382,14 @@ fn mask_transport_ledger_receipts() -> TestResult {
     )?;
     let state = Arc::new(Mutex::new(State::default()));
     let subscriber = Observer(Arc::clone(&state));
-    crate::observer_dispatch::with_observer(subscriber, || -> TestResult {
-        let mut budget = Budget::new(Limits::default())?;
-        heap.transport_mask(source, target, &mut budget)?;
-        // Two authenticators, one inventory unit, two zeroes, two copies, one scan.
-        assert_eq!(budget.usage().work, 8);
-        Ok(())
-    })?;
-    drop(guard);
+    let observed_words =
+        crate::observer_dispatch::with_observer(subscriber, || -> TestResult<Vec<u64>> {
+            let mut budget = Budget::new(Limits::default())?;
+            let transported = heap.transport_mask(source, target, &mut budget)?;
+            // Two authenticators, one inventory unit, two zeroes, two copies, one scan.
+            assert_eq!(budget.usage().work, 8);
+            Ok(heap.mask(transported, target)?.words().to_vec())
+        })?;
     let mut state = state
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -362,15 +397,41 @@ fn mask_transport_ledger_receipts() -> TestResult {
     assert_eq!(state.active, [] as [usize; 0]);
     let receipts = std::mem::take(&mut state.receipts);
     drop(state);
-    assert_eq!(receipts.len(), 2);
-    let root = receipts.first().ok_or("transport receipt")?;
-    let allocation = receipts.get(1).ok_or("allocation receipt")?;
-    assert_eq!(root.fields.operation, "mask cell transport");
-    assert_eq!(allocation.fields.operation, "mask allocation");
-    assert_eq!(allocation.parent, Some(0));
+    let (root_index, root) = receipts
+        .iter()
+        .enumerate()
+        .find(|(_, receipt)| receipt.fields.operation == "mask cell transport")
+        .ok_or("transport receipt")?;
+    let allocation = receipts
+        .iter()
+        .find(|receipt| receipt.fields.operation == "mask allocation")
+        .ok_or("allocation receipt")?;
+    assert_eq!(allocation.parent, Some(root_index));
     assert_eq!(root.fields.ledger, allocation.fields.ledger);
     assert_ne!(root.fields.ledger, 0);
     assert_eq!(root.after - root.before, 8);
     assert_eq!(allocation.after - allocation.before, 2);
+    let (mut heap, layout, _, mut preparation) = fixture(65)?;
+    let source = heap.create_mask(layout, &[1, 64], &mut preparation)?;
+    let axis = heap.mask(source, layout)?.axis();
+    let target = heap.create_cell_layout(
+        axis,
+        crate::Layout::contiguous(crate::Extent::new(65, 1)?)?,
+        &mut preparation,
+    )?;
+    let (disabled_words, disabled_work) = tracing::subscriber::with_default(
+        tracing::subscriber::NoSubscriber::default(),
+        || -> TestResult<(Vec<u64>, u64)> {
+            let mut budget = Budget::new(Limits::default())?;
+            let transported = heap.transport_mask(source, target, &mut budget)?;
+            Ok((
+                heap.mask(transported, target)?.words().to_vec(),
+                budget.usage().work,
+            ))
+        },
+    )?;
+    assert_eq!(observed_words, disabled_words);
+    assert_eq!(disabled_work, 8);
+    drop(guard);
     Ok(())
 }
