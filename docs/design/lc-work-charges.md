@@ -22,6 +22,8 @@ The installed proof-citation, reading dependency inventory and composed decision
 
 Structural definedness local charges are scheduled for replacement by (`sec:nrz:work-observation-defined-total`) through (`step:nrz:backlog-work-defined-total-pilot`). Producer-generated checking borrows the producer owner; independent checking pays its local tariff, while complete supplied checking and replay retain precedence. Installed composed figures remain until implementation reconciles them; independent sealing, export and concrete byte controls keep their existing ownership.
 
+Local-chain start, append, import and export figures retain their installed schedules until (`step:nrz:backlog-work-local-derivation-pilot`) implements (`sec:nrz:work-observation-local-derivation`) and reconciles their child totals. Observation scopes do not suppress children; authentication remains 3 in CAS and 4 for the composed native handoff, with concrete byte controls unchanged.
+
 ## Trace method and route boundaries · `sec:nrz:lc-work-trace-method`
 
 **Procedure (Repeatable charge discovery)** · `alg:nrz:lc-work-charge-discovery`
