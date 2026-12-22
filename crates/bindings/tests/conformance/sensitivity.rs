@@ -2,8 +2,9 @@
 //! Public native sensitivity admission, exact coefficients and semantic refusals.
 
 use nrz_bindings::{
-    BaseDimension, Descriptor, Dimension, ExponentPolicy, Kind, Measure, Registry, Role, Scale,
-    SensitivityError, SensitivityKernel, SensitivityObligation, SensitivityRecipe,
+    BaseDimension, Declaration, Descriptor, Dimension, Evidence, ExponentPolicy, Kind, Measure,
+    NonzeroOperand, Registry, Role, Scale, SensitivityError, SensitivityKernel,
+    SensitivityObligation, SensitivityRecipe,
 };
 use nrz_cas::{
     Rational,
@@ -14,6 +15,124 @@ use crate::testing::declarations::{TestResult, derived, input, length};
 use crate::testing::sensitivity::{
     coefficient, context, context_with_registry, equal_fraction, request_limits,
 };
+
+/// A fixed Reciprocal keeps its divisor obligation although its derivative seed is zero.
+/// ´test:integration:native-paired-reciprocal-fixed-guard´
+#[test]
+fn native_paired_reciprocal_fixed_guard() -> TestResult {
+    let mut builder = context(&["x", "s"])?;
+    input(&mut builder, "x", &Descriptor::ratio())?;
+    input(&mut builder, "s", &Descriptor::ratio())?;
+    let original = builder.parse("fixed reciprocal", "1/x")?;
+    let checked = builder.check_unary_pair(
+        SensitivityRecipe::Reciprocal,
+        &original,
+        "s",
+        &request_limits(),
+    )?;
+    assert_eq!(checked.entries()[0].kernel(), SensitivityKernel::Zero);
+    assert_eq!(
+        checked.obligations(),
+        [SensitivityObligation::Nonzero {
+            operand: NonzeroOperand::FixedInput("x".into()),
+        }]
+    );
+    let mut receiving = context(&["x", "s"])?;
+    input(&mut receiving, "x", &Descriptor::ratio())?;
+    input(&mut receiving, "s", &Descriptor::ratio())?;
+    let mut caller = Budget::new(Limits::default())?;
+    let chain = receiving.start_local_derivative_chain(
+        checked,
+        "s",
+        &LimitsOverride::default(),
+        &mut caller,
+    )?;
+    assert_eq!(chain.depth(), 0);
+    Ok(())
+}
+
+/// A fixed nonzero root remains conditional in both receiving routes.
+/// ´test:integration:native-paired-reciprocal-fixed-receiving-refusals´
+#[test]
+fn native_paired_reciprocal_fixed_receiving_refusals() -> TestResult {
+    let mut source = context(&["x", "s"])?;
+    input(&mut source, "x", &Descriptor::ratio())?;
+    input(&mut source, "s", &Descriptor::ratio())?;
+    let original = source.parse("fixed reciprocal", "1/x")?;
+    let checked = source.check_unary_pair(
+        SensitivityRecipe::Reciprocal,
+        &original,
+        "s",
+        &request_limits(),
+    )?;
+
+    let mut ambient = context(&["x", "s"])?;
+    input(&mut ambient, "x", &Descriptor::ratio())?;
+    input(&mut ambient, "s", &Descriptor::ratio())?;
+    let next = ambient.parse("next square", "(1/x)^2")?;
+    let mut caller = Budget::new(Limits::default())?;
+    let refusal =
+        ambient.check_chain_from_sensitivity(&checked, &next, "s", &request_limits(), &mut caller);
+    assert!(
+        matches!(refusal, Err(SensitivityError::Algebra(fault)) if matches!(fault.kind, nrz_cas::FaultKind::Invalid(nrz_cas::InvalidCode::EndpointMismatch)) && fault.location.operation == "typed proof admission")
+    );
+
+    let mut receiving = context(&["x", "s"])?;
+    receiving.declare(
+        "x".into(),
+        Declaration::Constant {
+            descriptor: Descriptor::ratio(),
+            value: Rational::from_ratio(1, 1, &mut Budget::new(Limits::default())?)?,
+            evidence: Evidence::default(),
+        },
+    )?;
+    input(&mut receiving, "s", &Descriptor::ratio())?;
+    let mut caller = Budget::new(Limits::default())?;
+    let refusal =
+        receiving.start_local_derivative_chain(checked, "s", &request_limits(), &mut caller);
+    assert!(matches!(refusal, Err(SensitivityError::Coordinates)));
+    Ok(())
+}
+
+/// The paired root has its own shared-q kernel; the multi-row entry stays strict.
+/// ´test:integration:native-paired-reciprocal-coordinate-and-strict-general-entry´
+#[test]
+fn native_paired_reciprocal_coordinate_and_strict_general_entry() -> TestResult {
+    let mut builder = context(&["x", "s"])?;
+    input(&mut builder, "x", &Descriptor::ratio())?;
+    input(&mut builder, "s", &Descriptor::ratio())?;
+    let original = builder.parse("paired reciprocal", "1/x")?;
+    let checked = builder.check_unary_pair(
+        SensitivityRecipe::Reciprocal,
+        &original,
+        "x",
+        &request_limits(),
+    )?;
+    assert_eq!(
+        checked.entries()[0].kernel(),
+        SensitivityKernel::PairedReciprocal { coordinate: 0 }
+    );
+    assert_eq!(
+        checked.obligations(),
+        [SensitivityObligation::Nonzero {
+            operand: NonzeroOperand::Coordinate(0),
+        }]
+    );
+    let mut strict = context(&["x", "s"])?;
+    input(&mut strict, "x", &Descriptor::ratio())?;
+    input(&mut strict, "s", &Descriptor::ratio())?;
+    let original = strict.parse("strict reciprocal", "1/x")?;
+    assert!(matches!(
+        strict.check_sensitivity(
+            SensitivityRecipe::Reciprocal,
+            &[original],
+            &["s".into()],
+            &request_limits(),
+        ),
+        Err(SensitivityError::Coordinates)
+    ));
+    Ok(())
+}
 
 /// A nonsquare ordered Jacobian retains physical zero quotients and every input position.
 /// ´test:integration:native-square-order-and-typed-zeros´
@@ -112,8 +231,12 @@ fn native_reciprocal_retains_domain_premises() -> TestResult {
     assert_eq!(
         checked.obligations(),
         [
-            SensitivityObligation::Nonzero { coordinate: 0 },
-            SensitivityObligation::Nonzero { coordinate: 1 }
+            SensitivityObligation::Nonzero {
+                operand: nrz_bindings::NonzeroOperand::Coordinate(0),
+            },
+            SensitivityObligation::Nonzero {
+                operand: nrz_bindings::NonzeroOperand::Coordinate(1),
+            }
         ]
     );
     let witnesses = checked.jacobian().witnesses();

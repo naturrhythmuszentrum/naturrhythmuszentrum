@@ -195,7 +195,7 @@ impl Roots {
         input: &CheckedExpression,
     ) -> Result<Handle, SensitivityError> {
         if column == row {
-            native::coefficient(graph, SensitivityRecipe::Square, input, true)
+            native::coefficient(graph, SensitivityRecipe::Square, input, true, false)
         } else if column.checked_sub(self.outputs.len()) == Some(selected) {
             let negative = input
                 .descriptor()

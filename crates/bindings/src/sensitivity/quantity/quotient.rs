@@ -62,7 +62,9 @@ impl CheckedSensitivity {
             outputs: vec![output],
             jacobian,
             entries,
-            obligations: vec![SensitivityObligation::Nonzero { coordinate: 1 }],
+            obligations: vec![SensitivityObligation::Nonzero {
+                operand: super::super::NonzeroOperand::Coordinate(1),
+            }],
         })
     }
 }
