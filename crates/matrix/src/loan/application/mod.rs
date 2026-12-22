@@ -20,14 +20,14 @@ pub(in crate::loan) mod lc_source;
 mod member;
 mod prepared;
 mod publication;
-mod square_pair;
+mod unary_pair;
 pub use prepared::{Expm1ApplicationRequest, PointwiseExpm1Request, PreparedExpm1Operation};
-pub use square_pair::{
-    OwnedSquarePair, OwnedSquarePairContinuation, SquarePairAdmission, SquarePairCancellation,
-    SquarePairCellOutcome, SquarePairContinuationAdmission, SquarePairContinuationCancellation,
-    SquarePairContinuationEvaluation, SquarePairContinuationPublication,
-    SquarePairContinuationRequest, SquarePairError, SquarePairEvaluation, SquarePairNumericalError,
-    SquarePairPin, SquarePairPublication, SquarePairPublished, SquarePairRequest,
+pub use unary_pair::{
+    OwnedUnaryPair, OwnedUnaryPairContinuation, UnaryPairAdmission, UnaryPairCancellation,
+    UnaryPairCellOutcome, UnaryPairContinuationAdmission, UnaryPairContinuationCancellation,
+    UnaryPairContinuationEvaluation, UnaryPairContinuationPublication,
+    UnaryPairContinuationRequest, UnaryPairError, UnaryPairEvaluation, UnaryPairNumericalError,
+    UnaryPairPin, UnaryPairPublication, UnaryPairPublished, UnaryPairRequest,
 };
 
 use super::registry::{

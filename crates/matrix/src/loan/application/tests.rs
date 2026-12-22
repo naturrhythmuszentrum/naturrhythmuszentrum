@@ -16,8 +16,8 @@ mod resources;
 mod retained;
 mod review;
 mod spare;
-mod square_pair;
 mod square_root;
+mod unary_pair;
 mod work;
 
 use super::{

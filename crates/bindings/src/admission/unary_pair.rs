@@ -30,24 +30,15 @@ pub struct UnaryPairHeader {
     coordinate: BindingSymbols,
     /// Seed one iff both original declarations are the same symbol.
     identity_seed: bool,
-    /// A published paired result, rather than a host leaf, supplies the next local Square.
+    /// A published paired result, rather than a host leaf, supplies the next local member.
     continued: bool,
 }
 
 impl UnaryPairSymbols {
-    /// Associate the checked Square source and original coordinate with six output readings.
-    ///
-    /// A shared original symbol gives seed one; a distinct independently imported symbol
-    /// is a fixed parameter with seed zero. Equal numerical payloads do not change this test.
-    /// # Errors
-    /// Refuses derived host leaves, missing companions, unequal scalar axes or invalid targets.
-    pub fn check(
-        source: &BindingSymbols,
-        coordinate: &BindingSymbols,
-        output: &BindingSymbols,
-        budget: &mut Budget,
-    ) -> Result<Self, AdmissionError> {
-        Self::check_member(LocalUnaryMember::Square, source, coordinate, output, budget)
+    /// Closed law associated with these ordered targets.
+    #[must_use]
+    pub const fn member(&self) -> LocalUnaryMember {
+        self.header.member()
     }
 
     /// Associate one closed unary law with its six checked output targets.
@@ -60,9 +51,6 @@ impl UnaryPairSymbols {
         output: &BindingSymbols,
         budget: &mut Budget,
     ) -> Result<Self, AdmissionError> {
-        if member != LocalUnaryMember::Square {
-            return Err(AdmissionError::UnsupportedRecipe);
-        }
         Self::check_with(member, source, coordinate, output, None, budget)
     }
 
@@ -194,7 +182,7 @@ impl UnaryPairSymbols {
         })
     }
 
-    /// Original source whose checked Square is evaluated.
+    /// Original source whose checked member law is evaluated.
     #[must_use]
     pub const fn source(&self) -> &QuantitySymbol {
         self.header.source()
@@ -207,7 +195,7 @@ impl UnaryPairSymbols {
     }
 
     /// Whether this header's immediate source is the differentiated coordinate.
-    /// Continued headers are false even when the first Square had an identity seed.
+    /// Continued headers are false even when the first member had an identity seed.
     #[must_use]
     pub const fn identity_seed(&self) -> bool {
         self.header.identity_seed()
@@ -225,27 +213,6 @@ impl UnaryPairSymbols {
         (self.header, self.selected, self.inventory)
     }
 
-    /// Check the next Square's targets against a retained paired source and its original seed.
-    /// The numerical owner must authenticate the published source and its current lineage.
-    /// # Errors
-    /// Refuses a substituted source, coordinate, target or incomplete companion inventory.
-    pub fn check_continuation(
-        prior: &UnaryPairHeader,
-        source: &BindingSymbols,
-        previous: &ParameterSymbol,
-        output: &BindingSymbols,
-        budget: &mut Budget,
-    ) -> Result<Self, AdmissionError> {
-        Self::check_member_continuation(
-            LocalUnaryMember::Square,
-            prior,
-            source,
-            previous,
-            output,
-            budget,
-        )
-    }
-
     /// Associate a new unary law with the retained original coordinate.
     /// # Errors
     /// Refuses substituted source or incomplete target relationships.
@@ -257,9 +224,6 @@ impl UnaryPairSymbols {
         output: &BindingSymbols,
         budget: &mut Budget,
     ) -> Result<Self, AdmissionError> {
-        if member != LocalUnaryMember::Square {
-            return Err(AdmissionError::UnsupportedRecipe);
-        }
         if source.value() == prior.source() {
             return Err(AdmissionError::ResultMismatch);
         }
@@ -281,7 +245,7 @@ impl UnaryPairHeader {
         self.member
     }
 
-    /// Original Square operand.
+    /// Original member operand.
     #[must_use]
     pub const fn source(&self) -> &QuantitySymbol {
         &self.source
@@ -300,13 +264,13 @@ impl UnaryPairHeader {
     }
 
     /// Whether this header's immediate source is the differentiated coordinate.
-    /// Continued headers are false even when the first Square had an identity seed.
+    /// Continued headers are false even when the first member had an identity seed.
     #[must_use]
     pub const fn identity_seed(&self) -> bool {
         self.identity_seed
     }
 
-    /// Whether this header describes a Square applied to a published pair.
+    /// Whether this header describes a member applied to a published pair.
     #[must_use]
     pub const fn continued(&self) -> bool {
         self.continued
@@ -318,25 +282,25 @@ mod tests {
     use super::*;
     use crate::{Descriptor, Limits};
 
-    /// A native association cannot claim the later Reciprocal arm before its law exists.
-    /// ´test:unit:unary-pair-unimplemented-member-refusal´
+    /// Symbolic association carries an admitted member arm without granting a native law.
+    /// ´test:unit:unary-pair-member-association´
     #[test]
-    fn unary_pair_unimplemented_member_refusal() -> Result<(), Box<dyn std::error::Error>> {
+    fn unary_pair_member_association() -> Result<(), Box<dyn std::error::Error>> {
         let mut budget = Budget::new(Limits::default())?;
         let source =
             BindingSymbols::declare(&Descriptor::ratio(), [1, 1], [true, true], &mut budget)?;
         let output =
             BindingSymbols::declare(&Descriptor::ratio(), [1, 1], [true, true], &mut budget)?;
-        assert!(matches!(
+        assert!(
             UnaryPairSymbols::check_member(
                 LocalUnaryMember::Reciprocal,
                 &source,
                 &source,
                 &output,
                 &mut budget,
-            ),
-            Err(AdmissionError::UnsupportedRecipe)
-        ));
+            )
+            .is_ok()
+        );
         Ok(())
     }
 
@@ -354,17 +318,29 @@ mod tests {
             BindingSymbols::declare(&Descriptor::ratio(), [2, 1], [true, true], &mut budget)?;
         let next_output =
             BindingSymbols::declare(&Descriptor::ratio(), [2, 1], [true, true], &mut budget)?;
-        let original = UnaryPairSymbols::check(&source, &source, &first_output, &mut budget)?;
+        let original = UnaryPairSymbols::check_member(
+            LocalUnaryMember::Square,
+            &source,
+            &source,
+            &first_output,
+            &mut budget,
+        )?;
         assert_eq!(original.header.member(), LocalUnaryMember::Square);
         let (header, _, _) = original.into_parts();
-        let substituted =
-            UnaryPairSymbols::check(&source, &other_coordinate, &first_output, &mut budget)?;
+        let substituted = UnaryPairSymbols::check_member(
+            LocalUnaryMember::Square,
+            &source,
+            &other_coordinate,
+            &first_output,
+            &mut budget,
+        )?;
         let (_, selected, _) = substituted.into_parts();
         let ManagedSymbol::Parameter(derivative) = &selected[3] else {
             return Err("derivative channel is not a parameter".into());
         };
         assert!(matches!(
-            UnaryPairSymbols::check_continuation(
+            UnaryPairSymbols::check_member_continuation(
+                LocalUnaryMember::Square,
                 &header,
                 &first_output,
                 derivative,
@@ -385,7 +361,13 @@ mod tests {
             BindingSymbols::declare(&Descriptor::ratio(), [2, 1], [true, true], &mut budget)?;
         let output =
             BindingSymbols::declare(&Descriptor::ratio(), [2, 1], [true, true], &mut budget)?;
-        let symbols = UnaryPairSymbols::check(&source, &source, &output, &mut budget)?;
+        let symbols = UnaryPairSymbols::check_member(
+            LocalUnaryMember::Square,
+            &source,
+            &source,
+            &output,
+            &mut budget,
+        )?;
         let mut channels = symbols.inventory().channels().to_vec();
         let derivative = &channels[3];
         let mut targets = derivative.targets().to_vec();
@@ -408,7 +390,13 @@ mod tests {
             BindingSymbols::declare(&Descriptor::ratio(), [2, 1], [true, true], &mut budget)?;
         let output =
             BindingSymbols::declare(&Descriptor::ratio(), [2, 1], [true, true], &mut budget)?;
-        let symbols = UnaryPairSymbols::check(&source, &source, &output, &mut budget)?;
+        let symbols = UnaryPairSymbols::check_member(
+            LocalUnaryMember::Square,
+            &source,
+            &source,
+            &output,
+            &mut budget,
+        )?;
         let channels = symbols.inventory().channels();
         let ManagedSymbol::Parameter(derivative) = channels[3].symbol() else {
             return Err("derivative channel is not a parameter".into());

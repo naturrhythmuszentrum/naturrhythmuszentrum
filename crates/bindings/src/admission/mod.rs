@@ -22,8 +22,8 @@ mod parameters;
 mod recipe;
 mod schema;
 mod selected;
-mod square_pair;
 mod symbols;
+mod unary_pair;
 
 pub use binding::SymbolBinding;
 pub(crate) use graph::declare_named_point_roles;
@@ -35,8 +35,8 @@ pub use named_point::{NamedPointRole, NamedPointSupport, NamedPointTarget};
 pub use parameters::{ParameterEntry, ParameterSymbol, ParameterTarget};
 pub use recipe::{CopyWitness, HomogeneousRecipe};
 pub use schema::SymbolSchema;
-pub use square_pair::{UnaryPairHeader, UnaryPairSymbols};
 pub use symbols::{BindingSymbols, CompanionKind, QuantitySymbol, SymbolKind};
+pub use unary_pair::{UnaryPairHeader, UnaryPairSymbols};
 
 /// A refused exact symbol relation, independent of any numerical heap.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]

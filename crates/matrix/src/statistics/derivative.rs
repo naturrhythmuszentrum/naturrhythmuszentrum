@@ -120,41 +120,21 @@ pub(crate) fn check_square_pair(
     operation: &CheckedOperation,
     coordinate: &Descriptor,
     identity_seed: bool,
-) -> Result<Rc<CheckedSensitivity>, OperationError> {
+) -> Result<CheckedSensitivity, OperationError> {
     if !matches!(&operation.recipe, NativeRecipe::Kernel(contract)
         if matches!(&contract.recipe, crate::kernels::contract::Recipe::Elementwise(Elementwise::Square)))
     {
         return Err(StatisticsError::Contract.into());
     }
     if identity_seed {
-        return check(operation)?.ok_or_else(|| StatisticsError::Contract.into());
+        return Rc::try_unwrap(check(operation)?.ok_or(StatisticsError::Contract)?)
+            .map_err(|_| StatisticsError::Contract.into());
     }
-    let input = operation
-        .inputs()
-        .first()
-        .ok_or(StatisticsError::Contract)?;
     let output = operation
         .outputs()
         .first()
         .ok_or(StatisticsError::Contract)?;
-    let mut builder = Context::with_real_symbols(
-        input.shape().declarations().registry().clone(),
-        nrz_bindings::Limits::default(),
-        &["x", "s"],
-    )
-    .map_err(|cause| refusal(SensitivityError::Algebra(cause)))?;
-    for (key, descriptor) in [("x", input.descriptor()), ("s", coordinate)] {
-        builder
-            .declare(
-                key.into(),
-                Declaration::Input {
-                    descriptor: descriptor.clone(),
-                    nonzero: false,
-                    evidence: Evidence::default(),
-                },
-            )
-            .map_err(|cause| refusal(cause.into()))?;
-    }
+    let builder = square_pair_context(operation, coordinate, false)?;
     let original = builder
         .parse("matrix Square pair", "x^2")
         .map_err(|cause| refusal(cause.into()))?;
@@ -166,43 +146,29 @@ pub(crate) fn check_square_pair(
     {
         return Err(StatisticsError::Contract.into());
     }
-    Ok(Rc::new(proof))
+    Ok(proof)
 }
 
-/// Prove the complete original power behind one more checked unary Square.
+/// Build the identical checked declaration context used by the local-chain root.
 /// # Errors
-/// Refuses a substituted member, original descriptor or unfinished exact proof.
-pub(crate) fn check_square_power(
+/// Refuses an incomplete operation or an invalid source declaration.
+pub(crate) fn square_pair_context(
     operation: &CheckedOperation,
-    original: &nrz_bindings::QuantitySymbol,
-    coordinate: &nrz_bindings::QuantitySymbol,
-    power: i64,
-) -> Result<Rc<CheckedSensitivity>, OperationError> {
-    if !matches!(&operation.recipe, NativeRecipe::Kernel(contract)
-        if matches!(&contract.recipe, crate::kernels::contract::Recipe::Elementwise(Elementwise::Square)))
-    {
-        return Err(StatisticsError::Contract.into());
-    }
+    coordinate: &Descriptor,
+    identity_seed: bool,
+) -> Result<Context, OperationError> {
     let input = operation
         .inputs()
         .first()
         .ok_or(StatisticsError::Contract)?;
-    let output = operation
-        .outputs()
-        .first()
-        .ok_or(StatisticsError::Contract)?;
-    let keys: &[&str] = if original == coordinate {
-        &["x"]
-    } else {
-        &["x", "s"]
-    };
+    let keys: &[&str] = if identity_seed { &["x"] } else { &["x", "s"] };
     let mut builder = Context::with_real_symbols(
         input.shape().declarations().registry().clone(),
         nrz_bindings::Limits::default(),
         keys,
     )
     .map_err(|cause| refusal(SensitivityError::Algebra(cause)))?;
-    for (key, descriptor) in [("x", original.descriptor()), ("s", coordinate.descriptor())]
+    for (key, descriptor) in [("x", input.descriptor()), ("s", coordinate)]
         .into_iter()
         .take(keys.len())
     {
@@ -217,21 +183,5 @@ pub(crate) fn check_square_power(
             )
             .map_err(|cause| refusal(cause.into()))?;
     }
-    let expression = builder
-        .parse("matrix continued Square pair", &format!("x^({power})"))
-        .map_err(|cause| refusal(cause.into()))?;
-    let checked = builder
-        .check_square_power(
-            &expression,
-            if original == coordinate { "x" } else { "s" },
-            power,
-            &nrz_bindings::LimitsOverride::default(),
-        )
-        .map_err(refusal)?;
-    if checked.inputs() != std::slice::from_ref(coordinate.descriptor())
-        || checked.outputs() != std::slice::from_ref(output.descriptor())
-    {
-        return Err(StatisticsError::Contract.into());
-    }
-    Ok(Rc::new(checked))
+    Ok(builder)
 }

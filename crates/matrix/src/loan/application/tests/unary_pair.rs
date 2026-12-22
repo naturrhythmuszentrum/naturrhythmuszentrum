@@ -5,20 +5,21 @@ use super::TestResult;
 use crate::{
     Coverage, ExecutionAccount, ExecutionLimits, GeneralTileReader, HandbackOutcome, Heap,
     HeapLimits, HostChannel, HostTileDeclaration, LoanRequest, PointwiseRequest,
-    SquarePairAdmission, SquarePairCancellation, SquarePairCellOutcome,
-    SquarePairContinuationAdmission, SquarePairContinuationEvaluation,
-    SquarePairContinuationPublication, SquarePairContinuationRequest, SquarePairError,
-    SquarePairEvaluation, SquarePairNumericalError, SquarePairPublication, SquarePairRequest,
+    UnaryPairAdmission, UnaryPairCancellation, UnaryPairCellOutcome,
+    UnaryPairContinuationAdmission, UnaryPairContinuationEvaluation,
+    UnaryPairContinuationPublication, UnaryPairContinuationRequest, UnaryPairError,
+    UnaryPairEvaluation, UnaryPairNumericalError, UnaryPairPublication, UnaryPairRequest,
 };
 use nrz_bindings::{
-    BindingSymbols, Budget, Descriptor, Limits, ManagedChannel, ManagedTarget, UnaryPairSymbols,
+    BindingSymbols, Budget, Descriptor, Limits, LocalUnaryMember, ManagedChannel, ManagedTarget,
+    UnaryPairSymbols,
 };
 use std::mem::size_of;
 
 struct Setup {
     heap: Heap,
     account: ExecutionAccount,
-    request: SquarePairRequest,
+    request: UnaryPairRequest,
 }
 
 const FIXED_COORDINATE_CENTER: f64 = 1.0;
@@ -69,6 +70,38 @@ fn square_source_values(error: f64) -> [[f64; 3]; 5] {
 }
 
 fn setup_with_error(fixed: bool, error: f64) -> TestResult<Setup> {
+    setup_with_member(fixed, error, LocalUnaryMember::Square)
+}
+
+fn setup_with_member(fixed: bool, error: f64, member: LocalUnaryMember) -> TestResult<Setup> {
+    let (heap, account, request) = setup_with_member_using(
+        fixed,
+        error,
+        member,
+        |value, coordinate, symbols, symbolic| {
+            Ok(UnaryPairRequest::check(
+                value, coordinate, symbols, symbolic,
+            )?)
+        },
+    )?;
+    Ok(Setup {
+        heap,
+        account,
+        request,
+    })
+}
+
+fn setup_with_member_using<T>(
+    fixed: bool,
+    error: f64,
+    member: LocalUnaryMember,
+    build: impl FnOnce(
+        PointwiseRequest<f64>,
+        Option<crate::BundlePin<f64>>,
+        UnaryPairSymbols,
+        &mut Budget,
+    ) -> TestResult<T>,
+) -> TestResult<(Heap, ExecutionAccount, T)> {
     let mut heap = Heap::new(HeapLimits::default())?;
     let mut symbolic = Budget::new(Limits::default())?;
     let source_symbols =
@@ -129,51 +162,254 @@ fn setup_with_error(fixed: bool, error: f64) -> TestResult<Setup> {
         crate::Elementwise::Square,
     )?
     .check(ExecutionLimits::default())?;
-    let symbols = UnaryPairSymbols::check(
+    let symbols = UnaryPairSymbols::check_member(
+        member,
         &source_symbols,
         &coordinate_symbols,
         &output_symbols,
         &mut symbolic,
     )?;
-    let request = SquarePairRequest::check(
-        PointwiseRequest {
-            operation,
-            input,
-            destination,
-            demand,
-            limits: ExecutionLimits::default(),
-        },
-        coordinate,
-        symbols,
-    )?;
-    Ok(Setup {
-        heap,
-        account,
-        request,
-    })
+    let value = PointwiseRequest {
+        operation,
+        input,
+        destination,
+        demand,
+        limits: ExecutionLimits::default(),
+    };
+    let result = build(value, coordinate, symbols, &mut symbolic)?;
+    Ok((heap, account, result))
 }
 
-fn complete(setup: Setup) -> TestResult<(Heap, ExecutionAccount, crate::SquarePairPublished)> {
+/// The generic Square arm reproduces the former entries' six binary64 readings.
+/// The literals were captured by running the root and continuation entries at
+/// 925aebcd71ce97e7ab82365e19242e13d7caa92e on these same selected cells.
+/// ´test:unit:unary-pair-square-association-parity´
+#[test]
+#[expect(
+    clippy::unreadable_literal,
+    clippy::too_many_lines,
+    reason = "the former entries' complete decimal bit arrays stay beside the parity run"
+)]
+fn unary_pair_square_association_parity() -> TestResult {
+    const ROOT: [[[u64; 6]; 3]; 2] = [
+        [
+            [
+                4598175219545276416,
+                4615626668101337095,
+                4599301119452119047,
+                4607182418800017408,
+                4613937818241073157,
+                4602678819172646917,
+            ],
+            [0, 0, 0, 0, 0, 0],
+            [
+                4607182418800017408,
+                4375247037990436865,
+                4375247037990436865,
+                4611686018427387904,
+                4377498837804122113,
+                4377498837804122113,
+            ],
+        ],
+        [
+            [
+                4598175219545276416,
+                4615626668101337095,
+                4599301119452119047,
+                0,
+                0,
+                0,
+            ],
+            [0, 0, 0, 0, 0, 0],
+            [
+                4607182418800017408,
+                4375247037990436865,
+                4375247037990436865,
+                0,
+                0,
+                0,
+            ],
+        ],
+    ];
+    const CONTINUED: [[[u64; 6]; 3]; 2] = [
+        [
+            [
+                4589168020290535424,
+                4625161632937410583,
+                4598245588289454093,
+                4602678819172646912,
+                4629559679448514581,
+                4608026843730149390,
+            ],
+            [0, 0, 0, 0, 0, 0],
+            [
+                4607182418800017408,
+                4385380137152020481,
+                4385380137152020481,
+                4616189618054758400,
+                4394387336406761473,
+                4394387336406761473,
+            ],
+        ],
+        [
+            [
+                4589168020290535424,
+                4625161632937410583,
+                4598245588289454093,
+                0,
+                0,
+                0,
+            ],
+            [0, 0, 0, 0, 0, 0],
+            [
+                4607182418800017408,
+                4385380137152020481,
+                4385380137152020481,
+                0,
+                0,
+                0,
+            ],
+        ],
+    ];
+    for (index, fixed) in [false, true].into_iter().enumerate() {
+        let (heap, mut account, published) = complete(setup(fixed)?)?;
+        let reader = published.reader(&heap, &mut account)?;
+        for (cell_index, cell) in [0, 1, 3].into_iter().enumerate() {
+            assert_eq!(
+                readings(&reader, cell, &mut account)?.map(f64::to_bits),
+                ROOT[index][cell_index]
+            );
+        }
+        let (mut heap, mut account, request) = continuation_setup(fixed)?;
+        let owner = match heap.request_unary_pair_continuation(request, &mut account) {
+            UnaryPairContinuationAdmission::Ready(owner) => owner,
+            other @ UnaryPairContinuationAdmission::Refused(..) => {
+                return Err(format!("continuation admission: {other:?}").into());
+            }
+        };
+        let owner = match owner.evaluate(&mut account) {
+            UnaryPairContinuationEvaluation::Evaluated(owner) => owner,
+            other @ UnaryPairContinuationEvaluation::Rejected(..) => {
+                return Err(format!("continuation evaluation: {other:?}").into());
+            }
+        };
+        let published = match heap.publish_unary_pair_continuation(owner, &mut account) {
+            UnaryPairContinuationPublication::Published(value) => value,
+            other @ UnaryPairContinuationPublication::Repair(..) => {
+                return Err(format!("continuation publication: {other:?}").into());
+            }
+        };
+        let reader = published.reader(&heap, &mut account)?;
+        for (cell_index, cell) in [0, 1, 3].into_iter().enumerate() {
+            assert_eq!(
+                readings(&reader, cell, &mut account)?.map(f64::to_bits),
+                CONTINUED[index][cell_index]
+            );
+        }
+    }
+    Ok(())
+}
+
+/// A checked Reciprocal association is refused because it has no native schedule.
+/// ´test:unit:unary-pair-reciprocal-native-refusal´
+#[test]
+fn unary_pair_reciprocal_native_refusal() {
+    let result = setup_with_member(false, 0.25, LocalUnaryMember::Reciprocal);
+    assert!(
+        matches!(result, Err(error) if matches!(error.downcast_ref::<UnaryPairError>(),
+        Some(UnaryPairError::Loan(crate::LoanError::UnsupportedContract))))
+    );
+}
+
+/// The request builder charges its caller before and throughout symbolic preparation.
+/// ´test:unit:unary-pair-root-builder-work-boundary´
+#[test]
+fn unary_pair_root_builder_work_boundary() -> TestResult {
+    let (_, _, spent) = setup_with_member_using(
+        false,
+        0.25,
+        LocalUnaryMember::Square,
+        |value, coordinate, symbols, symbolic| {
+            let before = symbolic.usage().work;
+            let _request = UnaryPairRequest::check(value, coordinate, symbols, symbolic)?;
+            Ok(symbolic.usage().work - before)
+        },
+    )?;
+    assert_eq!(spent, 24_848);
+    for (allowance, success) in [(spent, true), (spent - 1, false)] {
+        let (_, _, used) = setup_with_member_using(
+            false,
+            0.25,
+            LocalUnaryMember::Square,
+            |value, coordinate, symbols, _| {
+                let mut symbolic = Budget::new(Limits {
+                    work: 7 + allowance,
+                    ..Limits::default()
+                })?;
+                symbolic.work(7, crate::loan::AT)?;
+                let result = UnaryPairRequest::check(value, coordinate, symbols, &mut symbolic);
+                if success {
+                    assert!(result.is_ok(), "{result:?}");
+                } else {
+                    assert!(matches!(
+                        result,
+                        Err(UnaryPairError::Loan(crate::LoanError::Budget(_)))
+                    ));
+                }
+                Ok(symbolic.usage().work)
+            },
+        )?;
+        assert_eq!(used, 7 + allowance);
+    }
+    Ok(())
+}
+
+/// Two Work units pay the wrapper and chain entry; declaration checking then refuses.
+/// ´test:unit:unary-pair-root-builder-declaration-budget-refusal´
+#[test]
+fn unary_pair_root_builder_declaration_budget_refusal() -> TestResult {
+    let (_, _, spent) = setup_with_member_using(
+        false,
+        0.25,
+        LocalUnaryMember::Square,
+        |value, coordinate, symbols, _| {
+            let mut symbolic = Budget::new(Limits {
+                work: 2,
+                ..Limits::default()
+            })?;
+            let result = UnaryPairRequest::check(value, coordinate, symbols, &mut symbolic);
+            assert!(matches!(
+                result,
+                Err(UnaryPairError::Loan(crate::LoanError::Budget(_)))
+            ));
+            Ok(symbolic.usage().work)
+        },
+    )?;
+    assert_eq!(spent, 2);
+    Ok(())
+}
+
+fn complete(setup: Setup) -> TestResult<(Heap, ExecutionAccount, crate::UnaryPairPublished)> {
     let Setup {
         mut heap,
         mut account,
         request,
     } = setup;
-    let owner = match heap.request_square_pair(request, &mut account) {
-        SquarePairAdmission::Ready(owner) => owner,
-        other @ SquarePairAdmission::Refused(..) => {
+    let owner = match heap.request_unary_pair(request, &mut account) {
+        UnaryPairAdmission::Ready(owner) => owner,
+        other @ UnaryPairAdmission::Refused(..) => {
             return Err(format!("Square admission: {other:?}").into());
         }
     };
     let owner = match owner.evaluate(&mut account) {
-        SquarePairEvaluation::Evaluated(owner) => owner,
-        other @ SquarePairEvaluation::Rejected(..) => {
+        UnaryPairEvaluation::Evaluated(owner) => owner,
+        other @ UnaryPairEvaluation::Rejected(..) => {
             return Err(format!("Square evaluation: {other:?}").into());
         }
     };
-    let published = match heap.publish_square_pair(owner, &mut account) {
-        SquarePairPublication::Published(published) => published,
-        other @ SquarePairPublication::Repair(..) => {
+    let published = match heap.publish_unary_pair(owner, &mut account) {
+        UnaryPairPublication::Published(published) => published,
+        other @ UnaryPairPublication::Repair(..) => {
             return Err(format!("Square publication: {other:?}").into());
         }
     };
@@ -205,21 +441,22 @@ fn square_inventory_backing_bytes() -> usize {
         + 6 * cells * size_of::<ManagedTarget>()
 }
 
-/// The moved inventory is no longer a second Square-wrapper staged backing.
+/// The request stages root flags, selections, geometries and its retained chain slot.
 fn square_scratch_bytes() -> usize {
     let cells = 5;
     6 * cells * size_of::<bool>()
         + cells * size_of::<crate::loan::ExternalPinSelection>()
         + 6 * size_of::<crate::loan::GeneralChannelGeometry>()
+        + size_of::<std::rc::Rc<nrz_bindings::CheckedLocalChain>>()
 }
 
-/// The 77 Work pins `prepare_square_pair` alone: membership and admission have their own pins.
-/// It counts 42 common checks and 35 paired root/evaluation visits for five cells.
+/// The 81 Work pins `prepare_unary_pair` alone: 42 common checks,
+/// 4 chain checks and 35 paired visits; membership keeps its own pin.
 /// ´test:unit:square-derivative-request-work-and-byte-boundaries´
 #[test]
 fn square_derivative_request_work_and_byte_boundaries() -> TestResult {
-    let required_work = 1 + (3 + 8 + 4 + 3 + 3) + 2 * 5 + 4 + 6 + 7 * 5;
-    assert_eq!(required_work, 77);
+    let required_work = 1 + (3 + 8 + 4 + 3 + 3) + 4 + 2 * 5 + 4 + 6 + 7 * 5;
+    assert_eq!(required_work, 81);
     for (work_short, bytes_short) in [(false, false), (true, false), (false, true)] {
         let Setup {
             heap,
@@ -232,7 +469,7 @@ fn square_derivative_request_work_and_byte_boundaries() -> TestResult {
         assert_eq!(size_of::<ManagedChannel>(), 48);
         assert_eq!(size_of::<Vec<ManagedTarget>>(), 24);
         assert_eq!(size_of::<ManagedTarget>(), 24);
-        assert_eq!(scratch, 726);
+        assert_eq!(scratch, 734);
         assert_eq!(
             request
                 .inventory()
@@ -241,16 +478,16 @@ fn square_derivative_request_work_and_byte_boundaries() -> TestResult {
             square_inventory_backing_bytes()
         );
         assert_eq!(square_inventory_backing_bytes(), 1728);
-        assert_eq!(scratch + square_inventory_backing_bytes(), 2454);
+        assert_eq!(scratch + square_inventory_backing_bytes(), 2462);
         let prior = account.usage().work;
         let limits = Limits {
             work: prior + required_work - u64::from(work_short),
-            staged_payload_bytes: u64::try_from(scratch - usize::from(bytes_short))?,
+            staged_payload_bytes: u64::try_from(scratch)? - u64::from(bytes_short),
             ..Limits::default()
         };
         account.ledger = Budget::new(limits)?;
         account.ledger.work(prior, crate::loan::AT)?;
-        let result = heap.prepare_square_pair(&request, &mut account);
+        let result = heap.prepare_unary_pair(&request, &mut account);
         match (work_short, bytes_short) {
             (false, false) => {
                 assert!(result.is_ok(), "{result:?}");
@@ -259,13 +496,59 @@ fn square_derivative_request_work_and_byte_boundaries() -> TestResult {
             (true, false) | (false, true) => {
                 assert!(matches!(
                     result,
-                    Err(SquarePairError::Loan(crate::LoanError::Budget(_)))
+                    Err(UnaryPairError::Loan(crate::LoanError::Budget(_)))
                 ));
                 assert_eq!(account.usage().work, prior + required_work - 7 * 5);
             }
             _ => return Err("unplanned boundary case".into()),
         }
     }
+    Ok(())
+}
+
+/// A spent native handoff prefix remains a budget refusal, not an evidence mismatch.
+/// ´test:unit:unary-pair-root-handoff-work-refusal´
+#[test]
+fn unary_pair_root_handoff_work_refusal() -> TestResult {
+    let Setup {
+        heap,
+        mut account,
+        request,
+    } = setup(false)?;
+    let prior = account.usage().work;
+    // The 42 contract checks and the handoff entry unit succeed.
+    let allowed = 42 + 1;
+    account.ledger = Budget::new(Limits {
+        work: prior + allowed,
+        ..Limits::default()
+    })?;
+    account.ledger.work(prior, crate::loan::AT)?;
+    assert!(matches!(
+        heap.prepare_unary_pair(&request, &mut account),
+        Err(UnaryPairError::Loan(crate::LoanError::Budget(_)))
+    ));
+    assert_eq!(account.usage().work, prior + allowed);
+    Ok(())
+}
+
+/// A checked root from another seed fails against this request before the handoff.
+/// ´test:unit:unary-pair-root-proof-mismatch-refusal´
+#[test]
+fn unary_pair_root_proof_mismatch_refusal() -> TestResult {
+    let Setup {
+        heap,
+        mut account,
+        mut request,
+    } = setup(false)?;
+    let other = setup(true)?;
+    request.replace_chain_for_test(other.request.chain_for_test());
+    let prior = account.usage().work;
+    assert!(matches!(
+        heap.prepare_unary_pair(&request, &mut account),
+        Err(UnaryPairError::Authority)
+    ));
+    // The 42 common checks precede proof authentication.
+    assert_eq!(account.usage().work, prior + 42);
     Ok(())
 }
 
@@ -281,14 +564,14 @@ fn square_derivative_late_allocation_prefix() -> TestResult {
     let before_bytes = heap.resource_bytes()?;
     let prior = account.usage().work;
     let injection = crate::loan::fault::Injection::after(2);
-    let result = heap.prepare_square_pair(&request, &mut account);
+    let result = heap.prepare_unary_pair(&request, &mut account);
     assert!(matches!(
         result,
-        Err(SquarePairError::Loan(crate::LoanError::AllocationRefused))
+        Err(UnaryPairError::Loan(crate::LoanError::AllocationRefused))
     ));
     assert_eq!(crate::loan::fault::Injection::attempts(), 3);
     drop(injection);
-    assert_eq!(account.usage().work, prior + 77);
+    assert_eq!(account.usage().work, prior + 81);
     assert_eq!(heap.resource_bytes()?, before_bytes);
 
     let Setup {
@@ -297,17 +580,17 @@ fn square_derivative_late_allocation_prefix() -> TestResult {
         request,
     } = setup(false)?;
     let injection = crate::loan::fault::Injection::after(usize::MAX);
-    let owner = match heap.request_square_pair(request, &mut account) {
-        SquarePairAdmission::Ready(owner) => owner,
-        other @ SquarePairAdmission::Refused(..) => {
+    let owner = match heap.request_unary_pair(request, &mut account) {
+        UnaryPairAdmission::Ready(owner) => owner,
+        other @ UnaryPairAdmission::Refused(..) => {
             return Err(format!("calibration admission: {other:?}").into());
         }
     };
     let final_allocation = crate::loan::fault::Injection::attempts() - 1;
     drop(injection);
     assert!(matches!(
-        heap.cancel_square_pair(owner, &mut account),
-        SquarePairCancellation::Cancelled(_)
+        heap.cancel_unary_pair(owner, &mut account),
+        UnaryPairCancellation::Cancelled(_)
     ));
 
     let Setup {
@@ -318,13 +601,13 @@ fn square_derivative_late_allocation_prefix() -> TestResult {
     let before = heap.loans.elements()?;
     let prior = account.usage().work;
     let injection = crate::loan::fault::Injection::after(final_allocation);
-    let outcome = heap.request_square_pair(request, &mut account);
+    let outcome = heap.request_unary_pair(request, &mut account);
     let attempts = crate::loan::fault::Injection::attempts();
     let [acquired, retained, destroyed] = crate::loan::fault::Injection::prefix();
     drop(injection);
     let returned = match outcome {
-        SquarePairAdmission::Refused(
-            SquarePairError::Loan(crate::LoanError::AllocationRefused),
+        UnaryPairAdmission::Refused(
+            UnaryPairError::Loan(crate::LoanError::AllocationRefused),
             returned,
         ) => returned,
         other => return Err(format!("late Square admission: {other:?}").into()),
@@ -355,18 +638,18 @@ fn square_derivative_membership_refusal_returns_inventory() -> TestResult {
     } = setup(false)?;
     let prior = account.usage().work;
     account.ledger = Budget::new(Limits {
-        work: prior + 77,
+        work: prior + 81,
         ..Limits::default()
     })?;
     account.ledger.work(prior, crate::loan::AT)?;
-    let returned = match heap.request_square_pair(request, &mut account) {
-        SquarePairAdmission::Refused(
-            SquarePairError::Loan(crate::LoanError::Budget(_)),
+    let returned = match heap.request_unary_pair(request, &mut account) {
+        UnaryPairAdmission::Refused(
+            UnaryPairError::Loan(crate::LoanError::Budget(_)),
             returned,
         ) => returned,
         other => return Err(format!("membership refusal: {other:?}").into()),
     };
-    assert_eq!(account.usage().work, prior + 77);
+    assert_eq!(account.usage().work, prior + 81);
     assert!(returned.symbols().identity_seed());
     assert_eq!(
         returned
@@ -387,7 +670,7 @@ fn square_derivative_pair_rational_range_and_sparse_completion() -> TestResult {
         published.first_failure(),
         Some((
             2,
-            SquarePairCellOutcome::Refused(SquarePairNumericalError::Value(_))
+            UnaryPairCellOutcome::Refused(UnaryPairNumericalError::Value(_))
         ))
     ));
     let reader = published.reader(&heap, &mut account)?;
@@ -413,7 +696,7 @@ fn square_derivative_pair_rational_range_and_sparse_completion() -> TestResult {
         pin.first_failure(),
         Some((
             2,
-            SquarePairCellOutcome::Refused(SquarePairNumericalError::Value(_))
+            UnaryPairCellOutcome::Refused(UnaryPairNumericalError::Value(_))
         ))
     ));
     drop(heap);
@@ -438,7 +721,7 @@ fn square_derivative_fixed_parameter_exact_zero() -> TestResult {
         published.first_failure(),
         Some((
             2,
-            SquarePairCellOutcome::Refused(SquarePairNumericalError::Value(_))
+            UnaryPairCellOutcome::Refused(UnaryPairNumericalError::Value(_))
         ))
     ));
     Ok(())
@@ -481,7 +764,7 @@ fn square_derivative_corpus_native_readings() -> TestResult {
         coordinate.first_failure(),
         Some((
             2,
-            SquarePairCellOutcome::Refused(SquarePairNumericalError::Value(_))
+            UnaryPairCellOutcome::Refused(UnaryPairNumericalError::Value(_))
         ))
     ));
     assert!(!coordinate_reader.contains(3, 2, &mut coordinate_account)?);
@@ -497,7 +780,7 @@ fn square_derivative_corpus_native_readings() -> TestResult {
         fixed.first_failure(),
         Some((
             2,
-            SquarePairCellOutcome::Refused(SquarePairNumericalError::Value(_))
+            UnaryPairCellOutcome::Refused(UnaryPairNumericalError::Value(_))
         ))
     ));
     assert!(!fixed_reader.contains(3, 2, &mut fixed_account)?);
@@ -598,8 +881,8 @@ fn square_derivative_original_authority_refusals() -> TestResult {
     assert!(matches!(
         wrong_operation
             .heap
-            .request_square_pair(wrong_operation.request, &mut wrong_operation.account),
-        SquarePairAdmission::Refused(SquarePairError::Application(_), _)
+            .request_unary_pair(wrong_operation.request, &mut wrong_operation.account),
+        UnaryPairAdmission::Refused(UnaryPairError::Application(_), _)
     ));
 
     let mut wrong_coordinate = setup(true)?;
@@ -607,8 +890,8 @@ fn square_derivative_original_authority_refusals() -> TestResult {
     assert!(matches!(
         wrong_coordinate
             .heap
-            .request_square_pair(wrong_coordinate.request, &mut wrong_coordinate.account),
-        SquarePairAdmission::Refused(SquarePairError::Authority, _)
+            .request_unary_pair(wrong_coordinate.request, &mut wrong_coordinate.account),
+        UnaryPairAdmission::Refused(UnaryPairError::Authority, _)
     ));
 
     let mut substituted_coordinate = setup(true)?;
@@ -627,11 +910,11 @@ fn square_derivative_original_authority_refusals() -> TestResult {
         .0,
     );
     assert!(matches!(
-        substituted_coordinate.heap.request_square_pair(
+        substituted_coordinate.heap.request_unary_pair(
             substituted_coordinate.request,
             &mut substituted_coordinate.account
         ),
-        SquarePairAdmission::Refused(SquarePairError::Authority, _)
+        UnaryPairAdmission::Refused(UnaryPairError::Authority, _)
     ));
 
     let mut extra_coordinate = setup(false)?;
@@ -642,8 +925,8 @@ fn square_derivative_original_authority_refusals() -> TestResult {
     assert!(matches!(
         extra_coordinate
             .heap
-            .request_square_pair(extra_coordinate.request, &mut extra_coordinate.account),
-        SquarePairAdmission::Refused(SquarePairError::Authority, _)
+            .request_unary_pair(extra_coordinate.request, &mut extra_coordinate.account),
+        UnaryPairAdmission::Refused(UnaryPairError::Authority, _)
     ));
 
     Ok(())
@@ -658,22 +941,45 @@ fn square_derivative_general_owner_cancellation() -> TestResult {
         mut account,
         request,
     } = setup(false)?;
-    let owner = match heap.request_square_pair(request, &mut account) {
-        SquarePairAdmission::Ready(owner) => owner,
-        other @ SquarePairAdmission::Refused(..) => {
+    let owner = match heap.request_unary_pair(request, &mut account) {
+        UnaryPairAdmission::Ready(owner) => owner,
+        other @ UnaryPairAdmission::Refused(..) => {
             return Err(format!("Square admission: {other:?}").into());
         }
     };
     assert!(matches!(
-        heap.cancel_square_pair(owner, &mut account),
-        SquarePairCancellation::Cancelled(_)
+        heap.cancel_unary_pair(owner, &mut account),
+        UnaryPairCancellation::Cancelled(_)
     ));
     Ok(())
 }
 
 fn continuation_setup(
     fixed: bool,
-) -> TestResult<(Heap, ExecutionAccount, SquarePairContinuationRequest)> {
+) -> TestResult<(Heap, ExecutionAccount, UnaryPairContinuationRequest)> {
+    continuation_setup_using(fixed, |pin, operation, destination, demand, symbolic| {
+        UnaryPairContinuationRequest::check(
+            pin,
+            operation,
+            destination,
+            demand,
+            ExecutionLimits::default(),
+            symbolic,
+        )
+        .map_err(|(error, _)| format!("continuation check: {error}").into())
+    })
+}
+
+fn continuation_setup_using<T>(
+    fixed: bool,
+    build: impl FnOnce(
+        crate::UnaryPairPin,
+        crate::CheckedOperation,
+        HostTileDeclaration<f64>,
+        crate::MaskVersion,
+        &mut Budget,
+    ) -> TestResult<T>,
+) -> TestResult<(Heap, ExecutionAccount, T)> {
     let (mut heap, mut account, published) = complete(setup(fixed)?)?;
     let pin = published.into_pin();
     let axis = pin.axis()?;
@@ -695,16 +1001,63 @@ fn continuation_setup(
     )?
     .check(ExecutionLimits::default())?;
     let demand = heap.create_mask(layout, &[0, 1, 2, 3], &mut account.ledger)?;
-    let request = SquarePairContinuationRequest::check(
-        pin,
-        operation,
-        destination,
-        demand,
-        ExecutionLimits::default(),
-        &mut symbolic,
-    )
-    .map_err(|(error, _)| format!("continuation check: {error}"))?;
-    Ok((heap, account, request))
+    let result = build(pin, operation, destination, demand, &mut symbolic)?;
+    Ok((heap, account, result))
+}
+
+/// A checked continuation transfers its symbolic composition Work to the caller.
+/// ´test:unit:unary-pair-continuation-builder-work-boundary´
+#[test]
+fn unary_pair_continuation_builder_work_boundary() -> TestResult {
+    let (_, _, spent) =
+        continuation_setup_using(false, |pin, operation, destination, demand, symbolic| {
+            let before = symbolic.usage().work;
+            UnaryPairContinuationRequest::check(
+                pin,
+                operation,
+                destination,
+                demand,
+                ExecutionLimits::default(),
+                symbolic,
+            )
+            .map_err(|(error, _)| format!("continuation check: {error}"))?;
+            Ok(symbolic.usage().work - before)
+        })?;
+    assert_eq!(spent, 12_071);
+    for (allowance, success) in [(spent, true), (spent - 1, false)] {
+        let (_, _, used) =
+            continuation_setup_using(false, |pin, operation, destination, demand, _| {
+                let mut symbolic = Budget::new(Limits {
+                    work: 7 + allowance,
+                    ..Limits::default()
+                })?;
+                symbolic.work(7, crate::loan::AT)?;
+                let result = UnaryPairContinuationRequest::check(
+                    pin,
+                    operation,
+                    destination,
+                    demand,
+                    ExecutionLimits::default(),
+                    &mut symbolic,
+                );
+                if success {
+                    assert!(result.is_ok(), "{result:?}");
+                } else {
+                    assert!(matches!(
+                        result,
+                        Err((UnaryPairError::Loan(crate::LoanError::Budget(_)), _))
+                    ));
+                }
+                Ok(symbolic.usage().work)
+            })?;
+        if success {
+            assert_eq!(used, 7 + allowance);
+        } else {
+            // The grouped final append charge leaves 12,038 from this call plus seven prior.
+            assert_eq!(used, 12_045);
+        }
+    }
+    Ok(())
 }
 
 /// Square after Square encloses 4s³ and keeps error at the original s₀=1/2.
@@ -716,28 +1069,33 @@ fn continuation_setup(
 #[test]
 fn square_derivative_unary_original_nominal_continuation() -> TestResult {
     let (mut heap, mut account, request) = continuation_setup(false)?;
-    let owner = match heap.request_square_pair_continuation(request, &mut account) {
-        SquarePairContinuationAdmission::Ready(owner) => owner,
-        other @ SquarePairContinuationAdmission::Refused(..) => {
+    let owner = match heap.request_unary_pair_continuation(request, &mut account) {
+        UnaryPairContinuationAdmission::Ready(owner) => owner,
+        other @ UnaryPairContinuationAdmission::Refused(..) => {
             return Err(format!("continuation admission: {other:?}").into());
         }
     };
     let owner = match owner.evaluate(&mut account) {
-        SquarePairContinuationEvaluation::Evaluated(owner) => owner,
-        other @ SquarePairContinuationEvaluation::Rejected(..) => {
+        UnaryPairContinuationEvaluation::Evaluated(owner) => owner,
+        other @ UnaryPairContinuationEvaluation::Rejected(..) => {
             return Err(format!("continuation evaluation: {other:?}").into());
         }
     };
-    let published = match heap.publish_square_pair_continuation(owner, &mut account) {
-        SquarePairContinuationPublication::Published(published) => published,
-        other @ SquarePairContinuationPublication::Repair(..) => {
+    let published = match heap.publish_unary_pair_continuation(owner, &mut account) {
+        UnaryPairContinuationPublication::Published(published) => published,
+        other @ UnaryPairContinuationPublication::Repair(..) => {
             return Err(format!("continuation publication: {other:?}").into());
         }
     };
     assert!(matches!(
         published.first_failure(),
-        Some((2, SquarePairCellOutcome::MissingInput))
+        Some((2, UnaryPairCellOutcome::MissingInput))
     ));
+    assert_eq!(published.proof().depth(), 1);
+    assert_eq!(
+        published.proof().descriptor(),
+        &Descriptor::ratio().coherent()
+    );
     let reader = published.reader(&heap, &mut account)?;
     let broad = readings(&reader, 0, &mut account)?;
     assert_eq!(broad[0], 1.0 / 16.0);
@@ -756,21 +1114,21 @@ fn square_derivative_unary_original_nominal_continuation() -> TestResult {
 #[test]
 fn square_derivative_unary_fixed_parameter_zero() -> TestResult {
     let (mut heap, mut account, request) = continuation_setup(true)?;
-    let owner = match heap.request_square_pair_continuation(request, &mut account) {
-        SquarePairContinuationAdmission::Ready(owner) => owner,
-        other @ SquarePairContinuationAdmission::Refused(..) => {
+    let owner = match heap.request_unary_pair_continuation(request, &mut account) {
+        UnaryPairContinuationAdmission::Ready(owner) => owner,
+        other @ UnaryPairContinuationAdmission::Refused(..) => {
             return Err(format!("fixed continuation admission: {other:?}").into());
         }
     };
     let owner = match owner.evaluate(&mut account) {
-        SquarePairContinuationEvaluation::Evaluated(owner) => owner,
-        other @ SquarePairContinuationEvaluation::Rejected(..) => {
+        UnaryPairContinuationEvaluation::Evaluated(owner) => owner,
+        other @ UnaryPairContinuationEvaluation::Rejected(..) => {
             return Err(format!("fixed continuation evaluation: {other:?}").into());
         }
     };
-    let published = match heap.publish_square_pair_continuation(owner, &mut account) {
-        SquarePairContinuationPublication::Published(published) => published,
-        other @ SquarePairContinuationPublication::Repair(..) => {
+    let published = match heap.publish_unary_pair_continuation(owner, &mut account) {
+        UnaryPairContinuationPublication::Published(published) => published,
+        other @ UnaryPairContinuationPublication::Repair(..) => {
             return Err(format!("fixed continuation publication: {other:?}").into());
         }
     };
@@ -785,15 +1143,15 @@ fn square_derivative_unary_fixed_parameter_zero() -> TestResult {
 fn square_derivative_unary_foreign_lineage_refusal() -> TestResult {
     let (_source_heap, mut account, request) = continuation_setup(false)?;
     let mut foreign_heap = Heap::new(HeapLimits::default())?;
-    let returned = match foreign_heap.request_square_pair_continuation(request, &mut account) {
-        SquarePairContinuationAdmission::Refused(
-            SquarePairError::Loan(crate::LoanError::ForeignOwner),
+    let returned = match foreign_heap.request_unary_pair_continuation(request, &mut account) {
+        UnaryPairContinuationAdmission::Refused(
+            UnaryPairError::Loan(crate::LoanError::ForeignOwner),
             returned,
         ) => returned,
-        SquarePairContinuationAdmission::Ready(_) => {
+        UnaryPairContinuationAdmission::Ready(_) => {
             return Err("foreign Square lineage admitted".into());
         }
-        SquarePairContinuationAdmission::Refused(error, _) => {
+        UnaryPairContinuationAdmission::Refused(error, _) => {
             return Err(format!("wrong foreign-lineage refusal: {error}").into());
         }
     };
@@ -802,42 +1160,91 @@ fn square_derivative_unary_foreign_lineage_refusal() -> TestResult {
     Ok(())
 }
 
-/// One general ancestor, one fixed ancestor, structure, roles and root visits cost 74 Work.
-/// The request stages six root flags per cell, one external selection per cell and six geometries.
+/// The two ancestor visits, chain authentication, structure, roles and root visits cost 78 Work.
+/// The request stages six root flags per cell, one external selection per cell, six geometries and one retained chain slot.
 /// ´test:unit:square-derivative-unary-work-and-byte-boundaries´
 #[test]
 fn square_derivative_unary_work_and_byte_boundaries() -> TestResult {
-    let expected_work = 1 + 1 + (3 + 8 + 4 + 3 + 3) + 2 * 5 + 6 + 7 * 5;
+    let expected_work = 1 + 1 + 4 + (3 + 8 + 4 + 3 + 3) + 2 * 5 + 6 + 7 * 5;
     let expected_bytes = 6 * 5 * size_of::<bool>()
         + 5 * size_of::<crate::loan::ExternalPinSelection>()
-        + 6 * size_of::<crate::loan::GeneralChannelGeometry>();
-    assert_eq!(expected_work, 74);
-    assert_eq!(expected_bytes, 726);
-    for (work_short, bytes_short) in [(false, false), (true, false), (false, true)] {
-        let (heap, mut account, request) = continuation_setup(false)?;
-        let prior = account.usage().work;
-        account.ledger = Budget::new(Limits {
-            work: prior + expected_work - u64::from(work_short),
-            staged_payload_bytes: u64::try_from(expected_bytes - usize::from(bytes_short))?,
-            ..Limits::default()
-        })?;
-        account.ledger.work(prior, crate::loan::AT)?;
-        let result = heap.prepare_square_pair_continuation(&request, &mut account);
-        match (work_short, bytes_short) {
-            (false, false) => {
-                assert!(result.is_ok(), "{result:?}");
-                assert_eq!(account.usage().work, prior + expected_work);
+        + 6 * size_of::<crate::loan::GeneralChannelGeometry>()
+        + size_of::<std::rc::Rc<nrz_bindings::CheckedLocalChain>>();
+    assert_eq!(expected_work, 78);
+    assert_eq!(expected_bytes, 734);
+    for dropped_request in [false, true] {
+        for (work_short, bytes_short) in [(false, false), (true, false), (false, true)] {
+            let (heap, mut account, request) = continuation_setup(false)?;
+            let request = if dropped_request {
+                let mut symbolic = Budget::new(Limits::default())?;
+                request
+                    .rebuild_after_dropped_request_for_test(&mut symbolic)
+                    .map_err(|error| format!("rebuild after drop: {error}"))?
+            } else {
+                request
+            };
+            let prior = account.usage().work;
+            account.ledger = Budget::new(Limits {
+                work: prior + expected_work - u64::from(work_short),
+                staged_payload_bytes: u64::try_from(expected_bytes)? - u64::from(bytes_short),
+                ..Limits::default()
+            })?;
+            account.ledger.work(prior, crate::loan::AT)?;
+            let result = heap.prepare_unary_pair_continuation(&request, &mut account);
+            match (work_short, bytes_short) {
+                (false, false) => {
+                    assert!(result.is_ok(), "{result:?}");
+                    assert_eq!(account.usage().work, prior + expected_work);
+                }
+                (true, false) | (false, true) => {
+                    assert!(matches!(
+                        result,
+                        Err(UnaryPairError::Loan(crate::LoanError::Budget(_)))
+                    ));
+                    assert_eq!(account.usage().work, prior + expected_work - 7 * 5);
+                }
+                _ => return Err("unplanned boundary case".into()),
             }
-            (true, false) | (false, true) => {
-                assert!(matches!(
-                    result,
-                    Err(SquarePairError::Loan(crate::LoanError::Budget(_)))
-                ));
-                assert_eq!(account.usage().work, prior + expected_work - 7 * 5);
-            }
-            _ => return Err("unplanned boundary case".into()),
         }
     }
+    Ok(())
+}
+
+/// A continued pair preserves the Work refusal inside the checked handoff.
+/// ´test:unit:unary-pair-continuation-handoff-work-refusal´
+#[test]
+fn unary_pair_continuation_handoff_work_refusal() -> TestResult {
+    let (heap, mut account, request) = continuation_setup(false)?;
+    let prior = account.usage().work;
+    // The handoff entry unit precedes the cell checks.
+    let allowed = 1;
+    account.ledger = Budget::new(Limits {
+        work: prior + allowed,
+        ..Limits::default()
+    })?;
+    account.ledger.work(prior, crate::loan::AT)?;
+    assert!(matches!(
+        heap.prepare_unary_pair_continuation(&request, &mut account),
+        Err(UnaryPairError::Loan(crate::LoanError::Budget(_)))
+    ));
+    assert_eq!(account.usage().work, prior + allowed);
+    Ok(())
+}
+
+/// A checked continuation for another original coordinate cannot be published here.
+/// ´test:unit:unary-pair-continuation-coordinate-refusal´
+#[test]
+fn unary_pair_continuation_coordinate_refusal() -> TestResult {
+    let (heap, mut account, mut request) = continuation_setup(false)?;
+    let (_, _, other) = continuation_setup(true)?;
+    request.replace_header_for_test(other);
+    let prior = account.usage().work;
+    assert!(matches!(
+        heap.prepare_unary_pair_continuation(&request, &mut account),
+        Err(UnaryPairError::Authority)
+    ));
+    // The handoff entry locates the coordinate refusal.
+    assert_eq!(account.usage().work, prior + 1);
     Ok(())
 }
 
@@ -847,29 +1254,29 @@ fn square_derivative_unary_work_and_byte_boundaries() -> TestResult {
 fn square_derivative_unary_late_allocation_prefix() -> TestResult {
     let (mut heap, mut account, request) = continuation_setup(false)?;
     let injection = crate::loan::fault::Injection::after(usize::MAX);
-    let owner = match heap.request_square_pair_continuation(request, &mut account) {
-        SquarePairContinuationAdmission::Ready(owner) => owner,
-        other @ SquarePairContinuationAdmission::Refused(..) => {
+    let owner = match heap.request_unary_pair_continuation(request, &mut account) {
+        UnaryPairContinuationAdmission::Ready(owner) => owner,
+        other @ UnaryPairContinuationAdmission::Refused(..) => {
             return Err(format!("calibration continuation admission: {other:?}").into());
         }
     };
     let final_allocation = crate::loan::fault::Injection::attempts() - 1;
     drop(injection);
     assert!(matches!(
-        heap.cancel_square_pair_continuation(owner, &mut account),
-        crate::SquarePairContinuationCancellation::Cancelled(_)
+        heap.cancel_unary_pair_continuation(owner, &mut account),
+        crate::UnaryPairContinuationCancellation::Cancelled(_)
     ));
 
     let (mut heap, mut account, request) = continuation_setup(false)?;
     let prior = account.usage().work;
     let injection = crate::loan::fault::Injection::after(final_allocation);
-    let outcome = heap.request_square_pair_continuation(request, &mut account);
+    let outcome = heap.request_unary_pair_continuation(request, &mut account);
     let attempts = crate::loan::fault::Injection::attempts();
     let [acquired, retained, destroyed] = crate::loan::fault::Injection::prefix();
     drop(injection);
     let returned = match outcome {
-        SquarePairContinuationAdmission::Refused(
-            SquarePairError::Loan(crate::LoanError::AllocationRefused),
+        UnaryPairContinuationAdmission::Refused(
+            UnaryPairError::Loan(crate::LoanError::AllocationRefused),
             returned,
         ) => returned,
         other => return Err(format!("late continuation admission: {other:?}").into()),
@@ -917,12 +1324,12 @@ fn square_retention_refusal(fixed: bool, ordinal: usize, native: bool) -> TestRe
         .ok_or("missing Square target inventory")?
         .backing_bytes();
     let injection = crate::loan::fault::Injection::after(ordinal);
-    let result = heap.request_square_pair(request, &mut account);
+    let result = heap.request_unary_pair(request, &mut account);
     let attempts = crate::loan::fault::Injection::attempts();
     let prefix = crate::loan::fault::Injection::prefix();
     drop(injection);
-    let SquarePairAdmission::Refused(
-        SquarePairError::Loan(crate::LoanError::AllocationRefused),
+    let UnaryPairAdmission::Refused(
+        UnaryPairError::Loan(crate::LoanError::AllocationRefused),
         returned,
     ) = result
     else {
@@ -960,12 +1367,12 @@ fn square_retention_refusal(fixed: bool, ordinal: usize, native: bool) -> TestRe
                 .is_finite()
         );
     }
-    let SquarePairAdmission::Ready(owner) = heap.request_square_pair(returned, &mut account) else {
+    let UnaryPairAdmission::Ready(owner) = heap.request_unary_pair(returned, &mut account) else {
         return Err("retention retry refused".into());
     };
     assert!(matches!(
-        heap.cancel_square_pair(owner, &mut account),
-        SquarePairCancellation::Cancelled(_)
+        heap.cancel_unary_pair(owner, &mut account),
+        UnaryPairCancellation::Cancelled(_)
     ));
     assert_eq!(heap.loans.elements()?, before);
     Ok(())
