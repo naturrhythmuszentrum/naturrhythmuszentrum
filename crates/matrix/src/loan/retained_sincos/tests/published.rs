@@ -1087,16 +1087,16 @@ fn retained_sincos_named_dependencies() -> TestResult {
                     assert_eq!(request.external.len(), 1);
                 }
                 if matches!(case, 5 | 7) {
-                    // The five-role inventory adds three role visits and the
-                    // retained point scratch adds two plan allowance units.
+                    // The five-role semantic tariff composes with the charged
+                    // law, point records and source preflight.
                     let independent = if leaf_count == 3 {
-                        20 + 7 + 14 + 7 + 3 + 308 + 35 + 20 + 14
+                        40 + 7 + 3 + 7
                     } else {
-                        20 + 7 + 14 + 3 + 3 + 308 + 35 + 20 + 14
+                        40 + 7 + 3 + 3
                     };
                     assert_eq!(
                         (independent, independent - 1, independent - 14),
-                        if leaf_count == 3 { (428, 427, 414) } else { (424, 423, 410) }
+                        if leaf_count == 3 { (57, 56, 43) } else { (53, 52, 39) }
                     );
                     let remaining = account.ledger.limits().work - account.ledger.usage().work;
                     account.ledger.work(remaining - (independent - 1), Location::new("named point one below"))?;
@@ -1109,7 +1109,7 @@ fn retained_sincos_named_dependencies() -> TestResult {
                     assert!(matches!(fault.kind, FaultKind::Exhausted {
                         budget: BudgetKind::Work, ..
                     }));
-                    assert_eq!(account.ledger.usage().work - before, independent - 14);
+                    assert_eq!(account.ledger.usage().work - before, independent - 14, "case {case}");
                     assert_eq!(returned.external.len(), 1);
                     assert!(returned.sincos.is_some());
                     continue;
@@ -1141,7 +1141,7 @@ fn retained_sincos_named_dependencies() -> TestResult {
                     let remaining = account.ledger.limits().work - account.ledger.usage().work;
                     account
                         .ledger
-                        .work(remaining - 418, Location::new("named admission one below"))?;
+                        .work(remaining - 49, Location::new("named admission one below"))?;
                     let before = account.ledger.usage().work;
                     let GeneralLoanRequest::Refused(LoanError::Budget(fault), returned) =
                         heap.request_general_loan(request, &mut account)
@@ -1155,7 +1155,7 @@ fn retained_sincos_named_dependencies() -> TestResult {
                             ..
                         }
                     ));
-                    assert_eq!(account.ledger.usage().work - before, 405);
+                    assert_eq!(account.ledger.usage().work - before, 36);
                     assert!(returned.sincos.is_some());
                     assert_eq!(returned.external.len(), 1);
                     continue;
@@ -1175,7 +1175,7 @@ fn retained_sincos_named_dependencies() -> TestResult {
                     }
                     if case == 102 {
                         let remaining = account.ledger.limits().work - account.ledger.usage().work;
-                        account.ledger.work(remaining - 424, Location::new("interval admission one below"))?;
+                        account.ledger.work(remaining - 53, Location::new("interval admission one below"))?;
                         let before = account.ledger.usage().work;
                         let GeneralLoanRequest::Refused(LoanError::Budget(fault), returned) =
                             heap.request_general_loan(request, &mut account)
@@ -1183,7 +1183,7 @@ fn retained_sincos_named_dependencies() -> TestResult {
                             return Err("interval one-below admitted".into());
                         };
                         assert!(matches!(fault.kind, FaultKind::Exhausted { budget: BudgetKind::Work, .. }));
-                        assert_eq!(account.ledger.usage().work - before, 410);
+                        assert_eq!(account.ledger.usage().work - before, 39);
                         assert!(returned.sincos.is_some());
                         continue;
                     }
@@ -1193,7 +1193,11 @@ fn retained_sincos_named_dependencies() -> TestResult {
                         GeneralLoanRequest::Refused(cause, _) => return Err(format!("interval admission: {cause:?}").into()),
                     };
                     if matches!(case, 101 | 103 | 108 | 111) {
-                        assert_eq!(account.ledger.usage().work - before, 425);
+                        assert_eq!(
+                            account.ledger.usage().work - before,
+                            54,
+                            "case {case}"
+                        );
                     }
                     let mut loan = loan;
                     if matches!(case, 103 | 111) {
@@ -1332,9 +1336,9 @@ fn retained_sincos_named_dependencies() -> TestResult {
                 let delta = account.ledger.usage().work - before;
                 if matches!(case, 4 | 6 | 8 | 9 | 10 | 14 | 15) {
                     let sources = 1_u64 + 2 * u64::try_from(leaf_count)?;
-                    assert_eq!(delta, 20 + 7 + 14 + sources + 3 + 308 + 35 + 20 + 14);
+                    assert_eq!(delta, 40 + 7 + 3 + sources);
                 } else if !paired {
-                    assert_eq!(delta, 419);
+                    assert_eq!(delta, 50);
                 }
                 let (detached, _) = loan.sincos_payload().ok_or("named member payload")?;
                 assert_eq!(detached.demand[0], 1);
@@ -2282,7 +2286,7 @@ fn retained_sincos_published_admission() -> TestResult {
                 GeneralLoanRequest::Refused(cause, _) => return Err(cause.into()),
             };
             let delta = account.ledger.usage().work - before;
-            assert_eq!(delta, 419);
+            assert_eq!(delta, 50);
             assert_eq!(delta, missing_delta);
             assert!(matches!(
                 heap.cancel_general_loan(loan, &mut account),
@@ -2296,7 +2300,7 @@ fn retained_sincos_published_admission() -> TestResult {
                 .count();
             let remaining = account.ledger.limits().work - account.ledger.usage().work;
             account.ledger.work(
-                remaining - 418,
+                remaining - 49,
                 Location::new("published admission one below"),
             )?;
             let prior_work = account.ledger.usage().work;
@@ -2322,7 +2326,7 @@ fn retained_sincos_published_admission() -> TestResult {
                     .count(),
                 groups_before_short
             );
-            assert_eq!(account.ledger.usage().work - prior_work, 405);
+            assert_eq!(account.ledger.usage().work - prior_work, 36);
         }};
     }
     run!(f32, Published32, Composite32, Binary32, 0.000_000_3_f32);

@@ -231,10 +231,10 @@ pub(in crate::loan) struct MemberInventory {
     pub(in crate::loan) elements: usize,
     /// Every possible actual allocation has one prepaid cleanup entitlement.
     pub(in crate::loan) allocations: usize,
+    /// Member-owned record and mask initialization outside the general native tariff.
+    pub(in crate::loan) initialization: usize,
     /// The one additional retained law-use edge; the original Rc moves in.
     pub(in crate::loan) edges: usize,
-    /// Fixed initialization visits not already charged by general channel construction.
-    pub(in crate::loan) initialization: usize,
 }
 
 impl MemberRequest {
@@ -417,8 +417,8 @@ impl MemberRequest {
             bundle_bytes,
             elements,
             allocations,
-            edges: 1,
             initialization,
+            edges: 1,
         })
     }
 }

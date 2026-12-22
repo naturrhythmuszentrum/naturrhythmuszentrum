@@ -692,139 +692,161 @@ fn loan_general_nonlocal_parameter_closure_lifecycle() -> Result<(), Box<dyn std
             (false, true, false),
             (false, false, true),
         ] {
-            let mut heap = Heap::new(crate::HeapLimits::default())?;
-            let mut account = ExecutionAccount::new(Budget::new(Limits::default())?)?;
-            let mut semantic_budget = Budget::new(Limits::default())?;
-            let value = BindingSymbols::declare(
-                &Descriptor::ratio(),
-                [2, 2],
-                [false, false],
-                &mut semantic_budget,
-            )?;
-            let parameter = ParameterSymbol::declare(
-                [1, 1],
-                vec![ParameterEntry::value(ParameterTarget::new(
-                    value.value().clone(),
-                    3,
-                )?)],
-                &mut semantic_budget,
-            )?;
-            let error = ParameterSymbol::declare(
-                [1, 1],
-                vec![ParameterEntry::evaluation(parameter.clone(), 0)?],
-                &mut semantic_budget,
-            )?;
-            let selected = vec![
-                ManagedSymbol::Quantity(value.value().clone()),
-                ManagedSymbol::Parameter(parameter),
-                ManagedSymbol::Parameter(error),
-            ];
-            let inventory = ManagedInventory::check(
-                vec![
-                    ManagedChannel::new(selected[0].clone(), ManagedRole::Value, vec![vec![]; 4]),
-                    ManagedChannel::new(
-                        selected[1].clone(),
-                        ManagedRole::Parameter,
-                        vec![vec![ManagedTarget::Local {
-                            channel: 0,
-                            entry: 3,
-                        }]],
+            for short in [false, true] {
+                let mut heap = Heap::new(crate::HeapLimits::default())?;
+                let mut account = ExecutionAccount::new(Budget::new(Limits::default())?)?;
+                let mut semantic_budget = Budget::new(Limits::default())?;
+                let value = BindingSymbols::declare(
+                    &Descriptor::ratio(),
+                    [2, 2],
+                    [false, false],
+                    &mut semantic_budget,
+                )?;
+                let parameter = ParameterSymbol::declare(
+                    [1, 1],
+                    vec![ParameterEntry::value(ParameterTarget::new(
+                        value.value().clone(),
+                        3,
+                    )?)],
+                    &mut semantic_budget,
+                )?;
+                let error = ParameterSymbol::declare(
+                    [1, 1],
+                    vec![ParameterEntry::evaluation(parameter.clone(), 0)?],
+                    &mut semantic_budget,
+                )?;
+                let selected = vec![
+                    ManagedSymbol::Quantity(value.value().clone()),
+                    ManagedSymbol::Parameter(parameter),
+                    ManagedSymbol::Parameter(error),
+                ];
+                let inventory = ManagedInventory::check(
+                    vec![
+                        ManagedChannel::new(
+                            selected[0].clone(),
+                            ManagedRole::Value,
+                            vec![vec![]; 4],
+                        ),
+                        ManagedChannel::new(
+                            selected[1].clone(),
+                            ManagedRole::Parameter,
+                            vec![vec![ManagedTarget::Local {
+                                channel: 0,
+                                entry: 3,
+                            }]],
+                        ),
+                        ManagedChannel::new(
+                            selected[2].clone(),
+                            ManagedRole::ParameterError,
+                            vec![vec![ManagedTarget::Local {
+                                channel: 1,
+                                entry: 0,
+                            }]],
+                        ),
+                    ],
+                    &mut semantic_budget,
+                )?;
+                let membership = match heap.prepare_managed_membership(
+                    ManagedMembershipRequest::new(selected.clone(), inventory),
+                    &mut account,
+                ) {
+                    ManagedMembershipOutcome::Prepared(membership) => membership,
+                    ManagedMembershipOutcome::Refused(cause, _) => return Err(cause.into()),
+                };
+                let geometry = vec![
+                    GeneralChannelGeometry::new(
+                        heap.create_cell_axis(2, &mut semantic_budget)?,
+                        Layout::contiguous(Extent::new(2, 2)?)?,
+                        format,
                     ),
-                    ManagedChannel::new(
-                        selected[2].clone(),
-                        ManagedRole::ParameterError,
-                        vec![vec![ManagedTarget::Local {
-                            channel: 1,
-                            entry: 0,
-                        }]],
+                    GeneralChannelGeometry::new(
+                        heap.create_cell_axis(1, &mut semantic_budget)?,
+                        Layout::contiguous(Extent::new(1, 1)?)?,
+                        format,
                     ),
-                ],
-                &mut semantic_budget,
-            )?;
-            let membership = match heap.prepare_managed_membership(
-                ManagedMembershipRequest::new(selected.clone(), inventory),
-                &mut account,
-            ) {
-                ManagedMembershipOutcome::Prepared(membership) => membership,
-                ManagedMembershipOutcome::Refused(cause, _) => return Err(cause.into()),
-            };
-            let geometry = vec![
-                GeneralChannelGeometry::new(
-                    heap.create_cell_axis(2, &mut semantic_budget)?,
-                    Layout::contiguous(Extent::new(2, 2)?)?,
-                    format,
-                ),
-                GeneralChannelGeometry::new(
-                    heap.create_cell_axis(1, &mut semantic_budget)?,
-                    Layout::contiguous(Extent::new(1, 1)?)?,
-                    format,
-                ),
-                GeneralChannelGeometry::new(
-                    heap.create_cell_axis(1, &mut semantic_budget)?,
-                    Layout::contiguous(Extent::new(1, 1)?)?,
-                    format,
-                ),
-            ];
-            let request = GeneralNativeRequest::new(
-                GeneralTileDeclaration::from_membership(membership),
-                selected,
-                geometry,
-                if value_root {
-                    vec![false, true, false, false]
-                } else {
-                    vec![false, false, true, false]
-                },
-                Vec::new(),
-                Vec::new(),
-            );
-            let mut loan = match heap.request_general_loan(request, &mut account) {
-                GeneralLoanRequest::Granted(loan) => loan,
-                GeneralLoanRequest::Refused(cause, _) => return Err(cause.into()),
-            };
-            match format {
-                GeneralScalarFormat::Binary32 => {
-                    loan.write_f32(0, 1, 0, 3.0, &mut account)?;
-                    if !missing_component {
-                        loan.write_f32(0, 1, 1, 5.0, &mut account)?;
-                    }
-                    if !value_root {
-                        loan.write_f32(1, 0, 0, 7.0, &mut account)?;
-                    }
-                    if !missing_error && !value_root {
-                        loan.write_f32(2, 0, 0, 0.125, &mut account)?;
-                    }
-                }
-                GeneralScalarFormat::Binary64 => {
-                    loan.write_f64(0, 1, 0, 3.0, &mut account)?;
-                    if !missing_component {
-                        loan.write_f64(0, 1, 1, 5.0, &mut account)?;
-                    }
-                    if !value_root {
-                        loan.write_f64(1, 0, 0, 7.0, &mut account)?;
-                    }
-                    if !missing_error && !value_root {
-                        loan.write_f64(2, 0, 0, 0.125, &mut account)?;
-                    }
-                }
-            }
-            let published = match heap.handback_general_loan(loan, &mut account) {
-                GeneralHandbackOutcome::Published(tile) => tile,
-                GeneralHandbackOutcome::Repair(cause, _) => return Err(cause.into()),
-            };
-            let reader = published.reader(&heap, &mut account)?;
-            assert!(!reader.contains(0, 0, &mut account)?);
-            if value_root {
-                assert!(reader.contains(0, 1, &mut account)?);
-                assert!(!reader.contains(1, 0, &mut account)?);
-                assert!(!reader.contains(2, 0, &mut account)?);
-                continue;
-            }
-            for (channel, cell) in [(0, 1), (1, 0), (2, 0)] {
-                assert_eq!(
-                    reader.contains(channel, cell, &mut account)?,
-                    !missing_component && !missing_error,
-                    "channel {channel} cell {cell}"
+                    GeneralChannelGeometry::new(
+                        heap.create_cell_axis(1, &mut semantic_budget)?,
+                        Layout::contiguous(Extent::new(1, 1)?)?,
+                        format,
+                    ),
+                ];
+                let request = GeneralNativeRequest::new(
+                    GeneralTileDeclaration::from_membership(membership),
+                    selected,
+                    geometry,
+                    if value_root {
+                        vec![false, true, false, false]
+                    } else {
+                        vec![false, false, true, false]
+                    },
+                    Vec::new(),
+                    Vec::new(),
                 );
+                if short {
+                    let remaining = account.limits().work - account.usage().work;
+                    account.ledger.work(remaining - 22, super::AT)?;
+                    let before = account.usage().work;
+                    let result = heap.request_general_loan(request, &mut account);
+                    assert!(matches!(
+                        result,
+                        GeneralLoanRequest::Refused(LoanError::Budget(_), _)
+                    ));
+                    assert_eq!(account.usage().work - before, 1);
+                    assert!(heap.loans.groups.iter().all(Option::is_none));
+                    continue;
+                }
+                // H=3, M=6, V=4, E=3, P=0, C=6, U=0: T=23.
+                let before_admission = account.usage().work;
+                let mut loan = match heap.request_general_loan(request, &mut account) {
+                    GeneralLoanRequest::Granted(loan) => loan,
+                    GeneralLoanRequest::Refused(cause, _) => return Err(cause.into()),
+                };
+                assert_eq!(account.usage().work - before_admission, 23);
+                match format {
+                    GeneralScalarFormat::Binary32 => {
+                        loan.write_f32(0, 1, 0, 3.0, &mut account)?;
+                        if !missing_component {
+                            loan.write_f32(0, 1, 1, 5.0, &mut account)?;
+                        }
+                        if !value_root {
+                            loan.write_f32(1, 0, 0, 7.0, &mut account)?;
+                        }
+                        if !missing_error && !value_root {
+                            loan.write_f32(2, 0, 0, 0.125, &mut account)?;
+                        }
+                    }
+                    GeneralScalarFormat::Binary64 => {
+                        loan.write_f64(0, 1, 0, 3.0, &mut account)?;
+                        if !missing_component {
+                            loan.write_f64(0, 1, 1, 5.0, &mut account)?;
+                        }
+                        if !value_root {
+                            loan.write_f64(1, 0, 0, 7.0, &mut account)?;
+                        }
+                        if !missing_error && !value_root {
+                            loan.write_f64(2, 0, 0, 0.125, &mut account)?;
+                        }
+                    }
+                }
+                let published = match heap.handback_general_loan(loan, &mut account) {
+                    GeneralHandbackOutcome::Published(tile) => tile,
+                    GeneralHandbackOutcome::Repair(cause, _) => return Err(cause.into()),
+                };
+                let reader = published.reader(&heap, &mut account)?;
+                assert!(!reader.contains(0, 0, &mut account)?);
+                if value_root {
+                    assert!(reader.contains(0, 1, &mut account)?);
+                    assert!(!reader.contains(1, 0, &mut account)?);
+                    assert!(!reader.contains(2, 0, &mut account)?);
+                    continue;
+                }
+                for (channel, cell) in [(0, 1), (1, 0), (2, 0)] {
+                    assert_eq!(
+                        reader.contains(channel, cell, &mut account)?,
+                        !missing_component && !missing_error,
+                        "channel {channel} cell {cell}"
+                    );
+                }
             }
         }
     }
@@ -1267,7 +1289,7 @@ fn loan_general_byte_boundaries() -> Result<(), Box<dyn std::error::Error>> {
 fn general_prefix_attempt(
     format: GeneralScalarFormat,
     after: usize,
-) -> Result<(usize, bool), Box<dyn std::error::Error>> {
+) -> Result<(usize, bool, bool, bool), Box<dyn std::error::Error>> {
     use nrz_bindings::{Budget, Limits};
 
     let mut heap = Heap::new(crate::HeapLimits::default())?;
@@ -1275,7 +1297,10 @@ fn general_prefix_attempt(
     let mut semantic_budget = Budget::new(Limits::default())?;
     let request = one_general_channel(&heap, &mut account, &mut semantic_budget, format)?;
     let injection = crate::loan::fault::Injection::after(after);
-    let outcome = heap.request_general_loan(request, &mut account);
+    let observer = GeneralNativeObserver::default();
+    let outcome = crate::observer_dispatch::with_observer(observer.clone(), || {
+        heap.request_general_loan(request, &mut account)
+    });
     let attempts = crate::loan::fault::Injection::attempts();
     let [acquired, retained, destroyed] = crate::loan::fault::Injection::prefix();
     drop(injection);
@@ -1285,15 +1310,63 @@ fn general_prefix_attempt(
                 heap.cancel_general_loan(loan, &mut account),
                 super::GeneralCancelOutcome::Cancelled(_)
             ));
-            Ok((attempts, true))
+            Ok((attempts, true, false, false))
         }
         super::GeneralLoanRequest::Refused(_, _) => {
             assert_eq!(attempts, after + 1);
             assert_eq!(acquired, retained + destroyed);
+            let events = observer.events.lock().map_err(|_| "native observer lock")?;
+            let refused_phase = |phase: &str| {
+                events.iter().any(|(_, fields)| {
+                    fields
+                        .iter()
+                        .any(|(key, value)| key == "phase" && value == &format!("\"{phase}\""))
+                        && fields
+                            .iter()
+                            .any(|(key, value)| key == "outcome" && value == "\"refused\"")
+                })
+            };
+            let refused_rows = refused_phase("rows");
+            let refused_initialization = refused_phase("channel initialization");
+            for action in ["acquired", "released"] {
+                let event_count = events.iter().find_map(|(name, fields)| {
+                    (name == "nrz.construct"
+                        && fields
+                            .iter()
+                            .any(|(key, value)| key == "phase" && value == "\"preparation\"")
+                        && fields.iter().any(|(key, value)| {
+                            key == "action" && value == &format!("\"{action}\"")
+                        })
+                        && fields
+                            .iter()
+                            .any(|(key, value)| key == "outcome" && value == "\"refused\""))
+                    .then(|| {
+                        fields
+                            .iter()
+                            .find(|(key, _)| key == "count")
+                            .and_then(|(_, value)| value.parse::<usize>().ok())
+                    })
+                    .flatten()
+                });
+                if let Some(event_count) = event_count {
+                    assert_eq!(
+                        event_count,
+                        if action == "acquired" {
+                            acquired
+                        } else {
+                            destroyed
+                        }
+                    );
+                } else {
+                    // Early injected refusals precede creation of the cleanup receipt.
+                    assert_eq!((acquired, retained, destroyed), (0, 0, 0));
+                }
+            }
+            drop(events);
             assert_eq!(heap.descriptors.slots.scan_work(), 0);
             assert!(heap.loans.groups.is_empty());
             assert!(heap.loans.debits.is_empty());
-            Ok((attempts, false))
+            Ok((attempts, false, refused_rows, refused_initialization))
         }
     }
 }
@@ -1303,14 +1376,20 @@ fn general_prefix_attempt(
 #[test]
 fn loan_general_acquisition_prefixes() -> Result<(), Box<dyn std::error::Error>> {
     for format in [GeneralScalarFormat::Binary32, GeneralScalarFormat::Binary64] {
-        let (boundaries, granted) = general_prefix_attempt(format, usize::MAX)?;
+        let (boundaries, granted, _, _) = general_prefix_attempt(format, usize::MAX)?;
         assert!(granted);
         assert_eq!(boundaries, 30);
+        let mut saw_rows = false;
+        let mut saw_initialization = false;
         for after in 0..boundaries {
-            let (attempts, granted) = general_prefix_attempt(format, after)?;
+            let (attempts, granted, rows, initialization) = general_prefix_attempt(format, after)?;
             assert!(!granted, "prefix {after} unexpectedly granted");
             assert_eq!(attempts, after + 1);
+            saw_rows |= rows;
+            saw_initialization |= initialization;
         }
+        assert!(saw_rows);
+        assert!(saw_initialization);
     }
     Ok(())
 }
@@ -1353,7 +1432,7 @@ fn loan_general_empty_admission_work_boundary() -> Result<(), Box<dyn std::error
     use super::{ManagedMembershipOutcome, ManagedMembershipRequest};
     use nrz_bindings::{Budget, Limits};
 
-    for (allowance, admitted) in [(113, true), (112, false)] {
+    for (allowance, admitted) in [(4, true), (3, false)] {
         let mut heap = Heap::new(crate::HeapLimits::default())?;
         let mut semantic_budget = Budget::new(Limits::default())?;
         let inventory = ManagedInventory::check(Vec::new(), &mut semantic_budget)?;
@@ -1376,19 +1455,347 @@ fn loan_general_empty_admission_work_boundary() -> Result<(), Box<dyn std::error
             Vec::new(),
             Vec::new(),
         );
-        match heap.request_general_loan(request, &mut account) {
+        let observer = GeneralNativeObserver::default();
+        let outcome = crate::observer_dispatch::with_observer(observer.clone(), || {
+            heap.request_general_loan(request, &mut account)
+        });
+        match outcome {
             super::GeneralLoanRequest::Granted(loan) if admitted => {
                 assert_eq!(loan.channels(), 0);
-                assert_eq!(account.usage().work, 113);
+                assert_eq!(account.usage().work, 4);
                 drop(loan);
             }
             super::GeneralLoanRequest::Refused(LoanError::Budget(_), _) if !admitted => {
-                assert_eq!(account.usage().work, 107);
+                assert_eq!(account.usage().work, 3);
                 assert!(heap.loans.groups.iter().all(Option::is_none));
                 assert!(heap.loans.debits.iter().all(Option::is_none));
             }
             other => return Err(format!("unexpected empty admission: {other:?}").into()),
         }
+        if admitted {
+            let events = observer.events.lock().map_err(|_| "native observer lock")?;
+            assert!(events.iter().any(|(name, fields)| {
+                name == "nrz.construct"
+                    && fields
+                        .iter()
+                        .any(|(key, value)| key == "phase" && value == "\"scratch lifecycle\"")
+                    && fields
+                        .iter()
+                        .any(|(key, value)| key == "count" && value == "0")
+            }));
+            drop(events);
+        }
+    }
+    Ok(())
+}
+
+/// A checked one-cell declaration pays the native revision-1 semantic measure once.
+/// ´test:unit:loan-general-native-semantic-work-boundary´
+#[test]
+fn loan_general_native_semantic_work_boundary() -> Result<(), Box<dyn std::error::Error>> {
+    use nrz_bindings::{Budget, Limits};
+
+    // H=1, M=1, V=1, E=0, P=0, C=1, U=0: T=5.
+    for format in [GeneralScalarFormat::Binary32, GeneralScalarFormat::Binary64] {
+        for (remaining, admitted) in [(5_u64, true), (4, false)] {
+            let mut heap = Heap::new(crate::HeapLimits::default())?;
+            let mut account = ExecutionAccount::new(Budget::new(Limits::default())?)?;
+            let mut semantic_budget = Budget::new(Limits::default())?;
+            let request = one_general_channel(&heap, &mut account, &mut semantic_budget, format)?;
+            let spent = account.usage().work;
+            let leave = account.limits().work - spent - remaining;
+            account.ledger.work(leave, super::AT)?;
+            let before = account.usage().work;
+            match heap.request_general_loan(request, &mut account) {
+                super::GeneralLoanRequest::Granted(loan) if admitted => {
+                    assert_eq!(account.usage().work - before, 5);
+                    drop(loan);
+                }
+                super::GeneralLoanRequest::Refused(LoanError::Budget(_), _) if !admitted => {
+                    assert_eq!(account.usage().work - before, 1);
+                    assert!(heap.loans.groups.iter().all(Option::is_none));
+                }
+                other => return Err(format!("unexpected native work boundary: {other:?}").into()),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A physical map and retained vacancy history do not alter the original request's tariff.
+/// ´test:unit:loan-general-native-layout-and-table-independence´
+#[test]
+fn loan_general_native_layout_and_table_independence() -> Result<(), Box<dyn std::error::Error>> {
+    use nrz_bindings::{Budget, Limits};
+
+    for format in [GeneralScalarFormat::Binary32, GeneralScalarFormat::Binary64] {
+        for (spare, padded) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut heap = Heap::new(crate::HeapLimits::default())?;
+            let mut account = ExecutionAccount::new(Budget::new(Limits::default())?)?;
+            let mut semantic_budget = Budget::new(Limits::default())?;
+            if spare {
+                let prior = one_general_channel(&heap, &mut account, &mut semantic_budget, format)?;
+                let loan = match heap.request_general_loan(prior, &mut account) {
+                    super::GeneralLoanRequest::Granted(loan) => loan,
+                    super::GeneralLoanRequest::Refused(error, _) => return Err(error.into()),
+                };
+                assert!(matches!(
+                    heap.cancel_general_loan(loan, &mut account),
+                    super::GeneralCancelOutcome::Cancelled(_)
+                ));
+            }
+            let mut request =
+                one_general_channel(&heap, &mut account, &mut semantic_budget, format)?;
+            if padded {
+                request.geometry[0].layout = Layout::strided(Extent::new(1, 1)?, 3, 1, 1, 1)?;
+            }
+            let before = account.usage().work;
+            let loan = match heap.request_general_loan(request, &mut account) {
+                super::GeneralLoanRequest::Granted(loan) => loan,
+                super::GeneralLoanRequest::Refused(error, _) => return Err(error.into()),
+            };
+            assert_eq!(loan.channels(), 1);
+            assert_eq!(account.usage().work - before, 5);
+            assert!(matches!(
+                heap.cancel_general_loan(loan, &mut account),
+                super::GeneralCancelOutcome::Cancelled(_)
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A post-tariff geometry refusal returns the request and retains its full native spend.
+/// ´test:unit:loan-general-native-authentication-spend-retention´
+#[test]
+fn loan_general_native_authentication_spend_retention() -> Result<(), Box<dyn std::error::Error>> {
+    use nrz_bindings::{Budget, Limits};
+
+    for format in [GeneralScalarFormat::Binary32, GeneralScalarFormat::Binary64] {
+        let mut heap = Heap::new(crate::HeapLimits::default())?;
+        let other = Heap::new(crate::HeapLimits::default())?;
+        let mut account = ExecutionAccount::new(Budget::new(Limits::default())?)?;
+        let mut semantic_budget = Budget::new(Limits::default())?;
+        let mut request = one_general_channel(&heap, &mut account, &mut semantic_budget, format)?;
+        request.geometry[0].axis = other.create_cell_axis(1, &mut semantic_budget)?;
+        let before = account.usage().work;
+        let observer = GeneralNativeObserver::default();
+        let outcome = crate::observer_dispatch::with_observer(observer.clone(), || {
+            heap.request_general_loan(request, &mut account)
+        });
+        let returned = match outcome {
+            super::GeneralLoanRequest::Refused(LoanError::LayoutMismatch, returned) => returned,
+            other => return Err(format!("unexpected authentication outcome: {other:?}").into()),
+        };
+        assert_eq!(returned.geometry.len(), 1);
+        assert_eq!(account.usage().work - before, 5);
+        let events = observer.events.lock().map_err(|_| "native observer lock")?;
+        assert!(events.iter().any(|(name, fields)| {
+            name == "nrz.layout"
+                && fields
+                    .iter()
+                    .any(|(key, value)| key == "action" && value == "\"geometry-check\"")
+                && fields
+                    .iter()
+                    .any(|(key, value)| key == "outcome" && value == "\"refused\"")
+        }));
+        drop(events);
+        assert!(heap.loans.groups.iter().all(Option::is_none));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+/// Test-local observation name and recorded field pairs.
+pub(crate) type GeneralNativeEvent = (String, Vec<(String, String)>);
+
+#[cfg(test)]
+#[derive(Clone, Default)]
+pub(crate) struct GeneralNativeObserver {
+    next: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    pub(crate) events: std::sync::Arc<std::sync::Mutex<Vec<GeneralNativeEvent>>>,
+}
+
+#[cfg(test)]
+struct GeneralNativeFields(Vec<(String, String)>);
+
+#[cfg(test)]
+impl tracing::field::Visit for GeneralNativeFields {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        self.0.push((field.name().to_owned(), format!("{value:?}")));
+    }
+}
+
+#[cfg(test)]
+impl tracing::Subscriber for GeneralNativeObserver {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        use std::sync::atomic::Ordering;
+        tracing::span::Id::from_u64(self.next.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    /// # Panics
+    /// Panics only if this test-local observer's event lock is poisoned.
+    fn event(&self, event: &tracing::Event<'_>) {
+        if event.metadata().target() != "nrz::work" {
+            return;
+        }
+        let mut fields = GeneralNativeFields(Vec::new());
+        event.record(&mut fields);
+        self.events
+            .lock()
+            .expect("native observer lock")
+            .push((event.metadata().name().to_owned(), fields.0));
+    }
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+/// Native realization events identify units and outcomes without changing admission Work.
+/// ´test:unit:loan-general-native-observer-equivalence´
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the observer control verifies success and refusal phase events in one fixture"
+)]
+fn loan_general_native_observer_equivalence() -> Result<(), Box<dyn std::error::Error>> {
+    use nrz_bindings::{Budget, Limits};
+
+    for format in [GeneralScalarFormat::Binary32, GeneralScalarFormat::Binary64] {
+        let mut baseline = None;
+        for enabled in [false, true] {
+            let mut heap = Heap::new(crate::HeapLimits::default())?;
+            let mut account = ExecutionAccount::new(Budget::new(Limits::default())?)?;
+            let mut semantic_budget = Budget::new(Limits::default())?;
+            let request = one_general_channel(&heap, &mut account, &mut semantic_budget, format)?;
+            let before = account.usage().work;
+            let observer = GeneralNativeObserver::default();
+            let result = if enabled {
+                crate::observer_dispatch::with_observer(observer.clone(), || {
+                    heap.request_general_loan(request, &mut account)
+                })
+            } else {
+                heap.request_general_loan(request, &mut account)
+            };
+            let loan = match result {
+                super::GeneralLoanRequest::Granted(loan) => loan,
+                super::GeneralLoanRequest::Refused(error, _) => return Err(error.into()),
+            };
+            assert_eq!(loan.channels(), 1);
+            drop(loan);
+            let delta = account.usage().work - before;
+            if let Some(expected) = baseline {
+                assert_eq!(delta, expected);
+                let events = observer.events.lock().map_err(|_| "native observer lock")?;
+                for (event_name, phase, action) in [
+                    ("nrz.layout", "authentication", "geometry-check"),
+                    ("nrz.layout", "plan", "table-scan"),
+                    ("nrz.layout", "rows", "incidence-expand"),
+                    ("nrz.construct", "row lifecycle", "acquired"),
+                    ("nrz.construct", "scratch lifecycle", "acquired"),
+                    ("nrz.memory", "channel initialization", "initialize"),
+                    ("nrz.mask", "channel initialization", "initialize"),
+                    ("nrz.layout", "external coverage", "external-match"),
+                    ("nrz.construct", "cover preparation", "acquired"),
+                    ("nrz.construct", "installation", "installed"),
+                ] {
+                    assert!(
+                        events.iter().any(|(name, fields)| {
+                            name == event_name
+                                && fields.iter().any(|(key, value)| {
+                                    key == "phase" && value == &format!("\"{phase}\"")
+                                })
+                                && fields.iter().any(|(key, value)| {
+                                    key == "action" && value == &format!("\"{action}\"")
+                                })
+                                && fields.iter().any(|(key, value)| {
+                                    key == "outcome" && value == "\"completed\""
+                                })
+                        }),
+                        "missing {phase} {action} observation"
+                    );
+                }
+                assert!(events.iter().any(|(name, fields)| {
+                    name == "nrz.layout"
+                        && fields
+                            .iter()
+                            .any(|(key, value)| key == "unit" && value.contains("records"))
+                }));
+                assert!(events.iter().any(|(name, fields)| {
+                    name == "nrz.construct"
+                        && fields
+                            .iter()
+                            .any(|(key, value)| key == "outcome" && value.contains("completed"))
+                }));
+                assert!(events.iter().any(|(name, fields)| {
+                    name == "nrz.construct"
+                        && fields
+                            .iter()
+                            .any(|(key, value)| key == "phase" && value == "\"preparation\"")
+                        && fields
+                            .iter()
+                            .any(|(key, value)| key == "kind" && value == "\"allocation\"")
+                        && fields
+                            .iter()
+                            .any(|(key, value)| key == "action" && value.contains("acquired"))
+                }));
+                assert!(events.iter().any(|(name, fields)| {
+                    name == "nrz.memory"
+                        && fields
+                            .iter()
+                            .any(|(key, value)| key == "unit" && value.contains("bytes"))
+                }));
+                assert!(events.iter().any(|(name, fields)| {
+                    name == "nrz.mask"
+                        && fields
+                            .iter()
+                            .any(|(key, value)| key == "unit" && value.contains("words"))
+                }));
+                drop(events);
+            } else {
+                baseline = Some(delta);
+            }
+        }
+        let mut heap = Heap::new(crate::HeapLimits::default())?;
+        let mut account = ExecutionAccount::new(Budget::new(Limits::default())?)?;
+        let mut semantic_budget = Budget::new(Limits::default())?;
+        let request = one_general_channel(&heap, &mut account, &mut semantic_budget, format)?;
+        let remaining = account.limits().work - account.usage().work;
+        account.ledger.work(remaining - 4, super::AT)?;
+        let observer = GeneralNativeObserver::default();
+        let result = crate::observer_dispatch::with_observer(observer.clone(), || {
+            heap.request_general_loan(request, &mut account)
+        });
+        assert!(matches!(
+            result,
+            super::GeneralLoanRequest::Refused(LoanError::Budget(_), _)
+        ));
+        let events = observer.events.lock().map_err(|_| "native observer lock")?;
+        assert!(events.iter().any(|(name, fields)| {
+            name == "nrz.construct"
+                && fields
+                    .iter()
+                    .any(|(key, value)| key == "outcome" && value.contains("refused"))
+        }));
+        assert!(events.iter().any(|(name, fields)| {
+            name == "nrz.layout"
+                && fields
+                    .iter()
+                    .any(|(key, value)| key == "phase" && value.contains("metadata"))
+                && fields
+                    .iter()
+                    .any(|(key, value)| key == "outcome" && value == "\"refused\"")
+        }));
+        assert!(!events.iter().any(|(name, fields)| {
+            name == "nrz.layout"
+                && fields
+                    .iter()
+                    .any(|(key, value)| key == "phase" && value.contains("rows"))
+        }));
+        drop(events);
     }
     Ok(())
 }

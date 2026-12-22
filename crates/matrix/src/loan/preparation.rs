@@ -16,6 +16,8 @@ pub(crate) struct Preparation {
     temporary: usize,
     /// Success transfers only the surviving owner entitlements.
     transferred: bool,
+    /// Native admission asks this existing receipt to mirror its acquired prefix.
+    observe_native: bool,
 }
 impl Preparation {
     /// The caller has charged the complete cleanup inventory before construction starts.
@@ -26,7 +28,13 @@ impl Preparation {
             retained: 0,
             temporary: 0,
             transferred: false,
+            observe_native: false,
         }
+    }
+    /// Mirror this native admission receipt without changing its cleanup authority.
+    pub(crate) const fn native(mut self) -> Self {
+        self.observe_native = true;
+        self
     }
     /// Record a successful allocation before the next fallible construction.
     pub(crate) fn acquired(&mut self, temporary: bool) -> Result<(), LoanError> {
@@ -54,6 +62,18 @@ impl Preparation {
     pub(super) fn finish(mut self) -> Result<CleanupReceipt, LoanError> {
         let mut receipt = self.receipt.take().ok_or(LoanError::WrongLoan)?;
         receipt.allocations = self.acquired - self.retained - self.temporary;
+        if self.observe_native {
+            tracing::event!(name: "nrz.construct", target: "nrz::work", tracing::Level::TRACE,
+                family = "matrix.loan", operation = "general native admission", tariff_revision = 1_u64,
+                phase = "preparation", kind = "allocation", action = "acquired",
+                receipt = receipt.identity, count = self.acquired, unit = "objects",
+                outcome = "completed", complete = true, loss = false);
+            tracing::event!(name: "nrz.construct", target: "nrz::work", tracing::Level::TRACE,
+                family = "matrix.loan", operation = "general native admission", tariff_revision = 1_u64,
+                phase = "preparation", kind = "temporary allocation", action = "released",
+                receipt = receipt.identity, count = self.temporary, unit = "objects",
+                outcome = "completed", complete = true, loss = false);
+        }
         self.transferred = true;
         Ok(receipt)
     }
@@ -69,6 +89,18 @@ impl Drop for Preparation {
         };
         if let Some(receipt) = &mut self.receipt {
             receipt.allocations -= destroyed + self.retained;
+            if self.observe_native {
+                tracing::event!(name: "nrz.construct", target: "nrz::work", tracing::Level::TRACE,
+                    family = "matrix.loan", operation = "general native admission", tariff_revision = 1_u64,
+                    phase = "preparation", kind = "allocation", action = "acquired",
+                    receipt = receipt.identity, count = self.acquired, unit = "objects",
+                    outcome = "refused", complete = true, loss = false);
+                tracing::event!(name: "nrz.construct", target: "nrz::work", tracing::Level::TRACE,
+                    family = "matrix.loan", operation = "general native admission", tariff_revision = 1_u64,
+                    phase = "preparation", kind = "allocation", action = "released",
+                    receipt = receipt.identity, count = destroyed, unit = "objects",
+                    outcome = "refused", complete = true, loss = false);
+            }
         }
         #[cfg(test)]
         super::fault::closed_prefix(self.acquired, self.retained, destroyed);

@@ -2,7 +2,7 @@
 //! General admission authenticates original membership and external coverage before reservation.
 
 use super::super::publication::closure::{
-    ExternalPinSelection, ExternalSource, ForwardIncidence, authenticated_external_coverage,
+    ExternalPinSelection, ExternalSource, ForwardIncidence, authenticated_external_coverage_native,
     inventory_counts,
 };
 use crate::{
@@ -12,7 +12,7 @@ use crate::{
         resources::{ResourcePlan, ResourcePolicy, add, slab_bytes},
     },
     loan::{
-        ExecutionAccount, GeneralNativeRequest, GeneralTileDeclaration, LoanError, charge,
+        ExecutionAccount, GeneralNativeRequest, GeneralTileDeclaration, LoanError,
         declaration::GeneralChannelGeometry,
         lifecycle::general::{GeneralCore, GeneralLoanChannel, OwnedGeneralLoan},
         rc_bytes,
@@ -149,6 +149,83 @@ fn metadata(
         })
 }
 
+/// Sum every semantic extent with the same checked arithmetic as the caller ledger.
+fn native_remainder(extents: [usize; 7]) -> Result<u64, LoanError> {
+    let total = extents.into_iter().try_fold(0_usize, |sum, extent| {
+        sum.checked_add(extent).ok_or(LoanError::CountOverflow)
+    })?;
+    u64::try_from(total).map_err(|_| LoanError::CountOverflow)
+}
+
+/// Checked addition refuses a semantic extent that cannot be represented in Work.
+/// ´test:unit:loan-general-native-semantic-overflow´
+#[test]
+fn loan_general_native_semantic_overflow() {
+    // A valid request cannot carry enough allocated channel geometry to reach this
+    // arithmetic overflow through public admission; exercise the checked sum directly.
+    assert!(matches!(
+        native_remainder([usize::MAX, 1, 0, 0, 0, 0, 0]),
+        Err(LoanError::CountOverflow)
+    ));
+    assert_eq!(native_remainder([3, 6, 6, 3, 0, 6, 0]).ok(), Some(24));
+}
+
+/// Pay the native revision-1 semantic tariff before authentication or preparation.
+fn native_metadata(
+    request: &GeneralNativeRequest,
+    account: &mut ExecutionAccount,
+) -> Result<[usize; 4], LoanError> {
+    account.ledger.with_work_phase(
+        crate::loan::FAMILY,
+        "general native tariff revision 1",
+        |budget| {
+            budget.work(1, AT)?;
+            let mut inspected = 0_usize;
+            let result = (|| {
+                let inventory = request.declaration.inventory();
+                let counts = inventory_counts(inventory)?;
+                let [vertices, entries, incidences, external] = counts;
+                if request.geometry.len() != inventory.channels().len()
+                    || request.selections.len() != external
+                {
+                    return Err(LoanError::LayoutMismatch);
+                }
+                let mut components = 0_usize;
+                for geometry in &request.geometry {
+                    inspected = inspected.saturating_add(1);
+                    let channel_components = geometry
+                        .axis
+                        .capacity()
+                        .checked_mul(geometry.layout.extent().columns())
+                        .ok_or(LoanError::CountOverflow)?;
+                    components = components
+                        .checked_add(channel_components)
+                        .ok_or(LoanError::CountOverflow)?;
+                }
+                budget.work(
+                    native_remainder([
+                        inventory.channels().len(),
+                        entries,
+                        vertices,
+                        incidences,
+                        external,
+                        components,
+                        request.external.len(),
+                    ])?,
+                    AT,
+                )?;
+                Ok::<[usize; 4], LoanError>(counts)
+            })();
+            tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+                family = "matrix.loan", operation = "general native admission", tariff_revision = 1_u64,
+                phase = "metadata", action = "metadata-visit", count = inspected,
+                unit = "records", outcome = if result.is_ok() { "completed" } else { "refused" },
+                complete = true, loss = false);
+            result
+        },
+    )
+}
+
 /// Construct rows and derive immutable external predicates after admission has paid metadata.
 fn rows_and_external(
     declaration: &GeneralTileDeclaration,
@@ -161,7 +238,15 @@ fn rows_and_external(
     account
         .ledger
         .with_work_phase(crate::loan::FAMILY, "general native rows", |budget| {
-            rows_and_external_on_budget(declaration, counts, uses, selections, coverage, budget)
+            rows_and_external_on_budget(
+                declaration,
+                counts,
+                uses,
+                selections,
+                coverage,
+                budget,
+                false,
+            )
         })
 }
 
@@ -173,16 +258,30 @@ fn rows_and_external_on_budget<U: super::super::publication::closure::QualifiedE
     selections: &[ExternalPinSelection],
     coverage: &mut [bool],
     budget: &mut nrz_bindings::Budget,
+    native_owned: bool,
 ) -> Result<Checked, LoanError> {
-    let (rows, sources) =
-        ForwardIncidence::from_inventory_prepaid(declaration.inventory(), counts, budget)?;
-    authenticated_external_coverage(
-        declaration.inventory(),
-        &sources,
-        uses,
-        selections,
-        coverage,
-    )?;
+    let (rows, sources) = if native_owned {
+        ForwardIncidence::from_inventory_native_prepaid(declaration.inventory(), counts, budget)?
+    } else {
+        ForwardIncidence::from_inventory_prepaid(declaration.inventory(), counts, budget)?
+    };
+    if native_owned {
+        authenticated_external_coverage_native(
+            declaration.inventory(),
+            &sources,
+            uses,
+            selections,
+            coverage,
+        )?;
+    } else {
+        super::super::publication::closure::authenticated_external_coverage(
+            declaration.inventory(),
+            &sources,
+            uses,
+            selections,
+            coverage,
+        )?;
+    }
     Ok(Checked {
         rows,
         sources,
@@ -210,12 +309,12 @@ struct Plan {
     member: Option<MemberInventory>,
 }
 impl Plan {
-    /// Pay the request envelope and check native inventory limits before allocation.
+    /// Check the prepaid request envelope and native inventory limits before allocation.
     fn new(
         heap: &Heap,
         request: &GeneralNativeRequest,
         [vertices, entries, incidences, external_count]: [usize; 4],
-        budget: &mut nrz_bindings::Budget,
+        budget: &nrz_bindings::Budget,
     ) -> Result<Self, LoanError> {
         let channels = request.geometry.len();
         let reservations = channels
@@ -245,14 +344,18 @@ impl Plan {
         let edges = general_edges
             .checked_add(member.map_or(0, |item| item.edges))
             .ok_or(LoanError::CountOverflow)?;
-        let allowance = add(add(reservations, debit_count)?, add(allocations, edges)?)?;
-        charge(budget, add(1, allowance)?)?;
-        charge(budget, allowance)?;
-        // The vacant-slot worklist is temporary and lives before the owner guard.
-        charge(budget, 2)?;
+        // The native tariff prepays construction and acquired-prefix disposal.
         let mut debit_slots = vector(debit_count)?;
         debit_slots.resize(debit_count, 0);
-        heap.loans.vacant_inventory_into(&mut debit_slots)?;
+        let (visited, vacant) = heap.loans.vacant_inventory_into(&mut debit_slots)?;
+        tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+            family = "matrix.loan", operation = "general native admission", tariff_revision = 1_u64,
+            phase = "plan", action = "table-scan", qualification = "vacant",
+            count = vacant, unit = "slots", outcome = "completed", complete = true, loss = false);
+        tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+            family = "matrix.loan", operation = "general native admission", tariff_revision = 1_u64,
+            phase = "plan", action = "table-scan", qualification = "occupied",
+            count = visited - vacant, unit = "slots", outcome = "completed", complete = true, loss = false);
         let group_capacity = heap
             .descriptors
             .slots
@@ -281,7 +384,6 @@ impl Plan {
             },
             member,
         };
-        charge(budget, heap.resource_work()?)?;
         plan.preflight(
             heap,
             request,
@@ -461,14 +563,31 @@ pub(in crate::loan) fn request(
     request: GeneralNativeRequest,
     account: &mut ExecutionAccount,
 ) -> Result<OwnedGeneralLoan, (LoanError, GeneralNativeRequest)> {
+    let span = tracing::span!(target: "nrz::work", tracing::Level::TRACE, "general native admission",
+        family = "matrix.loan", tariff_revision = 1_u64, realization_revision = 1_u64,
+        ledger_identity = account.identity);
+    let _entered = span.enter();
     let mut request = Some(request);
     let prepared = try_request(heap, &mut request, account);
     match prepared {
-        Ok(prepared) => Ok(install(heap, prepared)),
-        Err(error) => Err((
-            error,
-            request.expect("refusal retains the original request"),
-        )),
+        Ok(prepared) => {
+            let loan = install(heap, prepared);
+            tracing::event!(name: "nrz.construct", target: "nrz::work", tracing::Level::TRACE,
+                family = "matrix.loan", operation = "general native admission", tariff_revision = 1_u64,
+                phase = "installation", kind = "loan", action = "installed", count = 1_u64,
+                unit = "objects", outcome = "completed", complete = true, loss = false);
+            Ok(loan)
+        }
+        Err(error) => {
+            tracing::event!(name: "nrz.construct", target: "nrz::work", tracing::Level::TRACE,
+                family = "matrix.loan", operation = "general native admission", tariff_revision = 1_u64,
+                phase = "installation", kind = "loan", action = "installed", count = 0_u64,
+                unit = "objects", outcome = "refused", complete = true, loss = false);
+            Err((
+                error,
+                request.expect("refusal retains the original request"),
+            ))
+        }
     }
 }
 
@@ -483,13 +602,20 @@ fn try_request(
     account: &mut ExecutionAccount,
 ) -> Result<Prepared, LoanError> {
     let borrowed = request.as_ref().ok_or(LoanError::WrongLoan)?;
-    let counts = metadata(&borrowed.declaration, account)?;
-    borrowed.declaration.authenticate_geometry(
+    let counts = native_metadata(borrowed, account)?;
+    let geometry_result = borrowed.declaration.authenticate_geometry(
         heap,
         account,
         &borrowed.selected,
         &borrowed.geometry,
-    )?;
+    );
+    tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+        family = "matrix.loan", operation = "general native admission", tariff_revision = 1_u64,
+        phase = "authentication", action = "geometry-check",
+        count = if geometry_result.is_ok() { borrowed.geometry.len() } else { 0 },
+        unit = "records", outcome = if geometry_result.is_ok() { "completed" } else { "refused" },
+        complete = geometry_result.is_ok(), loss = geometry_result.is_err());
+    geometry_result?;
     if borrowed.roots.len() != counts[0] || borrowed.selections.len() != counts[3] {
         return Err(LoanError::LayoutMismatch);
     }
@@ -537,7 +663,7 @@ fn try_request(
             crate::loan::FAMILY,
             "general published source preflight",
             |budget| {
-                let (rows, sources) = ForwardIncidence::from_inventory_prepaid(
+                let (rows, sources) = ForwardIncidence::from_inventory_native_prepaid(
                     borrowed.declaration.inventory(),
                     counts,
                     budget,
@@ -653,7 +779,7 @@ fn prepare(
     let request = original_request.as_mut().ok_or(LoanError::WrongLoan)?;
     let receipt_id = plan.cleanup.identity;
     let cleanup = std::mem::replace(&mut plan.cleanup, CleanupReceipt::empty(receipt_id));
-    let mut guard = crate::loan::preparation::Preparation::new(cleanup);
+    let mut guard = crate::loan::preparation::Preparation::new(cleanup).native();
     super::grow_tracked(&mut heap.loans.groups, plan.group_capacity, &mut guard)?;
     super::grow_tracked(&mut heap.loans.debits, plan.debit_capacity, &mut guard)?;
     let descriptor_plan = heap.descriptors.slots.change_tracked(
@@ -686,7 +812,7 @@ fn prepare(
         declaration: request.declaration.identity(),
         receipt: receipt_id,
     };
-    let covers = heap.symbols.prepare_general_covers(
+    let covers = heap.symbols.prepare_general_covers_native_prepaid(
         identity.declaration,
         &request.selected,
         &descriptor_plan.keys()[1..],
@@ -713,7 +839,7 @@ fn prepare(
     }
     let checked = match checked {
         Some(checked) => {
-            authenticated_external_coverage(
+            authenticated_external_coverage_native(
                 request.declaration.inventory(),
                 &checked.sources,
                 &request.external,
@@ -729,6 +855,7 @@ fn prepare(
             &request.selections,
             &mut coverage,
             budget,
+            true,
         )?,
     };
     let mut debit_records = vector(plan.debit_count)?;
@@ -754,146 +881,179 @@ fn prepare(
     if !request.geometry.is_empty() {
         guard.acquired(true)?;
     }
-    for (ordinal, geometry) in request.geometry.iter().enumerate() {
-        let channel_key = *descriptor_plan
-            .keys()
-            .get(ordinal + 1)
-            .ok_or(LoanError::CountOverflow)?;
-        let layout_key = *layout_plan
-            .keys()
-            .get(ordinal)
-            .ok_or(LoanError::CountOverflow)?;
-        let mask_key = *mask_plan
-            .keys()
-            .get(ordinal)
-            .ok_or(LoanError::CountOverflow)?;
-        let layout_version = crate::CellLayoutVersion {
-            scope: heap.scope,
-            key: layout_key,
-        };
-        let mask_version = crate::MaskVersion {
-            scope: heap.scope,
-            key: mask_key,
-            layout: layout_version,
-        };
-        let occupation = GeneralChannelOccupation {
-            channel: channel_key,
-            layout: layout_version,
-            mask: mask_version,
-        };
-        let extent = geometry.layout.extent();
-        let length = geometry.layout.region_entries();
-        let component_words = words(extent.entries());
-        let cell_words = words(extent.rows());
-        let matrix = match geometry.format {
-            Format::Binary32 => crate::loan::payload::Numerical::zeroed::<f32>(length)?,
-            Format::Binary64 => crate::loan::payload::Numerical::zeroed::<f64>(length)?,
-        };
-        if length != 0 {
-            guard.acquired(false)?;
-        }
-        let mut components = vector(component_words)?;
-        if component_words != 0 {
-            guard.acquired(false)?;
-        }
-        components.resize(component_words, 0);
-        let mut complete = vector(cell_words)?;
-        if cell_words != 0 {
-            guard.acquired(false)?;
-        }
-        complete.resize(cell_words, 0);
-        let mut mask_words = vector(cell_words)?;
-        if cell_words != 0 {
-            guard.acquired(false)?;
-        }
-        mask_words.resize(cell_words, 0);
-        let layout = Rc::new(LayoutRecord {
-            axis: geometry.axis,
-            components: geometry.layout.clone(),
-            gather: None,
-        });
-        guard.acquired(false)?;
-        let mask = Rc::new(MaskRecord {
-            layout: layout_version,
-            words: mask_words,
-        });
-        guard.acquired(false)?;
-        charge(budget, length + component_words + cell_words * 2)?;
-        let rounded = match geometry.format {
-            Format::Binary32 => slab_bytes::<f32>(length)?,
-            Format::Binary64 => slab_bytes::<f64>(length)?,
-        };
-        let payload = debit(
-            identity,
-            AllocationKind::Numerical,
-            Some(geometry.format),
-            length,
-            rounded,
-            &mut debit_records,
-            &plan.debit_slots,
-        )?;
-        let components_token = debit(
-            identity,
-            AllocationKind::Tracking,
-            None,
-            0,
-            component_words * 8,
-            &mut debit_records,
-            &plan.debit_slots,
-        )?;
-        let complete_token = debit(
-            identity,
-            AllocationKind::Tracking,
-            None,
-            0,
-            cell_words * 8,
-            &mut debit_records,
-            &plan.debit_slots,
-        )?;
-        let _layout_token = debit(
-            identity,
-            AllocationKind::Owner,
-            None,
-            0,
-            rc_bytes::<LayoutRecord>(),
-            &mut debit_records,
-            &plan.debit_slots,
-        )?;
-        let _mask_token = debit(
-            identity,
-            AllocationKind::Filled,
-            None,
-            0,
-            rc_bytes::<MaskRecord>() + cell_words * 8,
-            &mut debit_records,
-            &plan.debit_slots,
-        )?;
-        channels.push(GeneralLoanChannel {
-            occupation,
-            axis: geometry.axis,
-            extent,
-            format: geometry.format,
-            layout,
-            mask,
-            payload: crate::loan::payload::LoanChannel {
-                matrix,
-                components,
-                complete,
-                tokens: [payload, components_token, complete_token],
-            },
-        });
-        occupations.push(occupation);
-        descriptor_records.push(DescriptorRecord::GeneralChannel(GeneralChannelDescriptor {
-            identity: GeneralChannelIdentity {
-                group: identity,
-                ordinal,
+    let mut initialized_payload_bytes = 0_usize;
+    let mut initialized_tracking_bytes = 0_usize;
+    let mut initialized_mask_words = 0_usize;
+    let initialization = (|| {
+        for (ordinal, geometry) in request.geometry.iter().enumerate() {
+            let channel_key = *descriptor_plan
+                .keys()
+                .get(ordinal + 1)
+                .ok_or(LoanError::CountOverflow)?;
+            let layout_key = *layout_plan
+                .keys()
+                .get(ordinal)
+                .ok_or(LoanError::CountOverflow)?;
+            let mask_key = *mask_plan
+                .keys()
+                .get(ordinal)
+                .ok_or(LoanError::CountOverflow)?;
+            let layout_version = crate::CellLayoutVersion {
+                scope: heap.scope,
+                key: layout_key,
+            };
+            let mask_version = crate::MaskVersion {
+                scope: heap.scope,
+                key: mask_key,
+                layout: layout_version,
+            };
+            let occupation = GeneralChannelOccupation {
                 channel: channel_key,
-            },
-            filled: false,
-        }));
-        layout_records.push(Native::Reserved(identity.root));
-        mask_records.push(Native::Reserved(identity.root));
-    }
+                layout: layout_version,
+                mask: mask_version,
+            };
+            let extent = geometry.layout.extent();
+            let length = geometry.layout.region_entries();
+            let component_words = words(extent.entries());
+            let cell_words = words(extent.rows());
+            let matrix = match geometry.format {
+                Format::Binary32 => crate::loan::payload::Numerical::zeroed::<f32>(length)?,
+                Format::Binary64 => crate::loan::payload::Numerical::zeroed::<f64>(length)?,
+            };
+            if length != 0 {
+                guard.acquired(false)?;
+            }
+            let mut components = vector(component_words)?;
+            if component_words != 0 {
+                guard.acquired(false)?;
+            }
+            components.resize(component_words, 0);
+            let mut complete = vector(cell_words)?;
+            if cell_words != 0 {
+                guard.acquired(false)?;
+            }
+            complete.resize(cell_words, 0);
+            let mut mask_words = vector(cell_words)?;
+            if cell_words != 0 {
+                guard.acquired(false)?;
+            }
+            mask_words.resize(cell_words, 0);
+            let layout = Rc::new(LayoutRecord {
+                axis: geometry.axis,
+                components: geometry.layout.clone(),
+                gather: None,
+            });
+            guard.acquired(false)?;
+            let mask = Rc::new(MaskRecord {
+                layout: layout_version,
+                words: mask_words,
+            });
+            guard.acquired(false)?;
+            let rounded = match geometry.format {
+                Format::Binary32 => slab_bytes::<f32>(length)?,
+                Format::Binary64 => slab_bytes::<f64>(length)?,
+            };
+            let payload = debit(
+                identity,
+                AllocationKind::Numerical,
+                Some(geometry.format),
+                length,
+                rounded,
+                &mut debit_records,
+                &plan.debit_slots,
+            )?;
+            let components_token = debit(
+                identity,
+                AllocationKind::Tracking,
+                None,
+                0,
+                component_words * 8,
+                &mut debit_records,
+                &plan.debit_slots,
+            )?;
+            let complete_token = debit(
+                identity,
+                AllocationKind::Tracking,
+                None,
+                0,
+                cell_words * 8,
+                &mut debit_records,
+                &plan.debit_slots,
+            )?;
+            let _layout_token = debit(
+                identity,
+                AllocationKind::Owner,
+                None,
+                0,
+                rc_bytes::<LayoutRecord>(),
+                &mut debit_records,
+                &plan.debit_slots,
+            )?;
+            let _mask_token = debit(
+                identity,
+                AllocationKind::Filled,
+                None,
+                0,
+                rc_bytes::<MaskRecord>() + cell_words * 8,
+                &mut debit_records,
+                &plan.debit_slots,
+            )?;
+            channels.push(GeneralLoanChannel {
+                occupation,
+                axis: geometry.axis,
+                extent,
+                format: geometry.format,
+                layout,
+                mask,
+                payload: crate::loan::payload::LoanChannel {
+                    matrix,
+                    components,
+                    complete,
+                    tokens: [payload, components_token, complete_token],
+                },
+            });
+            occupations.push(occupation);
+            descriptor_records.push(DescriptorRecord::GeneralChannel(GeneralChannelDescriptor {
+                identity: GeneralChannelIdentity {
+                    group: identity,
+                    ordinal,
+                    channel: channel_key,
+                },
+                filled: false,
+            }));
+            layout_records.push(Native::Reserved(identity.root));
+            mask_records.push(Native::Reserved(identity.root));
+            let scalar_bytes = match geometry.format {
+                Format::Binary32 => size_of::<f32>(),
+                Format::Binary64 => size_of::<f64>(),
+            };
+            initialized_payload_bytes =
+                initialized_payload_bytes.saturating_add(length.saturating_mul(scalar_bytes));
+            initialized_tracking_bytes = initialized_tracking_bytes
+                .saturating_add(component_words.saturating_add(cell_words).saturating_mul(8));
+            initialized_mask_words = initialized_mask_words.saturating_add(cell_words);
+        }
+        Ok::<(), LoanError>(())
+    })();
+    tracing::event!(name: "nrz.memory", target: "nrz::work", tracing::Level::TRACE,
+        family = "matrix.loan", operation = "general native admission", tariff_revision = 1_u64,
+        phase = "channel initialization", action = "initialize", kind = "scalar payload",
+        count = initialized_payload_bytes, unit = "bytes",
+        outcome = if initialization.is_ok() { "completed" } else { "refused" },
+        complete = initialization.is_ok(), loss = initialization.is_err());
+    tracing::event!(name: "nrz.memory", target: "nrz::work", tracing::Level::TRACE,
+        family = "matrix.loan", operation = "general native admission", tariff_revision = 1_u64,
+        phase = "channel initialization", action = "initialize", kind = "tracking",
+        count = initialized_tracking_bytes, unit = "bytes",
+        outcome = if initialization.is_ok() { "completed" } else { "refused" },
+        complete = initialization.is_ok(), loss = initialization.is_err());
+    tracing::event!(name: "nrz.mask", target: "nrz::work", tracing::Level::TRACE,
+        family = "matrix.loan", operation = "general native admission", tariff_revision = 1_u64,
+        phase = "channel initialization", action = "initialize", kind = "filled mask",
+        count = initialized_mask_words, unit = "words",
+        outcome = if initialization.is_ok() { "completed" } else { "refused" },
+        complete = initialization.is_ok(), loss = initialization.is_err());
+    initialization?;
     let published = vector(request.geometry.len())?;
     if !request.geometry.is_empty() {
         guard.acquired(false)?;
@@ -905,27 +1065,43 @@ fn prepare(
     qualified.resize(request.geometry.len(), None);
     let mut sincos = if let (Some(member), Some(inventory)) = (request.sincos.as_ref(), plan.member)
     {
-        charge(budget, inventory.initialization)?;
-        let mut detached = Detached::new(
-            member.capacity,
-            member.scratch_slots,
-            member.format,
-            &mut guard,
-        )?;
-        if let Some(covered) = checked.named_ready {
-            let demanded = request.roots.iter().all(|root| *root);
-            detached.demand[0] = u64::from(demanded);
-            detached.ready[0] = u64::from(demanded && covered);
-        }
-        let mut records =
-            NativeRecords::new(member.format, member.plan, member.capacity, &mut guard)?;
-        if member.operation.named_point().is_some() || member.operation.interval().is_some() {
-            let points = match &mut records {
-                NativeRecords::Binary32(records) => &mut records.points,
-                NativeRecords::Binary64(records) => &mut records.points,
-            };
-            points.copy_from_slice(&member.point_selections);
-        }
+        crate::loan::charge(budget, inventory.initialization)?;
+        let member_initialization = (|| {
+            let mut detached = Detached::new(
+                member.capacity,
+                member.scratch_slots,
+                member.format,
+                &mut guard,
+            )?;
+            if let Some(covered) = checked.named_ready {
+                let demanded = request.roots.iter().all(|root| *root);
+                detached.demand[0] = u64::from(demanded);
+                detached.ready[0] = u64::from(demanded && covered);
+            }
+            let mut records =
+                NativeRecords::new(member.format, member.plan, member.capacity, &mut guard)?;
+            if member.operation.named_point().is_some() || member.operation.interval().is_some() {
+                let points = match &mut records {
+                    NativeRecords::Binary32(records) => &mut records.points,
+                    NativeRecords::Binary64(records) => &mut records.points,
+                };
+                points.copy_from_slice(&member.point_selections);
+            }
+            Ok::<_, LoanError>((detached, records))
+        })();
+        let initialized_bytes = member_initialization.as_ref().map_or(0, |(detached, _)| {
+            let words = detached.demand.len().saturating_add(detached.ready.len());
+            NativeRecords::inventory(member.format, member.plan, member.capacity)
+                .map_or(0, |(_, bytes)| bytes)
+                .saturating_add(words.saturating_mul(8))
+        });
+        tracing::event!(name: "nrz.memory", target: "nrz::work", tracing::Level::TRACE,
+            family = "matrix.loan", operation = "general native admission", tariff_revision = 1_u64,
+            phase = "member initialization", action = "initialize", kind = "member records",
+            count = initialized_bytes, unit = "bytes",
+            outcome = if member_initialization.is_ok() { "completed" } else { "refused" },
+            complete = member_initialization.is_ok(), loss = member_initialization.is_err());
+        let (detached, records) = member_initialization?;
         let law = Box::new(crate::loan::retained_law::RetainedLawAttachment::empty());
         guard.acquired(false)?;
         let retained = Box::new(RetainedPayload {

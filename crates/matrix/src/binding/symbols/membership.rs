@@ -47,6 +47,13 @@ impl super::Inventory {
     }
 
     /// Prepare one ordered cover per planned native channel occupation before lending.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "standalone cover preparation retains its charged entry"
+        )
+    )]
     pub(crate) fn prepare_general_covers(
         &mut self,
         declaration: u64,
@@ -56,7 +63,56 @@ impl super::Inventory {
         limit: usize,
         budget: &mut Budget,
     ) -> Result<Vec<super::RegionCover>, LoanError> {
-        budget.work(1, COVER_AT)?;
+        self.prepare_general_covers_with_ownership(
+            declaration,
+            symbols,
+            keys,
+            cover_end,
+            limit,
+            budget,
+            false,
+        )
+    }
+
+    /// Native admission owns this cover construction within its checked tariff.
+    pub(crate) fn prepare_general_covers_native_prepaid(
+        &mut self,
+        declaration: u64,
+        symbols: &[ManagedSymbol],
+        keys: &[Key],
+        cover_end: usize,
+        limit: usize,
+        budget: &mut Budget,
+    ) -> Result<Vec<super::RegionCover>, LoanError> {
+        self.prepare_general_covers_with_ownership(
+            declaration,
+            symbols,
+            keys,
+            cover_end,
+            limit,
+            budget,
+            true,
+        )
+    }
+
+    /// Prepare one cover leaf with the caller's explicit tariff ownership.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "cover ownership is an explicit phase boundary"
+    )]
+    fn prepare_general_covers_with_ownership(
+        &mut self,
+        declaration: u64,
+        symbols: &[ManagedSymbol],
+        keys: &[Key],
+        cover_end: usize,
+        limit: usize,
+        budget: &mut Budget,
+        native_owned: bool,
+    ) -> Result<Vec<super::RegionCover>, LoanError> {
+        if !native_owned {
+            budget.work(1, COVER_AT)?;
+        }
         if symbols.len() != keys.len() {
             return Err(LoanError::LayoutMismatch);
         }
@@ -75,10 +131,12 @@ impl super::Inventory {
             .and_then(|total| total.checked_add(entries))
             .and_then(|total| total.checked_add(4))
             .ok_or(LoanError::CountOverflow)?;
-        budget.work(
-            u64::try_from(visits).map_err(|_| LoanError::CountOverflow)?,
-            COVER_AT,
-        )?;
+        if !native_owned {
+            budget.work(
+                u64::try_from(visits).map_err(|_| LoanError::CountOverflow)?,
+                COVER_AT,
+            )?;
+        }
         let row = size_of::<Option<super::RegionCover>>();
         let max_slot = keys.iter().map(|key| key.slot).max().unwrap_or(0);
         let projected = if keys.is_empty() {
@@ -116,7 +174,7 @@ impl super::Inventory {
                 id: crate::ValueId(crate::heap::identity::identity()?),
                 version: crate::ValueVersion(1),
             };
-            covers.push(self.reserve_cover(
+            let cover = self.reserve_cover(
                 *key,
                 stamp,
                 super::Sponsor::General {
@@ -126,7 +184,28 @@ impl super::Inventory {
                 },
                 count,
                 limit,
-            )?);
+            );
+            let cover = match cover {
+                Ok(cover) => cover,
+                Err(error) => {
+                    if native_owned {
+                        tracing::event!(name: "nrz.construct", target: "nrz::work", tracing::Level::TRACE,
+                            family = "matrix.loan", operation = "general native admission", tariff_revision = 1_u64,
+                            phase = "cover preparation", kind = "cover", action = "acquired",
+                            count = covers.len(), unit = "records", outcome = "refused",
+                            complete = true, loss = false);
+                    }
+                    return Err(error.into());
+                }
+            };
+            covers.push(cover);
+        }
+        if native_owned {
+            tracing::event!(name: "nrz.construct", target: "nrz::work", tracing::Level::TRACE,
+                family = "matrix.loan", operation = "general native admission", tariff_revision = 1_u64,
+                phase = "cover preparation", kind = "cover", action = "acquired",
+                count = covers.len(), unit = "records", outcome = "completed",
+                complete = true, loss = false);
         }
         Ok(covers)
     }

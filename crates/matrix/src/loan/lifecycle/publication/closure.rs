@@ -69,25 +69,60 @@ pub(in crate::loan) fn authenticated_external_coverage<U: QualifiedExternalUse>(
     selections: &[ExternalPinSelection],
     coverage: &mut [bool],
 ) -> Result<(), LoanError> {
-    if sources.len() != selections.len() || sources.len() != coverage.len() {
-        return Err(LoanError::LayoutMismatch);
+    external_coverage_with_observation(inventory, sources, uses, selections, coverage, false)
+}
+
+/// Mirror the executed native external-occurrence prefix, including refusal.
+pub(in crate::loan) fn authenticated_external_coverage_native<U: QualifiedExternalUse>(
+    inventory: &ManagedInventory,
+    sources: &[ExternalSource],
+    uses: &[U],
+    selections: &[ExternalPinSelection],
+    coverage: &mut [bool],
+) -> Result<(), LoanError> {
+    external_coverage_with_observation(inventory, sources, uses, selections, coverage, true)
+}
+
+/// Preserve the ordinary shared entry while the native owner observes its prepaid leaf.
+fn external_coverage_with_observation<U: QualifiedExternalUse>(
+    inventory: &ManagedInventory,
+    sources: &[ExternalSource],
+    uses: &[U],
+    selections: &[ExternalPinSelection],
+    coverage: &mut [bool],
+    native_owned: bool,
+) -> Result<(), LoanError> {
+    let mut inspected = 0_usize;
+    let result = (|| {
+        if sources.len() != selections.len() || sources.len() != coverage.len() {
+            return Err(LoanError::LayoutMismatch);
+        }
+        for (index, (source, selection)) in sources.iter().zip(selections).enumerate() {
+            inspected += 1;
+            let target = inventory
+                .channels()
+                .get(source.channel)
+                .and_then(|channel| channel.targets().get(source.entry))
+                .and_then(|targets| targets.get(source.target))
+                .ok_or(LoanError::TargetMismatch)?;
+            let ManagedTarget::External { symbol, entry } = target else {
+                return Err(LoanError::TargetMismatch);
+            };
+            let pin = uses
+                .get(selection.use_ordinal)
+                .ok_or(LoanError::TargetMismatch)?;
+            coverage[index] = pin.qualified_external(selection.channel, symbol, *entry)?;
+        }
+        Ok(())
+    })();
+    if native_owned {
+        tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+            family = "matrix.loan", operation = "general native admission", tariff_revision = 1_u64,
+            phase = "external coverage", action = "external-match", count = inspected,
+            unit = "occurrences", outcome = if result.is_ok() { "completed" } else { "refused" },
+            complete = true, loss = false);
     }
-    for (index, (source, selection)) in sources.iter().zip(selections).enumerate() {
-        let target = inventory
-            .channels()
-            .get(source.channel)
-            .and_then(|channel| channel.targets().get(source.entry))
-            .and_then(|targets| targets.get(source.target))
-            .ok_or(LoanError::TargetMismatch)?;
-        let ManagedTarget::External { symbol, entry } = target else {
-            return Err(LoanError::TargetMismatch);
-        };
-        let pin = uses
-            .get(selection.use_ordinal)
-            .ok_or(LoanError::TargetMismatch)?;
-        coverage[index] = pin.qualified_external(selection.channel, symbol, *entry)?;
-    }
-    Ok(())
+    result
 }
 
 /// A retained or still request-owned use supplies the same qualified coverage check.
@@ -190,43 +225,104 @@ impl ForwardIncidence {
     /// Admission has already paid the entry and H+M+V+E+P visits before membership checks.
     pub(in crate::loan) fn from_inventory_prepaid(
         inventory: &ManagedInventory,
-        [vertices, _entries, incidences, external_count]: [usize; 4],
+        counts: [usize; 4],
         budget: &mut Budget,
     ) -> Result<(Self, Vec<ExternalSource>), LoanError> {
-        let channels = inventory.channels();
-        let base_len = channels
-            .len()
-            .checked_add(1)
-            .ok_or(LoanError::CountOverflow)?;
-        let offset_len = vertices.checked_add(1).ok_or(LoanError::CountOverflow)?;
-        let staged = size_of::<Self>()
-            .checked_add(
-                base_len
-                    .checked_mul(size_of::<usize>())
-                    .ok_or(LoanError::ByteOverflow)?,
-            )
-            .and_then(|bytes| bytes.checked_add(offset_len.checked_mul(size_of::<usize>())?))
-            .and_then(|bytes| bytes.checked_add(incidences.checked_mul(size_of::<Requirement>())?))
-            .and_then(|bytes| {
-                bytes.checked_add(external_count.checked_mul(size_of::<ExternalSource>())?)
-            })
-            .and_then(|bytes| {
-                bytes.checked_add(scratch_bytes(vertices, vertices.div_ceil(64), vertices).ok()?)
-            })
-            .ok_or(LoanError::ByteOverflow)?;
-        budget.check(
-            BudgetKind::StagedPayloadBytes,
-            u64::try_from(staged).map_err(|_| LoanError::ByteOverflow)?,
-            AT,
-        )?;
-        // Four temporary array acquisitions and their cleanup are funded before allocation.
-        budget.work(8, AT)?;
-        let (bases, offsets, edges, external) =
-            expand_rows(inventory, base_len, offset_len, incidences, external_count)?;
-        Ok((
-            Self::new_prepaid(bases, offsets, edges, external_count, budget)?,
-            external,
-        ))
+        Self::from_inventory_with_ownership(inventory, counts, budget, false)
+    }
+
+    /// Native admission already owns the row arrays and scratch lifecycle.
+    pub(in crate::loan) fn from_inventory_native_prepaid(
+        inventory: &ManagedInventory,
+        counts: [usize; 4],
+        budget: &mut Budget,
+    ) -> Result<(Self, Vec<ExternalSource>), LoanError> {
+        Self::from_inventory_with_ownership(inventory, counts, budget, true)
+    }
+
+    /// Expand original incidence and charge temporary arrays only for ordinary callers.
+    fn from_inventory_with_ownership(
+        inventory: &ManagedInventory,
+        [vertices, _entries, incidences, external_count]: [usize; 4],
+        budget: &mut Budget,
+        native_owned: bool,
+    ) -> Result<(Self, Vec<ExternalSource>), LoanError> {
+        let result = (|| {
+            let channels = inventory.channels();
+            let base_len = channels
+                .len()
+                .checked_add(1)
+                .ok_or(LoanError::CountOverflow)?;
+            let offset_len = vertices.checked_add(1).ok_or(LoanError::CountOverflow)?;
+            let staged = size_of::<Self>()
+                .checked_add(
+                    base_len
+                        .checked_mul(size_of::<usize>())
+                        .ok_or(LoanError::ByteOverflow)?,
+                )
+                .and_then(|bytes| bytes.checked_add(offset_len.checked_mul(size_of::<usize>())?))
+                .and_then(|bytes| {
+                    bytes.checked_add(incidences.checked_mul(size_of::<Requirement>())?)
+                })
+                .and_then(|bytes| {
+                    bytes.checked_add(external_count.checked_mul(size_of::<ExternalSource>())?)
+                })
+                .and_then(|bytes| {
+                    bytes
+                        .checked_add(scratch_bytes(vertices, vertices.div_ceil(64), vertices).ok()?)
+                })
+                .ok_or(LoanError::ByteOverflow)?;
+            budget.check(
+                BudgetKind::StagedPayloadBytes,
+                u64::try_from(staged).map_err(|_| LoanError::ByteOverflow)?,
+                AT,
+            )?;
+            // Four temporary array acquisitions and their cleanup are funded before allocation.
+            if !native_owned {
+                budget.work(8, AT)?;
+            }
+            let (bases, offsets, edges, external) =
+                expand_rows(inventory, base_len, offset_len, incidences, external_count)?;
+            Ok((
+                Self::new_with_ownership(
+                    bases,
+                    offsets,
+                    edges,
+                    external_count,
+                    budget,
+                    native_owned,
+                )?,
+                external,
+            ))
+        })();
+        if native_owned {
+            tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+                family = "matrix.loan", operation = "general native admission", tariff_revision = 1_u64,
+                phase = "rows", action = "incidence-expand",
+                count = result.as_ref().map_or(0, |(forward, _)| forward.edges.len()),
+                unit = "incidences", outcome = if result.is_ok() { "completed" } else { "refused" },
+                complete = result.is_ok(), loss = result.is_err());
+            tracing::event!(name: "nrz.construct", target: "nrz::work", tracing::Level::TRACE,
+                family = "matrix.loan", operation = "general native admission", tariff_revision = 1_u64,
+                phase = "row lifecycle", action = "acquired",
+                count = result.as_ref().map_or(0, |(forward, external)| {
+                    [forward.channels.capacity(), forward.offsets.capacity(),
+                     forward.edges.capacity(), external.capacity()]
+                        .into_iter().filter(|capacity| *capacity != 0).count()
+                }), unit = "objects",
+                outcome = if result.is_ok() { "completed" } else { "refused" },
+                complete = result.is_ok(), loss = result.is_err());
+            tracing::event!(name: "nrz.construct", target: "nrz::work", tracing::Level::TRACE,
+                family = "matrix.loan", operation = "general native admission", tariff_revision = 1_u64,
+                phase = "scratch lifecycle", action = "acquired",
+                count = result.as_ref().map_or(0, |(forward, _)| {
+                    [forward.active.capacity(), forward.visited.capacity(), forward.stack.capacity()]
+                        .into_iter().filter(|capacity| *capacity != 0).count()
+                }), unit = "objects",
+                outcome = if result.is_ok() { "completed" } else { "refused" },
+                complete = result.is_ok(), loss = result.is_err());
+        }
+        result
     }
 
     /// Validate and retain request-sized rows before native ownership escapes.
@@ -263,6 +359,18 @@ impl ForwardIncidence {
         edges: Vec<Requirement>,
         external_count: usize,
         budget: &mut Budget,
+    ) -> Result<Self, LoanError> {
+        Self::new_with_ownership(channels, offsets, edges, external_count, budget, false)
+    }
+
+    /// Reserve closure scratch under the same row lifecycle ownership.
+    fn new_with_ownership(
+        channels: Vec<usize>,
+        offsets: Vec<usize>,
+        edges: Vec<Requirement>,
+        external_count: usize,
+        budget: &mut Budget,
+        native_owned: bool,
     ) -> Result<Self, LoanError> {
         let vertices = offsets
             .len()
@@ -313,7 +421,9 @@ impl ForwardIncidence {
             AT,
         )?;
         // Three possible scratch acquisitions and their terminal cleanup are prepaid.
-        budget.work(6, AT)?;
+        if !native_owned {
+            budget.work(6, AT)?;
+        }
         let mut active = vector::<bool>(vertices)?;
         active.resize(vertices, false);
         let mut visited = vector::<u64>(visited_words)?;

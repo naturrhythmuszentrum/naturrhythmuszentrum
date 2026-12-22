@@ -468,9 +468,9 @@ fn loan_general_debit_locator_order() -> Result<(), LoanError> {
         bytes: 0,
     });
     let mut positions = [usize::MAX; 4];
-    registry.vacant_inventory_into(&mut positions)?;
+    assert_eq!(registry.vacant_inventory_into(&mut positions)?, (3, 2));
     assert_eq!(positions, [0, 2, 3, 4]);
-    registry.vacant_inventory_into(&mut [])?;
+    assert_eq!(registry.vacant_inventory_into(&mut [])?, (3, 2));
     assert_eq!(GeneralHeaderDebit::total(0)?, GeneralHeaderDebit::COUNT);
     assert_eq!(
         GeneralHeaderDebit::total(4)?,
@@ -1760,12 +1760,19 @@ impl Registry {
     /// Work debit depends on the number of unrelated occupied rows.
     /// # Errors
     /// Refuses unrepresentable appended positions.
-    pub(super) fn vacant_inventory_into(&self, positions: &mut [usize]) -> Result<(), LoanError> {
+    pub(super) fn vacant_inventory_into(
+        &self,
+        positions: &mut [usize],
+    ) -> Result<(usize, usize), LoanError> {
         let mut found = 0;
+        let mut vacant = 0;
         for (slot, entry) in self.debits.iter().enumerate() {
-            if entry.is_none() && found < positions.len() {
-                positions[found] = slot;
-                found += 1;
+            if entry.is_none() {
+                vacant += 1;
+                if found < positions.len() {
+                    positions[found] = slot;
+                    found += 1;
+                }
             }
         }
         let mut next = self.debits.len();
@@ -1774,7 +1781,7 @@ impl Registry {
             found += 1;
             next = next.checked_add(1).ok_or(LoanError::CountOverflow)?;
         }
-        Ok(())
+        Ok((self.debits.len(), vacant))
     }
     /// Install a preallocated exact debit row without searching another owner's records.
     pub(super) fn install(&mut self, slot: usize, debit: Debit) {

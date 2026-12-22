@@ -653,14 +653,21 @@ fn retained_sincos_pair_inventory() -> TestResult {
                     let remaining = account.ledger.limits().work - account.ledger.usage().work;
                     account
                         .ledger
-                        .work(remaining - 924, Location::new("pair admission one below"))?;
+                        .work(remaining - 275, Location::new("pair admission one below"))?;
                 }
                 let before = account.ledger.usage().work;
                 let injection = match case {
                     PairLimit::Prefix(after) => Some(crate::loan::fault::Injection::after(after)),
                     _ => None,
                 };
-                let outcome = heap.request_general_loan(request, &mut account);
+                let observer = crate::loan::declaration::GeneralNativeObserver::default();
+                let outcome = if matches!(case, PairLimit::Exact) {
+                    crate::observer_dispatch::with_observer(observer.clone(), || {
+                        heap.request_general_loan(request, &mut account)
+                    })
+                } else {
+                    heap.request_general_loan(request, &mut account)
+                };
                 let attempts = if injection.is_some() {
                     crate::loan::fault::Injection::attempts()
                 } else {
@@ -689,7 +696,7 @@ fn retained_sincos_pair_inventory() -> TestResult {
                             ) =>
                     {
                         assert!(returned.sincos.is_some());
-                        assert_eq!(account.ledger.usage().work - before, 807);
+                        assert_eq!(account.ledger.usage().work - before, 158);
                         return Ok(attempts);
                     }
                     GeneralLoanRequest::Refused(
@@ -722,6 +729,22 @@ fn retained_sincos_pair_inventory() -> TestResult {
                         | PairLimit::Output(false)
                         | PairLimit::Staged(false)
                 ));
+                if matches!(case, PairLimit::Exact) {
+                    let events = observer.events.lock().map_err(|_| "native observer lock")?;
+                    assert!(events.iter().any(|(name, fields)| {
+                        name == "nrz.memory"
+                            && fields.iter().any(|(key, value)| {
+                                key == "phase" && value == "\"member initialization\""
+                            })
+                            && fields
+                                .iter()
+                                .any(|(key, value)| key == "outcome" && value == "\"completed\"")
+                            && fields
+                                .iter()
+                                .any(|(key, value)| key == "unit" && value == "\"bytes\"")
+                    }));
+                    drop(events);
+                }
                 let (debits, format, elements, bytes) = loan.sincos_debit(&heap)?;
                 assert_eq!(debits, 77);
                 assert!(format.is_some());
@@ -732,7 +755,7 @@ fn retained_sincos_pair_inventory() -> TestResult {
                         + expected_bundle
                 );
                 if cells == 2 {
-                    assert_eq!(account.ledger.usage().work - before, 925);
+                    assert_eq!(account.ledger.usage().work - before, 276);
                 }
                 assert!(matches!(
                     heap.cancel_general_loan(loan, &mut account),
