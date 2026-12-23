@@ -68,6 +68,25 @@ def check_row(row):
                            "channel": "value", "argument": {"source": "docs/design/scalar-derivative-golden-values-schema.md",
                                                         "label": "proposal:nrz:derivative-golden-routes"}}, (row["id"], "value refusal")
         return
+    if member == "reciprocal" and outcome["kind"] == "refusal":
+        assert outcome["argument"] == {
+            "source": "docs/design/scalar-derivative-golden-values-schema.md",
+            "label": "dec:nrz:derivative-golden-reciprocal-screen",
+        }
+        assert not any(key in outcome for key in ("range", "nominal", "native"))
+        t = Fraction(1, 1 << 1074)
+        if total[0] <= 0 <= total[1] or (c == t and radius == 0):
+            expected = ("domain", "value")
+        elif c == -t and radius == 0:
+            assert 1 / abs(c) > maximum
+            expected = ("finite-representation", "value")
+        elif abs(c) == maximum and radius == 0:
+            expected = ("finite-representation", "value")
+        else:
+            assert 1 / abs(c) <= maximum < 1 / (c * c)
+            expected = ("finite-representation", "derivative")
+        assert (outcome["reason"], outcome["channel"]) == expected, row["id"]
+        return
     assert outcome["kind"] == "enclosure", (row["id"], "enclosure")
     if member == "reciprocal":
         assert total[1] < 0 or total[0] > 0, (row["id"], "nonzero domain")
@@ -90,10 +109,11 @@ def check_row(row):
     lower_operand, upper_operand = (total[1], total[0]) if member == "reciprocal" and total[1] < 0 else total
     for end, expected in (("lower", lower_operand), ("upper", upper_operand)):
         witness = directed_range["attainment"][end]
-        assert Fraction(witness["operand"]) == expected
         if not fixed:
+            assert Fraction(witness["operand"]) == expected
             assert Fraction(witness["coordinate"]) == expected
         else:
+            assert total[0] <= Fraction(witness["operand"]) <= total[1]
             coordinate = pair(original["coordinate"]["total"])
             assert coordinate[0] <= Fraction(witness["coordinate"]) <= coordinate[1]
     assert pair(directed_range["family"]["operand"]) == total
@@ -111,7 +131,7 @@ def main(path):
     assert corpus["version"] == [1, 1, 0]
     for row in corpus["entries"]:
         check_row(row)
-    assert len(corpus["entries"]) == 6
+    assert len(corpus["entries"]) == 18
     print("directed-rational derivative golden rows", len(corpus["entries"]))
 
 

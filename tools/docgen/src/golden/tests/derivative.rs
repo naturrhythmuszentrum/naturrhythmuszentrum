@@ -1464,8 +1464,40 @@ fn derivative_golden_corpus_admission() {
             .as_array()
             .expect("entries")
             .len(),
-        6
+        18
     );
+}
+
+/// Authored route, reading and refusal substitutions cannot stay admitted.
+/// # Panics
+/// Panics only if a mutated authored row passes bounded admission.
+/// ´claim:docgen:derivative-golden-authored-route-mutations´
+/// ´test:unit:derivative-golden-authored-route-mutations´
+#[test]
+fn derivative_golden_authored_route_mutations() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let bytes =
+        std::fs::read(root.join("data/golden/scalar-derivatives.json")).expect("authored corpus");
+    let payload: Value = serde_json::from_slice(&bytes).expect("closed JSON");
+    let index = payload["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .position(|row| row["id"] == "reciprocal-positive-family")
+        .expect("positive row");
+    let mut wrong_route = payload.clone();
+    wrong_route["entries"][index]["outcome"]["range"]["routes"][0]["route"] = json!("foreign");
+    rejects(&wrong_route, Cause::Association);
+    let mut wrong_reading = payload.clone();
+    wrong_reading["entries"][index]["outcome"]["native"]["total"] = json!("0x0000000000000000");
+    rejects(&wrong_reading, Cause::Containment);
+    let locator = payload["labels"][0].clone();
+    let mut false_refusal = payload;
+    false_refusal["entries"][index]["outcome"] = json!({
+        "kind":"refusal", "reason":"domain", "channel":"value",
+        "argument":{"source":SOURCE,"label":locator}
+    });
+    rejects(&false_refusal, Cause::Expected);
 }
 
 /// The preflight counts nested rational and bit spellings before constructing a JSON tree.

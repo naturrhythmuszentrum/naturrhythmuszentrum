@@ -2,7 +2,7 @@
 
 # Golden checker evidence · `guide:docgen:golden-evidence`
 
-The public bounded reader dispatches two closed payload formats and tags each admitted payload with its format, so prepared consumers can identify their existing rows before interpreting the JSON. It preserves typed exact-arithmetic resource faults. Derivative [1,1,0] admission includes the six-row authored Square corpus in `data/golden/scalar-derivatives.json` and synthetic Reciprocal success and typed refusal records. Reciprocal refusal claims pass an exact sufficient-condition screen; a passing claim still needs native reproduction. Its checker tests consume the seven-row CC0 fixture `tools/docgen/tests/support/prepared-binary64-golden-seven.json`, while documentation checking admits the forty-five-row dataset `data/golden/prepared-binary64.json`. The compact sigmoid and tanh coverage also reads that dataset structurally. The 24 operation rows in `data/golden/dyadic-power.json` retain dyadic-power coverage with the existing format. The two expression-constant rows in `data/golden/exact-constant.json` retain both routes and their golden intersection.
+The public bounded reader dispatches two closed payload formats and tags each admitted payload with its format, so prepared consumers can identify their existing rows before interpreting the JSON. It preserves typed exact-arithmetic resource faults. Derivative [1,1,0] admission includes six Square and twelve Reciprocal rows in `data/golden/scalar-derivatives.json`, with checked CAS replay, independent rational reproduction and native paired readings or typed refusals. Reciprocal refusal claims pass an exact sufficient-condition screen; a passing claim also has its captured native outcome checked. Its checker tests consume the seven-row CC0 fixture `tools/docgen/tests/support/prepared-binary64-golden-seven.json`, while documentation checking admits the forty-five-row dataset `data/golden/prepared-binary64.json`. The compact sigmoid and tanh coverage also reads that dataset structurally. The 24 operation rows in `data/golden/dyadic-power.json` retain dyadic-power coverage with the existing format. The two expression-constant rows in `data/golden/exact-constant.json` retain both routes and their golden intersection.
 
 **Table (Golden controls)** · `tab:docgen:golden-controls`
 
@@ -21,6 +21,7 @@ The public bounded reader dispatches two closed payload formats and tags each ad
 |(`test:unit:derivative-golden-reciprocal-success-work`)|Three synthetic success rows meet measured Work boundaries and refuse one unit below.|
 |(`test:unit:derivative-golden-refusal-plausibility`)|A broad finite box and the exact safe boundary refuse in both roles.|
 |(`test:unit:derivative-golden-mutation-refusals`)|Identity, family, witness, recomputation and native containment mutations refuse.|
+|(`test:unit:derivative-golden-authored-route-mutations`)|Authored route, reading and refusal substitutions fail for their distinct causes.|
 |(`test:unit:derivative-golden-explicit-dispatch`)|Only the two exact namespace/version pairs reach their validators.|
 |(`test:unit:derivative-golden-resource-boundaries`)|Byte, entry, literal, depth and Work limits have one-below refusals.|
 |(`test:unit:derivative-golden-closed-records`)|Every nested record rejects an unversioned field.|
