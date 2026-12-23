@@ -175,8 +175,25 @@ impl<'a> Graph<'a> {
         &mut self,
         terms: &[(usize, Handle)],
     ) -> Result<(), SensitivityError> {
+        let named = terms
+            .iter()
+            .map(|(coordinate, term)| {
+                (
+                    format!("bindings:sensitivity:nonzero:{coordinate}"),
+                    term.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        self.nonzero_context_named(&named)
+    }
+
+    /// Admit operand-specific nonzero premises without treating a fixed input as a coordinate.
+    pub(crate) fn nonzero_context_named(
+        &mut self,
+        terms: &[(String, Handle)],
+    ) -> Result<(), SensitivityError> {
         let mut assumptions = Vec::new();
-        for (coordinate, term) in terms {
+        for (key, term) in terms {
             let predicate = self.admit(Draft::Condition {
                 kind: PredicateKind::NonZero,
                 header: Reference::Existing(self.header.clone()),
@@ -184,7 +201,7 @@ impl<'a> Graph<'a> {
                 arguments: vec![Reference::Existing(term.clone())],
             })?;
             assumptions.push(AssumptionDraft {
-                key: format!("bindings:sensitivity:nonzero:{coordinate}"),
+                key: key.clone(),
                 condition: Reference::Existing(predicate),
             });
         }

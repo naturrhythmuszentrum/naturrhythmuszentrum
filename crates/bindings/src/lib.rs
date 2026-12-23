@@ -166,8 +166,8 @@ pub use registry::{
 };
 pub use sensitivity::{
     CheckedLocalChain, CheckedSensitivity, CheckedSymbolicChain, JacobianEntry, JacobianEvidence,
-    LocalUnaryMember, SensitivityEntry, SensitivityError, SensitivityKernel, SensitivityObligation,
-    SensitivityRecipe, SensitivityWork, SolveSymbols,
+    LocalUnaryMember, NonzeroOperand, SensitivityEntry, SensitivityError, SensitivityKernel,
+    SensitivityObligation, SensitivityRecipe, SensitivityWork, SolveSymbols,
 };
 pub use trig_lowering::{
     CheckedSincosInterval, CheckedSincosNamedPoint, CheckedSincosNamedPointEntries,

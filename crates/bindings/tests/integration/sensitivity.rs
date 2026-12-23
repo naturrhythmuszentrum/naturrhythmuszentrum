@@ -373,7 +373,9 @@ fn quantity_quotient_sensitivity_oracle() -> TestResult {
     }
     assert_eq!(
         proof.obligations(),
-        &[nrz_bindings::SensitivityObligation::Nonzero { coordinate: 1 }]
+        &[nrz_bindings::SensitivityObligation::Nonzero {
+            operand: nrz_bindings::NonzeroOperand::Coordinate(1),
+        }]
     );
     proof
         .declarations()

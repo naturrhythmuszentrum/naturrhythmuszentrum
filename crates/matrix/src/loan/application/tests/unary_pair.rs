@@ -14,7 +14,7 @@ use nrz_bindings::{
     BindingSymbols, Budget, Descriptor, Limits, LocalUnaryMember, ManagedChannel, ManagedTarget,
     UnaryPairSymbols,
 };
-use std::mem::size_of;
+use std::{mem::size_of, rc::Rc};
 
 struct Setup {
     heap: Heap,
@@ -102,6 +102,31 @@ fn setup_with_member_using<T>(
         &mut Budget,
     ) -> TestResult<T>,
 ) -> TestResult<(Heap, ExecutionAccount, T)> {
+    let source_values = if member == LocalUnaryMember::Reciprocal {
+        [
+            [2.0, 0.5, error],
+            [-2.0, 0.5, error],
+            [4.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [3.0, 0.0, 0.0],
+        ]
+    } else {
+        square_source_values(error)
+    };
+    setup_with_member_source_using(fixed, member, source_values, build)
+}
+
+fn setup_with_member_source_using<T>(
+    fixed: bool,
+    member: LocalUnaryMember,
+    source_values: [[f64; 3]; 5],
+    build: impl FnOnce(
+        PointwiseRequest<f64>,
+        Option<crate::BundlePin<f64>>,
+        UnaryPairSymbols,
+        &mut Budget,
+    ) -> TestResult<T>,
+) -> TestResult<(Heap, ExecutionAccount, T)> {
     let mut heap = Heap::new(HeapLimits::default())?;
     let mut symbolic = Budget::new(Limits::default())?;
     let source_symbols =
@@ -123,7 +148,6 @@ fn setup_with_member_using<T>(
     // displacements from y=1/4 and d=1 are at least 5/16 and 1/2.
     // The affine derivative's endpoint monotonicity gives these rational extrema
     // independently of the CAS constructor and of the candidate's interval routine.
-    let source_values = square_source_values(error);
     let (input, demand) = host(
         &mut heap,
         &mut account,
@@ -159,7 +183,11 @@ fn setup_with_member_using<T>(
     let operation = crate::OperationDraft::map_elementwise(
         input_shape,
         output_shape,
-        crate::Elementwise::Square,
+        if member == LocalUnaryMember::Reciprocal {
+            crate::Elementwise::Reciprocal
+        } else {
+            crate::Elementwise::Square
+        },
     )?
     .check(ExecutionLimits::default())?;
     let symbols = UnaryPairSymbols::check_member(
@@ -310,15 +338,118 @@ fn unary_pair_square_association_parity() -> TestResult {
     Ok(())
 }
 
-/// A checked Reciprocal association is refused because it has no native schedule.
-/// ´test:unit:unary-pair-reciprocal-native-refusal´
+/// A checked Reciprocal association reaches the admitted native arm in both seed roles.
+/// ´test:unit:unary-pair-reciprocal-native-root´
 #[test]
-fn unary_pair_reciprocal_native_refusal() {
-    let result = setup_with_member(false, 0.25, LocalUnaryMember::Reciprocal);
-    assert!(
-        matches!(result, Err(error) if matches!(error.downcast_ref::<UnaryPairError>(),
-        Some(UnaryPairError::Loan(crate::LoanError::UnsupportedContract))))
-    );
+fn unary_pair_reciprocal_native_root() -> TestResult {
+    for fixed in [false, true] {
+        let (heap, mut account, published) = complete(setup_with_member(
+            fixed,
+            0.25,
+            LocalUnaryMember::Reciprocal,
+        )?)?;
+        let reader = published.reader(&heap, &mut account)?;
+        let positive = readings(&reader, 0, &mut account)?;
+        let negative = readings(&reader, 1, &mut account)?;
+        assert_eq!(positive[0], 0.5);
+        assert_eq!(negative[0], -0.5);
+        assert_eq!(positive[3], if fixed { 0.0 } else { -0.25 });
+        assert_eq!(negative[3], if fixed { 0.0 } else { -0.25 });
+        for value in [positive, negative] {
+            let sign = if value[0] > 0.0 { 1.0 } else { -1.0 };
+            let total = if sign > 0.0 {
+                (2.0 / 5.0, 2.0 / 3.0)
+            } else {
+                (-2.0 / 3.0, -2.0 / 5.0)
+            };
+            let nominal = if sign > 0.0 {
+                (4.0 / 9.0, 4.0 / 7.0)
+            } else {
+                (-4.0 / 7.0, -4.0 / 9.0)
+            };
+            assert!(value[0] - value[1] <= total.0 && value[0] + value[1] >= total.1);
+            assert!(value[0] - value[2] <= nominal.0 && value[0] + value[2] >= nominal.1);
+            if fixed {
+                assert_eq!(&value[3..], &[0.0, 0.0, 0.0]);
+            } else {
+                assert!(value[3] - value[4] <= -4.0 / 9.0);
+                assert!(value[3] + value[4] >= -4.0 / 25.0);
+                assert!(value[3] - value[5] <= -16.0 / 49.0);
+                assert!(value[3] + value[5] >= -16.0 / 81.0);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A proof about another input kind with the same output refuses for a fixed operand.
+/// ´test:unit:unary-pair-fixed-input-descriptor-authority´
+#[test]
+fn unary_pair_fixed_input_descriptor_authority() -> TestResult {
+    for member in [LocalUnaryMember::Square, LocalUnaryMember::Reciprocal] {
+        let (heap, mut account, request) = setup_with_member_using(
+            true,
+            0.25,
+            member,
+            |mut value, coordinate, symbols, symbolic| {
+                let original = value.operation.inputs.clone();
+                let mut inputs = original.to_vec();
+                inputs[0].quantity = Descriptor::new(
+                    nrz_bindings::Kind::Ratio,
+                    nrz_bindings::Measure::coulomb(),
+                    nrz_bindings::Role::Difference,
+                )?;
+                value.operation.inputs = Rc::from(inputs);
+                let mut request = UnaryPairRequest::check(value, coordinate, symbols, symbolic)?;
+                request.value.operation.inputs = original;
+                Ok(request)
+            },
+        )?;
+        let before = account.usage().work;
+        let refusal = heap.prepare_unary_pair(&request, &mut account);
+        assert!(
+            matches!(refusal, Err(UnaryPairError::Authority)),
+            "{refusal:?}"
+        );
+        // The request passes the whole host contract; only its retained proof is foreign.
+        assert_eq!(account.usage().work - before, 42);
+    }
+    Ok(())
+}
+
+/// A wrong host input keeps the contract's original refusal before proof authentication.
+/// ´test:unit:unary-pair-wrong-fixed-input-contract-cause´
+#[test]
+fn unary_pair_wrong_fixed_input_contract_cause() -> TestResult {
+    for member in [LocalUnaryMember::Square, LocalUnaryMember::Reciprocal] {
+        let Setup {
+            heap,
+            mut account,
+            mut request,
+        } = setup_with_member(true, 0.25, member)?;
+        let mut inputs = request.value.operation.inputs.to_vec();
+        inputs[0].quantity = Descriptor::new(
+            nrz_bindings::Kind::Ratio,
+            nrz_bindings::Measure::coulomb(),
+            nrz_bindings::Role::Difference,
+        )?;
+        request.value.operation.inputs = Rc::from(inputs);
+        let before = account.usage().work;
+        let refusal = heap.prepare_unary_pair(&request, &mut account);
+        assert!(
+            matches!(
+                refusal,
+                Err(UnaryPairError::Application(
+                    crate::loan::application::ApplicationError::Loan(
+                        crate::LoanError::UnsupportedContract
+                    )
+                ))
+            ),
+            "{refusal:?}"
+        );
+        assert_eq!(account.usage().work - before, 36);
+    }
+    Ok(())
 }
 
 /// The request builder charges its caller before and throughout symbolic preparation.
@@ -957,17 +1088,30 @@ fn square_derivative_general_owner_cancellation() -> TestResult {
 fn continuation_setup(
     fixed: bool,
 ) -> TestResult<(Heap, ExecutionAccount, UnaryPairContinuationRequest)> {
-    continuation_setup_using(fixed, |pin, operation, destination, demand, symbolic| {
-        UnaryPairContinuationRequest::check(
-            pin,
-            operation,
-            destination,
-            demand,
-            ExecutionLimits::default(),
-            symbolic,
-        )
-        .map_err(|(error, _)| format!("continuation check: {error}").into())
-    })
+    continuation_setup_members(fixed, LocalUnaryMember::Square, LocalUnaryMember::Square)
+}
+
+fn continuation_setup_members(
+    fixed: bool,
+    root: LocalUnaryMember,
+    next: LocalUnaryMember,
+) -> TestResult<(Heap, ExecutionAccount, UnaryPairContinuationRequest)> {
+    continuation_setup_members_using(
+        fixed,
+        root,
+        next,
+        |pin, operation, destination, demand, symbolic| {
+            UnaryPairContinuationRequest::check(
+                pin,
+                operation,
+                destination,
+                demand,
+                ExecutionLimits::default(),
+                symbolic,
+            )
+            .map_err(|(error, _)| format!("continuation check: {error}").into())
+        },
+    )
 }
 
 fn continuation_setup_using<T>(
@@ -980,7 +1124,41 @@ fn continuation_setup_using<T>(
         &mut Budget,
     ) -> TestResult<T>,
 ) -> TestResult<(Heap, ExecutionAccount, T)> {
-    let (mut heap, mut account, published) = complete(setup(fixed)?)?;
+    continuation_setup_members_using(
+        fixed,
+        LocalUnaryMember::Square,
+        LocalUnaryMember::Square,
+        build,
+    )
+}
+
+fn continuation_setup_members_using<T>(
+    fixed: bool,
+    root: LocalUnaryMember,
+    next: LocalUnaryMember,
+    build: impl FnOnce(
+        crate::UnaryPairPin,
+        crate::CheckedOperation,
+        HostTileDeclaration<f64>,
+        crate::MaskVersion,
+        &mut Budget,
+    ) -> TestResult<T>,
+) -> TestResult<(Heap, ExecutionAccount, T)> {
+    continuation_from_setup(setup_with_member(fixed, 0.25, root)?, next, build)
+}
+
+fn continuation_from_setup<T>(
+    setup: Setup,
+    next: LocalUnaryMember,
+    build: impl FnOnce(
+        crate::UnaryPairPin,
+        crate::CheckedOperation,
+        HostTileDeclaration<f64>,
+        crate::MaskVersion,
+        &mut Budget,
+    ) -> TestResult<T>,
+) -> TestResult<(Heap, ExecutionAccount, T)> {
+    let (mut heap, mut account, published) = complete(setup)?;
     let pin = published.into_pin();
     let axis = pin.axis()?;
     let layout = pin.layout()?;
@@ -997,12 +1175,374 @@ fn continuation_setup_using<T>(
     let operation = crate::OperationDraft::map_elementwise(
         input_shape,
         output_shape,
-        crate::Elementwise::Square,
+        if next == LocalUnaryMember::Reciprocal {
+            crate::Elementwise::Reciprocal
+        } else {
+            crate::Elementwise::Square
+        },
     )?
     .check(ExecutionLimits::default())?;
     let demand = heap.create_mask(layout, &[0, 1, 2, 3], &mut account.ledger)?;
     let result = build(pin, operation, destination, demand, &mut symbolic)?;
     Ok((heap, account, result))
+}
+
+/// Both ordered mixed chains retain the original coordinate and fixed seed.
+/// At s=1, (s²)⁻¹ and (s⁻¹)² both have value 1 and derivative −2.
+/// ´test:unit:unary-pair-reciprocal-mixed-continuations´
+#[test]
+fn unary_pair_reciprocal_mixed_continuations() -> TestResult {
+    for (root, next) in [
+        (LocalUnaryMember::Square, LocalUnaryMember::Reciprocal),
+        (LocalUnaryMember::Reciprocal, LocalUnaryMember::Square),
+    ] {
+        for fixed in [false, true] {
+            let (mut heap, mut account, request) = continuation_setup_members(fixed, root, next)?;
+            let owner = match heap.request_unary_pair_continuation(request, &mut account) {
+                UnaryPairContinuationAdmission::Ready(owner) => owner,
+                other @ UnaryPairContinuationAdmission::Refused(..) => {
+                    return Err(format!("mixed admission: {other:?}").into());
+                }
+            };
+            let owner = match owner.evaluate(&mut account) {
+                UnaryPairContinuationEvaluation::Evaluated(owner) => owner,
+                other @ UnaryPairContinuationEvaluation::Rejected(..) => {
+                    return Err(format!("mixed evaluation: {other:?}").into());
+                }
+            };
+            let published = match heap.publish_unary_pair_continuation(owner, &mut account) {
+                UnaryPairContinuationPublication::Published(value) => value,
+                other @ UnaryPairContinuationPublication::Repair(..) => {
+                    return Err(format!("mixed publication: {other:?}").into());
+                }
+            };
+            if root == LocalUnaryMember::Square {
+                assert!(matches!(
+                    published.first_failure(),
+                    Some((
+                        0,
+                        UnaryPairCellOutcome::Refused(UnaryPairNumericalError::Value(
+                            crate::KernelError::Domain {
+                                reason: crate::DomainReason::ZeroInDivisor,
+                                ..
+                            }
+                        ))
+                    ))
+                ));
+            }
+            let reader = published.reader(&heap, &mut account)?;
+            let actual = readings(&reader, 3, &mut account)?;
+            assert_eq!(actual[0], 1.0);
+            assert_eq!(actual[3], if fixed { 0.0 } else { -2.0 });
+        }
+    }
+    Ok(())
+}
+
+/// Square→Reciprocal encloses 1/s² and −2/s³ on the original total and nominal boxes.
+/// For s∈[3/2,5/2] the extrema are [4/25,4/9] and [−16/27,−16/125].
+/// The nominal s∈[7/4,9/4] gives [16/81,16/49] and [−128/343,−128/729].
+/// ´test:unit:unary-pair-reciprocal-original-nominal-mixed´
+#[test]
+fn unary_pair_reciprocal_original_nominal_mixed() -> TestResult {
+    let cells = [
+        [2.0, 0.5, 0.25],
+        [3.0, 0.25, 0.125],
+        [4.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [3.0, 0.0, 0.0],
+    ];
+    let (heap, account, request) = setup_with_member_source_using(
+        false,
+        LocalUnaryMember::Square,
+        cells,
+        |value, coordinate, symbols, symbolic| {
+            Ok(UnaryPairRequest::check(
+                value, coordinate, symbols, symbolic,
+            )?)
+        },
+    )?;
+    let (mut heap, mut account, request) = continuation_from_setup(
+        Setup {
+            heap,
+            account,
+            request,
+        },
+        LocalUnaryMember::Reciprocal,
+        |pin, operation, destination, demand, symbolic| {
+            UnaryPairContinuationRequest::check(
+                pin,
+                operation,
+                destination,
+                demand,
+                ExecutionLimits::default(),
+                symbolic,
+            )
+            .map_err(|(error, _)| format!("continuation check: {error}").into())
+        },
+    )?;
+    let owner = match heap.request_unary_pair_continuation(request, &mut account) {
+        UnaryPairContinuationAdmission::Ready(owner) => owner,
+        other @ UnaryPairContinuationAdmission::Refused(..) => {
+            return Err(format!("mixed admission: {other:?}").into());
+        }
+    };
+    let owner = match owner.evaluate(&mut account) {
+        UnaryPairContinuationEvaluation::Evaluated(owner) => owner,
+        other @ UnaryPairContinuationEvaluation::Rejected(..) => {
+            return Err(format!("mixed evaluation: {other:?}").into());
+        }
+    };
+    let published = match heap.publish_unary_pair_continuation(owner, &mut account) {
+        UnaryPairContinuationPublication::Published(value) => value,
+        other @ UnaryPairContinuationPublication::Repair(..) => {
+            return Err(format!("mixed publication: {other:?}").into());
+        }
+    };
+    let reader = published.reader(&heap, &mut account)?;
+    let actual = readings(&reader, 0, &mut account)?;
+    assert_eq!(actual[0], 0.25);
+    assert!(actual[0] - actual[1] <= 4.0 / 25.0);
+    assert!(actual[0] + actual[1] >= 4.0 / 9.0);
+    assert!(actual[0] - actual[2] <= 16.0 / 81.0);
+    assert!(actual[0] + actual[2] >= 16.0 / 49.0);
+    assert!(actual[2] < actual[1]);
+    assert_eq!(actual[3], -0.25);
+    assert!(actual[3] - actual[4] <= -16.0 / 27.0);
+    assert!(actual[3] + actual[4] >= -16.0 / 125.0);
+    assert!(actual[3] - actual[5] <= -128.0 / 343.0);
+    assert!(actual[3] + actual[5] >= -128.0 / 729.0);
+    assert!(actual[5] < actual[4]);
+    Ok(())
+}
+
+/// Reciprocal uses the 81 common root Work or 21 more fixed-coordinate pin visits;
+/// the continuation uses 78 common Work or 22 more fixed-source visits.
+/// Both stage 734 direct bytes: flags, selections, geometries and one chain slot.
+/// ´test:unit:unary-pair-reciprocal-work-and-byte-boundaries´
+#[test]
+fn unary_pair_reciprocal_work_and_byte_boundaries() -> TestResult {
+    for fixed in [false, true] {
+        let root_work =
+            1 + (3 + 8 + 4 + 3 + 3) + 4 + 2 * 5 + 4 + 6 + 7 * 5 + if fixed { 21 } else { 0 };
+        let continuation_work =
+            1 + 1 + 4 + (3 + 8 + 4 + 3 + 3) + 2 * 5 + 6 + 7 * 5 + if fixed { 22 } else { 0 };
+        for (work_short, bytes_short) in [(false, false), (true, false), (false, true)] {
+            let Setup {
+                heap,
+                mut account,
+                request,
+            } = setup_with_member(fixed, 0.25, LocalUnaryMember::Reciprocal)?;
+            let prior = account.usage().work;
+            account.ledger = Budget::new(Limits {
+                work: prior + root_work - u64::from(work_short),
+                staged_payload_bytes: 734 - u64::from(bytes_short),
+                ..Limits::default()
+            })?;
+            account.ledger.work(prior, crate::loan::AT)?;
+            let result = heap.prepare_unary_pair(&request, &mut account);
+            if work_short || bytes_short {
+                assert!(matches!(
+                    result,
+                    Err(UnaryPairError::Loan(crate::LoanError::Budget(_)))
+                ));
+                assert_eq!(account.usage().work, prior + root_work - 7 * 5);
+            } else {
+                assert!(result.is_ok(), "{result:?}");
+                assert_eq!(account.usage().work, prior + root_work);
+            }
+        }
+        for root in [LocalUnaryMember::Square, LocalUnaryMember::Reciprocal] {
+            for (work_short, bytes_short) in [(false, false), (true, false), (false, true)] {
+                let (heap, mut account, request) =
+                    continuation_setup_members(fixed, root, LocalUnaryMember::Reciprocal)?;
+                let prior = account.usage().work;
+                account.ledger = Budget::new(Limits {
+                    work: prior + continuation_work - u64::from(work_short),
+                    staged_payload_bytes: 734 - u64::from(bytes_short),
+                    ..Limits::default()
+                })?;
+                account.ledger.work(prior, crate::loan::AT)?;
+                let result = heap.prepare_unary_pair_continuation(&request, &mut account);
+                if work_short || bytes_short {
+                    assert!(matches!(
+                        result,
+                        Err(UnaryPairError::Loan(crate::LoanError::Budget(_)))
+                    ));
+                    assert_eq!(account.usage().work, prior + continuation_work - 7 * 5);
+                } else {
+                    assert!(result.is_ok(), "{result:?}");
+                    assert_eq!(account.usage().work, prior + continuation_work);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Zero-containing boxes refuse on value, and a finite value with unbounded q²
+/// refuses on derivative even when the fixed seed would otherwise be zero.
+/// ´test:unit:unary-pair-reciprocal-value-and-derivative-refusals´
+#[test]
+fn unary_pair_reciprocal_value_and_derivative_refusals() -> TestResult {
+    let ordinary = [
+        [2.0, 0.5, 0.25],
+        [-2.0, 0.5, 0.25],
+        [4.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [3.0, 0.0, 0.0],
+    ];
+    for fixed in [false, true] {
+        for (center, total, derivative_failure) in [
+            (0.0, 0.0, false),
+            (1.0, 1.0, false),
+            (1.0e-200, 0.0, true),
+            (f64::MIN_POSITIVE / 4.0, 0.0, false),
+            (f64::MAX, 0.0, false),
+        ] {
+            let mut cells = ordinary;
+            cells[0] = [center, total, 0.0];
+            let (heap, account, request) = setup_with_member_source_using(
+                fixed,
+                LocalUnaryMember::Reciprocal,
+                cells,
+                |value, coordinate, symbols, symbolic| {
+                    Ok(UnaryPairRequest::check(
+                        value, coordinate, symbols, symbolic,
+                    )?)
+                },
+            )?;
+            let (_, _, published) = complete(Setup {
+                heap,
+                account,
+                request,
+            })?;
+            if derivative_failure {
+                assert!(matches!(
+                    published.first_failure(),
+                    Some((
+                        0,
+                        UnaryPairCellOutcome::Refused(UnaryPairNumericalError::Derivative(_))
+                    ))
+                ));
+            } else if center.is_subnormal() || center > 1.0 {
+                assert!(
+                    matches!(
+                        published.first_failure(),
+                        Some((
+                            0,
+                            UnaryPairCellOutcome::Refused(UnaryPairNumericalError::Value(
+                                crate::KernelError::Domain {
+                                    reason: crate::DomainReason::UnboundedImage,
+                                    ..
+                                }
+                            ))
+                        ))
+                    ),
+                    "{:?}",
+                    published.first_failure()
+                );
+            } else {
+                assert!(matches!(
+                    published.first_failure(),
+                    Some((
+                        0,
+                        UnaryPairCellOutcome::Refused(UnaryPairNumericalError::Value(
+                            crate::KernelError::Domain {
+                                reason: crate::DomainReason::ZeroInDivisor,
+                                ..
+                            }
+                        ))
+                    ))
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Each symbolic request builder has its own caller Work boundary and one-below refusal.
+/// The root terms are entry plus local.start; continuation is entry, association and local.append.
+/// ´test:unit:unary-pair-reciprocal-builder-work-boundaries´
+#[test]
+fn unary_pair_reciprocal_builder_work_boundaries() -> TestResult {
+    for fixed in [false, true] {
+        let expected_root = if fixed { 42_348 } else { 33_509 };
+        for (allowance, success) in [(expected_root, true), (expected_root - 1, false)] {
+            let (_, _, used) = setup_with_member_using(
+                fixed,
+                0.25,
+                LocalUnaryMember::Reciprocal,
+                |value, coordinate, symbols, _| {
+                    let mut symbolic = Budget::new(Limits {
+                        work: 7 + allowance,
+                        ..Limits::default()
+                    })?;
+                    symbolic.work(7, crate::loan::AT)?;
+                    let result = UnaryPairRequest::check(value, coordinate, symbols, &mut symbolic);
+                    if success {
+                        assert!(result.is_ok(), "{result:?}");
+                    } else {
+                        assert!(matches!(
+                            result,
+                            Err(UnaryPairError::Loan(crate::LoanError::Budget(_)))
+                        ));
+                    }
+                    Ok(symbolic.usage().work)
+                },
+            )?;
+            if success {
+                assert_eq!(used, 7 + allowance);
+            } else {
+                assert!(used > 7 && used <= 7 + allowance, "{used}");
+            }
+        }
+        for root in [LocalUnaryMember::Square, LocalUnaryMember::Reciprocal] {
+            let expected = match (fixed, root) {
+                (false, LocalUnaryMember::Square) => 17_033,
+                (false, LocalUnaryMember::Reciprocal) => 18_179,
+                (true, LocalUnaryMember::Square) => 17_031,
+                (true, LocalUnaryMember::Reciprocal) => 17_315,
+            };
+            for (allowance, success) in [(expected, true), (expected - 1, false)] {
+                let (_, _, used) = continuation_setup_members_using(
+                    fixed,
+                    root,
+                    LocalUnaryMember::Reciprocal,
+                    |pin, operation, destination, demand, _| {
+                        let mut symbolic = Budget::new(Limits {
+                            work: 7 + allowance,
+                            ..Limits::default()
+                        })?;
+                        symbolic.work(7, crate::loan::AT)?;
+                        let result = UnaryPairContinuationRequest::check(
+                            pin,
+                            operation,
+                            destination,
+                            demand,
+                            ExecutionLimits::default(),
+                            &mut symbolic,
+                        );
+                        if success {
+                            assert!(result.is_ok(), "{result:?}");
+                        } else {
+                            assert!(matches!(
+                                result,
+                                Err((UnaryPairError::Loan(crate::LoanError::Budget(_)), _))
+                            ));
+                        }
+                        Ok(symbolic.usage().work)
+                    },
+                )?;
+                if success {
+                    assert_eq!(used, 7 + allowance);
+                } else {
+                    assert!(used > 7 && used <= 7 + allowance, "{used}");
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A checked continuation transfers its symbolic composition Work to the caller.

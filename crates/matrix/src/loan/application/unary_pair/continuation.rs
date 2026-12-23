@@ -30,9 +30,7 @@ impl NativeUnaryLaw {
         cell: usize,
         context: &ArithmeticContext,
     ) -> Result<[f64; 6], UnaryPairNumericalError> {
-        match self {
-            Self::Square => continued_readings(previous, cell, context),
-        }
+        unary_continued_readings(self, previous, cell, context)
     }
 }
 
@@ -285,10 +283,11 @@ impl Heap {
         }
     }
 
-    /// Authenticate original lineage and per-cell resource scope before any reservation.
+    /// Authenticate original lineage and check request scope before reservation.
     #[expect(
         clippy::type_complexity,
-        reason = "the private tuple is one native request plan"
+        clippy::too_many_lines,
+        reason = "one request plan checks all six original readings before allocating"
     )]
     pub(in crate::loan::application) fn prepare_unary_pair_continuation(
         &self,
@@ -304,40 +303,16 @@ impl Heap {
     > {
         account.authenticate(request.input.pin.record.account)?;
         let identity = account.identity;
-        self.prepare_unary_pair_continuation_inner(request, identity, &mut account.ledger)
-    }
-
-    /// Check the continued request against sealed handles and the caller's budget.
-    #[expect(
-        clippy::type_complexity,
-        clippy::too_many_lines,
-        reason = "one request plan checks all six original readings before allocating"
-    )]
-    pub(in crate::loan::application) fn prepare_unary_pair_continuation_inner(
-        &self,
-        request: &UnaryPairContinuationRequest,
-        identity: u64,
-        budget: &mut Budget,
-    ) -> Result<
-        (
-            Vec<bool>,
-            Vec<GeneralChannelGeometry>,
-            Vec<ExternalPinSelection>,
-        ),
-        UnaryPairError,
-    > {
+        let budget = &mut account.ledger;
         if request.input.pin.record.account != identity || request.destination.account != identity {
             return Err(LoanError::ForeignAccount.into());
         }
-        let law = NativeUnaryLaw::for_member(request.symbols.member())?;
+        let law = NativeUnaryLaw::for_member(request.symbols.member());
         if !law.matches(&request.operation) {
             return Err(UnaryPairError::Authority);
         }
-        let expected_key = if request.input.original == *request.symbols.coordinate() {
-            "x"
-        } else {
-            "s"
-        };
+        let expected_key =
+            super::coordinate_key(&request.input.original, request.symbols.coordinate());
         let expected_pairing = nrz_bindings::PairingWitness::sensitivity(
             request.destination.symbols.value().descriptor(),
             request.symbols.coordinate().descriptor(),
@@ -592,7 +567,7 @@ impl OwnedUnaryPairContinuation {
         context: &ArithmeticContext,
     ) -> Result<(), UnaryPairError> {
         let source = self.request.input.pin.historical_reader(account)?;
-        let law = NativeUnaryLaw::for_member(self.request.symbols.member())?;
+        let law = NativeUnaryLaw::for_member(self.request.symbols.member());
         for cell in 0..self.request.destination.extent.rows() {
             if !self.loan.root_selected(cell)? {
                 continue;
@@ -628,7 +603,12 @@ impl OwnedUnaryPairContinuation {
 
 /// Both nominal boxes retain the original nominal tuple's propagated error.
 /// Inconsistent predecessor companions are unreachable for an authenticated pair.
-fn continued_readings(
+#[expect(
+    clippy::too_many_lines,
+    reason = "the shared continuation schedule stays in one ordered path"
+)]
+fn unary_continued_readings(
+    law: NativeUnaryLaw,
     previous: [f64; 6],
     cell: usize,
     context: &ArithmeticContext,
@@ -641,16 +621,7 @@ fn continued_readings(
         derivative_total,
         derivative_error,
     ] = previous;
-    if [
-        center,
-        total,
-        error,
-        derivative,
-        derivative_total,
-        derivative_error,
-    ]
-    .iter()
-    .any(|value| !value.is_finite())
+    if previous.iter().any(|value| !value.is_finite())
         || [total, error, derivative_total, derivative_error]
             .iter()
             .any(|value| *value < 0.0)
@@ -663,7 +634,7 @@ fn continued_readings(
         center,
         nrz_accuracy::Nonnegative::new(total)
             .map_err(|_| UnaryPairNumericalError::PredecessorReading)?,
-        crate::Elementwise::Square,
+        law.function(),
         cell,
         context,
     )
@@ -672,39 +643,88 @@ fn continued_readings(
         center,
         nrz_accuracy::Nonnegative::new(error)
             .map_err(|_| UnaryPairNumericalError::PredecessorReading)?,
-        crate::Elementwise::Square,
+        law.function(),
         cell,
         context,
     )
     .map_err(UnaryPairNumericalError::Value)?;
-    let box_for = |value: f64, radius: f64| -> Result<Enclosure<f64>, UnaryPairNumericalError> {
-        let point = Enclosure::new(value, value).map_err(UnaryPairNumericalError::Derivative)?;
-        let bound = Enclosure::new(radius, radius).map_err(UnaryPairNumericalError::Derivative)?;
-        let lower = point
-            .sub(bound, context)
-            .map_err(UnaryPairNumericalError::Derivative)?
-            .lower()
-            .get();
-        let upper = point
-            .add(bound, context)
-            .map_err(UnaryPairNumericalError::Derivative)?
-            .upper()
-            .get();
-        Enclosure::new(lower, upper).map_err(UnaryPairNumericalError::Derivative)
+    let reciprocal_boxes = if law == NativeUnaryLaw::Reciprocal {
+        Some((
+            super::reciprocal_box(center, total, cell, context)?,
+            super::reciprocal_box(center, error, cell, context)?,
+        ))
+    } else {
+        None
     };
-    let twice = Enclosure::new(2.0, 2.0).map_err(UnaryPairNumericalError::Derivative)?;
-    let derivative_box = twice
-        .mul(box_for(center, total)?, context)
-        .map_err(UnaryPairNumericalError::Derivative)?
-        .mul(box_for(derivative, derivative_total)?, context)
-        .map_err(UnaryPairNumericalError::Derivative)?;
-    let nominal_box = twice
-        .mul(box_for(center, error)?, context)
-        .map_err(UnaryPairNumericalError::Derivative)?
-        .mul(box_for(derivative, derivative_error)?, context)
-        .map_err(UnaryPairNumericalError::Derivative)?;
-    let candidate =
-        Finite::new((2.0 * center) * derivative).map_err(UnaryPairNumericalError::Derivative)?;
+    let (derivative_box, nominal_box, candidate) = match law {
+        NativeUnaryLaw::Square => {
+            let box_for =
+                |value: f64, radius: f64| -> Result<Enclosure<f64>, UnaryPairNumericalError> {
+                    let point = Enclosure::new(value, value)
+                        .map_err(UnaryPairNumericalError::Derivative)?;
+                    let bound = Enclosure::new(radius, radius)
+                        .map_err(UnaryPairNumericalError::Derivative)?;
+                    let lower = point
+                        .sub(bound, context)
+                        .map_err(UnaryPairNumericalError::Derivative)?
+                        .lower()
+                        .get();
+                    let upper = point
+                        .add(bound, context)
+                        .map_err(UnaryPairNumericalError::Derivative)?
+                        .upper()
+                        .get();
+                    Enclosure::new(lower, upper).map_err(UnaryPairNumericalError::Derivative)
+                };
+            let twice = Enclosure::new(2.0, 2.0).map_err(UnaryPairNumericalError::Derivative)?;
+            let derivative_box = twice
+                .mul(box_for(center, total)?, context)
+                .map_err(UnaryPairNumericalError::Derivative)?
+                .mul(box_for(derivative, derivative_total)?, context)
+                .map_err(UnaryPairNumericalError::Derivative)?;
+            let nominal_box = twice
+                .mul(box_for(center, error)?, context)
+                .map_err(UnaryPairNumericalError::Derivative)?
+                .mul(box_for(derivative, derivative_error)?, context)
+                .map_err(UnaryPairNumericalError::Derivative)?;
+            let candidate = Finite::new((2.0 * center) * derivative)
+                .map_err(UnaryPairNumericalError::Derivative)?;
+            (derivative_box, nominal_box, candidate)
+        }
+        NativeUnaryLaw::Reciprocal => {
+            let (whole_box, nominal_box) =
+                reciprocal_boxes.ok_or(UnaryPairNumericalError::PredecessorReading)?;
+            let box_for = |radius| -> Result<Enclosure<f64>, UnaryPairNumericalError> {
+                let point = Enclosure::new(derivative, derivative)
+                    .map_err(UnaryPairNumericalError::Derivative)?;
+                let bound =
+                    Enclosure::new(radius, radius).map_err(UnaryPairNumericalError::Derivative)?;
+                let lower = point
+                    .sub(bound, context)
+                    .map_err(UnaryPairNumericalError::Derivative)?
+                    .lower()
+                    .get();
+                let upper = point
+                    .add(bound, context)
+                    .map_err(UnaryPairNumericalError::Derivative)?
+                    .upper()
+                    .get();
+                Enclosure::new(lower, upper).map_err(UnaryPairNumericalError::Derivative)
+            };
+            let partial = super::reciprocal_partial(whole_box, context)?;
+            let nominal_partial = super::reciprocal_partial(nominal_box, context)?;
+            let derivative_box = partial
+                .mul(box_for(derivative_total)?, context)
+                .map_err(UnaryPairNumericalError::Derivative)?;
+            let nominal_box = nominal_partial
+                .mul(box_for(derivative_error)?, context)
+                .map_err(UnaryPairNumericalError::Derivative)?;
+            let q = 1.0 / center;
+            let candidate =
+                Finite::new(-(q * q) * derivative).map_err(UnaryPairNumericalError::Derivative)?;
+            (derivative_box, nominal_box, candidate)
+        }
+    };
     let next_error = nominal_box
         .displacement_from(candidate, context)
         .map_err(UnaryPairNumericalError::Derivative)?
@@ -723,4 +743,30 @@ fn continued_readings(
         next_total,
         next_error,
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An overflowing reciprocal predecessor reports the member's value cause.
+    /// ´test:unit:unary-continued-reciprocal-unbounded-image´
+    #[test]
+    fn unary_continued_reciprocal_unbounded_image() -> Result<(), Box<dyn std::error::Error>> {
+        let context = ArithmeticContext::new()?;
+        let result = unary_continued_readings(
+            NativeUnaryLaw::Reciprocal,
+            [f64::MAX, 0.0, 0.0, 0.0, 0.0, 0.0],
+            0,
+            &context,
+        );
+        assert!(matches!(
+            result,
+            Err(UnaryPairNumericalError::Value(crate::KernelError::Domain {
+                reason: crate::DomainReason::UnboundedImage,
+                ..
+            }))
+        ));
+        Ok(())
+    }
 }

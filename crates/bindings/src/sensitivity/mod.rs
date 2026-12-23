@@ -102,6 +102,11 @@ pub enum SensitivityKernel {
         /// Index in the retained ordered coordinate inventory.
         coordinate: usize,
     },
+    /// Evaluate `-(1/c)^2*s` for the paired unary root.
+    PairedReciprocal {
+        /// Index in the retained ordered coordinate inventory.
+        coordinate: usize,
+    },
     /// Evaluate `s/(2*t)` using the enclosure of the exact positive output root `t`.
     PositiveRoot {
         /// Input coordinate whose exact measure scale is `s`.
@@ -127,8 +132,8 @@ pub enum SensitivityKernel {
 pub enum SensitivityObligation {
     /// Establish a nonzero operating coordinate and a separated divisor enclosure.
     Nonzero {
-        /// Index in the retained ordered coordinate inventory.
-        coordinate: usize,
+        /// Checked operand requiring a separated numerical box.
+        operand: NonzeroOperand,
     },
     /// Enclose the exact root satisfying `t*t = c`, with `t > 0` and a smooth neighborhood.
     PositiveRoot {
@@ -141,6 +146,15 @@ pub enum SensitivityObligation {
     Invertible,
     /// Enclose the exact nominal `X_0` satisfying every retained `A*X_0-B=0` relation.
     NominalSolution,
+}
+
+/// Closed identity of an operand whose nonzero assumption needs numerical discharge.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NonzeroOperand {
+    /// Index in the retained ordered coordinate inventory.
+    Coordinate(usize),
+    /// A separately declared fixed input outside that inventory.
+    FixedInput(String),
 }
 
 /// An honest refusal retaining original diagnostics or the complete CAS outcome.

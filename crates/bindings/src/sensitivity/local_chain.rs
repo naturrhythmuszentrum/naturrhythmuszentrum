@@ -14,7 +14,7 @@ use nrz_cas::{Cas, Fault, Handle, InvalidCode, Location, Rational};
 
 use super::chain::rebuild_judgment;
 use super::graph::Graph;
-use super::{CheckedSensitivity, SensitivityError, SensitivityObligation};
+use super::{CheckedSensitivity, NonzeroOperand, SensitivityError, SensitivityObligation};
 use crate::{BinaryOp, Context, Descriptor, PairingWitness, Registry};
 
 /// Local derivative continuation refusal site.
@@ -381,11 +381,34 @@ impl Context {
             child_limits.work = Some(child_limits.work.unwrap_or(u64::MAX).min(remaining));
             let mut graph = Graph::new_charged(&self, &child_limits, caller)?;
             let imported = (|| {
-                if previous.obligations().iter().any(|obligation| {
-                    matches!(obligation, SensitivityObligation::Nonzero { coordinate: 0 })
-                }) {
-                    let input = graph.term(Operator::Free(coordinate.into()), &[])?;
-                    graph.nonzero_context(&[(0, input)])?;
+                for obligation in previous.obligations() {
+                    match obligation {
+                        SensitivityObligation::Nonzero {
+                            operand: NonzeroOperand::Coordinate(0),
+                        } => {
+                            let input = graph.term(Operator::Free(coordinate.into()), &[])?;
+                            graph.nonzero_context(&[(0, input)])?;
+                        }
+                        SensitivityObligation::Nonzero {
+                            operand: NonzeroOperand::FixedInput(key),
+                        } => {
+                            if !matches!(
+                                self.declarations.get(key),
+                                Some(crate::Declaration::Input { .. })
+                            ) {
+                                return Err(SensitivityError::Coordinates);
+                            }
+                            let input = graph.term(Operator::Free(key.clone()), &[])?;
+                            graph.nonzero_context_named(&[(
+                                format!("bindings:sensitivity:nonzero:fixed:{key}"),
+                                input,
+                            )])?;
+                        }
+                        SensitivityObligation::Nonzero { .. } => {
+                            return Err(SensitivityError::Coordinates);
+                        }
+                        _ => {}
+                    }
                 }
                 let old = previous.declarations().cas()?;
                 let witness = previous

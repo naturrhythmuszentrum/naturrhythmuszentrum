@@ -13,8 +13,8 @@ use crate::{CheckedOperation, Heap};
 use nrz_bindings::readings::algebra::{Fault, FaultKind, Location, limits::BudgetKind};
 use nrz_bindings::{
     BindingSymbols, Budget, CheckedLocalChain, CheckedSensitivity, LocalUnaryMember,
-    ManagedInventory, ManagedSymbol, QuantitySymbol, SensitivityKernel, SensitivityRecipe,
-    UnaryPairHeader, UnaryPairSymbols,
+    ManagedInventory, ManagedSymbol, NonzeroOperand, QuantitySymbol, SensitivityKernel,
+    SensitivityObligation, SensitivityRecipe, UnaryPairHeader, UnaryPairSymbols,
 };
 use nrz_scalar::{ArithmeticContext, ArithmeticFailure, Enclosure, Finite};
 use std::rc::Rc;
@@ -31,16 +31,16 @@ pub use continuation::{
 enum NativeUnaryLaw {
     /// Existing binary64 outward Square and derivative schedules.
     Square,
+    /// Binary64 outward Reciprocal and shared-q derivative schedules.
+    Reciprocal,
 }
 
 impl NativeUnaryLaw {
-    /// Admit only member arms with a native schedule.
-    const fn for_member(member: LocalUnaryMember) -> Result<Self, UnaryPairError> {
+    /// Resolve each admitted member arm to its native schedule.
+    const fn for_member(member: LocalUnaryMember) -> Self {
         match member {
-            LocalUnaryMember::Square => Ok(Self::Square),
-            LocalUnaryMember::Reciprocal => {
-                Err(UnaryPairError::Loan(LoanError::UnsupportedContract))
-            }
+            LocalUnaryMember::Square => Self::Square,
+            LocalUnaryMember::Reciprocal => Self::Reciprocal,
         }
     }
 
@@ -55,6 +55,14 @@ impl NativeUnaryLaw {
             {
                 Ok(Self::Square)
             }
+            crate::binding::NativeRecipe::Kernel(contract)
+                if matches!(
+                    contract.recipe,
+                    crate::kernels::contract::Recipe::Elementwise(crate::Elementwise::Reciprocal)
+                ) =>
+            {
+                Ok(Self::Reciprocal)
+            }
             _ => Err(UnaryPairError::Loan(LoanError::UnsupportedContract)),
         }
     }
@@ -63,12 +71,21 @@ impl NativeUnaryLaw {
     const fn member(self) -> LocalUnaryMember {
         match self {
             Self::Square => LocalUnaryMember::Square,
+            Self::Reciprocal => LocalUnaryMember::Reciprocal,
         }
     }
 
     /// Bind the native law to the checked original operation, not a symbol name.
     fn matches(self, operation: &CheckedOperation) -> bool {
         Self::for_operation(operation).is_ok_and(|law| law == self)
+    }
+
+    /// Existing application admission sees the selected native member, not a Square default.
+    const fn function(self) -> crate::Elementwise {
+        match self {
+            Self::Square => crate::Elementwise::Square,
+            Self::Reciprocal => crate::Elementwise::Reciprocal,
+        }
     }
 
     /// Evaluate all six readings through the selected outward member law.
@@ -81,10 +98,13 @@ impl NativeUnaryLaw {
         cell: usize,
         context: &ArithmeticContext,
     ) -> Result<[f64; 6], UnaryPairNumericalError> {
-        match self {
-            Self::Square => square_readings(center, total, error, identity_seed, cell, context),
-        }
+        unary_readings(self, center, total, error, identity_seed, cell, context)
     }
+}
+
+/// A root uses its checked source; a continuation uses its published predecessor.
+fn coordinate_key(source: &QuantitySymbol, coordinate: &QuantitySymbol) -> &'static str {
+    if source == coordinate { "x" } else { "s" }
 }
 
 /// A checked value request, original coordinate use and sealed derivative association.
@@ -115,30 +135,28 @@ impl UnaryPairRequest {
         symbolic
             .work(1, Location::new("unary pair request entry"))
             .map_err(UnaryPairError::from)?;
-        let law = NativeUnaryLaw::for_member(symbols.member())?;
+        let law = NativeUnaryLaw::for_member(symbols.member());
         if !law.matches(&value.operation) {
             return Err(UnaryPairError::Authority);
         }
-        let (proof, context) = match law {
-            NativeUnaryLaw::Square => (
-                crate::statistics::check_square_pair(
-                    &value.operation,
-                    symbols.coordinate().descriptor(),
-                    symbols.identity_seed(),
-                )
-                .map_err(ApplicationError::from)?,
-                crate::statistics::square_pair_context(
-                    &value.operation,
-                    symbols.coordinate().descriptor(),
-                    symbols.identity_seed(),
-                )
-                .map_err(ApplicationError::from)?,
-            ),
-        };
+        let proof = crate::statistics::check_unary_pair(
+            &value.operation,
+            symbols.coordinate().descriptor(),
+            symbols.identity_seed(),
+            law.member(),
+            coordinate_key(symbols.source(), symbols.coordinate()),
+        )
+        .map_err(ApplicationError::from)?;
+        let context = crate::statistics::unary_pair_context(
+            &value.operation,
+            symbols.coordinate().descriptor(),
+            symbols.identity_seed(),
+        )
+        .map_err(ApplicationError::from)?;
         let chain = context
             .start_local_derivative_chain(
                 proof,
-                if symbols.identity_seed() { "x" } else { "s" },
+                coordinate_key(symbols.source(), symbols.coordinate()),
                 &nrz_bindings::LimitsOverride::default(),
                 symbolic,
             )
@@ -486,22 +504,47 @@ fn authenticate_proof(
         NativeUnaryLaw::Square if request.symbols.identity_seed() => {
             SensitivityKernel::Square { coordinate: 0 }
         }
-        NativeUnaryLaw::Square => SensitivityKernel::Zero,
+        NativeUnaryLaw::Reciprocal if request.symbols.identity_seed() => {
+            SensitivityKernel::PairedReciprocal { coordinate: 0 }
+        }
+        NativeUnaryLaw::Square | NativeUnaryLaw::Reciprocal => SensitivityKernel::Zero,
     };
     let expected = nrz_bindings::PairingWitness::sensitivity(output, coordinate)
         .map_err(|_| UnaryPairError::Authority)?;
     let paired = proof.entries();
     let recipe = match law {
         NativeUnaryLaw::Square => SensitivityRecipe::Square,
+        NativeUnaryLaw::Reciprocal => SensitivityRecipe::Reciprocal,
     };
+    let obligations_match = match law {
+        NativeUnaryLaw::Square => proof.obligations().is_empty(),
+        NativeUnaryLaw::Reciprocal => {
+            let expected_operand = if request.symbols.identity_seed() {
+                NonzeroOperand::Coordinate(0)
+            } else {
+                NonzeroOperand::FixedInput(String::from("x"))
+            };
+            proof.obligations()
+                == [SensitivityObligation::Nonzero {
+                    operand: expected_operand,
+                }]
+        }
+    };
+    // The proof's inputs name only the differentiated coordinate, so a fixed
+    // operand's own declaration is matched with the checked operation here.
+    let fixed_operand_matches = request.symbols.identity_seed()
+        || proof.declarations().checked("x").is_ok_and(|operand| {
+            operand.descriptor() == request.value.operation.inputs()[0].descriptor()
+        });
     if proof.recipe() != recipe
+        || !fixed_operand_matches
         || request.chain.descriptor() != &output.coherent()
         || request.chain.pairing() != &expected
         || proof.originals().len() != 1
         || proof.coordinates().len() != 1
         || proof.inputs() != std::slice::from_ref(coordinate)
         || proof.outputs() != std::slice::from_ref(&output.coherent())
-        || !proof.obligations().is_empty()
+        || !obligations_match
         || paired.len() != 1
         || paired[0].kernel() != kernel
         || paired[0].pairing() != &expected
@@ -589,10 +632,11 @@ impl Heap {
         }
     }
 
-    /// Check the exact source, seed, demand and request-local metadata before native reservation.
+    /// Check the request against sealed handles and the caller's budget before reservation.
     #[expect(
         clippy::type_complexity,
-        reason = "the result is one checked general request plan"
+        clippy::too_many_lines,
+        reason = "the private tuple and admission checks form one checked general request plan"
     )]
     pub(super) fn prepare_unary_pair(
         &self,
@@ -608,33 +652,12 @@ impl Heap {
         UnaryPairError,
     > {
         let identity = account.identity;
-        self.prepare_unary_pair_inner(request, identity, &mut account.ledger)
-    }
-
-    /// Check the request against the sealed chain handles and the caller's budget.
-    #[expect(
-        clippy::type_complexity,
-        clippy::too_many_lines,
-        reason = "the private tuple and admission checks form one checked general request plan"
-    )]
-    fn prepare_unary_pair_inner(
-        &self,
-        request: &UnaryPairRequest,
-        identity: u64,
-        budget: &mut Budget,
-    ) -> Result<
-        (
-            Vec<bool>,
-            [bool; 2],
-            Vec<GeneralChannelGeometry>,
-            Vec<ExternalPinSelection>,
-        ),
-        UnaryPairError,
-    > {
+        let budget = &mut account.ledger;
         budget.with_work_phase(super::FAMILY, "unary pair admission", |budget| {
-            let borrowed = prepared::Request::from(&request.value);
+            let law = NativeUnaryLaw::for_member(request.symbols.member());
+            let mut borrowed = prepared::Request::from(&request.value);
+            borrowed.expected = crate::KernelKind::Elementwise(law.function());
             contract::check(self, &borrowed, identity, super::chain::Input::Host, budget)?;
-            let law = NativeUnaryLaw::for_member(request.symbols.member())?;
             if !law.matches(&request.value.operation) {
                 return Err(UnaryPairError::Authority);
             }
@@ -644,11 +667,7 @@ impl Heap {
                 .authenticate_native_pair(
                     None,
                     None,
-                    if request.symbols.identity_seed() {
-                        "x"
-                    } else {
-                        "s"
-                    },
+                    coordinate_key(request.symbols.source(), request.symbols.coordinate()),
                     budget,
                 )
                 .map_err(handoff_error)?;
@@ -752,8 +771,13 @@ impl Heap {
     }
 }
 
-/// A successful selected cell holds six separate numerical readings in declaration order.
-fn square_readings(
+/// A selected member returns six readings after one value and partial schedule.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the shared six-channel schedule stays in one ordered path"
+)]
+fn unary_readings(
+    law: NativeUnaryLaw,
     center: f64,
     total: f64,
     error: f64,
@@ -773,7 +797,7 @@ fn square_readings(
     let whole = crate::kernels::nonlinear::evaluate_selected(
         center,
         nrz_accuracy::Nonnegative::new(total).map_err(|_| UnaryPairNumericalError::HostReading)?,
-        crate::Elementwise::Square,
+        law.function(),
         cell,
         context,
     )
@@ -781,39 +805,72 @@ fn square_readings(
     let nominal = crate::kernels::nonlinear::evaluate_selected(
         center,
         nrz_accuracy::Nonnegative::new(error).map_err(|_| UnaryPairNumericalError::HostReading)?,
-        crate::Elementwise::Square,
+        law.function(),
         cell,
         context,
     )
     .map_err(UnaryPairNumericalError::Value)?;
+    let reciprocal_boxes = if law == NativeUnaryLaw::Reciprocal {
+        Some((
+            reciprocal_box(center, total, cell, context)?,
+            reciprocal_box(center, error, cell, context)?,
+        ))
+    } else {
+        None
+    };
     let value_error = nominal.total;
     let value_total = whole.total.max(value_error);
+    // Even a fixed seed checks the selected partial. A nonfinite q² is a
+    // conservative derivative-channel refusal before its zero seed is published.
+    let reciprocal_partials = reciprocal_boxes
+        .map(|(whole_box, nominal_box)| {
+            Ok::<_, UnaryPairNumericalError>((
+                reciprocal_partial(whole_box, context)?,
+                reciprocal_partial(nominal_box, context)?,
+            ))
+        })
+        .transpose()?;
     if !identity_seed {
         return Ok([whole.center, value_total, value_error, 0.0, 0.0, 0.0]);
     }
-    let singleton = Enclosure::new(center, center).map_err(UnaryPairNumericalError::Derivative)?;
-    let twice = Enclosure::new(2.0, 2.0).map_err(UnaryPairNumericalError::Derivative)?;
-    let box_for = |radius| -> Result<Enclosure<f64>, UnaryPairNumericalError> {
-        let bound = Enclosure::new(radius, radius).map_err(UnaryPairNumericalError::Derivative)?;
-        let lower = singleton
-            .sub(bound, context)
-            .map_err(UnaryPairNumericalError::Derivative)?
-            .lower()
-            .get();
-        let upper = singleton
-            .add(bound, context)
-            .map_err(UnaryPairNumericalError::Derivative)?
-            .upper()
-            .get();
-        Enclosure::new(lower, upper).map_err(UnaryPairNumericalError::Derivative)
+    let (derivative, derivative_nominal, candidate) = match law {
+        NativeUnaryLaw::Square => {
+            let singleton =
+                Enclosure::new(center, center).map_err(UnaryPairNumericalError::Derivative)?;
+            let twice = Enclosure::new(2.0, 2.0).map_err(UnaryPairNumericalError::Derivative)?;
+            let box_for = |radius| -> Result<Enclosure<f64>, UnaryPairNumericalError> {
+                let bound =
+                    Enclosure::new(radius, radius).map_err(UnaryPairNumericalError::Derivative)?;
+                let lower = singleton
+                    .sub(bound, context)
+                    .map_err(UnaryPairNumericalError::Derivative)?
+                    .lower()
+                    .get();
+                let upper = singleton
+                    .add(bound, context)
+                    .map_err(UnaryPairNumericalError::Derivative)?
+                    .upper()
+                    .get();
+                Enclosure::new(lower, upper).map_err(UnaryPairNumericalError::Derivative)
+            };
+            let derivative = twice
+                .mul(box_for(total)?, context)
+                .map_err(UnaryPairNumericalError::Derivative)?;
+            let nominal = twice
+                .mul(box_for(error)?, context)
+                .map_err(UnaryPairNumericalError::Derivative)?;
+            let candidate =
+                Finite::new(2.0 * center).map_err(UnaryPairNumericalError::Derivative)?;
+            (derivative, nominal, candidate)
+        }
+        NativeUnaryLaw::Reciprocal => {
+            let (derivative, nominal) =
+                reciprocal_partials.ok_or(UnaryPairNumericalError::HostReading)?;
+            let q = 1.0 / center;
+            let candidate = Finite::new(-(q * q)).map_err(UnaryPairNumericalError::Derivative)?;
+            (derivative, nominal, candidate)
+        }
     };
-    let derivative = twice
-        .mul(box_for(total)?, context)
-        .map_err(UnaryPairNumericalError::Derivative)?;
-    let derivative_nominal = twice
-        .mul(box_for(error)?, context)
-        .map_err(UnaryPairNumericalError::Derivative)?;
-    let candidate = Finite::new(2.0 * center).map_err(UnaryPairNumericalError::Derivative)?;
     let derivative_error = derivative_nominal
         .displacement_from(candidate, context)
         .map_err(UnaryPairNumericalError::Derivative)?
@@ -831,6 +888,60 @@ fn square_readings(
         derivative_total,
         derivative_error,
     ])
+}
+
+/// Form the represented box outward and discharge the native zero-separation check.
+fn reciprocal_box(
+    center: f64,
+    radius: f64,
+    cell: usize,
+    context: &ArithmeticContext,
+) -> Result<Enclosure<f64>, UnaryPairNumericalError> {
+    let domain = || {
+        UnaryPairNumericalError::Value(crate::KernelError::Domain {
+            function: crate::Elementwise::Reciprocal,
+            entry: cell,
+            reason: crate::DomainReason::ZeroInDivisor,
+        })
+    };
+    if center.abs() <= radius {
+        return Err(domain());
+    }
+    let point = Enclosure::new(center, center)
+        .map_err(|cause| UnaryPairNumericalError::Value(cause.into()))?;
+    let bound = Enclosure::new(radius, radius)
+        .map_err(|cause| UnaryPairNumericalError::Value(cause.into()))?;
+    let lower = point
+        .sub(bound, context)
+        .map_err(|cause| UnaryPairNumericalError::Value(cause.into()))?
+        .lower()
+        .get();
+    let upper = point
+        .add(bound, context)
+        .map_err(|cause| UnaryPairNumericalError::Value(cause.into()))?
+        .upper()
+        .get();
+    let working = Enclosure::new(lower, upper)
+        .map_err(|cause| UnaryPairNumericalError::Value(cause.into()))?;
+    if lower <= 0.0 && upper >= 0.0 {
+        return Err(domain());
+    }
+    Ok(working)
+}
+
+/// Share q=1/u between the value law and its outward local partial −q².
+fn reciprocal_partial(
+    input: Enclosure<f64>,
+    context: &ArithmeticContext,
+) -> Result<Enclosure<f64>, UnaryPairNumericalError> {
+    let one = Enclosure::new(1.0, 1.0).map_err(UnaryPairNumericalError::Derivative)?;
+    let q = one
+        .div(input, context)
+        .map_err(UnaryPairNumericalError::Derivative)?;
+    let q_squared = q
+        .square(context)
+        .map_err(UnaryPairNumericalError::Derivative)?;
+    Ok(q_squared.negated())
 }
 
 impl OwnedUnaryPair {
@@ -869,7 +980,7 @@ impl OwnedUnaryPair {
             .as_ref()
             .map(|pin| pin.historical_reader(account))
             .transpose()?;
-        let law = NativeUnaryLaw::for_member(self.request.symbols.member())?;
+        let law = NativeUnaryLaw::for_member(self.request.symbols.member());
         for cell in 0..self.request.value.destination.extent.rows() {
             if !self.loan.root_selected(cell)? {
                 continue;
