@@ -8,7 +8,7 @@ Prefer Work tariffs that price the mathematical and symbolic structure of a requ
 
 **Decision (Shared policy and complete pilot scope)** · `dec:nrz:work-observation-scope`
 
-The prospective rule is (`rule:nrz:new-route-work-choice`). This design settles the shared policy and general native admission pilot of (`proposal:nrz:abstract-work-new-routes`), (`proposal:nrz:abstract-work-native-pilot`), with the complete root pilot in (`sec:nrz:work-observation-root`) and the complete cache pilot in (`sec:nrz:work-observation-cache`), followed by the scoped source substitution migration in (`sec:nrz:work-observation-substitution`) and the scalar pi and literal migration in (`sec:nrz:work-observation-scalar-pi-literal`), followed by the scalar kernel migration in (`sec:nrz:work-observation-scalar-kernel`) and scalar phase migration in (`sec:nrz:work-observation-scalar-phase`), followed by the scalar sine/cosine migration in (`sec:nrz:work-observation-scalar-sincos`) and checked phase evidence in (`sec:nrz:work-observation-phase-evidence`). The general handback and filled-closure migration is settled in (`sec:nrz:work-observation-publication-closure`). The joint relation replay migration is settled in (`sec:nrz:work-observation-joint-replay`). The formal series migration is settled in (`sec:nrz:work-observation-series`). Numerical-input and named-point migration is settled in (`sec:nrz:work-observation-numerical-input`). Fibre and future-ray receipt migration is settled in (`sec:nrz:work-observation-fibre-receipts`). Policy matching is settled in (`sec:nrz:work-observation-policy-matching`). Scale evidence is settled in (`sec:nrz:work-observation-scale-evidence`). Proof inventories are settled in (`sec:nrz:work-observation-proof-inventories`). Structural definedness is settled in (`sec:nrz:work-observation-defined-total`). Local derivation is settled in (`sec:nrz:work-observation-local-derivation`). Scale-root reuse is settled in (`sec:nrz:work-observation-scale-roots`). Scalar decision bindings are settled in (`sec:nrz:work-observation-decision-bindings`). Axis decisions are settled in (`sec:nrz:work-observation-decision-axes`). Physical coordinate and lattice decisions are settled in (`sec:nrz:work-observation-decision-lattice`). Symbol, parameter and selected-reading admission is settled in (`sec:nrz:work-observation-bindings-admission`). Original physical declarations and LC correspondence are settled in (`sec:nrz:work-observation-lc-omega`). Closed trigonometric lowering is settled in (`sec:nrz:work-observation-trig-lowering`). Exact enclosure preparation adapters are settled in (`sec:nrz:work-observation-enclosure-adapters`). Sensitivity coverage lookup is settled in (`sec:nrz:work-observation-sensitivity-coverage`). Physical checker and declaration memo charges are retained pending an effort envelope in (`sec:nrz:work-observation-checker-memo`). Core physical-reading helper tariffs and their deferred boundaries are specified in (`sec:nrz:work-observation-readings-core`). Reciprocal discovery and coordinate-key tariffs are specified in (`sec:nrz:work-observation-readings-reciprocal`). Phasor and spectral helper charges are retained as request-derived schedules, with open effort qualifications, in (`sec:nrz:work-observation-readings-phasor`) and (`sec:nrz:work-observation-readings-spectral`), completing the inventory of 86 direct Work sites across 38 files in crates/bindings/src/readings. It selects mirroring beside Work from (`open:nrz:layout-accounting-work-options`). Implementation and migration proceed continuously in parallel with LC closing under (`dec:nrz:backlog-work-observation-order`); the prospective per-route choice applies from adoption. These are tariff and observation decisions, not an implementation claim or a new numerical law.
+The prospective rule is (`rule:nrz:new-route-work-choice`). This design settles the shared policy and general native admission pilot of (`proposal:nrz:abstract-work-new-routes`), (`proposal:nrz:abstract-work-native-pilot`), with the complete root pilot in (`sec:nrz:work-observation-root`) and the complete cache pilot in (`sec:nrz:work-observation-cache`), followed by the scoped source substitution migration in (`sec:nrz:work-observation-substitution`) and the scalar pi and literal migration in (`sec:nrz:work-observation-scalar-pi-literal`), followed by the scalar kernel migration in (`sec:nrz:work-observation-scalar-kernel`) and scalar phase migration in (`sec:nrz:work-observation-scalar-phase`), followed by the scalar sine/cosine migration in (`sec:nrz:work-observation-scalar-sincos`) and checked phase evidence in (`sec:nrz:work-observation-phase-evidence`). The general handback and filled-closure migration is settled in (`sec:nrz:work-observation-publication-closure`). The joint relation replay migration is settled in (`sec:nrz:work-observation-joint-replay`). The formal series migration is settled in (`sec:nrz:work-observation-series`). Numerical-input and named-point migration is settled in (`sec:nrz:work-observation-numerical-input`). Fibre and future-ray receipt migration is settled in (`sec:nrz:work-observation-fibre-receipts`). Policy matching is settled in (`sec:nrz:work-observation-policy-matching`). Scale evidence is settled in (`sec:nrz:work-observation-scale-evidence`). Proof inventories are settled in (`sec:nrz:work-observation-proof-inventories`). Structural definedness is settled in (`sec:nrz:work-observation-defined-total`). Local derivation is settled in (`sec:nrz:work-observation-local-derivation`). Scale-root reuse is settled in (`sec:nrz:work-observation-scale-roots`). Scalar decision bindings are settled in (`sec:nrz:work-observation-decision-bindings`). Axis decisions are settled in (`sec:nrz:work-observation-decision-axes`). Physical coordinate and lattice decisions are settled in (`sec:nrz:work-observation-decision-lattice`). Symbol, parameter and selected-reading admission is settled in (`sec:nrz:work-observation-bindings-admission`). Original physical declarations and LC correspondence are settled in (`sec:nrz:work-observation-lc-omega`). Closed trigonometric lowering is settled in (`sec:nrz:work-observation-trig-lowering`). Exact enclosure preparation adapters are settled in (`sec:nrz:work-observation-enclosure-adapters`). Sensitivity coverage lookup is settled in (`sec:nrz:work-observation-sensitivity-coverage`). Physical checker and declaration memo charges are retained pending an effort envelope in (`sec:nrz:work-observation-checker-memo`). Core physical-reading helper tariffs and their deferred boundaries are specified in (`sec:nrz:work-observation-readings-core`). Reciprocal discovery and coordinate-key tariffs are specified in (`sec:nrz:work-observation-readings-reciprocal`). Phasor and spectral helper charges are retained as request-derived schedules, with open effort qualifications, in (`sec:nrz:work-observation-readings-phasor`) and (`sec:nrz:work-observation-readings-spectral`), completing the inventory of 86 direct Work sites across 38 files in crates/bindings/src/readings. LC relation core tariffs are specified in (`sec:nrz:work-observation-lc-relation-core`), with retained clock-refinement and witness schedules in (`sec:nrz:work-observation-lc-relation-clock-refinement`). It selects mirroring beside Work from (`open:nrz:layout-accounting-work-options`). Implementation and migration proceed continuously in parallel with LC closing under (`dec:nrz:backlog-work-observation-order`); the prospective per-route choice applies from adoption. These are tariff and observation decisions, not an implementation claim or a new numerical law.
 
 ## Choice, composition and bounds · `sec:nrz:work-observation-policy`
 
@@ -1312,6 +1312,106 @@ Frequency construction has a concrete private-budget path: frequency.rs::new cal
 Overlap remains phase-specific. crates/bindings/tests/integration/spectral.rs:33 separates 19,441 law-check Work from 432,355 construction Work; reciprocal recipe construction does not occur inside that separate law check. crates/matrix/src/testing/spectral/outputs.rs:140,143,285,289 reaches core projection helpers, including the single-coordinate rise from zero to two. Its eight component and twelve overlap projections add 40 local Work to the output construction pinned at 502,180 in crates/matrix/tests/conformance/spectral_publication.rs:231 and crates/matrix/tests/integration/spectral_publication.rs:32. The component rows at conformance/spectral_publication.rs:302, the overlap rows at :304-309 and the overlap sum 273,592 at :336 move with it. crates/matrix/tests/integration/lc_acceptance/root_work.rs:19,43 and angular_frequency/costs.rs:22 move only through reached core or reciprocal preparation phases under (`sec:nrz:work-observation-readings-core`) and (`sec:nrz:work-observation-readings-reciprocal`). Native derivation, lookup, warm reuse and numerical execution remain separately controlled. The law/construction distinction is also documented in docs/design/lc-work-charges.md:991, owned by templates/docs/design/lc-work-charges.md.j2. These are reconciliation leads, not an exhaustive transitive pin census or newly measured totals.
 
 A fixed 27-name array would make the connected inventory storage explicit without changing its symbolic debit. Shared-identity comparison fast paths could independently avoid deep equality work while retaining the complete fallback. Keeping the current implementation preserves existing refusal schedules and avoids combining allocation refactoring with this retained-conformance record.
+
+## LC relation core · `sec:nrz:work-observation-lc-relation-core`
+
+**Decision (LC relation core scope)** · `dec:nrz:work-observation-lc-relation-core-scope`
+
+The 19-file core slice contains 42 direct Work sites. All use the supplied cumulative Budget and the location "autonomous LC relation". All installed debits are one unit per reached entry or visit. Three sites change under the two tariffs below; the other 39 remain. There are no direct condition calls. forward/box_coverage.rs:57 uses size_of only for retained bytes. The three fresh budgets in interval.rs:117,119,135 are test-only. This design changes no installed Work figure.
+
+|Source relative to crates/bindings/src/lc_relation|Direct debit sites and containing functions|
+|--------------------------------------------------|-------------------------------------------|
+|mod.rs|174 (new); 252 (new); 259 (new)|
+|attempt.rs|71 (attempt_pairs_cover)|
+|calibration.rs|34 (new); 91 (check); 102 (positive); 115 (positive_bounds); 135 (intersect); 178 (clip_interval)|
+|capacitance.rs|200 (bounds)|
+|capacitance/admit.rs|13 (inputs); 24 (inputs)|
+|element.rs|101 (new); 108 (new); 207 (check_witness)|
+|element/project.rs|20 (cover); 24 (cover); 73 (witness); 109 (bounds)|
+|energy.rs|81 (new); 170 (check_witness); 318 (witness)|
+|energy/project.rs|17 (cover)|
+|forward/rectangle.rs|142 (collect_slots); 148 (collect_slots); 167 (bounds)|
+|horizon.rs|104 (forward_horizon); 129 (calibrated); 302 (new)|
+|impossible.rs|49 (impossible_pair); 158 (input); 172 (exact_time); 197 (lift)|
+|inclusion.rs|42 (refinement_inputs); 59 (refinement_inputs); 115 (contained)|
+|interval.rs|25 (new); 49 (exact); 80 (contains)|
+|measurement_impossible.rs|153 (check); 167 (check)|
+|forward.rs|No direct Work debit.|
+|forward/box_coverage.rs|No direct Work debit.|
+|quantity.rs|No direct Work debit.|
+|storage.rs|No direct Work debit.|
+
+**Decision (LC relation core tariffs)** · `dec:nrz:work-observation-lc-relation-core-tariffs`
+
+Under (`prin:nrz:work-symbolic-abstraction`) and (`rule:nrz:work-independent-of-global-state`), LcRelation::refinement_inputs replaces inclusion.rs:42,59 with one checked atomic tariff 1+P+N, where P=self.inputs().len() and N=refined.inputs().len(). Pay before epoch comparison, reservation and traversal. Keep every reached contained entry at inclusion.rs:115 and its endpoint ordered children under (`dec:nrz:work-observation-composition`). If K candidates were reached in the installed schedule, the local successful-budget delta is P+N-K. For P=N=1 and one candidate the rise is one. An epoch refusal still pays the whole new outer tariff; with P=N=8 its rise is 16. Exhaustion retains already paid prefixes and never partially pays the new tariff.
+
+The input helper at impossible.rs:158 replaces its per-visited-input debit with one checked atomic 1+N at each reached lookup entry, where N=relation.inputs().len(). Keep exact_time, lift, pi checking, integer validation, endpoint arithmetic and retained-byte checks charged. A lookup previously visiting k entries changes by 1+N-k. With N=1 a first-position hit rises from one to two. Do not prepay lookups that an earlier refusal prevents.
+
+|Reached lookup|Trigger and preserved preceding work|Local delta|
+|--------------|------------------------------------|-----------|
+|First Time|Valid pair indices; first exact_time entry|1+N-k1|
+|Second Time|First exact timestamp accepted; second exact_time entry|1+N-k2|
+|First Phase|Equal timestamps and successful pi check; first lift reaches input|1+N-k3|
+|Second Phase|First lift succeeds; second lift reaches input|1+N-k4|
+
+**Decision (LC relation core effort envelopes)** · `dec:nrz:work-observation-lc-relation-core-envelopes`
+
+Inclusion visits at most P*N candidates and retains at most P counterpart indices. Each lookup visits at most N inputs. Quantity discrimination and index storage are bounded local leaves; contained remains a charged child, including descriptor comparison and endpoint order. The envelope must also account for supplied epoch text and constant/descriptor payloads, selected interval copying, temporary residence and cleanup. Finite outer counts alone do not prove fixed-size rational or expression copies. storage.rs computes rational, constant and retained allowances; those estimates and graph metadata are not allocator-wide peak bounds. quantity.rs descriptor construction remains a transitive private-budget lead. Retain all concrete storage checks. A quantity-indexed candidate list or shared-identity comparison fast path can improve implementation without changing symbolic tariffs or first-match semantics.
+
+**Requirement (LC relation core migration evidence)** · `req:nrz:work-observation-lc-relation-core-evidence`
+
+Implement through (`step:nrz:backlog-work-lc-relation-core-pilot`). The five production forwarding calls are clock_refinement/inclusion.rs:43,74,108 and clock_refinement/inclusion/calibrated.rs:22,50. Their wrapper entries, nominal/sample checks and finish phases remain charged. Distinguish inclusion or impossibility construction from later attempt ledgers that only retain supplied certificates. Complete successful and refused caller measurements on the implementing parent; the formulas above are local deltas, not replacement complete-Work totals. Test exact and one-below admission with prior spend, first/last/missing matches, epoch refusal, P=N=1, and all four lookup stopping points. Preserve semantic/refusal/transfer equivalence and finite-schedule/storage/observation-disabled equivalence.
+
+The cumulative inclusion boundary in crates/bindings/tests/integration/lc_relation/timing/clock_refinement/work.rs:165-171 measures the operation and tests measured+17 versus measured+16 after 17 prior Work. The same dynamic form covers inclusion at crates/bindings/tests/integration/lc_relation/timing/clock_refinement/independent.rs:261-265, crates/bindings/tests/integration/lc_relation/timing/calibrated_future/refinement.rs:201 and crates/matrix/tests/integration/lc_relation/pairs/timing_horizon/refinement.rs:75-79. Preserve all four dynamic boundaries. The epoch refusal in crates/matrix/tests/integration/lc_relation/pairs/refinement/failures.rs:116 is a small-prefix rise control. Documentation reconciliation belongs to templates/crates/bindings/README.md.j2, templates/crates/matrix/README.md.j2 and templates/docs/design/lc-work-charges.md.j2; no complete-Work literal is replaced by this design.
+
+The standard matrix pairs fixture in crates/matrix/tests/integration/lc_relation/pairs/support.rs:9 has seven inputs, or eight with InitialPhase. The refinement/support.rs:23 added-observation path appends two inputs, so its successful pairs are (7,7), (8,8), (7,9) and (8,10). In original order K=P(P+1)/2, giving local deltas -14, -20, -12 and -18 respectively. The changed-epoch (8,8) case instead reaches K=0 and rises by 16. The dropped-input case at refinement/failures.rs:125 has (8,7) and refuses only at its last original input, after K=35, for a local delta of -20. The weaker-radius case at :104 has (8,8), refuses at its third original input after K=11 and rises by 5. Preserve each refusal position and cause. The bindings clock_refinement/support.rs:11,55 fixtures each have five inputs, or six with InitialPhase; unchanged-order successful (5,5) and (6,6) cases have deltas -5 and -9. These calculations concern reached core phases, not the complete wrapper or solving ledger.
+
+For the matrix refinement/failures.rs:20 impossible_pair fixture, N=10 and the four reached positions are 2,10,3,9, so the lookup deltas are 9,1,8,2, totaling 20. The prior inclusion is (8,10). Invalid observation indices reach no lookup; unequal exact times reach at most the two Time lookups; failed pi checking reaches no Phase lookup. Whole-operation refusal boundaries must still be measured because a reduced budget can change which child is reached.
+
+|Direct test caller file|Call lines|
+|-----------------------|----------|
+|crates/bindings/tests/integration/lc_relation/timing/amplitude/energy.rs|120|
+|crates/bindings/tests/integration/lc_relation/timing/calibrated_future/broad.rs|190, 223, 255|
+|crates/bindings/tests/integration/lc_relation/timing/calibrated_future/impossible.rs|110, 195, 259, 316|
+|crates/bindings/tests/integration/lc_relation/timing/calibrated_future/refinement.rs|15, 76, 133, 134, 149, 151, 163, 201, 202, 225, 233, 242, 250|
+|crates/bindings/tests/integration/lc_relation/timing/clock_refinement/impossible.rs|80, 82, 136, 139, 174, 177, 191, 219, 222, 272, 275|
+|crates/bindings/tests/integration/lc_relation/timing/clock_refinement/independent.rs|83, 159, 166, 176, 177, 205, 262, 264, 313|
+|crates/bindings/tests/integration/lc_relation/timing/clock_refinement/refusals.rs|16, 33, 35, 42, 52, 60, 68, 69, 79, 92|
+|crates/bindings/tests/integration/lc_relation/timing/clock_refinement/work.rs|16, 52, 61, 94|
+|crates/bindings/tests/integration/lc_relation/timing/clock_refinement.rs|42, 129, 154, 246, 286|
+|crates/matrix/tests/integration/lc_relation/pairs/impossible.rs|42, 54|
+|crates/matrix/tests/integration/lc_relation/pairs/refinement/failures.rs|18, 20, 55, 104, 116, 125, 131|
+|crates/matrix/tests/integration/lc_relation/pairs/refinement.rs|23, 167, 225|
+|crates/matrix/tests/integration/lc_relation/pairs/roundtrip.rs|77|
+|crates/matrix/tests/integration/lc_relation/pairs/timing_horizon/calibrated/broad.rs|94|
+|crates/matrix/tests/integration/lc_relation/pairs/timing_horizon/calibrated.rs|35|
+|crates/matrix/tests/integration/lc_relation/pairs/timing_horizon/clock_refinement.rs|19, 81|
+|crates/matrix/tests/integration/lc_relation/pairs/timing_horizon/refinement.rs|41, 72, 78|
+
+## LC clock refinement and witnesses · `sec:nrz:work-observation-lc-relation-clock-refinement`
+
+**Decision (Clock refinement and witness scope)** · `dec:nrz:work-observation-lc-relation-clock-refinement-scope`
+
+The ten-file slice contains 28 direct Work sites, no direct condition calls, no size_of and no fresh Budget::new. All use the supplied cumulative Budget and "autonomous LC relation" location. Retain all 28 charges with zero local Work delta. Entries and visits debit one, except clock_refinement/attempt.rs:226, which debits max(1,cycles.len()), and witness.rs:132, which debits the larger supplied epoch byte length. The following table identifies every site; zero-debit forwarding files do not imply that their descendants are prepaid.
+
+|Source relative to crates/bindings/src/lc_relation|Direct debit sites and containing functions|
+|--------------------------------------------------|-------------------------------------------|
+|clock_refinement.rs|No direct Work debit.|
+|clock_refinement/attempt.rs|226 (attempt); 268 (validate)|
+|clock_refinement/attempt/calibrated.rs|No direct Work debit.|
+|clock_refinement/attempt/impossible.rs|86 (complete); 99 (complete)|
+|clock_refinement/attempt/measurement.rs|62 (complete); 80 (complete)|
+|clock_refinement/check.rs|48 (product); 61 (order)|
+|clock_refinement/inclusion.rs|40 (refinement_inputs); 71 (refinement_inputs); 105 (refinement_inputs); 189 (nominals); 194 (nominals); 208 (contained); 225 (finish)|
+|clock_refinement/inclusion/calibrated.rs|19 (refinement_inputs); 44 (refinement_inputs); 87 (samples); 92 (samples)|
+|witness.rs|96 (check_witness); 130 (recheck_inputs_for); 132 (recheck_inputs_for); 157 (check_inputs); 235 (bytes); 239 (bytes)|
+|witness/check.rs|71 (quiescent); 91 (phases); 116 (positive)|
+
+**Decision (Clock refinement and witness envelopes)** · `dec:nrz:work-observation-lc-relation-clock-refinement-envelopes`
+
+Each inclusion wrapper pays its entry, invokes the core input-family child, then runs the applicable nominal-coordinate, timing, phase/sample and calibration containment checks before finish. The measurement wrapper first compares channels at clock_refinement/inclusion/calibrated.rs:45, so a channel refusal pays only its entry and reaches no core tariff. Preserve this order and these refusal prefixes. Ordinary attempts validate source identity and retained payload, pay the proposed cycle-count phase, preserve rational prefix identity, solve through the selected cover, and check product/horizon containment. Certified-empty attempts retain independently checked contradiction evidence rather than replaying impossible_pair. Their local budgets therefore do not acquire a construction delta merely because the certificate producer changes.
+
+Witness checking retains original equations and per-input checks. Rechecking inputs pays entry and max(old_epoch.len(),new_epoch.len()) before epoch comparison. LcValues::bytes charges fixed physical fields and requested observations; observations.capacity() contributes only to byte allowance, not Work. Rational starts_with comparisons, nested witness/certificate clones and exact-expression payloads remain effort qualifications. Count bounds and graph/metadata estimates do not establish allocator-wide peak residence or cleanup bounds. Preserve exact arithmetic children and retained-payload scopes. Shared-identity comparison fast paths may avoid deep comparisons where existing immutable identity suffices, while preserving symbolic debits and semantic acceptance.
 
 ## Later pilot outlines · `sec:nrz:work-observation-later-pilots`
 
