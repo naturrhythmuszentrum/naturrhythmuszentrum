@@ -568,11 +568,56 @@ mod tests {
     use super::{CheckedLocalChain, LocalUnaryMember};
     use crate::SensitivityError;
     use crate::sensitivity::SensitivityRecipe;
+    use crate::sensitivity::graph::Graph;
     use crate::{Context, Declaration, Descriptor, Evidence, ExponentPolicy, Registry};
 
     static OBSERVERS: Mutex<()> = Mutex::new(());
     static NOOP: LazyLock<tracing::Dispatch> =
         LazyLock::new(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new()));
+
+    /// Coverage keeps the same result and admission account with observation disabled.
+    /// ´test:unit:sensitivity-coverage-observation-equivalence´
+    #[test]
+    fn sensitivity_coverage_observation_equivalence() -> Result<(), Box<dyn std::error::Error>> {
+        fn run() -> Result<(u64, u64), Box<dyn std::error::Error>> {
+            let builder = builder()?;
+            let original = builder.parse("coverage observation", "x^2")?;
+            let checked = builder.check(&original)?;
+            let mut graph = Graph::new(&builder, &LimitsOverride::default())?;
+            let before = graph.budget.usage().work;
+            let first = graph.cover(&checked.coordinates, &original.syntax)?;
+            let cold = graph.budget.usage().work - before;
+            let hit = graph.cover(&checked.coordinates, &original.syntax)?;
+            assert_eq!(first.root, hit.root);
+            Ok((cold, graph.budget.usage().work - before))
+        }
+
+        let _guard = OBSERVERS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        LazyLock::force(&NOOP);
+        let disabled = tracing::subscriber::with_default(
+            tracing::subscriber::NoSubscriber::default(),
+            || {
+                tracing::callsite::rebuild_interest_cache();
+                run()
+            },
+        )?;
+        let spans = Arc::new(Mutex::new(Vec::new()));
+        let enabled = tracing::subscriber::with_default(WorkObserver(Arc::clone(&spans)), || {
+            tracing::callsite::rebuild_interest_cache();
+            run()
+        })?;
+        assert_eq!(enabled, disabled);
+        assert!(
+            spans
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+                .any(|span| span.operation == "sensitivity coverage lookup")
+        );
+        Ok(())
+    }
 
     #[derive(Default)]
     struct WorkSpan {

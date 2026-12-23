@@ -235,12 +235,33 @@ impl<'a> Graph<'a> {
         expression: &Handle,
         provenance: &Handle,
     ) -> Result<CoveredInput, SensitivityError> {
-        for record in &self.covered {
-            self.budget
-                .work(1, Location::new("sensitivity coverage lookup"))?;
-            if &record.expression == expression && &record.provenance == provenance {
-                return Ok(record.input.clone());
-            }
+        let before = self.budget.usage().work;
+        let paid = self.budget.with_work_phase(
+            "bindings.sensitivity",
+            "sensitivity coverage lookup",
+            |budget| budget.work(3, Location::new("sensitivity coverage lookup")),
+        );
+        let found = if paid.is_ok() {
+            self.covered.iter().position(|record| {
+                &record.expression == expression && &record.provenance == provenance
+            })
+        } else {
+            None
+        };
+        let (compared, outcome) = match (&paid, found) {
+            (Err(_), _) => (0, "refused"),
+            (Ok(()), Some(index)) => (index + 1, "hit"),
+            (Ok(()), None) => (self.covered.len(), "miss"),
+        };
+        tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+            family = "bindings.sensitivity", operation = "sensitivity coverage lookup",
+            tariff_revision = 1_u64, phase = "lookup", action = "identity-comparison",
+            count = compared, unit = "comparisons",
+            interval_start = before, interval_end = self.budget.usage().work,
+            outcome, complete = true, loss = false);
+        paid?;
+        if let Some(record) = found.and_then(|index| self.covered.get(index)) {
+            return Ok(record.input.clone());
         }
         let root = self
             .cas
@@ -474,23 +495,76 @@ mod tests {
         let checked = builder.check(&original)?;
         let other = builder.parse("second source", "x + 1")?;
         let mut graph = Graph::new(&builder, &LimitsOverride::default())?;
+        for work in [0, 1, 2, 3] {
+            graph.budget = nrz_cas::limits::Budget::new(Limits {
+                work,
+                ..Limits::default()
+            })?;
+            let result = graph.cover(&checked.coordinates, &original.syntax);
+            assert!(result.is_err());
+            assert_eq!(graph.budget.usage().work, if work == 3 { 3 } else { 0 });
+            assert!(graph.covered.is_empty());
+        }
+        graph.budget = nrz_cas::limits::Budget::new(Limits::default())?;
         let first = graph.cover(&checked.coordinates, &original.syntax)?;
         let previous = graph.budget.usage().work;
         let repeated = graph.cover(&checked.coordinates, &original.syntax)?;
         assert_eq!(repeated.root, first.root);
-        assert_eq!(graph.budget.usage().work, previous + 1);
+        assert_eq!(graph.budget.usage().work, previous + 3);
         let separate = graph.cover(&checked.coordinates, &other.syntax)?;
         assert_ne!(separate.root, first.root);
-        for work in [0, 1, 2] {
+        assert_eq!(graph.covered.len(), 2);
+        let before = graph.budget.usage().work;
+        let late = graph.cover(&checked.coordinates, &other.syntax)?;
+        assert_eq!(late.root, separate.root);
+        assert_eq!(graph.budget.usage().work, before + 3);
+        let alias = graph.cover(&other.syntax, &other.syntax)?;
+        assert_eq!(graph.covered.len(), 3);
+        let before_alias_hit = graph.budget.usage().work;
+        assert_eq!(graph.cover(&other.syntax, &other.syntax)?.root, alias.root);
+        assert_eq!(graph.budget.usage().work, before_alias_hit + 3);
+        for work in [0, 1, 2, 3] {
             graph.budget = nrz_cas::limits::Budget::new(Limits {
                 work,
                 ..Limits::default()
             })?;
             assert_eq!(
                 graph.cover(&checked.coordinates, &original.syntax).is_ok(),
-                work >= 1
+                work >= 3
             );
+            assert_eq!(graph.budget.usage().work, if work == 3 { 3 } else { 0 });
         }
+        graph.budget = nrz_cas::limits::Budget::new(Limits {
+            work: 9,
+            ..Limits::default()
+        })?;
+        graph.budget.work(7, nrz_cas::Location::new("prior work"))?;
+        assert!(graph.cover(&checked.coordinates, &original.syntax).is_err());
+        assert_eq!(graph.budget.usage().work, 7);
+        graph.budget = nrz_cas::limits::Budget::new(Limits {
+            work: 10,
+            ..Limits::default()
+        })?;
+        graph.budget.work(7, nrz_cas::Location::new("prior work"))?;
+        assert_eq!(
+            graph.cover(&checked.coordinates, &other.syntax)?.root,
+            separate.root
+        );
+        assert_eq!(graph.budget.usage().work, 10);
+        drop(graph);
+        let _unrelated = builder.parse("unrelated source", "x + 100")?;
+        let mut populated = Graph::new(&builder, &LimitsOverride::default())?;
+        populated.budget = nrz_cas::limits::Budget::new(Limits {
+            work: 3,
+            ..Limits::default()
+        })?;
+        assert!(
+            populated
+                .cover(&checked.coordinates, &original.syntax)
+                .is_err()
+        );
+        assert_eq!(populated.budget.usage().work, 3);
+        assert!(populated.covered.is_empty());
         Ok(())
     }
 }

@@ -73,12 +73,13 @@ fn full_ladder_symbolic_work_has_explicit_boundary() -> ResultOf {
             baseline.generation,
             baseline.replay
         ),
-        // Construction receipt: 1,703,795 + 524 retained-kind counts + 524 identity
-        // insertions + 322 occurrence admissions + 66 vertex admissions - 0 displaced
-        // graph charges = 1,705,231. The interning-lookup floor is 20,726 on both sides.
+        // The ordered graph calls have 457 hits and 68 misses. Their former
+        // position-priced scans charged 20,322; 525 atomic lookups charge 1,575.
+        // Construction is 1,705,231 - 20,322 + 1,575 = 1,686,484. The
+        // interning-lookup floor remains 20,726 on both sides.
         // Supplied replay prepays 679,647 witness bytes; a one-below allowance
         // leaves 679,639 Work before the final proof admission.
-        (1_930_137, 1_705_231, 1_937_126, 679_647)
+        (1_930_137, 1_686_484, 1_937_126, 679_647)
     );
     Ok(())
 }

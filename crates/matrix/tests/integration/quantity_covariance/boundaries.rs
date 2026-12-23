@@ -9,11 +9,11 @@ use nrz_bindings::{Budget, Descriptor, Limits};
 /// ´claim:matrix:quantity-product-covariance-work-boundaries´ Cold and warm quantity products accept their literal Work allowances, retain exact consumed charges and refuse one unit below with named exhaustion and no publication prefix.
 #[test]
 fn quantity_product_covariance_work_boundaries() -> TestResult {
-    // Cold exact/one-below allowances are 496,387/496,386.
-    // Success spends 496,387; the caller refusal spends 494,706. Warm reuse exercises
+    // Cold exact/one-below allowances are 496,396/496,395.
+    // Success spends 496,396; the caller refusal spends 494,715. Warm reuse exercises
     // 8,043/8,042, spending 8,043 on success and 6,362 on refusal.
     for (warm, required, charged, refused) in [
-        (false, 496_387, 496_387, 494_706),
+        (false, 496_396, 496_396, 494_715),
         (true, 8_043, 8_043, 6_362),
     ] {
         for accepted in [true, false] {

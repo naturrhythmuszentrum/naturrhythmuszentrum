@@ -17,8 +17,8 @@ enum Recipe {
 /// Minimum cold allowance, actual charge, one-below prefix and warm charge for each recipe.
 const COSTS: [(Recipe, u64, u64, u64, u64); 2] = [
     // Warm reuse skips the proof constructor.
-    (Recipe::Quotient, 1_056_476, 1_015_122, 1_001_803, 8_591),
-    (Recipe::Root, 767_056, 767_056, 765_798, 7_234),
+    (Recipe::Quotient, 1_056_485, 1_015_131, 1_001_812, 8_591),
+    (Recipe::Root, 767_065, 767_065, 765_807, 7_234),
 ];
 
 /// Literal cold and warm retained provenance totals.

@@ -103,7 +103,8 @@ fn power(value: Fraction, exponent: i64) -> TestResult<Fraction> {
     })
 }
 
-/// The shared solve table measures 5,464,087 generation and 3,098,125 construction units.
+/// At 51105aeb4927f5e2d0bb76a607d87aae1d40c00b, inspected on 2026-10-22, the shared
+/// solve table reported 5,464,087 generation and 3,098,125 construction units.
 const GENERATION_WORK: u64 = 16_000_000;
 
 /// Native and scaled-implicit replay peaks reach 4.52 million; each phase retains twofold headroom.
