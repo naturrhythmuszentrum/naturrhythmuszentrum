@@ -477,9 +477,9 @@ fn retained_dyadic_power_resources() -> TestResult {
         assert_eq!(
             [constructor_work, inspected_work, account.usage().work],
             if warm {
-                [158_564, 158_568, 158_580]
+                [158_512, 158_516, 158_528]
             } else {
-                [122_664, 122_668, 122_680]
+                [122_629, 122_633, 122_645]
             }
         );
         assert!(account.usage().work > inspected_work);
@@ -494,7 +494,7 @@ fn retained_dyadic_power_resources() -> TestResult {
             h + expected_e + keys + 2 * u + heap.loans.debits.capacity() * row
         );
     }
-    for (warm, exact) in [(false, 122_664), (true, 158_564)] {
+    for (warm, exact) in [(false, 122_629), (true, 158_512)] {
         for short in [0, 1] {
             let mut heap = crate::Heap::new(HeapLimits::default())?;
             let mut account = crate::ExecutionAccount::new(Budget::new(nrz_bindings::Limits {
@@ -934,7 +934,7 @@ fn public_preparation_refusals() -> TestResult {
         exact.compare(original, &mut prelude_budget)?,
         Ordering::Equal
     );
-    assert_eq!(prelude_budget.usage().work, 3306);
+    assert_eq!(prelude_budget.usage().work, 3288);
     assert_eq!(
         account.usage().work,
         oracle_budget.usage().work + prelude_budget.usage().work
@@ -1680,7 +1680,7 @@ fn retained_dyadic_power_observation() -> TestResult {
         tracing::callsite::rebuild_interest_cache();
         let (mut heap, mut account, law) = fixture::prepare()?;
         let cold_total = account.usage().work;
-        assert_eq!(cold_total, 122_664);
+        assert_eq!(cold_total, 122_629);
         let cold_span = observer.owner_spans()[0];
         assert_eq!(
             observer.field(cold_span, "result").as_deref(),
@@ -1764,7 +1764,7 @@ fn retained_dyadic_power_observation() -> TestResult {
         assert_eq!(seed_budget.usage().work - seed_total, repeated_work);
         let warm = fixture::prepare_on(&mut warm_heap, &mut warm_account, true)?;
         assert_eq!(warm.authority()?.retained_bytes(), 2549);
-        assert_eq!(warm_account.usage().work, 158_564);
+        assert_eq!(warm_account.usage().work, 158_512);
         let warm_delta = warm_account.usage().work - seed_total;
         let warm_span = *observer.owner_spans().last().ok_or("warm span")?;
         assert_eq!(

@@ -368,7 +368,7 @@ Implement (`sec:nrz:work-observation-trig-lowering`) for the ten lowering and al
 
 **Step (Implement enclosure adapter symbolic Work)** · `step:nrz:backlog-work-enclosure-adapters-pilot`
 
-Implement (`sec:nrz:work-observation-enclosure-adapters`) with explicit local inspection ownership, cumulative child spend and unchanged concrete storage. Reconcile all named preparation and refusal controls while preserving independent import and native-use schedules. This proceeds in parallel with LC closing and adds no closing prerequisite.
+Implemented (`sec:nrz:work-observation-enclosure-adapters`) with explicit local inspection ownership, cumulative child spend and unchanged concrete storage. Preparation and refusal controls retain independent import and native-use schedules. This adds no LC closing prerequisite.
 
 **Step (Implement sensitivity coverage symbolic Work)** · `step:nrz:backlog-work-sensitivity-coverage-pilot`
 

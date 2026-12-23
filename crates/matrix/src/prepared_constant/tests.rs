@@ -10,6 +10,7 @@
 //! | [`constant_export_conversion`] | matrix | Each endpoint and stored error is checked independently. |
 //! | [`constant_export_storage`] | matrix | Complete owner storage includes its graph and caller reservation at exact boundaries. |
 //! | [`constant_export_import_bounds`] | matrix | Numerical publication checks its complete output before decoding. |
+//! | [`constant_export_observation_equivalence`] | matrix | Observation leaves expression preparation's receipt and caller Work unchanged. |
 
 use super::*;
 use nrz_bindings::readings::algebra::{
@@ -292,6 +293,10 @@ fn imported(
 /// ´claim:matrix:constant-export-identity´
 /// ´test:unit:constant-export-identity´
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the original-identity and admission-prefix controls share one fixture"
+)]
 fn constant_export_identity() -> Result {
     for (factor, argument, operator) in [
         (1, 2, Operator::Mul),
@@ -318,7 +323,7 @@ fn constant_export_identity() -> Result {
             ))
         ));
         if sum {
-            assert_eq!(used, 1, "original admission charges before the sum refusal");
+            assert_eq!(used, 5, "original admission charges before the sum refusal");
         }
     }
     operand_refusals()?;
@@ -340,6 +345,7 @@ fn constant_export_identity() -> Result {
         ..request.clone()
     };
     for changed in [coordinates, goal] {
+        let mut used = 0;
         assert!(matches!(
             attempt(
                 &mut cas,
@@ -347,13 +353,33 @@ fn constant_export_identity() -> Result {
                 policy(),
                 &mut ledger()?,
                 &mut |_| false,
-                &mut 0
+                &mut used
             ),
             Err(PreparedConstantError::Preparation(
                 ExpressionEnclosureError::Unsupported(_)
             ))
         ));
+        assert_eq!(used, 1);
     }
+    let mut used = 0;
+    let mut short = Budget::new(Limits {
+        work: 1,
+        ..ledger()?.limits().clone()
+    })?;
+    assert!(matches!(
+        attempt(
+            &mut cas,
+            &request,
+            policy(),
+            &mut short,
+            &mut |_| false,
+            &mut used
+        ),
+        Err(PreparedConstantError::Preparation(
+            ExpressionEnclosureError::Exact(_)
+        ))
+    ));
+    assert_eq!(used, 1);
     foreign_originals(&mut cas, &request)?;
     other_header(&mut cas, &request)?;
     let changed = EnclosureRequest {
@@ -1081,4 +1107,74 @@ fn targets(prepared: &PreparedConstant, context: &ArithmeticContext, b: &mut Bud
         prepared.import(0, LiteralLimits::default(), context, b, &mut used),
         Err(PreparedConstantError::InvalidTarget)
     ));
+}
+
+/// Records the operation named by each Work phase.
+#[derive(Clone, Default)]
+struct PhaseObserver(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+/// The operation field of one span.
+struct Operation(Option<String>);
+
+impl tracing::field::Visit for Operation {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "operation" {
+            self.0 = Some(format!("{value:?}"));
+        }
+    }
+}
+
+impl tracing::Subscriber for PhaseObserver {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+    fn new_span(&self, attributes: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        let mut operation = Operation(None);
+        attributes.record(&mut operation);
+        if let (Some(operation), Ok(mut seen)) = (operation.0, self.0.lock()) {
+            seen.push(operation);
+        }
+        tracing::span::Id::from_u64(1)
+    }
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    fn event(&self, _: &tracing::Event<'_>) {}
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+/// Observation leaves expression preparation's receipt and caller Work unchanged.
+/// ´test:unit:constant-export-observation-equivalence´
+#[test]
+fn constant_export_observation_equivalence() -> Result {
+    let run = || -> Result<(u64, u64)> {
+        let (mut cas, request, _) = original(2, 2, Operator::Mul)?;
+        let mut budget = ledger()?;
+        let mut used = 0;
+        let prepared = attempt(
+            &mut cas,
+            &request,
+            policy(),
+            &mut budget,
+            &mut |_| false,
+            &mut used,
+        )?;
+        drop(prepared);
+        Ok((used, budget.usage().work))
+    };
+    let observer = PhaseObserver::default();
+    let enabled = crate::observer_dispatch::with_observer(observer.clone(), || {
+        tracing::callsite::rebuild_interest_cache();
+        run()
+    })?;
+    let disabled =
+        crate::observer_dispatch::with_observer(tracing::subscriber::NoSubscriber::new(), run)?;
+    assert_eq!(enabled, disabled);
+    let seen = observer.0.lock().map_err(|_| "phase observer lock")?;
+    assert!(
+        seen.iter()
+            .any(|operation| operation == "\"expression enclosure preparation\"")
+    );
+    drop(seen);
+    Ok(())
 }

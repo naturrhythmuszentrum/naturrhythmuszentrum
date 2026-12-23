@@ -7,10 +7,20 @@
 
 use super::*;
 use nrz_cas::{
-    Exhaustion, FaultKind, Reference,
+    Reference,
     domain::{AmbientDomain, ContextDraft, HeaderDraft, RegionDraft, RegionExpr},
     syntax::{Declaration, Draft, Environment, ExpressionDraft},
 };
+
+/// Inspect under the wrapper's already funded local tariff.
+fn inspect(
+    cas: &Cas,
+    target: &Handle,
+    context: &Handle,
+    budget: &mut Budget,
+) -> Result<Original, DyadicPowerPreparationError> {
+    inspect_prepaid(cas, target, context, budget, PrepaidInspection)
+}
 
 /// Reproduction tests use the normal exact ledgers without replacing owner budgets.
 fn limits() -> nrz_cas::limits::Limits {
@@ -263,123 +273,150 @@ fn api_inspection_work(
     Ok(budget.usage().work)
 }
 
-/// Compare one inspected prefix with fresh API calls and the reached wrapper groups.
+/// Compare prepaid inspection with its separately charged CAS children and tariff boundaries.
 /// # Panics
-/// Panics only if the wrapper's prepaid group total differs from its declared tariff.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the one correspondence control compares all reached inspection groups"
-)]
+/// Panics only if the independent CAS inventory or wrapper tariff changes.
 fn check_inspection_receipts() -> Result<(), Box<dyn std::error::Error>> {
     let valid = Fixture::new(1, 2)?;
-    let valid_api = Fixture::new(1, 2)?;
     let mut budget = Budget::new(limits())?;
     assert!(inspect(&valid.cas, &valid.target, &valid.context, &mut budget).is_ok());
-    let valid_api_work = api_inspection_work(&valid_api, &valid_api.target, true)?;
-    assert_eq!(budget.usage().work, valid_api_work + 21);
+    let children = api_inspection_work(&valid, &valid.target, true)?;
+    assert_eq!(budget.usage().work, children);
 
-    // Admitted PositivePower syntax requires expression operands, so the node-kind
-    // group is reached on the valid graph and bounded before the following group.
+    for allowance in [0, 1, 2, 3] {
+        let mut budget = Budget::new(nrz_cas::limits::Limits {
+            work: allowance,
+            ..limits()
+        })?;
+        let result = DyadicPowerPreparation::original_exponent(
+            &valid.cas,
+            &valid.target,
+            &valid.context,
+            &mut budget,
+        );
+        assert!(result.is_err());
+        assert_eq!(
+            budget.usage().work,
+            if allowance == 0 {
+                0
+            } else if allowance < 3 {
+                1
+            } else {
+                allowance
+            }
+        );
+    }
     let mut budget = Budget::new(nrz_cas::limits::Limits {
-        work: valid_api_work + 17,
+        work: children + 3,
         ..limits()
     })?;
-    let Err(DyadicPowerPreparationError::Exact(fault)) =
-        inspect(&valid.cas, &valid.target, &valid.context, &mut budget)
-    else {
-        return Err("bounded operand node-kind group".into());
-    };
-    assert_eq!(budget.usage().work, valid_api_work + 17);
-    assert_eq!(
-        fault.kind,
-        FaultKind::Exhausted {
-            reason: Exhaustion::Limit,
-            budget: BudgetKind::Work,
-            limit: valid_api_work + 17,
-            needed: valid_api_work + 21,
-        }
+    let result = DyadicPowerPreparation::original_exponent(
+        &valid.cas,
+        &valid.target,
+        &valid.context,
+        &mut budget,
     );
+    assert!(result.is_err()); // Carrier arithmetic is a separately charged child.
+    assert_eq!(budget.usage().work, children + 3);
 
-    let nonexpression = Fixture::new(1, 2)?;
-    let mut budget = Budget::new(limits())?;
-    assert!(matches!(
-        inspect(
-            &nonexpression.cas,
-            &nonexpression.region,
-            &nonexpression.context,
-            &mut budget,
-        ),
-        Err(DyadicPowerPreparationError::UnsupportedOriginal)
-    ));
-    let api = Fixture::new(1, 2)?;
-    assert_eq!(
-        budget.usage().work,
-        api_inspection_work(&api, &api.region, false)? + 5
-    );
+    check_inspection_refusals(&valid)
+}
 
-    let wrong_operator = Fixture::new(1, 2)?;
-    let mut budget = Budget::new(limits())?;
-    assert!(matches!(
-        inspect(
-            &wrong_operator.cas,
-            &wrong_operator.exponent,
-            &wrong_operator.context,
-            &mut budget,
-        ),
-        Err(DyadicPowerPreparationError::UnsupportedOriginal)
-    ));
-    let api = Fixture::new(1, 2)?;
-    assert_eq!(
-        budget.usage().work,
-        api_inspection_work(&api, &api.exponent, false)? + 7
-    );
-
+/// Keep each invalid original's reached child spend visible at the adapter boundary.
+/// # Panics
+/// Panics only if an invalid original loses its refusal or charged prefix.
+fn check_inspection_refusals(valid: &Fixture) -> Result<(), Box<dyn std::error::Error>> {
     let mut wrong_base = Fixture::new(1, 2)?;
     let target = wrong_base.other_base_operator()?;
-    let mut api = Fixture::new(1, 2)?;
-    let api_target = api.other_base_operator()?;
     let mut budget = Budget::new(limits())?;
     assert!(matches!(
-        inspect(&wrong_base.cas, &target, &wrong_base.context, &mut budget),
-        Err(DyadicPowerPreparationError::UnsupportedOriginal)
-    ));
-    assert_eq!(
-        budget.usage().work,
-        api_inspection_work(&api, &api_target, true)? + 21
-    );
-
-    let mut bad_target = Fixture::new(1, 2)?;
-    let other_context = bad_target.other_context()?;
-    let mut bad_target_api = Fixture::new(1, 2)?;
-    bad_target_api.other_context()?;
-    let mut budget = Budget::new(limits())?;
-    assert!(matches!(
-        inspect(
-            &bad_target.cas,
-            &bad_target.target,
-            &other_context,
-            &mut budget
+        DyadicPowerPreparation::original_exponent(
+            &wrong_base.cas,
+            &target,
+            &wrong_base.context,
+            &mut budget,
         ),
         Err(DyadicPowerPreparationError::UnsupportedOriginal)
     ));
     assert_eq!(
         budget.usage().work,
-        api_inspection_work(&bad_target_api, &bad_target_api.target, false)? + 4
+        api_inspection_work(&wrong_base, &target, true)? + 3
     );
-
-    let mut bad_operand = Fixture::new(1, 2)?;
-    let target = bad_operand.other_header_operand()?;
-    let mut bad_operand_api = Fixture::new(1, 2)?;
-    let api_target = bad_operand_api.other_header_operand()?;
     let mut budget = Budget::new(limits())?;
     assert!(matches!(
-        inspect(&bad_operand.cas, &target, &bad_operand.context, &mut budget),
+        DyadicPowerPreparation::original_exponent(
+            &valid.cas,
+            &valid.region,
+            &valid.context,
+            &mut budget,
+        ),
         Err(DyadicPowerPreparationError::UnsupportedOriginal)
     ));
     assert_eq!(
         budget.usage().work,
-        api_inspection_work(&bad_operand_api, &api_target, true)? + 15
+        api_inspection_work(valid, &valid.region, false)? + 3
     );
+    let mut budget = Budget::new(limits())?;
+    assert!(matches!(
+        DyadicPowerPreparation::original_exponent(
+            &valid.cas,
+            &valid.exponent,
+            &valid.context,
+            &mut budget,
+        ),
+        Err(DyadicPowerPreparationError::UnsupportedOriginal)
+    ));
+    assert_eq!(
+        budget.usage().work,
+        api_inspection_work(valid, &valid.exponent, false)? + 3
+    );
+    let mut foreign = Fixture::new(1, 2)?;
+    let other_context = foreign.other_context()?;
+    let mut budget = Budget::new(limits())?;
+    assert!(matches!(
+        DyadicPowerPreparation::original_exponent(
+            &foreign.cas,
+            &foreign.target,
+            &other_context,
+            &mut budget,
+        ),
+        Err(DyadicPowerPreparationError::UnsupportedOriginal)
+    ));
+    assert_eq!(
+        budget.usage().work,
+        api_inspection_work(&foreign, &foreign.target, false)? + 3
+    );
+    let mut bad_operand = Fixture::new(1, 2)?;
+    let target = bad_operand.other_header_operand()?;
+    let mut budget = Budget::new(limits())?;
+    assert!(matches!(
+        DyadicPowerPreparation::original_exponent(
+            &bad_operand.cas,
+            &target,
+            &bad_operand.context,
+            &mut budget,
+        ),
+        Err(DyadicPowerPreparationError::UnsupportedOriginal)
+    ));
+    let children = api_inspection_work(&bad_operand, &target, true)?;
+    assert_eq!(budget.usage().work, children + 3);
+    let mut budget = Budget::new(limits())?;
+    let mut receipt = u64::MAX;
+    assert!(matches!(
+        DyadicPowerPreparation::prepare(
+            &mut bad_operand.cas,
+            &target,
+            &bad_operand.context,
+            [1.0, 2.0],
+            policy(),
+            &mut budget,
+            &mut |_| false,
+            &mut receipt,
+        ),
+        Err(DyadicPowerPreparationError::UnsupportedOriginal)
+    ));
+    assert_eq!(receipt, children + 6);
+    assert_eq!(budget.usage().work, children + 6);
     Ok(())
 }
 
@@ -448,6 +485,29 @@ fn check_outcomes(
 #[test]
 fn dyadic_power_correspondence() -> Result<(), Box<dyn std::error::Error>> {
     check_inspection_receipts()?;
+    for (allowance, prefix) in [(0, 0), (1, 1), (5, 1), (6, 6)] {
+        let mut fixture = Fixture::new(1, 2)?;
+        let mut budget = Budget::new(nrz_cas::limits::Limits {
+            work: allowance,
+            ..limits()
+        })?;
+        let mut receipt = u64::MAX;
+        assert!(
+            DyadicPowerPreparation::prepare(
+                &mut fixture.cas,
+                &fixture.target,
+                &fixture.context,
+                [1.0, 2.0],
+                policy(),
+                &mut budget,
+                &mut |_| false,
+                &mut receipt,
+            )
+            .is_err()
+        );
+        assert_eq!(receipt, prefix);
+        assert_eq!(budget.usage().work, prefix);
+    }
     let mut fixture = Fixture::new(1, 2)?;
     let mut budget = Budget::new(limits())?;
     assert_eq!(

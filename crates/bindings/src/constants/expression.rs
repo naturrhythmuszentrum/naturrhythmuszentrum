@@ -65,7 +65,11 @@ impl ExpressionEnclosure {
     ) -> Result<Self, ExpressionEnclosureError> {
         let start = budget.usage().work;
         *work_used = 0;
-        let result = prepare(cas, request, policy, budget, interrupt);
+        let result = budget.with_work_phase(
+            "bindings.constants",
+            "expression enclosure preparation",
+            |budget| prepare(cas, request, policy, budget, interrupt),
+        );
         *work_used = budget.usage().work.saturating_sub(start);
         result
     }
@@ -104,10 +108,11 @@ fn admit(
     b.work(1, AT)?;
     let unsupported =
         || ExpressionEnclosureError::Unsupported(UnitError::UnsupportedExactConstantExport);
-    if !request.coordinates.is_empty()
-        || request.goal != EnclosureGoal::Width
-        || !matches!(cas.expression(&request.target, b)?.0, Operator::Mul)
-    {
+    if !request.coordinates.is_empty() || request.goal != EnclosureGoal::Width {
+        return Err(unsupported());
+    }
+    b.work(4, AT)?;
+    if !matches!(cas.expression(&request.target, b)?.0, Operator::Mul) {
         return Err(unsupported());
     }
     let operands = cas.operands(&request.target, b)?;
@@ -170,7 +175,7 @@ fn spell(
     policy: RefinementPolicy,
     b: &mut Budget,
 ) -> Result<ExpressionEnclosure, ExpressionEnclosureError> {
-    let bytes = inventory(&checked, b)?.saturating_add(size_of::<ExpressionEnclosure>() as u64);
+    let bytes = inventory(&checked).saturating_add(size_of::<ExpressionEnclosure>() as u64);
     cas.with_retained_graph(b, |b| {
         b.with_retained_payload(bytes, AT, |b| {
             b.check(BudgetKind::OutputBytes, bytes, AT)?;
@@ -197,9 +202,8 @@ fn spell(
 mod tests;
 
 /// Inventory the closed logarithm transcript before retaining it during spelling.
-fn inventory(checked: &CheckedEnclosure, b: &mut Budget) -> Result<u64, Fault> {
+fn inventory(checked: &CheckedEnclosure) -> u64 {
     let proof = checked.certificate();
-    b.work((proof.records.len() + proof.logarithms.len()) as u64, AT)?;
     let number = |q: &Rational| {
         let (n, d) = q.component_bits();
         (n.div_ceil(8) + d.div_ceil(8))
@@ -229,5 +233,10 @@ fn inventory(checked: &CheckedEnclosure, b: &mut Budget) -> Result<u64, Fault> {
             }
         }
     }
-    Ok(bytes)
+    tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+        family = "bindings.constants", operation = "expression enclosure preparation",
+        tariff_revision = 1_u64, phase = "storage estimate", action = "metadata-visit",
+        count = proof.records.len() + proof.logarithms.len(), unit = "records",
+        outcome = "completed", complete = true, loss = false);
+    bytes
 }

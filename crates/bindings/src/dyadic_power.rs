@@ -69,8 +69,12 @@ impl DyadicPowerPreparation {
         context: &Handle,
         budget: &mut Budget,
     ) -> Result<(i64, u64), DyadicPowerPreparationError> {
-        let original = inspect(cas, target, context, budget)?;
-        carriers(&original.exponent, budget)
+        budget.with_work_phase("dyadic-power", "nrz.inspect", |budget| {
+            budget.work(1, AT)?;
+            budget.work(2, AT)?;
+            let original = inspect_prepaid(cas, target, context, budget, PrepaidInspection)?;
+            carriers(&original.exponent, budget)
+        })
     }
 
     /// Prepare one width-only original enclosure from exactly represented endpoint data.
@@ -132,43 +136,39 @@ impl DyadicPowerPreparation {
     }
 }
 
+/// Marks that the caller has already paid the complete local inspection tariff.
+struct PrepaidInspection;
+
 /// Authenticate the original, its header and its ordered free-coordinate/literal operands.
-fn inspect(
+/// The caller's tariff covers these local checks; CAS children stay separately charged.
+fn inspect_prepaid(
     cas: &Cas,
     target: &Handle,
     context: &Handle,
     budget: &mut Budget,
+    _prepaid: PrepaidInspection,
 ) -> Result<Original, DyadicPowerPreparationError> {
-    budget.work(1, AT)?;
     let syntax = cas.describe_syntax(target, budget)?;
-    budget.work(3, AT)?;
     if syntax.header != cas.context_header(context, budget)?
         || !syntax.scope.is_empty()
         || syntax.binding.is_some()
     {
         return Err(DyadicPowerPreparationError::UnsupportedOriginal);
     }
-    budget.work(1, AT)?;
     let SyntaxNode::Expression(expression) = syntax.node else {
         return Err(DyadicPowerPreparationError::UnsupportedOriginal);
     };
-    budget.work(2, AT)?;
     if expression.sort != Sort::Value(AtomicSort::Scalar(Field::Real))
         || !matches!(expression.operator, Operator::PositivePower)
     {
         return Err(DyadicPowerPreparationError::UnsupportedOriginal);
     }
     let operands = cas.operands(target, budget)?;
-    budget.work(
-        u64::try_from(operands.len()).map_err(|_| Fault::capacity(BudgetKind::Work, AT))?,
-        AT,
-    )?;
     let [base, exponent] = operands.as_slice() else {
         return Err(DyadicPowerPreparationError::UnsupportedOriginal);
     };
     let base_syntax = cas.describe_syntax(base, budget)?;
     let exponent_syntax = cas.describe_syntax(exponent, budget)?;
-    budget.work(6, AT)?;
     if base_syntax.header != syntax.header
         || exponent_syntax.header != syntax.header
         || !base_syntax.scope.is_empty()
@@ -178,13 +178,11 @@ fn inspect(
     {
         return Err(DyadicPowerPreparationError::UnsupportedOriginal);
     }
-    budget.work(2, AT)?;
     let (SyntaxNode::Expression(base_expression), SyntaxNode::Expression(exponent_expression)) =
         (base_syntax.node, exponent_syntax.node)
     else {
         return Err(DyadicPowerPreparationError::UnsupportedOriginal);
     };
-    budget.work(4, AT)?;
     if base_expression.sort != Sort::Value(AtomicSort::Scalar(Field::Real))
         || !matches!(base_expression.operator, Operator::Free(_))
         || exponent_expression.sort != Sort::Value(AtomicSort::Scalar(Field::Real))
@@ -228,12 +226,12 @@ fn prepare(
     interrupt: &mut impl FnMut(BudgetUsage) -> bool,
 ) -> Result<DyadicPowerPreparation, DyadicPowerPreparationError> {
     budget.work(1, AT)?;
-    let original = inspect(cas, target, context, budget)?;
+    budget.work(5, AT)?;
+    let original = inspect_prepaid(cas, target, context, budget, PrepaidInspection)?;
     carriers(&original.exponent, budget)?;
     if !domain.iter().all(|x| x.is_finite()) || domain[0] > domain[1] {
         return Err(DyadicPowerPreparationError::InvalidRepresentedDomain);
     }
-    budget.work(1, AT)?;
     let interval = Interval::new(
         represented(domain[0], budget)?,
         represented(domain[1], budget)?,
