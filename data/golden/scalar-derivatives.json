@@ -2,7 +2,7 @@
   "namespace": "org.naturrhythmuszentrum.test.golden.scalar-derivatives",
   "version": [
     1,
-    0,
+    1,
     0
   ],
   "owner": "NRZ",
@@ -11,13 +11,16 @@
     "docs/design/scalar-derivative-golden-values-schema.md"
   ],
   "labels": [
-    "proposal:nrz:derivative-golden-routes"
+    "proposal:nrz:derivative-golden-routes",
+    "proposal:nrz:derivative-golden-member-routes",
+    "def:nrz:derivative-golden-member-extrema",
+    "dec:nrz:derivative-golden-reciprocal-screen"
   ],
   "routes": [
     {
       "id": "cas",
       "kind": "nrz-cas-enclosure",
-      "tool": "nrz-cas source_jacobian and enclosure",
+      "tool": "nrz-cas member derivative and enclosure",
       "revision": "04829cc095d5e46c6d7f9449b704c044967e1908",
       "precision": {
         "kind": "bits",
@@ -25,20 +28,20 @@
       },
       "argument": {
         "source": "docs/design/scalar-derivative-golden-values-schema.md",
-        "label": "proposal:nrz:derivative-golden-routes"
+        "label": "proposal:nrz:derivative-golden-member-routes"
       }
     },
     {
       "id": "integer",
       "kind": "directed-rational-interval",
       "tool": "python3 tools/docgen/tests/support/derivative_integer.py",
-      "revision": "454d20923381e2ca48ec92dcf64a78e9ed2e9f21",
+      "revision": "e48d98f1c5d2f8d05e5034f380ed29747b4461b5",
       "precision": {
         "kind": "exact"
       },
       "argument": {
         "source": "docs/design/scalar-derivative-golden-values-schema.md",
-        "label": "proposal:nrz:derivative-golden-routes"
+        "label": "proposal:nrz:derivative-golden-member-routes"
       }
     }
   ],
@@ -1032,6 +1035,1516 @@
         "argument": {
           "source": "docs/design/scalar-derivative-golden-values-schema.md",
           "label": "proposal:nrz:derivative-golden-routes"
+        }
+      }
+    },
+    {
+      "id": "reciprocal-positive-family",
+      "original": {
+        "expression": {
+          "id": "coordinate-reciprocal",
+          "operation": "reciprocal",
+          "operand": "s"
+        },
+        "context": {
+          "id": "coordinate-reciprocal-context",
+          "domain": "real"
+        },
+        "coordinate": {
+          "id": "s",
+          "total": [
+            "1",
+            "2"
+          ],
+          "nominal": [
+            "5/4",
+            "7/4"
+          ]
+        },
+        "operand": {
+          "id": "s",
+          "role": "coordinate",
+          "total": [
+            "1",
+            "2"
+          ],
+          "nominal": [
+            "5/4",
+            "7/4"
+          ]
+        },
+        "input": {
+          "center": "0x3ff8000000000000",
+          "total": "0x3fe0000000000000",
+          "error": "0x3fd0000000000000"
+        },
+        "profile": "reciprocal-host-centered-binary64",
+        "law_revision": "d48e6e10b2a4497f12301c30c3bc43e5188b5201",
+        "schedule_revision": "d48e6e10b2a4497f12301c30c3bc43e5188b5201",
+        "regularity": "c1",
+        "assurance": "represented-inputs"
+      },
+      "routes": [
+        "cas",
+        "integer"
+      ],
+      "outcome": {
+        "kind": "enclosure",
+        "range": {
+          "routes": [
+            {
+              "route": "cas",
+              "expression": "coordinate-reciprocal",
+              "context": "coordinate-reciprocal-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "1",
+                  "2"
+                ],
+                "operand": [
+                  "1",
+                  "2"
+                ]
+              },
+              "enclosure": [
+                "-1",
+                "-1/4"
+              ],
+              "infimum": [
+                "-1",
+                "-1"
+              ],
+              "supremum": [
+                "-1/4",
+                "-1/4"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "def:nrz:derivative-golden-member-extrema"
+              },
+              "attainment": {
+                "lower": {
+                  "coordinate": "1",
+                  "operand": "1"
+                },
+                "upper": {
+                  "coordinate": "2",
+                  "operand": "2"
+                }
+              }
+            },
+            {
+              "route": "integer",
+              "expression": "coordinate-reciprocal",
+              "context": "coordinate-reciprocal-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "1",
+                  "2"
+                ],
+                "operand": [
+                  "1",
+                  "2"
+                ]
+              },
+              "enclosure": [
+                "-1",
+                "-1/4"
+              ],
+              "infimum": [
+                "-1",
+                "-1"
+              ],
+              "supremum": [
+                "-1/4",
+                "-1/4"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "def:nrz:derivative-golden-member-extrema"
+              },
+              "attainment": {
+                "lower": {
+                  "coordinate": "1",
+                  "operand": "1"
+                },
+                "upper": {
+                  "coordinate": "2",
+                  "operand": "2"
+                }
+              }
+            }
+          ],
+          "golden": {
+            "infimum": [
+              "-1",
+              "-1"
+            ],
+            "supremum": [
+              "-1/4",
+              "-1/4"
+            ]
+          }
+        },
+        "nominal": {
+          "kind": "family",
+          "routes": [
+            {
+              "route": "cas",
+              "expression": "coordinate-reciprocal",
+              "context": "coordinate-reciprocal-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "5/4",
+                  "7/4"
+                ],
+                "operand": [
+                  "5/4",
+                  "7/4"
+                ]
+              },
+              "interval": [
+                "-41/64",
+                "-5/16"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "def:nrz:derivative-golden-member-extrema"
+              }
+            },
+            {
+              "route": "integer",
+              "expression": "coordinate-reciprocal",
+              "context": "coordinate-reciprocal-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "5/4",
+                  "7/4"
+                ],
+                "operand": [
+                  "5/4",
+                  "7/4"
+                ]
+              },
+              "interval": [
+                "-16/25",
+                "-16/49"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "def:nrz:derivative-golden-member-extrema"
+              }
+            }
+          ],
+          "golden": [
+            "-16/25",
+            "-16/49"
+          ]
+        },
+        "native": {
+          "center": "0xbfdc71c71c71c71c",
+          "total": "0x3fe1c71c71c71c7d",
+          "error": "0x3fc907f6e5d4c3c9"
+        }
+      }
+    },
+    {
+      "id": "reciprocal-negative-family",
+      "original": {
+        "expression": {
+          "id": "coordinate-reciprocal",
+          "operation": "reciprocal",
+          "operand": "s"
+        },
+        "context": {
+          "id": "coordinate-reciprocal-context",
+          "domain": "real"
+        },
+        "coordinate": {
+          "id": "s",
+          "total": [
+            "-2",
+            "-1"
+          ],
+          "nominal": [
+            "-7/4",
+            "-5/4"
+          ]
+        },
+        "operand": {
+          "id": "s",
+          "role": "coordinate",
+          "total": [
+            "-2",
+            "-1"
+          ],
+          "nominal": [
+            "-7/4",
+            "-5/4"
+          ]
+        },
+        "input": {
+          "center": "0xbff8000000000000",
+          "total": "0x3fe0000000000000",
+          "error": "0x3fd0000000000000"
+        },
+        "profile": "reciprocal-host-centered-binary64",
+        "law_revision": "d48e6e10b2a4497f12301c30c3bc43e5188b5201",
+        "schedule_revision": "d48e6e10b2a4497f12301c30c3bc43e5188b5201",
+        "regularity": "c1",
+        "assurance": "represented-inputs"
+      },
+      "routes": [
+        "cas",
+        "integer"
+      ],
+      "outcome": {
+        "kind": "enclosure",
+        "range": {
+          "routes": [
+            {
+              "route": "cas",
+              "expression": "coordinate-reciprocal",
+              "context": "coordinate-reciprocal-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "-2",
+                  "-1"
+                ],
+                "operand": [
+                  "-2",
+                  "-1"
+                ]
+              },
+              "enclosure": [
+                "-1",
+                "-1/4"
+              ],
+              "infimum": [
+                "-1",
+                "-1"
+              ],
+              "supremum": [
+                "-1/4",
+                "-1/4"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "def:nrz:derivative-golden-member-extrema"
+              },
+              "attainment": {
+                "lower": {
+                  "coordinate": "-1",
+                  "operand": "-1"
+                },
+                "upper": {
+                  "coordinate": "-2",
+                  "operand": "-2"
+                }
+              }
+            },
+            {
+              "route": "integer",
+              "expression": "coordinate-reciprocal",
+              "context": "coordinate-reciprocal-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "-2",
+                  "-1"
+                ],
+                "operand": [
+                  "-2",
+                  "-1"
+                ]
+              },
+              "enclosure": [
+                "-1",
+                "-1/4"
+              ],
+              "infimum": [
+                "-1",
+                "-1"
+              ],
+              "supremum": [
+                "-1/4",
+                "-1/4"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "def:nrz:derivative-golden-member-extrema"
+              },
+              "attainment": {
+                "lower": {
+                  "coordinate": "-1",
+                  "operand": "-1"
+                },
+                "upper": {
+                  "coordinate": "-2",
+                  "operand": "-2"
+                }
+              }
+            }
+          ],
+          "golden": {
+            "infimum": [
+              "-1",
+              "-1"
+            ],
+            "supremum": [
+              "-1/4",
+              "-1/4"
+            ]
+          }
+        },
+        "nominal": {
+          "kind": "family",
+          "routes": [
+            {
+              "route": "cas",
+              "expression": "coordinate-reciprocal",
+              "context": "coordinate-reciprocal-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "-7/4",
+                  "-5/4"
+                ],
+                "operand": [
+                  "-7/4",
+                  "-5/4"
+                ]
+              },
+              "interval": [
+                "-41/64",
+                "-5/16"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "def:nrz:derivative-golden-member-extrema"
+              }
+            },
+            {
+              "route": "integer",
+              "expression": "coordinate-reciprocal",
+              "context": "coordinate-reciprocal-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "-7/4",
+                  "-5/4"
+                ],
+                "operand": [
+                  "-7/4",
+                  "-5/4"
+                ]
+              },
+              "interval": [
+                "-16/25",
+                "-16/49"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "def:nrz:derivative-golden-member-extrema"
+              }
+            }
+          ],
+          "golden": [
+            "-16/25",
+            "-16/49"
+          ]
+        },
+        "native": {
+          "center": "0xbfdc71c71c71c71c",
+          "total": "0x3fe1c71c71c71c7d",
+          "error": "0x3fc907f6e5d4c3c9"
+        }
+      }
+    },
+    {
+      "id": "reciprocal-point-nominal",
+      "original": {
+        "expression": {
+          "id": "coordinate-reciprocal",
+          "operation": "reciprocal",
+          "operand": "s"
+        },
+        "context": {
+          "id": "coordinate-reciprocal-context",
+          "domain": "real"
+        },
+        "coordinate": {
+          "id": "s",
+          "total": [
+            "1",
+            "2"
+          ],
+          "nominal": [
+            "3/2",
+            "3/2"
+          ]
+        },
+        "operand": {
+          "id": "s",
+          "role": "coordinate",
+          "total": [
+            "1",
+            "2"
+          ],
+          "nominal": [
+            "3/2",
+            "3/2"
+          ]
+        },
+        "input": {
+          "center": "0x3ff8000000000000",
+          "total": "0x3fe0000000000000",
+          "error": "0x0000000000000000"
+        },
+        "profile": "reciprocal-host-centered-binary64",
+        "law_revision": "d48e6e10b2a4497f12301c30c3bc43e5188b5201",
+        "schedule_revision": "d48e6e10b2a4497f12301c30c3bc43e5188b5201",
+        "regularity": "c1",
+        "assurance": "represented-inputs"
+      },
+      "routes": [
+        "cas",
+        "integer"
+      ],
+      "outcome": {
+        "kind": "enclosure",
+        "range": {
+          "routes": [
+            {
+              "route": "cas",
+              "expression": "coordinate-reciprocal",
+              "context": "coordinate-reciprocal-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "1",
+                  "2"
+                ],
+                "operand": [
+                  "1",
+                  "2"
+                ]
+              },
+              "enclosure": [
+                "-1",
+                "-1/4"
+              ],
+              "infimum": [
+                "-1",
+                "-1"
+              ],
+              "supremum": [
+                "-1/4",
+                "-1/4"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "def:nrz:derivative-golden-member-extrema"
+              },
+              "attainment": {
+                "lower": {
+                  "coordinate": "1",
+                  "operand": "1"
+                },
+                "upper": {
+                  "coordinate": "2",
+                  "operand": "2"
+                }
+              }
+            },
+            {
+              "route": "integer",
+              "expression": "coordinate-reciprocal",
+              "context": "coordinate-reciprocal-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "1",
+                  "2"
+                ],
+                "operand": [
+                  "1",
+                  "2"
+                ]
+              },
+              "enclosure": [
+                "-1",
+                "-1/4"
+              ],
+              "infimum": [
+                "-1",
+                "-1"
+              ],
+              "supremum": [
+                "-1/4",
+                "-1/4"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "def:nrz:derivative-golden-member-extrema"
+              },
+              "attainment": {
+                "lower": {
+                  "coordinate": "1",
+                  "operand": "1"
+                },
+                "upper": {
+                  "coordinate": "2",
+                  "operand": "2"
+                }
+              }
+            }
+          ],
+          "golden": {
+            "infimum": [
+              "-1",
+              "-1"
+            ],
+            "supremum": [
+              "-1/4",
+              "-1/4"
+            ]
+          }
+        },
+        "nominal": {
+          "kind": "point",
+          "routes": [
+            {
+              "route": "cas",
+              "expression": "coordinate-reciprocal",
+              "context": "coordinate-reciprocal-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "3/2",
+                  "3/2"
+                ],
+                "operand": [
+                  "3/2",
+                  "3/2"
+                ]
+              },
+              "interval": [
+                "-29/64",
+                "-7/16"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "def:nrz:derivative-golden-member-extrema"
+              }
+            },
+            {
+              "route": "integer",
+              "expression": "coordinate-reciprocal",
+              "context": "coordinate-reciprocal-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "3/2",
+                  "3/2"
+                ],
+                "operand": [
+                  "3/2",
+                  "3/2"
+                ]
+              },
+              "interval": [
+                "-4/9",
+                "-4/9"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "def:nrz:derivative-golden-member-extrema"
+              }
+            }
+          ],
+          "golden": [
+            "-4/9",
+            "-4/9"
+          ]
+        },
+        "native": {
+          "center": "0xbfdc71c71c71c71c",
+          "total": "0x3fe1c71c71c71c7d",
+          "error": "0x3cb8000000000001"
+        }
+      }
+    },
+    {
+      "id": "reciprocal-singleton",
+      "original": {
+        "expression": {
+          "id": "coordinate-reciprocal",
+          "operation": "reciprocal",
+          "operand": "s"
+        },
+        "context": {
+          "id": "coordinate-reciprocal-context",
+          "domain": "real"
+        },
+        "coordinate": {
+          "id": "s",
+          "total": [
+            "1",
+            "1"
+          ],
+          "nominal": [
+            "1",
+            "1"
+          ]
+        },
+        "operand": {
+          "id": "s",
+          "role": "coordinate",
+          "total": [
+            "1",
+            "1"
+          ],
+          "nominal": [
+            "1",
+            "1"
+          ]
+        },
+        "input": {
+          "center": "0x3ff0000000000000",
+          "total": "0x0000000000000000",
+          "error": "0x0000000000000000"
+        },
+        "profile": "reciprocal-host-centered-binary64",
+        "law_revision": "d48e6e10b2a4497f12301c30c3bc43e5188b5201",
+        "schedule_revision": "d48e6e10b2a4497f12301c30c3bc43e5188b5201",
+        "regularity": "c1",
+        "assurance": "represented-inputs"
+      },
+      "routes": [
+        "cas",
+        "integer"
+      ],
+      "outcome": {
+        "kind": "enclosure",
+        "range": {
+          "routes": [
+            {
+              "route": "cas",
+              "expression": "coordinate-reciprocal",
+              "context": "coordinate-reciprocal-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "1",
+                  "1"
+                ],
+                "operand": [
+                  "1",
+                  "1"
+                ]
+              },
+              "enclosure": [
+                "-1",
+                "-1"
+              ],
+              "infimum": [
+                "-1",
+                "-1"
+              ],
+              "supremum": [
+                "-1",
+                "-1"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "def:nrz:derivative-golden-member-extrema"
+              },
+              "attainment": {
+                "lower": {
+                  "coordinate": "1",
+                  "operand": "1"
+                },
+                "upper": {
+                  "coordinate": "1",
+                  "operand": "1"
+                }
+              }
+            },
+            {
+              "route": "integer",
+              "expression": "coordinate-reciprocal",
+              "context": "coordinate-reciprocal-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "1",
+                  "1"
+                ],
+                "operand": [
+                  "1",
+                  "1"
+                ]
+              },
+              "enclosure": [
+                "-1",
+                "-1"
+              ],
+              "infimum": [
+                "-1",
+                "-1"
+              ],
+              "supremum": [
+                "-1",
+                "-1"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "def:nrz:derivative-golden-member-extrema"
+              },
+              "attainment": {
+                "lower": {
+                  "coordinate": "1",
+                  "operand": "1"
+                },
+                "upper": {
+                  "coordinate": "1",
+                  "operand": "1"
+                }
+              }
+            }
+          ],
+          "golden": {
+            "infimum": [
+              "-1",
+              "-1"
+            ],
+            "supremum": [
+              "-1",
+              "-1"
+            ]
+          }
+        },
+        "nominal": {
+          "kind": "point",
+          "routes": [
+            {
+              "route": "cas",
+              "expression": "coordinate-reciprocal",
+              "context": "coordinate-reciprocal-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "1",
+                  "1"
+                ],
+                "operand": [
+                  "1",
+                  "1"
+                ]
+              },
+              "interval": [
+                "-1",
+                "-1"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "def:nrz:derivative-golden-member-extrema"
+              }
+            },
+            {
+              "route": "integer",
+              "expression": "coordinate-reciprocal",
+              "context": "coordinate-reciprocal-context",
+              "coordinate": "s",
+              "operand": "s",
+              "family": {
+                "coordinate": [
+                  "1",
+                  "1"
+                ],
+                "operand": [
+                  "1",
+                  "1"
+                ]
+              },
+              "interval": [
+                "-1",
+                "-1"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "def:nrz:derivative-golden-member-extrema"
+              }
+            }
+          ],
+          "golden": [
+            "-1",
+            "-1"
+          ]
+        },
+        "native": {
+          "center": "0xbff0000000000000",
+          "total": "0x3cd4000000000001",
+          "error": "0x3cd4000000000001"
+        }
+      }
+    },
+    {
+      "id": "reciprocal-fixed",
+      "original": {
+        "expression": {
+          "id": "fixed-reciprocal",
+          "operation": "reciprocal",
+          "operand": "p"
+        },
+        "context": {
+          "id": "fixed-reciprocal-context",
+          "domain": "real"
+        },
+        "coordinate": {
+          "id": "s",
+          "total": [
+            "1",
+            "1"
+          ],
+          "nominal": [
+            "1",
+            "1"
+          ]
+        },
+        "operand": {
+          "id": "p",
+          "role": "fixed-parameter",
+          "total": [
+            "1",
+            "2"
+          ],
+          "nominal": [
+            "5/4",
+            "7/4"
+          ]
+        },
+        "input": {
+          "center": "0x3ff8000000000000",
+          "total": "0x3fe0000000000000",
+          "error": "0x3fd0000000000000"
+        },
+        "profile": "reciprocal-host-centered-binary64",
+        "law_revision": "d48e6e10b2a4497f12301c30c3bc43e5188b5201",
+        "schedule_revision": "d48e6e10b2a4497f12301c30c3bc43e5188b5201",
+        "regularity": "c1",
+        "assurance": "represented-inputs"
+      },
+      "routes": [
+        "cas",
+        "integer"
+      ],
+      "outcome": {
+        "kind": "enclosure",
+        "range": {
+          "routes": [
+            {
+              "route": "cas",
+              "expression": "fixed-reciprocal",
+              "context": "fixed-reciprocal-context",
+              "coordinate": "s",
+              "operand": "p",
+              "family": {
+                "coordinate": [
+                  "1",
+                  "1"
+                ],
+                "operand": [
+                  "1",
+                  "2"
+                ]
+              },
+              "enclosure": [
+                "0",
+                "0"
+              ],
+              "infimum": [
+                "0",
+                "0"
+              ],
+              "supremum": [
+                "0",
+                "0"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "def:nrz:derivative-golden-member-extrema"
+              },
+              "attainment": {
+                "lower": {
+                  "coordinate": "1",
+                  "operand": "1"
+                },
+                "upper": {
+                  "coordinate": "1",
+                  "operand": "1"
+                }
+              }
+            },
+            {
+              "route": "integer",
+              "expression": "fixed-reciprocal",
+              "context": "fixed-reciprocal-context",
+              "coordinate": "s",
+              "operand": "p",
+              "family": {
+                "coordinate": [
+                  "1",
+                  "1"
+                ],
+                "operand": [
+                  "1",
+                  "2"
+                ]
+              },
+              "enclosure": [
+                "0",
+                "0"
+              ],
+              "infimum": [
+                "0",
+                "0"
+              ],
+              "supremum": [
+                "0",
+                "0"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "def:nrz:derivative-golden-member-extrema"
+              },
+              "attainment": {
+                "lower": {
+                  "coordinate": "1",
+                  "operand": "1"
+                },
+                "upper": {
+                  "coordinate": "1",
+                  "operand": "1"
+                }
+              }
+            }
+          ],
+          "golden": {
+            "infimum": [
+              "0",
+              "0"
+            ],
+            "supremum": [
+              "0",
+              "0"
+            ]
+          }
+        },
+        "nominal": {
+          "kind": "family",
+          "routes": [
+            {
+              "route": "cas",
+              "expression": "fixed-reciprocal",
+              "context": "fixed-reciprocal-context",
+              "coordinate": "s",
+              "operand": "p",
+              "family": {
+                "coordinate": [
+                  "1",
+                  "1"
+                ],
+                "operand": [
+                  "5/4",
+                  "7/4"
+                ]
+              },
+              "interval": [
+                "0",
+                "0"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "def:nrz:derivative-golden-member-extrema"
+              }
+            },
+            {
+              "route": "integer",
+              "expression": "fixed-reciprocal",
+              "context": "fixed-reciprocal-context",
+              "coordinate": "s",
+              "operand": "p",
+              "family": {
+                "coordinate": [
+                  "1",
+                  "1"
+                ],
+                "operand": [
+                  "5/4",
+                  "7/4"
+                ]
+              },
+              "interval": [
+                "0",
+                "0"
+              ],
+              "coverage": {
+                "source": "docs/design/scalar-derivative-golden-values-schema.md",
+                "label": "def:nrz:derivative-golden-member-extrema"
+              }
+            }
+          ],
+          "golden": [
+            "0",
+            "0"
+          ]
+        },
+        "native": {
+          "center": "0x0000000000000000",
+          "total": "0x0000000000000000",
+          "error": "0x0000000000000000"
+        }
+      }
+    },
+    {
+      "id": "reciprocal-crossing",
+      "original": {
+        "expression": {
+          "id": "coordinate-reciprocal",
+          "operation": "reciprocal",
+          "operand": "s"
+        },
+        "context": {
+          "id": "coordinate-reciprocal-context",
+          "domain": "real"
+        },
+        "coordinate": {
+          "id": "s",
+          "total": [
+            "-1",
+            "1"
+          ],
+          "nominal": [
+            "0",
+            "0"
+          ]
+        },
+        "operand": {
+          "id": "s",
+          "role": "coordinate",
+          "total": [
+            "-1",
+            "1"
+          ],
+          "nominal": [
+            "0",
+            "0"
+          ]
+        },
+        "input": {
+          "center": "0x0000000000000000",
+          "total": "0x3ff0000000000000",
+          "error": "0x0000000000000000"
+        },
+        "profile": "reciprocal-host-centered-binary64",
+        "law_revision": "d48e6e10b2a4497f12301c30c3bc43e5188b5201",
+        "schedule_revision": "d48e6e10b2a4497f12301c30c3bc43e5188b5201",
+        "regularity": "c1",
+        "assurance": "represented-inputs"
+      },
+      "routes": [
+        "cas",
+        "integer"
+      ],
+      "outcome": {
+        "kind": "refusal",
+        "reason": "domain",
+        "channel": "value",
+        "argument": {
+          "source": "docs/design/scalar-derivative-golden-values-schema.md",
+          "label": "dec:nrz:derivative-golden-reciprocal-screen"
+        }
+      }
+    },
+    {
+      "id": "reciprocal-touching",
+      "original": {
+        "expression": {
+          "id": "coordinate-reciprocal",
+          "operation": "reciprocal",
+          "operand": "s"
+        },
+        "context": {
+          "id": "coordinate-reciprocal-context",
+          "domain": "real"
+        },
+        "coordinate": {
+          "id": "s",
+          "total": [
+            "0",
+            "2"
+          ],
+          "nominal": [
+            "1",
+            "1"
+          ]
+        },
+        "operand": {
+          "id": "s",
+          "role": "coordinate",
+          "total": [
+            "0",
+            "2"
+          ],
+          "nominal": [
+            "1",
+            "1"
+          ]
+        },
+        "input": {
+          "center": "0x3ff0000000000000",
+          "total": "0x3ff0000000000000",
+          "error": "0x0000000000000000"
+        },
+        "profile": "reciprocal-host-centered-binary64",
+        "law_revision": "d48e6e10b2a4497f12301c30c3bc43e5188b5201",
+        "schedule_revision": "d48e6e10b2a4497f12301c30c3bc43e5188b5201",
+        "regularity": "c1",
+        "assurance": "represented-inputs"
+      },
+      "routes": [
+        "cas",
+        "integer"
+      ],
+      "outcome": {
+        "kind": "refusal",
+        "reason": "domain",
+        "channel": "value",
+        "argument": {
+          "source": "docs/design/scalar-derivative-golden-values-schema.md",
+          "label": "dec:nrz:derivative-golden-reciprocal-screen"
+        }
+      }
+    },
+    {
+      "id": "reciprocal-derivative-overflow",
+      "original": {
+        "expression": {
+          "id": "coordinate-reciprocal",
+          "operation": "reciprocal",
+          "operand": "s"
+        },
+        "context": {
+          "id": "coordinate-reciprocal-context",
+          "domain": "real"
+        },
+        "coordinate": {
+          "id": "s",
+          "total": [
+            "1/4149515568880992958512407863691161151012446232242436899995657329690652811412908146399707048947103794288197886611300789182395151075411775307886874834113963687061181803401509523685376",
+            "1/4149515568880992958512407863691161151012446232242436899995657329690652811412908146399707048947103794288197886611300789182395151075411775307886874834113963687061181803401509523685376"
+          ],
+          "nominal": [
+            "1/4149515568880992958512407863691161151012446232242436899995657329690652811412908146399707048947103794288197886611300789182395151075411775307886874834113963687061181803401509523685376",
+            "1/4149515568880992958512407863691161151012446232242436899995657329690652811412908146399707048947103794288197886611300789182395151075411775307886874834113963687061181803401509523685376"
+          ]
+        },
+        "operand": {
+          "id": "s",
+          "role": "coordinate",
+          "total": [
+            "1/4149515568880992958512407863691161151012446232242436899995657329690652811412908146399707048947103794288197886611300789182395151075411775307886874834113963687061181803401509523685376",
+            "1/4149515568880992958512407863691161151012446232242436899995657329690652811412908146399707048947103794288197886611300789182395151075411775307886874834113963687061181803401509523685376"
+          ],
+          "nominal": [
+            "1/4149515568880992958512407863691161151012446232242436899995657329690652811412908146399707048947103794288197886611300789182395151075411775307886874834113963687061181803401509523685376",
+            "1/4149515568880992958512407863691161151012446232242436899995657329690652811412908146399707048947103794288197886611300789182395151075411775307886874834113963687061181803401509523685376"
+          ]
+        },
+        "input": {
+          "center": "0x1a70000000000000",
+          "total": "0x0000000000000000",
+          "error": "0x0000000000000000"
+        },
+        "profile": "reciprocal-host-centered-binary64",
+        "law_revision": "d48e6e10b2a4497f12301c30c3bc43e5188b5201",
+        "schedule_revision": "d48e6e10b2a4497f12301c30c3bc43e5188b5201",
+        "regularity": "c1",
+        "assurance": "represented-inputs"
+      },
+      "routes": [
+        "cas",
+        "integer"
+      ],
+      "outcome": {
+        "kind": "refusal",
+        "reason": "finite-representation",
+        "channel": "derivative",
+        "argument": {
+          "source": "docs/design/scalar-derivative-golden-values-schema.md",
+          "label": "dec:nrz:derivative-golden-reciprocal-screen"
+        }
+      }
+    },
+    {
+      "id": "reciprocal-top",
+      "original": {
+        "expression": {
+          "id": "coordinate-reciprocal",
+          "operation": "reciprocal",
+          "operand": "s"
+        },
+        "context": {
+          "id": "coordinate-reciprocal-context",
+          "domain": "real"
+        },
+        "coordinate": {
+          "id": "s",
+          "total": [
+            "179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368",
+            "179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368"
+          ],
+          "nominal": [
+            "179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368",
+            "179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368"
+          ]
+        },
+        "operand": {
+          "id": "s",
+          "role": "coordinate",
+          "total": [
+            "179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368",
+            "179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368"
+          ],
+          "nominal": [
+            "179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368",
+            "179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368"
+          ]
+        },
+        "input": {
+          "center": "0x7fefffffffffffff",
+          "total": "0x0000000000000000",
+          "error": "0x0000000000000000"
+        },
+        "profile": "reciprocal-host-centered-binary64",
+        "law_revision": "d48e6e10b2a4497f12301c30c3bc43e5188b5201",
+        "schedule_revision": "d48e6e10b2a4497f12301c30c3bc43e5188b5201",
+        "regularity": "c1",
+        "assurance": "represented-inputs"
+      },
+      "routes": [
+        "cas",
+        "integer"
+      ],
+      "outcome": {
+        "kind": "refusal",
+        "reason": "finite-representation",
+        "channel": "value",
+        "argument": {
+          "source": "docs/design/scalar-derivative-golden-values-schema.md",
+          "label": "dec:nrz:derivative-golden-reciprocal-screen"
+        }
+      }
+    },
+    {
+      "id": "reciprocal-positive-subnormal",
+      "original": {
+        "expression": {
+          "id": "coordinate-reciprocal",
+          "operation": "reciprocal",
+          "operand": "s"
+        },
+        "context": {
+          "id": "coordinate-reciprocal-context",
+          "domain": "real"
+        },
+        "coordinate": {
+          "id": "s",
+          "total": [
+            "1/202402253307310618352495346718917307049556649764142118356901358027430339567995346891960383701437124495187077864316811911389808737385793476867013399940738509921517424276566361364466907742093216341239767678472745068562007483424692698618103355649159556340810056512358769552333414615230502532186327508646006263307707741093494784",
+            "1/202402253307310618352495346718917307049556649764142118356901358027430339567995346891960383701437124495187077864316811911389808737385793476867013399940738509921517424276566361364466907742093216341239767678472745068562007483424692698618103355649159556340810056512358769552333414615230502532186327508646006263307707741093494784"
+          ],
+          "nominal": [
+            "1/202402253307310618352495346718917307049556649764142118356901358027430339567995346891960383701437124495187077864316811911389808737385793476867013399940738509921517424276566361364466907742093216341239767678472745068562007483424692698618103355649159556340810056512358769552333414615230502532186327508646006263307707741093494784",
+            "1/202402253307310618352495346718917307049556649764142118356901358027430339567995346891960383701437124495187077864316811911389808737385793476867013399940738509921517424276566361364466907742093216341239767678472745068562007483424692698618103355649159556340810056512358769552333414615230502532186327508646006263307707741093494784"
+          ]
+        },
+        "operand": {
+          "id": "s",
+          "role": "coordinate",
+          "total": [
+            "1/202402253307310618352495346718917307049556649764142118356901358027430339567995346891960383701437124495187077864316811911389808737385793476867013399940738509921517424276566361364466907742093216341239767678472745068562007483424692698618103355649159556340810056512358769552333414615230502532186327508646006263307707741093494784",
+            "1/202402253307310618352495346718917307049556649764142118356901358027430339567995346891960383701437124495187077864316811911389808737385793476867013399940738509921517424276566361364466907742093216341239767678472745068562007483424692698618103355649159556340810056512358769552333414615230502532186327508646006263307707741093494784"
+          ],
+          "nominal": [
+            "1/202402253307310618352495346718917307049556649764142118356901358027430339567995346891960383701437124495187077864316811911389808737385793476867013399940738509921517424276566361364466907742093216341239767678472745068562007483424692698618103355649159556340810056512358769552333414615230502532186327508646006263307707741093494784",
+            "1/202402253307310618352495346718917307049556649764142118356901358027430339567995346891960383701437124495187077864316811911389808737385793476867013399940738509921517424276566361364466907742093216341239767678472745068562007483424692698618103355649159556340810056512358769552333414615230502532186327508646006263307707741093494784"
+          ]
+        },
+        "input": {
+          "center": "0x0000000000000001",
+          "total": "0x0000000000000000",
+          "error": "0x0000000000000000"
+        },
+        "profile": "reciprocal-host-centered-binary64",
+        "law_revision": "d48e6e10b2a4497f12301c30c3bc43e5188b5201",
+        "schedule_revision": "d48e6e10b2a4497f12301c30c3bc43e5188b5201",
+        "regularity": "c1",
+        "assurance": "represented-inputs"
+      },
+      "routes": [
+        "cas",
+        "integer"
+      ],
+      "outcome": {
+        "kind": "refusal",
+        "reason": "domain",
+        "channel": "value",
+        "argument": {
+          "source": "docs/design/scalar-derivative-golden-values-schema.md",
+          "label": "dec:nrz:derivative-golden-reciprocal-screen"
+        }
+      }
+    },
+    {
+      "id": "reciprocal-fixed-positive-subnormal",
+      "original": {
+        "expression": {
+          "id": "fixed-reciprocal",
+          "operation": "reciprocal",
+          "operand": "p"
+        },
+        "context": {
+          "id": "fixed-reciprocal-context",
+          "domain": "real"
+        },
+        "coordinate": {
+          "id": "s",
+          "total": [
+            "1",
+            "1"
+          ],
+          "nominal": [
+            "1",
+            "1"
+          ]
+        },
+        "operand": {
+          "id": "p",
+          "role": "fixed-parameter",
+          "total": [
+            "1/202402253307310618352495346718917307049556649764142118356901358027430339567995346891960383701437124495187077864316811911389808737385793476867013399940738509921517424276566361364466907742093216341239767678472745068562007483424692698618103355649159556340810056512358769552333414615230502532186327508646006263307707741093494784",
+            "1/202402253307310618352495346718917307049556649764142118356901358027430339567995346891960383701437124495187077864316811911389808737385793476867013399940738509921517424276566361364466907742093216341239767678472745068562007483424692698618103355649159556340810056512358769552333414615230502532186327508646006263307707741093494784"
+          ],
+          "nominal": [
+            "1/202402253307310618352495346718917307049556649764142118356901358027430339567995346891960383701437124495187077864316811911389808737385793476867013399940738509921517424276566361364466907742093216341239767678472745068562007483424692698618103355649159556340810056512358769552333414615230502532186327508646006263307707741093494784",
+            "1/202402253307310618352495346718917307049556649764142118356901358027430339567995346891960383701437124495187077864316811911389808737385793476867013399940738509921517424276566361364466907742093216341239767678472745068562007483424692698618103355649159556340810056512358769552333414615230502532186327508646006263307707741093494784"
+          ]
+        },
+        "input": {
+          "center": "0x0000000000000001",
+          "total": "0x0000000000000000",
+          "error": "0x0000000000000000"
+        },
+        "profile": "reciprocal-host-centered-binary64",
+        "law_revision": "d48e6e10b2a4497f12301c30c3bc43e5188b5201",
+        "schedule_revision": "d48e6e10b2a4497f12301c30c3bc43e5188b5201",
+        "regularity": "c1",
+        "assurance": "represented-inputs"
+      },
+      "routes": [
+        "cas",
+        "integer"
+      ],
+      "outcome": {
+        "kind": "refusal",
+        "reason": "domain",
+        "channel": "value",
+        "argument": {
+          "source": "docs/design/scalar-derivative-golden-values-schema.md",
+          "label": "dec:nrz:derivative-golden-reciprocal-screen"
+        }
+      }
+    },
+    {
+      "id": "reciprocal-negative-subnormal",
+      "original": {
+        "expression": {
+          "id": "coordinate-reciprocal",
+          "operation": "reciprocal",
+          "operand": "s"
+        },
+        "context": {
+          "id": "coordinate-reciprocal-context",
+          "domain": "real"
+        },
+        "coordinate": {
+          "id": "s",
+          "total": [
+            "-1/202402253307310618352495346718917307049556649764142118356901358027430339567995346891960383701437124495187077864316811911389808737385793476867013399940738509921517424276566361364466907742093216341239767678472745068562007483424692698618103355649159556340810056512358769552333414615230502532186327508646006263307707741093494784",
+            "-1/202402253307310618352495346718917307049556649764142118356901358027430339567995346891960383701437124495187077864316811911389808737385793476867013399940738509921517424276566361364466907742093216341239767678472745068562007483424692698618103355649159556340810056512358769552333414615230502532186327508646006263307707741093494784"
+          ],
+          "nominal": [
+            "-1/202402253307310618352495346718917307049556649764142118356901358027430339567995346891960383701437124495187077864316811911389808737385793476867013399940738509921517424276566361364466907742093216341239767678472745068562007483424692698618103355649159556340810056512358769552333414615230502532186327508646006263307707741093494784",
+            "-1/202402253307310618352495346718917307049556649764142118356901358027430339567995346891960383701437124495187077864316811911389808737385793476867013399940738509921517424276566361364466907742093216341239767678472745068562007483424692698618103355649159556340810056512358769552333414615230502532186327508646006263307707741093494784"
+          ]
+        },
+        "operand": {
+          "id": "s",
+          "role": "coordinate",
+          "total": [
+            "-1/202402253307310618352495346718917307049556649764142118356901358027430339567995346891960383701437124495187077864316811911389808737385793476867013399940738509921517424276566361364466907742093216341239767678472745068562007483424692698618103355649159556340810056512358769552333414615230502532186327508646006263307707741093494784",
+            "-1/202402253307310618352495346718917307049556649764142118356901358027430339567995346891960383701437124495187077864316811911389808737385793476867013399940738509921517424276566361364466907742093216341239767678472745068562007483424692698618103355649159556340810056512358769552333414615230502532186327508646006263307707741093494784"
+          ],
+          "nominal": [
+            "-1/202402253307310618352495346718917307049556649764142118356901358027430339567995346891960383701437124495187077864316811911389808737385793476867013399940738509921517424276566361364466907742093216341239767678472745068562007483424692698618103355649159556340810056512358769552333414615230502532186327508646006263307707741093494784",
+            "-1/202402253307310618352495346718917307049556649764142118356901358027430339567995346891960383701437124495187077864316811911389808737385793476867013399940738509921517424276566361364466907742093216341239767678472745068562007483424692698618103355649159556340810056512358769552333414615230502532186327508646006263307707741093494784"
+          ]
+        },
+        "input": {
+          "center": "0x8000000000000001",
+          "total": "0x0000000000000000",
+          "error": "0x0000000000000000"
+        },
+        "profile": "reciprocal-host-centered-binary64",
+        "law_revision": "d48e6e10b2a4497f12301c30c3bc43e5188b5201",
+        "schedule_revision": "d48e6e10b2a4497f12301c30c3bc43e5188b5201",
+        "regularity": "c1",
+        "assurance": "represented-inputs"
+      },
+      "routes": [
+        "cas",
+        "integer"
+      ],
+      "outcome": {
+        "kind": "refusal",
+        "reason": "finite-representation",
+        "channel": "value",
+        "argument": {
+          "source": "docs/design/scalar-derivative-golden-values-schema.md",
+          "label": "dec:nrz:derivative-golden-reciprocal-screen"
         }
       }
     }

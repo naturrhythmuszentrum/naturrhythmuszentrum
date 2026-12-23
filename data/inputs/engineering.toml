@@ -854,7 +854,7 @@ source = "measurement on the host; same base commit and instrumentation patch; b
 
 [[source_versions]]
 path = "tools/docgen/src/golden.rs"
-fingerprint = "358d170117395355"
+fingerprint = "b97fea54cf129f74"
 
 [[refusals]]
 owner = "DOCGEN"

@@ -382,6 +382,185 @@ fn unary_pair_reciprocal_native_root() -> TestResult {
     Ok(())
 }
 
+/// The authored Reciprocal rows retain independently fixed inputs and actual paired outcomes.
+/// ´test:unit:unary-pair-reciprocal-corpus-native-readings´
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "each authored case ties inputs to its native outcome"
+)]
+fn unary_pair_reciprocal_corpus_native_readings() -> TestResult {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../data/golden/scalar-derivatives.json");
+    let payload = nrz_docgen::golden::read(
+        std::fs::File::open(path)?,
+        nrz_docgen::golden::Limits::default(),
+        &mut Budget::new(Limits {
+            work: 2_000_000_000,
+            literal_bytes: 4096,
+            integer_exponent: 1074,
+            ..Limits::default()
+        })?,
+    )?;
+    let rows = payload.value()["entries"].as_array().ok_or("corpus rows")?;
+    assert_eq!(rows.len(), 18);
+    let ordinary = [
+        [2.0, 0.5, 0.25],
+        [-2.0, 0.5, 0.25],
+        [4.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [3.0, 0.0, 0.0],
+    ];
+    for (name, fixed, center, radius, error) in [
+        ("positive-family", false, 1.5, 0.5, 0.25),
+        ("negative-family", false, -1.5, 0.5, 0.25),
+        ("point-nominal", false, 1.5, 0.5, 0.0),
+        ("singleton", false, 1.0, 0.0, 0.0),
+        ("fixed", true, 1.5, 0.5, 0.25),
+        ("crossing", false, 0.0, 1.0, 0.0),
+        ("touching", false, 1.0, 1.0, 0.0),
+        (
+            "derivative-overflow",
+            false,
+            f64::from_bits(0x1a70_0000_0000_0000),
+            0.0,
+            0.0,
+        ),
+        ("top", false, f64::MAX, 0.0, 0.0),
+        ("positive-subnormal", false, f64::from_bits(1), 0.0, 0.0),
+        (
+            "fixed-positive-subnormal",
+            true,
+            f64::from_bits(1),
+            0.0,
+            0.0,
+        ),
+        (
+            "negative-subnormal",
+            false,
+            f64::from_bits((1 << 63) | 1),
+            0.0,
+            0.0,
+        ),
+    ] {
+        let id = format!("reciprocal-{name}");
+        let row = rows
+            .iter()
+            .find(|row| row["id"] == id)
+            .ok_or("reciprocal row")?;
+        for (field, value) in ["center", "total", "error"]
+            .into_iter()
+            .zip([center, radius, error])
+        {
+            assert_eq!(
+                row["original"]["input"][field],
+                format!("0x{:016x}", value.to_bits()),
+                "{id} {field}"
+            );
+        }
+        assert_eq!(
+            row["original"]["operand"]["role"],
+            if fixed {
+                "fixed-parameter"
+            } else {
+                "coordinate"
+            }
+        );
+        if fixed {
+            for scope in ["total", "nominal"] {
+                assert_eq!(row["original"]["coordinate"][scope][0], "1");
+                assert_eq!(row["original"]["coordinate"][scope][1], "1");
+            }
+        }
+        assert_eq!(
+            row["original"]["law_revision"],
+            "d48e6e10b2a4497f12301c30c3bc43e5188b5201"
+        );
+        assert_eq!(
+            row["original"]["schedule_revision"],
+            "d48e6e10b2a4497f12301c30c3bc43e5188b5201"
+        );
+        let mut cells = ordinary;
+        cells[0] = [center, radius, error];
+        let (heap, account, request) = setup_with_member_source_using(
+            fixed,
+            LocalUnaryMember::Reciprocal,
+            cells,
+            |value, coordinate, symbols, symbolic| {
+                Ok(UnaryPairRequest::check(
+                    value, coordinate, symbols, symbolic,
+                )?)
+            },
+        )?;
+        let (heap, mut account, published) = complete(Setup {
+            heap,
+            account,
+            request,
+        })?;
+        if let Some((cell, outcome)) = published.first_failure() {
+            assert_eq!(*cell, 0);
+            let (reason, channel) = match outcome {
+                UnaryPairCellOutcome::Refused(UnaryPairNumericalError::Value(
+                    crate::KernelError::Domain {
+                        reason: crate::DomainReason::ZeroInDivisor,
+                        ..
+                    },
+                )) => ("domain", "value"),
+                UnaryPairCellOutcome::Refused(UnaryPairNumericalError::Value(
+                    crate::KernelError::Domain {
+                        reason: crate::DomainReason::UnboundedImage,
+                        ..
+                    },
+                )) => ("finite-representation", "value"),
+                UnaryPairCellOutcome::Refused(UnaryPairNumericalError::Derivative(
+                    nrz_scalar::ArithmeticFailure::Overflow,
+                )) => ("finite-representation", "derivative"),
+                _ => return Err(format!("unexpected {id} outcome {outcome:?}").into()),
+            };
+            assert_eq!(row["outcome"]["kind"], "refusal");
+            assert_eq!(row["outcome"]["reason"], reason);
+            assert_eq!(row["outcome"]["channel"], channel);
+        } else {
+            let reader = published.reader(&heap, &mut account)?;
+            let values = readings(&reader, 0, &mut account)?;
+            assert_eq!(row["outcome"]["kind"], "enclosure");
+            for (field, value) in ["center", "total", "error"].into_iter().zip(&values[3..]) {
+                assert_eq!(
+                    row["outcome"]["native"][field],
+                    format!("0x{:016x}", value.to_bits()),
+                    "{id} {field}"
+                );
+            }
+        }
+    }
+    let mut cells = ordinary;
+    cells[0] = [
+        f64::from_bits(0x2000_0000_0000_0000),
+        f64::from_bits(1),
+        0.0,
+    ];
+    let (heap, account, request) = setup_with_member_source_using(
+        false,
+        LocalUnaryMember::Reciprocal,
+        cells,
+        |value, coordinate, symbols, symbolic| {
+            Ok(UnaryPairRequest::check(
+                value, coordinate, symbols, symbolic,
+            )?)
+        },
+    )?;
+    let (_, _, published) = complete(Setup {
+        heap,
+        account,
+        request,
+    })?;
+    assert!(
+        published.first_failure().is_none(),
+        "a plausible derivative refusal may be false"
+    );
+    Ok(())
+}
+
 /// A proof about another input kind with the same output refuses for a fixed operand.
 /// ´test:unit:unary-pair-fixed-input-descriptor-authority´
 #[test]
@@ -885,7 +1064,7 @@ fn square_derivative_corpus_native_readings() -> TestResult {
         nrz_docgen::golden::PayloadFormat::ScalarDerivatives
     );
     let rows = payload.value()["entries"].as_array().ok_or("corpus rows")?;
-    assert_eq!(rows.len(), 6);
+    assert_eq!(rows.len(), 18);
 
     let (coordinate_heap, mut coordinate_account, coordinate) = complete(setup(false)?)?;
     let coordinate_reader = coordinate.reader(&coordinate_heap, &mut coordinate_account)?;
@@ -916,7 +1095,11 @@ fn square_derivative_corpus_native_readings() -> TestResult {
     ));
     assert!(!fixed_reader.contains(3, 2, &mut fixed_account)?);
 
-    for row in rows {
+    for row in rows.iter().filter(|row| {
+        row["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("square-"))
+    }) {
         let id = row["id"].as_str().ok_or("corpus id")?;
         let (cell, error, fixed_role) = match id {
             "square-coordinate-family" => (0, 0.25, false),
