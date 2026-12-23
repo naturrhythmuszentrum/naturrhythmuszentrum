@@ -2,13 +2,23 @@
 
 # Golden checker evidence · `guide:docgen:golden-evidence`
 
-The public bounded reader dispatches two closed payload formats and tags each admitted payload with its format, so prepared consumers can identify their existing rows before interpreting the JSON. It preserves typed exact-arithmetic resource faults. Derivative admission includes the six-row authored Square corpus in `data/golden/scalar-derivatives.json`, while synthetic records continue to isolate checker refusals. Its checker tests consume the seven-row CC0 fixture `tools/docgen/tests/support/prepared-binary64-golden-seven.json`, while documentation checking admits the forty-five-row dataset `data/golden/prepared-binary64.json`. The compact sigmoid and tanh coverage also reads that dataset structurally. The 24 operation rows in `data/golden/dyadic-power.json` retain dyadic-power coverage with the existing format. The two expression-constant rows in `data/golden/exact-constant.json` retain both routes and their golden intersection.
+The public bounded reader dispatches two closed payload formats and tags each admitted payload with its format, so prepared consumers can identify their existing rows before interpreting the JSON. It preserves typed exact-arithmetic resource faults. Derivative [1,1,0] admission includes the six-row authored Square corpus in `data/golden/scalar-derivatives.json` and synthetic Reciprocal success and typed refusal records. Reciprocal refusal claims pass an exact sufficient-condition screen; a passing claim still needs native reproduction. Its checker tests consume the seven-row CC0 fixture `tools/docgen/tests/support/prepared-binary64-golden-seven.json`, while documentation checking admits the forty-five-row dataset `data/golden/prepared-binary64.json`. The compact sigmoid and tanh coverage also reads that dataset structurally. The 24 operation rows in `data/golden/dyadic-power.json` retain dyadic-power coverage with the existing format. The two expression-constant rows in `data/golden/exact-constant.json` retain both routes and their golden intersection.
 
 **Table (Golden controls)** · `tab:docgen:golden-controls`
 
 |Test|Claim|
 |----|-----|
 |(`test:unit:derivative-golden-closed-row-kinds`)|Coordinate, point, fixed, zero and value-refusal records retain their distinct meanings; overflowing value images cannot publish an enclosure.|
+|(`test:unit:derivative-golden-reciprocal-signs`)|Positive and negative Reciprocal families carry independently recomputed extrema and opposite attainment orders.|
+|(`test:unit:derivative-golden-reciprocal-mutations`)|Wrong law, attainment, nominal result, domain and native reading refuse with their own causes.|
+|(`test:unit:derivative-golden-reciprocal-fixed-zero`)|A fixed nonzero operand has a zero derivative under the separate coordinate.|
+|(`test:unit:derivative-golden-reciprocal-screen-boundaries`)|Twelve exact boundary cases distinguish domain, value and derivative claims at their limits.|
+|(`test:unit:derivative-golden-reciprocal-refusal-profile`)|Typed refusal rows remain plausible in both seed roles and meet measured Work boundaries.|
+|(`test:unit:derivative-golden-reciprocal-wide-profile`)|Subnormal-radius success rows pin the literal and component ceilings and the unchanged exponent allowance with one-below refusals.|
+|(`test:unit:derivative-golden-reciprocal-fixed-wide-profile`)|Fixed-parameter success rows retain zero derivatives after the wide value request is admitted.|
+|(`test:unit:derivative-golden-reciprocal-fixed-value-boundary`)|Fixed-parameter value admission refuses both signs below the reciprocal representation boundary.|
+|(`test:unit:derivative-golden-member-long-free-fields`)|Long free fields in both member laws and seed roles measure the admitted Work profile.|
+|(`test:unit:derivative-golden-reciprocal-success-work`)|Three synthetic success rows meet measured Work boundaries and refuse one unit below.|
 |(`test:unit:derivative-golden-refusal-plausibility`)|A broad finite box and the exact safe boundary refuse in both roles.|
 |(`test:unit:derivative-golden-mutation-refusals`)|Identity, family, witness, recomputation and native containment mutations refuse.|
 |(`test:unit:derivative-golden-explicit-dispatch`)|Only the two exact namespace/version pairs reach their validators.|

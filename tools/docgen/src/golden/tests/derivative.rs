@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Synthetic derivative records and the authored corpus exercise admission.
 
-use nrz_cas::limits::{Budget, Limits as CasLimits};
+use nrz_cas::{
+    Rational,
+    limits::{Budget, Limits as CasLimits},
+};
 use serde_json::{Value, json};
 
 use super::super::{Cause, Error, Limits, PayloadFormat, read};
 
+const WIDE_RECIPROCAL_INFIMUM: &str = "-40966672143876732145176228848043091143928566425868314369800638377010779053124493714260960149070292229477000187962034707314131344279013990700557084216067703100110397626915930050017669416781158249744236172365003101763600273594402063864722325201532144604115521818460662623935143647469165084514879475815880467163982182410113805509643338164835839186040845030529294117697218294439255325218264815180040054295920900280527835303063728875285777248462704511695944824230554347848626506942611938335291999257755662113691788246053880398723321865319809478918081631431889557552749507834196358292243660837246218506196446294893757162080795972525602568587162635206656/1323920192395070990426031256067058962345749950136407453127833806227986432865858443365416070443602202005008358248346179900674961632036003423937084498299240914319587699694341760024703746074991303757484353519062932594568619506553943494539262555386520341490042552997533405788297752791586882636304071026135793187356385858182104383005926743112567866593789193811788347120459619486759589878219176701732274757328522568857936109404636700483713629191135020277834764448557888654477530399693235311790385831808139462945958595124929683779982746333173011409652943121859009492008416762457615340257330688490399984289753764224179845575138349235463199817023616954284846032165307512390081142087059606814047266538028458828904384547619177986316875460657560812837607887998044184042040743812950832446535690431587090769170176959316926811347855037047388967129222124243404854498763619789308505908097897965968722344991655289756091987642549766028036817149356729598417770603599977616820438411068726606390541227232191580523804705493473616337388285255593600764584484564495336903924286451903352915736656557484284980985356717339593634548985101150482227001937424794387221711036332523824603314056817833836911436459132055566926301275647940759137033557010399345421743996409183513841276672436527230353409";
+const WIDE_RECIPROCAL_SUPREMUM: &str = "-40966672143876732145176228848043091143928566425868314369800638377010779053124493714260960149070292229477000187962034707314131344279013990700557084216067703100110397626915930050017669416781158249744236172365003101763600273594402063864722325201532144604115521818460662623935143647469165084514879475815880467163982182410113805509643338164835839186040845030529294117697218294439255325218264815180040054295920900280527835303063728875285777248462704511695944824230554347848626506942611938335291999257755662113691788246053880398723321865319809478918081631431889557552749507834196358292243660837246218506196446294893757162080795972525602568587162635206656/1323920192395070990426031256067058962345749950136407453127833806227986432865858443365416070443602202005008358248346179900674961632036003423937084498299240914319587699694341760024703746074991303757484353519062932594568619506553943494539262555386520341490042552997533405788297752791586882636304071026135793187356385858182104383005926743112567866593789193811788347120459619486759589878219176701732274757328522568857936109404636700483713629191135020277834764448557888654477530399693235311790385831808139462945958595124929683779982746333173011409652943121859009492008416762457615340257330688490399984289753764224179845575138349235463199962566473454771106918546438995209779798581468661103162946329611540352213065254719150213219792368774676196101923076678257482575761810832378950853528875823372281973748923655401517105495117383067362225357529902582964792943153930120083309081176444420185644931465927979468262721613156556675453793137137034237251118284218376029703009954675950863459720737931895634478160866779405704543588145326467906596655122160402119715867988772649650192543132652919282535977733624657977538955107136798298603374211470620569280140223731909763632787993316527319717775216270982491736154187458227814569285837463699080343772845718978845821141528123668221132801";
 const REVISION: &str = "25e42c11de95167046490564330ad4db26972f6d";
 const SOURCE: &str = "docs/design/scalar-derivative-golden-values-schema.md";
 const LABEL: &str = "spec:nrz:scalar-derivative-golden-values-schema";
@@ -31,7 +36,7 @@ fn fixture() -> Value {
     };
     json!({
         "namespace":"org.naturrhythmuszentrum.test.golden.scalar-derivatives",
-        "version":[1,0,0],"owner":"NRZ","license":"CC0-1.0",
+        "version":[1,1,0],"owner":"NRZ","license":"CC0-1.0",
         "sources":[SOURCE],"labels":[LABEL],
         "routes":[
             {"id":"cas","kind":"nrz-cas-enclosure","tool":"nrz-cas","revision":REVISION,
@@ -57,6 +62,708 @@ fn fixture() -> Value {
             }
         }]
     })
+}
+
+/// A separate rational derivation fixes both attainment orders for Reciprocal.
+fn reciprocal_fixture(negative: bool) -> Value {
+    let mut value = fixture();
+    let (center, total, nominal, lower_witness, upper_witness) = if negative {
+        (
+            "0xbff8000000000000",
+            ["-2", "-1"],
+            ["-7/4", "-5/4"],
+            "-1",
+            "-2",
+        )
+    } else {
+        ("0x3ff8000000000000", ["1", "2"], ["5/4", "7/4"], "1", "2")
+    };
+    let row = &mut value["entries"][0];
+    row["original"]["expression"]["operation"] = json!("reciprocal");
+    row["original"]["profile"] = json!("reciprocal-host-centered-binary64");
+    row["original"]["input"] =
+        json!({"center":center,"total":"0x3fe0000000000000","error":"0x3fd0000000000000"});
+    for source in ["coordinate", "operand"] {
+        row["original"][source]["total"] = json!(total);
+        row["original"][source]["nominal"] = json!(nominal);
+    }
+    row["outcome"]["range"]["golden"] = json!({"infimum":["-1","-1"],"supremum":["-1/4","-1/4"]});
+    row["outcome"]["nominal"]["golden"] = json!(["-16/25", "-16/49"]);
+    row["outcome"]["native"] = json!({"center":"0x0000000000000000","total":"0x3ff0000000000000","error":"0x3ff0000000000000"});
+    for route in row["outcome"]["range"]["routes"]
+        .as_array_mut()
+        .expect("routes")
+    {
+        route["family"] = json!({"coordinate":total,"operand":total});
+        route["enclosure"] = json!(["-1", "-1/4"]);
+        route["infimum"] = json!(["-1", "-1"]);
+        route["supremum"] = json!(["-1/4", "-1/4"]);
+        route["attainment"] = json!({"lower":{"coordinate":lower_witness,"operand":lower_witness},"upper":{"coordinate":upper_witness,"operand":upper_witness}});
+    }
+    for route in row["outcome"]["nominal"]["routes"]
+        .as_array_mut()
+        .expect("routes")
+    {
+        route["family"] = json!({"coordinate":nominal,"operand":nominal});
+        route["interval"] = json!(["-16/25", "-16/49"]);
+    }
+    value
+}
+
+/// A subnormal radius around one makes the reciprocal extrema's denominators widest.
+fn wide_reciprocal_fixture(negative: bool, center_bits: &str) -> Value {
+    let mut budget = Budget::new(CasLimits {
+        work: 100_000_000_000,
+        literal_bytes: 4096,
+        integer_exponent: 1074,
+        component_bits: 4196,
+        ..CasLimits::default()
+    })
+    .expect("finite construction budget");
+    let center = super::super::derivative::bits(center_bits, false, &mut budget, "center")
+        .expect("finite center");
+    let radius = super::super::derivative::bits("0x0000000000000001", false, &mut budget, "radius")
+        .expect("subnormal radius");
+    let lower = center.sub(&radius, &mut budget).expect("lower");
+    let upper = center.add(&radius, &mut budget).expect("upper");
+    let derivative = |operand: &Rational, budget: &mut Budget| {
+        let q = Rational::one().div(operand, budget).expect("reciprocal");
+        q.mul(&q, budget)
+            .expect("squared reciprocal")
+            .negated(budget)
+            .expect("negative partial")
+    };
+    let first = derivative(&lower, &mut budget);
+    let last = derivative(&upper, &mut budget);
+    let (infimum, supremum, lower_witness, upper_witness) = if negative {
+        (last, first, &upper, &lower)
+    } else {
+        (first, last, &lower, &upper)
+    };
+    let lower = lower.exact_string(&mut budget).expect("lower spelling");
+    let upper = upper.exact_string(&mut budget).expect("upper spelling");
+    let infimum = infimum.exact_string(&mut budget).expect("infimum spelling");
+    let supremum = supremum
+        .exact_string(&mut budget)
+        .expect("supremum spelling");
+    let lower_witness = lower_witness
+        .exact_string(&mut budget)
+        .expect("lower witness");
+    let upper_witness = upper_witness
+        .exact_string(&mut budget)
+        .expect("upper witness");
+    let mut value = reciprocal_fixture(negative);
+    let row = &mut value["entries"][0];
+    row["original"]["input"] = json!({
+        "center": center_bits,
+        "total": "0x0000000000000001", "error": "0x0000000000000001"
+    });
+    for source in ["coordinate", "operand"] {
+        row["original"][source]["total"] = json!([lower, upper]);
+        row["original"][source]["nominal"] = json!([lower, upper]);
+    }
+    row["outcome"]["range"]["golden"] = json!({
+        "infimum": [infimum, infimum], "supremum": [supremum, supremum]
+    });
+    row["outcome"]["nominal"]["kind"] = json!("family");
+    row["outcome"]["nominal"]["golden"] = json!([infimum, supremum]);
+    row["outcome"]["native"] = json!({
+        "center": "0xbff0000000000000", "total": "0x3ff0000000000000",
+        "error": "0x3ff0000000000000"
+    });
+    for route in row["outcome"]["range"]["routes"]
+        .as_array_mut()
+        .expect("range routes")
+    {
+        route["family"] = json!({"coordinate": [lower, upper], "operand": [lower, upper]});
+        route["enclosure"] = json!([infimum, supremum]);
+        route["infimum"] = json!([infimum, infimum]);
+        route["supremum"] = json!([supremum, supremum]);
+        route["attainment"] = json!({
+            "lower": {"coordinate": lower_witness, "operand": lower_witness},
+            "upper": {"coordinate": upper_witness, "operand": upper_witness}
+        });
+    }
+    for route in row["outcome"]["nominal"]["routes"]
+        .as_array_mut()
+        .expect("nominal routes")
+    {
+        route["family"] = json!({
+            "coordinate": [lower, upper],
+            "operand": [lower, upper]
+        });
+        route["interval"] = json!([infimum, supremum]);
+    }
+    value
+}
+
+/// Fixed seeds retain the wide operand family but give it a distinct coordinate.
+fn fixed_wide_reciprocal_fixture(negative: bool, center_bits: &str) -> Value {
+    let mut value = wide_reciprocal_fixture(negative, center_bits);
+    let row = &mut value["entries"][0];
+    row["original"]["coordinate"] = json!({"id":"t","total":["0","0"],"nominal":["0","0"]});
+    row["original"]["operand"]["role"] = json!("fixed-parameter");
+    row["outcome"]["range"]["golden"] = json!({"infimum":["0","0"],"supremum":["0","0"]});
+    row["outcome"]["nominal"]["golden"] = json!(["0", "0"]);
+    row["outcome"]["native"] = json!({
+        "center":"0x0000000000000000", "total":"0x0000000000000000",
+        "error":"0x0000000000000000"
+    });
+    for route in row["outcome"]["range"]["routes"]
+        .as_array_mut()
+        .expect("range routes")
+    {
+        route["coordinate"] = json!("t");
+        route["family"]["coordinate"] = json!(["0", "0"]);
+        route["enclosure"] = json!(["0", "0"]);
+        route["infimum"] = json!(["0", "0"]);
+        route["supremum"] = json!(["0", "0"]);
+        route["attainment"]["lower"]["coordinate"] = json!("0");
+        route["attainment"]["upper"]["coordinate"] = json!("0");
+    }
+    for route in row["outcome"]["nominal"]["routes"]
+        .as_array_mut()
+        .expect("nominal routes")
+    {
+        route["coordinate"] = json!("t");
+        route["family"]["coordinate"] = json!(["0", "0"]);
+        route["interval"] = json!(["0", "0"]);
+    }
+    value
+}
+
+/// A refusal retains its exact original request and has no invented enclosure.
+fn reciprocal_refusal_fixture(
+    center_bits: &str,
+    radius_bits: &str,
+    reason: &str,
+    channel: &str,
+    fixed: bool,
+) -> Value {
+    let mut budget = budget(500_000_000);
+    let center = super::super::derivative::bits(center_bits, false, &mut budget, "center")
+        .expect("finite center");
+    let radius = super::super::derivative::bits(radius_bits, true, &mut budget, "radius")
+        .expect("finite radius");
+    let lower = center.sub(&radius, &mut budget).expect("lower");
+    let upper = center.add(&radius, &mut budget).expect("upper");
+    let lower = lower.exact_string(&mut budget).expect("lower spelling");
+    let upper = upper.exact_string(&mut budget).expect("upper spelling");
+    let nominal = center.exact_string(&mut budget).expect("nominal spelling");
+    let mut value = reciprocal_fixture(false);
+    let row = &mut value["entries"][0];
+    row["original"]["input"] = json!({
+        "center": center_bits, "total": radius_bits, "error": "0x0000000000000000"
+    });
+    row["original"]["operand"]["total"] = json!([lower, upper]);
+    row["original"]["operand"]["nominal"] = json!([nominal, nominal]);
+    if fixed {
+        row["original"]["coordinate"] = json!({"id":"t","total":["0","0"],"nominal":["0","0"]});
+        row["original"]["operand"]["role"] = json!("fixed-parameter");
+    } else {
+        row["original"]["coordinate"]["total"] = json!([lower, upper]);
+        row["original"]["coordinate"]["nominal"] = json!([nominal, nominal]);
+    }
+    row["outcome"] = json!({
+        "kind": "refusal", "reason": reason, "channel": channel,
+        "argument": {"source": SOURCE, "label": LABEL}
+    });
+    value
+}
+
+/// Both signs have the same derivative extrema and opposite attainment order.
+/// # Panics
+/// Panics only if the independent synthetic rows cease to be admitted.
+/// ´claim:docgen:derivative-golden-reciprocal-signs´
+/// ´test:unit:derivative-golden-reciprocal-signs´
+#[test]
+fn derivative_golden_reciprocal_signs() {
+    for negative in [false, true] {
+        let value = reciprocal_fixture(negative);
+        let row = &value["entries"][0];
+        let input_bits = row["original"]["input"]["center"]
+            .as_str()
+            .expect("center bits");
+        let raw = u64::from_str_radix(input_bits.trim_start_matches("0x"), 16)
+            .expect("binary64 center bits");
+        assert_eq!(f64::from_bits(raw), if negative { -1.5 } else { 1.5 });
+        for field in ["total", "error"] {
+            let spelling = row["original"]["input"][field]
+                .as_str()
+                .expect("radius bits");
+            let raw = u64::from_str_radix(spelling.trim_start_matches("0x"), 16)
+                .expect("binary64 radius bits");
+            assert_eq!(
+                f64::from_bits(raw),
+                if field == "total" { 0.5 } else { 0.25 }
+            );
+        }
+        assert!(admits(&value).is_ok(), "{negative}: {:?}", admits(&value));
+    }
+}
+
+/// A Reciprocal row must keep its law, domain, extrema, attainment and readings.
+/// # Panics
+/// Panics only if a mutated synthetic member record loses its typed refusal.
+/// ´claim:docgen:derivative-golden-reciprocal-mutations´
+/// ´test:unit:derivative-golden-reciprocal-mutations´
+#[test]
+fn derivative_golden_reciprocal_mutations() {
+    let mut profile = reciprocal_fixture(false);
+    profile["entries"][0]["original"]["profile"] = json!("square-host-centered-binary64");
+    rejects(&profile, Cause::Operation);
+
+    let mut attainment = reciprocal_fixture(true);
+    attainment["entries"][0]["outcome"]["range"]["routes"][0]["attainment"]["lower"]["operand"] =
+        json!("-2");
+    attainment["entries"][0]["outcome"]["range"]["routes"][0]["attainment"]["lower"]["coordinate"] =
+        json!("-2");
+    rejects(&attainment, Cause::Derivative);
+
+    let mut nominal = reciprocal_fixture(false);
+    nominal["entries"][0]["outcome"]["nominal"]["golden"] = json!(["-1", "-1/4"]);
+    rejects(&nominal, Cause::Derivative);
+
+    for (center, box_total, box_nominal) in [
+        ("0x0000000000000000", ["-1", "1"], ["-1/4", "1/4"]),
+        ("0x3ff0000000000000", ["0", "2"], ["3/4", "5/4"]),
+    ] {
+        let mut domain = reciprocal_fixture(false);
+        let original = &mut domain["entries"][0]["original"];
+        original["input"]["center"] = json!(center);
+        original["input"]["total"] = json!("0x3ff0000000000000");
+        for source in ["coordinate", "operand"] {
+            original[source]["total"] = json!(box_total);
+            original[source]["nominal"] = json!(box_nominal);
+        }
+        rejects(&domain, Cause::Expected);
+    }
+
+    let mut native = reciprocal_fixture(false);
+    native["entries"][0]["outcome"]["native"]["total"] = json!("0x0000000000000000");
+    rejects(&native, Cause::Containment);
+}
+
+fn fixed_reciprocal_fixture() -> Value {
+    let mut value = reciprocal_fixture(false);
+    let row = &mut value["entries"][0];
+    row["original"]["coordinate"] = json!({"id":"t","total":["0","0"],"nominal":["0","0"]});
+    row["original"]["operand"]["role"] = json!("fixed-parameter");
+    row["outcome"]["range"]["golden"] = json!({"infimum":["0","0"],"supremum":["0","0"]});
+    row["outcome"]["nominal"]["golden"] = json!(["0", "0"]);
+    row["outcome"]["native"] = json!({"center":"0x0000000000000000","total":"0x0000000000000000","error":"0x0000000000000000"});
+    for route in row["outcome"]["range"]["routes"]
+        .as_array_mut()
+        .expect("routes")
+    {
+        route["coordinate"] = json!("t");
+        route["family"]["coordinate"] = json!(["0", "0"]);
+        route["infimum"] = json!(["0", "0"]);
+        route["supremum"] = json!(["0", "0"]);
+        route["enclosure"] = json!(["0", "0"]);
+        route["attainment"]["lower"]["coordinate"] = json!("0");
+        route["attainment"]["upper"]["coordinate"] = json!("0");
+    }
+    for route in row["outcome"]["nominal"]["routes"]
+        .as_array_mut()
+        .expect("routes")
+    {
+        route["coordinate"] = json!("t");
+        route["family"]["coordinate"] = json!(["0", "0"]);
+        route["interval"] = json!(["0", "0"]);
+    }
+    value
+}
+
+/// A fixed divisor keeps its domain obligation while its derivative is exactly zero.
+/// # Panics
+/// Panics only if the synthetic fixed row loses its closed association.
+/// ´claim:docgen:derivative-golden-reciprocal-fixed-zero´
+/// ´test:unit:derivative-golden-reciprocal-fixed-zero´
+#[test]
+fn derivative_golden_reciprocal_fixed_zero() {
+    let value = fixed_reciprocal_fixture();
+    assert!(admits(&value).is_ok(), "{:?}", admits(&value));
+}
+
+/// A fixed zero seed cannot admit an unrepresentable reciprocal value.
+/// # Panics
+/// Panics only if the exact value boundary or its signed twin changes.
+/// ´claim:docgen:derivative-golden-reciprocal-fixed-value-boundary´
+/// ´test:unit:derivative-golden-reciprocal-fixed-value-boundary´
+#[test]
+fn derivative_golden_reciprocal_fixed_value_boundary() {
+    for (bad, good) in [
+        ("0x0004000000000000", "0x0004000000000001"),
+        ("0x8004000000000000", "0x8004000000000001"),
+    ] {
+        let mut invalid = fixed_reciprocal_fixture();
+        invalid["entries"][0]["original"]["input"]["center"] = json!(bad);
+        let mut valid = fixed_reciprocal_fixture();
+        valid["entries"][0]["original"]["input"]["center"] = json!(good);
+        // The helper below rebuilds the exact operand boxes for each input.
+        for value in [&mut invalid, &mut valid] {
+            value["entries"][0]["original"]["input"]["total"] = json!("0x0000000000000000");
+            value["entries"][0]["original"]["input"]["error"] = json!("0x0000000000000000");
+            value["entries"][0]["outcome"]["nominal"]["kind"] = json!("point");
+            let bits = value["entries"][0]["original"]["input"]["center"]
+                .as_str()
+                .expect("bits");
+            let mut ledger = budget(500_000_000);
+            let center =
+                super::super::derivative::bits(bits, false, &mut ledger, "center").expect("center");
+            let spelling = center.exact_string(&mut ledger).expect("spelling");
+            value["entries"][0]["original"]["operand"]["total"] = json!([spelling, spelling]);
+            value["entries"][0]["original"]["operand"]["nominal"] = json!([spelling, spelling]);
+            for route in value["entries"][0]["outcome"]["range"]["routes"]
+                .as_array_mut()
+                .expect("routes")
+            {
+                route["family"]["operand"] = json!([spelling, spelling]);
+                route["attainment"]["lower"]["operand"] = json!(spelling);
+                route["attainment"]["upper"]["operand"] = json!(spelling);
+            }
+            for route in value["entries"][0]["outcome"]["nominal"]["routes"]
+                .as_array_mut()
+                .expect("routes")
+            {
+                route["family"]["operand"] = json!([spelling, spelling]);
+            }
+        }
+        rejects(&invalid, Cause::Expected);
+        assert!(admits(&valid).is_ok());
+    }
+}
+
+/// Twelve exact boundary cases distinguish each channel and inequality.
+/// # Panics
+/// Panics only if a proved-false claim passes or a plausible claim is screened out.
+/// ´claim:docgen:derivative-golden-reciprocal-screen-boundaries´
+/// ´test:unit:derivative-golden-reciprocal-screen-boundaries´
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the twelve independent boundary claims form one table"
+)]
+fn derivative_golden_reciprocal_screen_boundaries() {
+    let zero = "0x0000000000000000";
+    let tiny = "0x0000000000000001";
+    for (name, reason, channel, center, radius, rejected) in [
+        (
+            "derivative threshold inclusive fixed",
+            "finite-representation",
+            "derivative",
+            "0x2000000000000000",
+            zero,
+            true,
+        ),
+        (
+            "derivative threshold with radius fixed",
+            "finite-representation",
+            "derivative",
+            "0x2000000000000000",
+            tiny,
+            false,
+        ),
+        (
+            "negative value threshold inclusive",
+            "finite-representation",
+            "value",
+            "0x8008000000000000",
+            zero,
+            true,
+        ),
+        (
+            "value threshold with radius",
+            "finite-representation",
+            "value",
+            "0x0008000000000000",
+            tiny,
+            false,
+        ),
+        (
+            "domain two subnormals inclusive",
+            "domain",
+            "value",
+            "0x0000000000000002",
+            zero,
+            true,
+        ),
+        (
+            "domain two subnormals with radius",
+            "domain",
+            "value",
+            "0x0000000000000002",
+            tiny,
+            false,
+        ),
+        (
+            "derivative far upper inclusive",
+            "finite-representation",
+            "derivative",
+            "0x7feffffffffffffe",
+            zero,
+            true,
+        ),
+        (
+            "derivative negative far beyond upper",
+            "finite-representation",
+            "derivative",
+            "0xffeffffffffffffe",
+            tiny,
+            false,
+        ),
+        (
+            "value far upper inclusive",
+            "finite-representation",
+            "value",
+            "0x7feffffffffffffe",
+            zero,
+            true,
+        ),
+        (
+            "value far beyond upper",
+            "finite-representation",
+            "value",
+            "0x7feffffffffffffe",
+            tiny,
+            false,
+        ),
+        (
+            "domain has no far limit",
+            "domain",
+            "value",
+            "0x7fefffffffffffff",
+            zero,
+            true,
+        ),
+        (
+            "zero box rules out finite claim",
+            "finite-representation",
+            "value",
+            "0x3ff0000000000000",
+            "0x3ff0000000000000",
+            true,
+        ),
+    ] {
+        let mut ledger = budget(100_000_000);
+        let c = super::super::derivative::bits(center, false, &mut ledger, name).expect("center");
+        let r = super::super::derivative::bits(radius, true, &mut ledger, name).expect("radius");
+        assert_eq!(
+            super::super::derivative::disproves_reciprocal_refusal(
+                &c,
+                &r,
+                &Rational::zero(),
+                reason,
+                channel,
+                &mut ledger,
+                name,
+            )
+            .expect("screen"),
+            rejected,
+            "{name}",
+        );
+        for fixed in [false, true] {
+            let row = reciprocal_refusal_fixture(center, radius, reason, channel, fixed);
+            if rejected {
+                rejects(&row, Cause::Expected);
+            } else {
+                assert!(admits(&row).is_ok(), "{name} fixed={fixed}");
+            }
+        }
+    }
+    for fixed in [false, true] {
+        rejects(
+            &reciprocal_refusal_fixture("0x3ff8000000000000", zero, "domain", "derivative", fixed),
+            Cause::Expected,
+        );
+    }
+}
+
+/// Admissible refusal records keep their request and one typed native reason.
+/// # Panics
+/// Panics only if a plausible typed row is refused or loses its Work ledger.
+/// ´claim:docgen:derivative-golden-reciprocal-refusal-profile´
+/// ´test:unit:derivative-golden-reciprocal-refusal-profile´
+#[test]
+fn derivative_golden_reciprocal_refusal_profile() {
+    for (name, center, radius, reason, channel, work) in [
+        (
+            "zero divisor",
+            "0x0000000000000001",
+            "0x0000000000000000",
+            "domain",
+            "value",
+            [5_665_504, 2_974_764],
+        ),
+        (
+            "unbounded value",
+            "0x8000000000000001",
+            "0x0000000000000000",
+            "finite-representation",
+            "value",
+            [5_828_376, 3_137_632],
+        ),
+        (
+            "nonfinite derivative",
+            "0x1a70000000000000",
+            "0x0000000000000000",
+            "finite-representation",
+            "derivative",
+            [1_517_216, 921_640],
+        ),
+        (
+            "unbounded endpoint",
+            "0x7fefffffffffffff",
+            "0x0000000000000000",
+            "finite-representation",
+            "value",
+            [5_016_024, 2_691_848],
+        ),
+    ] {
+        for fixed in [false, true] {
+            let value = reciprocal_refusal_fixture(center, radius, reason, channel, fixed);
+            let bytes = serde_json::to_vec(&value).expect("refusal encoding");
+            let mut ledger = Budget::new(CasLimits {
+                work: 2_000_000_000,
+                literal_bytes: 1913,
+                integer_exponent: 1074,
+                ..CasLimits::default()
+            })
+            .expect("finite profile");
+            let result = read(bytes.as_slice(), Limits::default(), &mut ledger);
+            assert!(
+                result.is_ok(),
+                "{name} fixed={fixed}: {:?}",
+                result.as_ref().err()
+            );
+            let expected = work[usize::from(fixed)];
+            assert_eq!(ledger.usage().work, expected, "{name} fixed={fixed}");
+            let profile = |work| CasLimits {
+                work,
+                literal_bytes: 1913,
+                integer_exponent: 1074,
+                ..CasLimits::default()
+            };
+            let mut exact = Budget::new(profile(expected)).expect("exact budget");
+            assert!(read(bytes.as_slice(), Limits::default(), &mut exact).is_ok());
+            let mut below = Budget::new(profile(expected - 1)).expect("one-below budget");
+            assert!(matches!(
+                read(bytes.as_slice(), Limits::default(), &mut below),
+                Err(Error::Arithmetic(_))
+            ));
+        }
+    }
+}
+
+/// Member success rows measure request-derived Work on the public reader.
+/// # Panics
+/// Panics only if a measured valid row or its exact Work boundary changes.
+/// ´claim:docgen:derivative-golden-reciprocal-success-work´
+/// ´test:unit:derivative-golden-reciprocal-success-work´
+#[test]
+fn derivative_golden_reciprocal_success_work() {
+    for (name, value, expected_work) in [
+        ("positive", reciprocal_fixture(false), 160_048),
+        ("negative", reciprocal_fixture(true), 159_920),
+        ("fixed", fixed_reciprocal_fixture(), 135_294),
+    ] {
+        let bytes = serde_json::to_vec(&value).expect("synthetic encoding");
+        let mut ledger = budget(1_000_000_000);
+        assert!(read(bytes.as_slice(), Limits::default(), &mut ledger).is_ok());
+        let used = ledger.usage().work;
+        assert_eq!(used, expected_work, "{name}");
+        let mut exact = budget(used);
+        assert!(read(bytes.as_slice(), Limits::default(), &mut exact).is_ok());
+        let mut below = budget(used - 1);
+        assert!(matches!(
+            read(bytes.as_slice(), Limits::default(), &mut below),
+            Err(Error::Arithmetic(_))
+        ));
+    }
+}
+
+/// A subnormal radius around one exercises squared reciprocal denominators.
+/// # Panics
+/// Panics only if the synthetic wide member row is refused.
+/// ´claim:docgen:derivative-golden-reciprocal-wide-profile´
+/// ´test:unit:derivative-golden-reciprocal-wide-profile´
+#[test]
+fn derivative_golden_reciprocal_wide_profile() {
+    for (negative, center, expected_work) in [
+        (false, "0x7feffffffffffffd", 1_115_083_674),
+        (true, "0xffeffffffffffffd", 1_115_076_706),
+    ] {
+        let value = wide_reciprocal_fixture(negative, center);
+        let bytes = serde_json::to_vec(&value).expect("wide encoding");
+        let profile = |work, literal_bytes, integer_exponent, component_bits| CasLimits {
+            work,
+            literal_bytes,
+            integer_exponent,
+            component_bits,
+            ..CasLimits::default()
+        };
+        let check = |work, literal_bytes, integer_exponent, component_bits| {
+            let mut ledger = Budget::new(profile(
+                work,
+                literal_bytes,
+                integer_exponent,
+                component_bits,
+            ))
+            .expect("finite profile");
+            read(bytes.as_slice(), Limits::default(), &mut ledger)
+        };
+        assert_eq!(
+            value["entries"][0]["outcome"]["range"]["golden"]["infimum"][0]
+                .as_str()
+                .expect("extremum")
+                .len(),
+            1913
+        );
+        assert_eq!(
+            value["entries"][0]["outcome"]["range"]["golden"]["infimum"][0],
+            WIDE_RECIPROCAL_INFIMUM,
+        );
+        assert_eq!(
+            value["entries"][0]["outcome"]["range"]["golden"]["supremum"][0],
+            WIDE_RECIPROCAL_SUPREMUM,
+        );
+        assert!(check(expected_work, 1913, 1074, 4196).is_ok());
+        assert!(check(expected_work - 1, 1913, 1074, 4196).is_err());
+        assert!(check(expected_work, 1912, 1074, 4196).is_err());
+        assert!(check(expected_work, 1913, 1073, 4196).is_err());
+        assert!(check(expected_work, 1913, 1074, 4195).is_err());
+        assert!(super::super::derivative::validate_profiled(&value, Limits::default()).is_ok());
+    }
+}
+
+/// A fixed seed keeps the wide input and nominal families but has zero goldens.
+/// # Panics
+/// Panics only if the synthetic wide member row is refused.
+/// ´claim:docgen:derivative-golden-reciprocal-fixed-wide-profile´
+/// ´test:unit:derivative-golden-reciprocal-fixed-wide-profile´
+#[test]
+fn derivative_golden_reciprocal_fixed_wide_profile() {
+    for (negative, center, expected_work) in [
+        (false, "0x7feffffffffffffd", 78_749_810),
+        (true, "0xffeffffffffffffd", 78_766_010),
+    ] {
+        let value = fixed_wide_reciprocal_fixture(negative, center);
+        let bytes = serde_json::to_vec(&value).expect("wide encoding");
+        let profile = |work| CasLimits {
+            work,
+            literal_bytes: 1913,
+            integer_exponent: 1074,
+            component_bits: 4196,
+            ..CasLimits::default()
+        };
+        let check = |work| {
+            let mut ledger = Budget::new(profile(work)).expect("finite profile");
+            read(bytes.as_slice(), Limits::default(), &mut ledger)
+        };
+        assert!(check(expected_work).is_ok());
+        assert!(check(expected_work - 1).is_err());
+    }
 }
 
 /// Finite test budget; the exact Work boundary test measures its own fixture.
@@ -385,7 +1092,7 @@ fn derivative_golden_explicit_dispatch() {
     let mut prepared_as_derivative = prepared;
     prepared_as_derivative["namespace"] =
         json!("org.naturrhythmuszentrum.test.golden.scalar-derivatives");
-    prepared_as_derivative["version"] = json!([1, 0, 0]);
+    prepared_as_derivative["version"] = json!([1, 1, 0]);
     rejects(&prepared_as_derivative, Cause::Fields);
     let mut derivative_as_prepared = derivative;
     derivative_as_prepared["namespace"] =
@@ -395,7 +1102,7 @@ fn derivative_golden_explicit_dispatch() {
     for (namespace, version, cause) in [
         (
             "org.naturrhythmuszentrum.test.golden.scalar-derivatives",
-            json!([1, 1, 0]),
+            json!([1, 0, 0]),
             Cause::Version,
         ),
         (
@@ -962,7 +1669,12 @@ fn wide_enclosure(negative: bool, fixed: bool, point: bool) -> Value {
 /// # Panics
 /// Panics only if the fixed Fibonacci construction or synthetic row shape changes.
 fn non_dyadic_enclosure(fixed: bool, full_positive: bool) -> Value {
-    let (far_lower, far_upper, inner_lower, inner_upper) = non_dyadic_literals(full_positive);
+    non_dyadic_enclosure_with_size(fixed, full_positive, false)
+}
+
+/// Build the same free-field profile at either admitted literal length.
+fn non_dyadic_enclosure_with_size(fixed: bool, full_positive: bool, wide: bool) -> Value {
+    let (far_lower, far_upper, inner_lower, inner_upper) = non_dyadic_literals(full_positive, wide);
     let mut value = fixture();
     let (lower, upper) = if fixed {
         value["entries"][0]["original"]["operand"]["role"] = json!("fixed-parameter");
@@ -1043,11 +1755,11 @@ fn non_dyadic_enclosure(fixed: bool, full_positive: bool) -> Value {
 /// Build reduced, near-sized rational spellings at the literal limit.
 /// # Panics
 /// Panics only if the fixed Fibonacci construction fails or changes length.
-fn non_dyadic_literals(full_positive: bool) -> (String, String, String, String) {
+fn non_dyadic_literals(full_positive: bool, wide: bool) -> (String, String, String, String) {
     let mut budget = budget(50_000_000_000);
     let mut previous = nrz_cas::Rational::zero();
     let mut current = nrz_cas::Rational::from_ratio(1, 1, &mut budget).expect("one");
-    for _ in 0..2285 {
+    for _ in 0..if wide { 4569 } else { 2285 } {
         let next = previous.add(&current, &mut budget).expect("Fibonacci sum");
         previous = current;
         current = next;
@@ -1093,12 +1805,134 @@ fn non_dyadic_literals(full_positive: bool) -> (String, String, String, String) 
     } else {
         format!("{numerator}/{denominator}")
     };
-    assert_eq!(far_lower.len(), 958);
-    assert_eq!(far_upper.len(), if full_positive { 958 } else { 957 });
-    assert_eq!(inner_lower.len(), 958);
-    assert_eq!(inner_upper.len(), if full_positive { 958 } else { 957 });
+    let length = if wide { 1913 } else { 958 };
+    assert_eq!(far_lower.len(), length);
+    assert!(far_upper.len() <= length);
+    assert!(inner_lower.len() <= length);
+    assert!(inner_upper.len() <= length);
 
     (far_lower, far_upper, inner_lower, inner_upper)
+}
+
+/// A Reciprocal row keeps long, coprime free route bounds beside exact extrema.
+fn reciprocal_non_dyadic_enclosure(fixed: bool) -> Value {
+    let (far_lower, far_upper, inner_lower, _) = non_dyadic_literals(true, true);
+    let mut value = if fixed {
+        fixed_reciprocal_fixture()
+    } else {
+        reciprocal_fixture(false)
+    };
+    let row = &mut value["entries"][0];
+    if fixed {
+        row["original"]["coordinate"]["total"] = json!([far_lower, far_upper]);
+        row["original"]["coordinate"]["nominal"] = json!([far_lower, far_upper]);
+    }
+    for (index, route) in row["outcome"]["range"]["routes"]
+        .as_array_mut()
+        .expect("routes")
+        .iter_mut()
+        .enumerate()
+    {
+        route["enclosure"] = json!([far_lower, far_upper]);
+        route["infimum"] = if index == 0 {
+            json!([far_lower, if fixed { "0" } else { "-1" }])
+        } else {
+            json!([
+                if fixed { "0" } else { "-1" },
+                if fixed { "0" } else { "-1" }
+            ])
+        };
+        route["supremum"] = if index == 1 {
+            json!([if fixed { "0" } else { "-1/4" }, far_upper])
+        } else {
+            json!([
+                if fixed { "0" } else { "-1/4" },
+                if fixed { "0" } else { "-1/4" }
+            ])
+        };
+        if fixed {
+            route["family"]["coordinate"] = json!([far_lower, far_upper]);
+            for end in ["lower", "upper"] {
+                route["attainment"][end]["coordinate"] = json!(inner_lower);
+            }
+        }
+    }
+    for (index, route) in row["outcome"]["nominal"]["routes"]
+        .as_array_mut()
+        .expect("routes")
+        .iter_mut()
+        .enumerate()
+    {
+        route["interval"] = if index == 0 {
+            json!([far_lower, if fixed { "0" } else { "-16/49" }])
+        } else {
+            json!([if fixed { "0" } else { "-16/25" }, far_upper])
+        };
+        if fixed {
+            route["family"]["coordinate"] = json!([far_lower, far_upper]);
+        }
+    }
+    value
+}
+
+/// Extended literal allowance measures free fields for both admitted laws and roles.
+/// # Panics
+/// Panics only if a maximal free-field record is no longer admitted.
+/// ´claim:docgen:derivative-golden-member-long-free-fields´
+/// ´test:unit:derivative-golden-member-long-free-fields´
+#[test]
+fn derivative_golden_member_long_free_fields() {
+    for (name, value, expected_work) in [
+        (
+            "square coordinate",
+            non_dyadic_enclosure_with_size(false, true, true),
+            859_819_153,
+        ),
+        (
+            "square fixed",
+            non_dyadic_enclosure_with_size(true, true, true),
+            1_595_238_959,
+        ),
+        (
+            "reciprocal coordinate",
+            reciprocal_non_dyadic_enclosure(false),
+            465_546_806,
+        ),
+        (
+            "reciprocal fixed",
+            reciprocal_non_dyadic_enclosure(true),
+            1_348_647_744,
+        ),
+    ] {
+        let bytes = serde_json::to_vec(&value).expect("closed encoding");
+        let mut ledger = Budget::new(CasLimits {
+            work: 100_000_000_000,
+            literal_bytes: 1913,
+            component_bits: 4196,
+            integer_exponent: 1074,
+            ..CasLimits::default()
+        })
+        .expect("finite profile");
+        let result = read(bytes.as_slice(), Limits::default(), &mut ledger);
+        assert!(result.is_ok(), "{name}: {:?}", result.err());
+        assert_eq!(ledger.usage().work, expected_work, "{name}");
+        for work in [expected_work, expected_work - 1] {
+            let mut boundary = Budget::new(CasLimits {
+                work,
+                literal_bytes: 1913,
+                component_bits: 4196,
+                integer_exponent: 1074,
+                ..CasLimits::default()
+            })
+            .expect("finite boundary");
+            assert_eq!(
+                read(bytes.as_slice(), Limits::default(), &mut boundary).is_ok(),
+                work == expected_work,
+                "{name} work={work}"
+            );
+        }
+        assert!(super::super::derivative::validate_profiled(&value, Limits::default()).is_ok());
+    }
 }
 
 /// Combine the wide represented input with high-step, coprime non-dyadic route evidence.

@@ -21,14 +21,87 @@ const SIGN: u64 = 1 << 63;
 /// Largest finite positive binary64 pattern.
 const MAX: u64 = 0x7fef_ffff_ffff_ffff;
 
-/// Twice the largest measured Square enclosure row Work, including non-dyadic free fields.
+/// Member admission profile, including squared reciprocal extrema.
 fn checker_limits() -> CasLimits {
     CasLimits {
-        work: 508_454_970,
-        literal_bytes: 958,
+        work: 3_190_477_918,
+        literal_bytes: 1913,
+        component_bits: 4196,
         integer_exponent: 1074,
         ..CasLimits::default()
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+/// Closed member law selected by the original operation and profile together.
+enum Member {
+    /// IntegerPower(2) of the operand.
+    Square,
+    /// Div(1, operand) with a nonzero domain obligation.
+    Reciprocal,
+}
+
+/// Evaluate the exact local partial on one operand point.
+fn derivative_at(
+    law: Member,
+    operand: &Rational,
+    two: &Rational,
+    budget: &mut Budget,
+) -> Result<Rational, Error> {
+    match law {
+        Member::Square => Ok(two.mul(operand, budget)?),
+        Member::Reciprocal => {
+            let q = Rational::one().div(operand, budget)?;
+            Ok(q.mul(&q, budget)?.negated(budget)?)
+        }
+    }
+}
+
+/// Reject an operation/profile substitution before checking numerical evidence.
+fn member(operation: &str, profile: &str, path: &str) -> Result<Member, Error> {
+    match (operation, profile) {
+        ("square", "square-host-centered-binary64") => Ok(Member::Square),
+        ("reciprocal", "reciprocal-host-centered-binary64") => Ok(Member::Reciprocal),
+        _ => Err(invalid(Cause::Operation, path)),
+    }
+}
+
+/// Reject a numerical claim only when exact input bounds prove its reason false.
+pub(super) fn disproves_reciprocal_refusal(
+    center: &Rational,
+    radius: &Rational,
+    _error: &Rational,
+    reason: &str,
+    channel: &str,
+    budget: &mut Budget,
+    path: &str,
+) -> Result<bool, Error> {
+    let lower = center.sub(radius, budget)?;
+    let upper = center.add(radius, budget)?;
+    let zero = Rational::zero();
+    let (near, far) = if lower.compare(&zero, budget)? == Ordering::Greater {
+        (lower, upper)
+    } else if upper.compare(&zero, budget)? == Ordering::Less {
+        (upper.negated(budget)?, lower.negated(budget)?)
+    } else {
+        // Beyond the proposal: on a zero box the native domain guard refuses first, so a finite claim is false.
+        return Ok(reason == "finite-representation");
+    };
+    let domain_limit = bits("0x0000000000000002", false, budget, path)?;
+    if reason == "domain" {
+        return Ok(near.compare(&domain_limit, budget)? != Ordering::Less);
+    }
+    let value_limit = bits("0x0008000000000000", false, budget, path)?;
+    let derivative_limit = bits("0x2000000000000000", false, budget, path)?;
+    let upper_limit = bits("0x7feffffffffffffe", false, budget, path)?;
+    // Beyond the proposal: it asks for completion of both channels; the value channel has its own limit here.
+    let limit = if channel == "value" {
+        &value_limit
+    } else {
+        &derivative_limit
+    };
+    Ok(near.compare(limit, budget)? != Ordering::Less
+        && far.compare(&upper_limit, budget)? != Ordering::Greater)
 }
 
 /// Admit one payload on the caller's cumulative exact ledger.
@@ -96,7 +169,7 @@ fn envelope(
         "$.namespace",
     )?;
     ensure(
-        root.get("version")? == &serde_json::json!([1, 0, 0]),
+        root.get("version")? == &serde_json::json!([1, 1, 0]),
         Cause::Version,
         "$.version",
     )?;
@@ -201,8 +274,13 @@ fn envelope(
         let context_id = nonempty(&context, "id", Cause::Original)?;
         let coordinate_id = nonempty(&coordinate, "id", Cause::Original)?;
         let operand_id = nonempty(&operand, "id", Cause::Original)?;
+        member(
+            expression.text("operation")?,
+            original.text("profile")?,
+            &path,
+        )?;
         ensure(
-            expression.text("operation")? == "square" && expression.text("operand")? == operand_id,
+            expression.text("operand")? == operand_id,
             Cause::Operation,
             &path,
         )?;
@@ -241,13 +319,15 @@ fn envelope(
             )?;
         }
         ensure(
-            original.text("profile")? == "square-host-centered-binary64"
-                && original.text("regularity")? == "c1"
+            original.text("regularity")? == "c1"
                 && original.text("assurance")? == "represented-inputs",
             Cause::Original,
             &path,
         )?;
-        let signature = format!("{context_id}:{coordinate_id}:{operand_id}:{role}");
+        let signature = format!(
+            "{}:{context_id}:{coordinate_id}:{operand_id}:{role}",
+            expression.text("operation")?
+        );
         if let Some(prior) = constructions.insert(expression_id.to_owned(), signature.clone()) {
             ensure(prior == signature, Cause::Original, &path)?;
         }
@@ -324,6 +404,11 @@ fn entry(
     let path = row.path;
     let original = row.record("original")?;
     let expression = original.record("expression")?;
+    let law = member(
+        expression.text("operation")?,
+        original.text("profile")?,
+        path,
+    )?;
     let context = original.record("context")?;
     let coordinate = original.record("coordinate")?;
     let operand = original.record("operand")?;
@@ -364,37 +449,87 @@ fn entry(
     match outcome.text("kind")? {
         "refusal" => {
             outcome.keys(&["kind", "reason", "channel", "argument"])?;
-            ensure(
-                outcome.text("reason")? == "finite-representation"
-                    && outcome.text("channel")? == "value",
-                Cause::Expected,
-                path,
-            )?;
-            let safe_endpoint = bits("0x5fe6a09e667f3bcc", false, budget, path)?;
-            let negative_safe = safe_endpoint.negated(budget)?;
-            ensure(
-                expected_total[0].compare(&negative_safe, budget)? == Ordering::Less
-                    || expected_total[1].compare(&safe_endpoint, budget)? == Ordering::Greater,
-                Cause::Expected,
-                path,
-            )?;
+            let reason = outcome.text("reason")?;
+            let channel = outcome.text("channel")?;
+            match law {
+                Member::Square => {
+                    ensure(
+                        reason == "finite-representation" && channel == "value",
+                        Cause::Expected,
+                        path,
+                    )?;
+                    let safe_endpoint = bits("0x5fe6a09e667f3bcc", false, budget, path)?;
+                    let negative_safe = safe_endpoint.negated(budget)?;
+                    ensure(
+                        expected_total[0].compare(&negative_safe, budget)? == Ordering::Less
+                            || expected_total[1].compare(&safe_endpoint, budget)?
+                                == Ordering::Greater,
+                        Cause::Expected,
+                        path,
+                    )?;
+                }
+                Member::Reciprocal => {
+                    ensure(
+                        matches!(
+                            (reason, channel),
+                            ("domain", "value") | ("finite-representation", "value" | "derivative")
+                        ),
+                        Cause::Expected,
+                        path,
+                    )?;
+                    ensure(
+                        !disproves_reciprocal_refusal(
+                            &center, &total, &error, reason, channel, budget, path,
+                        )?,
+                        Cause::Expected,
+                        path,
+                    )?;
+                }
+            }
             locator(outcome.get("argument")?, sources, labels, path)
         }
         "enclosure" => {
             outcome.keys(&["kind", "range", "nominal", "native"])?;
-            let maximum = bits("0x7fefffffffffffff", false, budget, path)?;
-            ensure(
-                expected_total[0]
-                    .mul(&expected_total[0], budget)?
-                    .compare(&maximum, budget)?
-                    != Ordering::Greater
-                    && expected_total[1]
-                        .mul(&expected_total[1], budget)?
-                        .compare(&maximum, budget)?
-                        != Ordering::Greater,
-                Cause::Expected,
-                path,
-            )?;
+            match law {
+                Member::Square => {
+                    let maximum = bits("0x7fefffffffffffff", false, budget, path)?;
+                    ensure(
+                        expected_total[0]
+                            .mul(&expected_total[0], budget)?
+                            .compare(&maximum, budget)?
+                            != Ordering::Greater
+                            && expected_total[1]
+                                .mul(&expected_total[1], budget)?
+                                .compare(&maximum, budget)?
+                                != Ordering::Greater,
+                        Cause::Expected,
+                        path,
+                    )?;
+                }
+                Member::Reciprocal => {
+                    let maximum = bits("0x7fefffffffffffff", false, budget, path)?;
+                    let zero = Rational::zero();
+                    let (near, far) =
+                        if expected_total[0].compare(&zero, budget)? == Ordering::Greater {
+                            (expected_total[0].clone(), expected_total[1].clone())
+                        } else if expected_total[1].compare(&zero, budget)? == Ordering::Less {
+                            (
+                                expected_total[1].negated(budget)?,
+                                expected_total[0].negated(budget)?,
+                            )
+                        } else {
+                            return Err(invalid(Cause::Expected, path));
+                        };
+                    ensure(
+                        near.mul(&maximum, budget)?
+                            .compare(&Rational::one(), budget)?
+                            != Ordering::Less
+                            && far.compare(&maximum, budget)? != Ordering::Greater,
+                        Cause::Expected,
+                        path,
+                    )?;
+                }
+            }
             let original_ids = [
                 expression.text("id")?,
                 context.text("id")?,
@@ -405,18 +540,28 @@ fn entry(
             let zero = Rational::zero();
             let two = Rational::from_ratio(2, 1, budget)?;
             let expected_range = if role == "coordinate" {
-                [
-                    two.mul(&operand_total[0], budget)?,
-                    two.mul(&operand_total[1], budget)?,
-                ]
+                let first = derivative_at(law, &operand_total[0], &two, budget)?;
+                let last = derivative_at(law, &operand_total[1], &two, budget)?;
+                if law == Member::Reciprocal
+                    && operand_total[1].compare(&zero, budget)? == Ordering::Less
+                {
+                    [last, first]
+                } else {
+                    [first, last]
+                }
             } else {
                 [zero.clone(), zero.clone()]
             };
             let expected_nominal = if role == "coordinate" {
-                [
-                    two.mul(&operand_nominal[0], budget)?,
-                    two.mul(&operand_nominal[1], budget)?,
-                ]
+                let first = derivative_at(law, &operand_nominal[0], &two, budget)?;
+                let last = derivative_at(law, &operand_nominal[1], &two, budget)?;
+                if law == Member::Reciprocal
+                    && operand_nominal[1].compare(&zero, budget)? == Ordering::Less
+                {
+                    [last, first]
+                } else {
+                    [first, last]
+                }
             } else {
                 [zero.clone(), zero.clone()]
             };
@@ -492,7 +637,7 @@ fn entry(
                         ensure(x == u, Cause::Association, path)?;
                     }
                     let derivative = if role == "coordinate" {
-                        two.mul(&u, budget)?
+                        derivative_at(law, &u, &two, budget)?
                     } else {
                         zero.clone()
                     };

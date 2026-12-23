@@ -194,7 +194,7 @@ fn format(value: &Value) -> Result<PayloadFormat, Error> {
         }
         "org.naturrhythmuszentrum.test.golden.scalar-derivatives" => {
             ensure(
-                root.get("version")? == &serde_json::json!([1, 0, 0]),
+                root.get("version")? == &serde_json::json!([1, 1, 0]),
                 Cause::Version,
                 "$.version",
             )?;

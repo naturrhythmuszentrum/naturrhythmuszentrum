@@ -2,7 +2,7 @@
   "namespace": "org.naturrhythmuszentrum.test.golden.scalar-derivatives",
   "version": [
     1,
-    0,
+    1,
     0
   ],
   "owner": "NRZ",
@@ -11,13 +11,14 @@
     "docs/design/scalar-derivative-golden-values-schema.md"
   ],
   "labels": [
-    "proposal:nrz:derivative-golden-routes"
+    "proposal:nrz:derivative-golden-routes",
+    "proposal:nrz:derivative-golden-member-routes"
   ],
   "routes": [
     {
       "id": "cas",
       "kind": "nrz-cas-enclosure",
-      "tool": "nrz-cas source_jacobian and enclosure",
+      "tool": "nrz-cas member source_jacobian and enclosure",
       "revision": "04829cc095d5e46c6d7f9449b704c044967e1908",
       "precision": {
         "kind": "bits",
@@ -25,20 +26,20 @@
       },
       "argument": {
         "source": "docs/design/scalar-derivative-golden-values-schema.md",
-        "label": "proposal:nrz:derivative-golden-routes"
+        "label": "proposal:nrz:derivative-golden-member-routes"
       }
     },
     {
       "id": "integer",
       "kind": "directed-rational-interval",
       "tool": "python3 tools/docgen/tests/support/derivative_integer.py",
-      "revision": "454d20923381e2ca48ec92dcf64a78e9ed2e9f21",
+      "revision": "3dcdd9f998f489efe4e0621c82b0591488f293c2",
       "precision": {
         "kind": "exact"
       },
       "argument": {
         "source": "docs/design/scalar-derivative-golden-values-schema.md",
-        "label": "proposal:nrz:derivative-golden-routes"
+        "label": "proposal:nrz:derivative-golden-member-routes"
       }
     }
   ],
