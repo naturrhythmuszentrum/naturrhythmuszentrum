@@ -52,7 +52,7 @@ fn quantity_registry_copy_entry_boundaries() -> TestResult {
     Ok(())
 }
 
-/// Independent policy callers retain the complete three-copy Work charge.
+/// Independent policy callers pay one complete logical comparison unit.
 /// ´test:integration:quantity-sensitivity-public-policy-work´
 #[test]
 fn quantity_sensitivity_public_policy_work() -> TestResult {
@@ -62,7 +62,7 @@ fn quantity_sensitivity_public_policy_work() -> TestResult {
         [&ratio, &ratio],
         &mut Budget::new(Limits::default())?,
     )?;
-    let policy_work = 3 * (std::mem::size_of::<Limits>() / std::mem::size_of::<u64>()) as u64;
+    let policy_work = 1;
     let mut exact = Budget::new(Limits {
         work: policy_work,
         ..Limits::default()
@@ -81,6 +81,59 @@ fn quantity_sensitivity_public_policy_work() -> TestResult {
         nrz_bindings::SensitivityError::Algebra(_)
     ));
     assert_eq!(below.usage().work, 0);
+    Ok(())
+}
+
+/// One finder entry and one policy unit cover the whole candidate scan.
+/// ´test:integration:quantity-sensitivity-prepaid-policy-work´
+#[test]
+fn quantity_sensitivity_prepaid_policy_work() -> TestResult {
+    let ratio = Descriptor::ratio();
+    let proof = nrz_bindings::CheckedSensitivity::quantity_product(
+        &nrz_bindings::Registry::new(nrz_bindings::ExponentPolicy::Rational),
+        [&ratio, &ratio],
+        &mut Budget::new(Limits::default())?,
+    )?;
+    for (allowance, spent, accepted) in [(0, 0, false), (1, 1, false), (2, 2, true)] {
+        let mut budget = Budget::new(Limits {
+            work: allowance,
+            ..Limits::default()
+        })?;
+        {
+            let result =
+                nrz_bindings::CheckedSensitivity::prepaid_symbolic_policy_matcher(&mut budget);
+            if accepted {
+                let matcher = result?;
+                assert!(matcher(&proof));
+            } else {
+                assert!(result.is_err());
+            }
+        }
+        assert_eq!(budget.usage().work, spent);
+    }
+    let mut prior = Budget::new(Limits {
+        work: 7,
+        ..Limits::default()
+    })?;
+    prior.work(5, nrz_cas::Location::new("policy prior"))?;
+    {
+        let matcher =
+            nrz_bindings::CheckedSensitivity::prepaid_symbolic_policy_matcher(&mut prior)?;
+        assert!(matcher(&proof));
+    }
+    assert_eq!(prior.usage().work, 7);
+
+    let mut changed = Budget::new(Limits {
+        work: 2,
+        depth: 1,
+        ..Limits::default()
+    })?;
+    {
+        let matcher =
+            nrz_bindings::CheckedSensitivity::prepaid_symbolic_policy_matcher(&mut changed)?;
+        assert!(!matcher(&proof));
+    }
+    assert_eq!(changed.usage().work, 2);
     Ok(())
 }
 

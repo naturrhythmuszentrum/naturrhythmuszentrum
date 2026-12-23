@@ -150,12 +150,11 @@ impl CheckedSensitivity {
     pub fn prepaid_symbolic_policy_matcher(
         budget: &mut Budget,
     ) -> Result<impl Fn(&Self) -> bool + '_, nrz_cas::Fault> {
-        let words = size_of::<crate::Limits>() / size_of::<u64>();
-        let allowance = 1usize.saturating_add(3usize.saturating_mul(words));
-        budget.work(
-            u64::try_from(allowance).unwrap_or(u64::MAX),
-            nrz_cas::Location::new("quantity sensitivity lookup"),
-        )?;
+        let at = nrz_cas::Location::new("quantity sensitivity lookup");
+        budget.with_work_phase("bindings.sensitivity", "symbolic policy finder", |budget| {
+            budget.work(1, at)?;
+            budget.work(1, at)
+        })?;
         Ok(move |proof: &Self| proof.declarations.same_symbolic_policy(budget))
     }
 

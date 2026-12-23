@@ -43,13 +43,14 @@ impl CheckedDeclarations {
         &self,
         budget: &mut crate::Budget,
     ) -> Result<bool, Fault> {
-        /// Fixed-width copies and comparison of the complete policy.
-        const POLICY_WORK: u64 = (size_of::<crate::Limits>() / size_of::<u64>()) as u64;
-        budget.work(
-            3 * POLICY_WORK,
-            nrz_cas::Location::new("quantity sensitivity policy"),
-        )?;
-        Ok(self.same_symbolic_policy(budget))
+        budget.with_work_phase(
+            "bindings.sensitivity",
+            "symbolic policy comparison",
+            |budget| {
+                budget.work(1, nrz_cas::Location::new("quantity sensitivity policy"))?;
+                Ok(self.same_symbolic_policy(budget))
+            },
+        )
     }
 
     /// Compare the complete retained policy after an enclosing caller has prepaid the work.

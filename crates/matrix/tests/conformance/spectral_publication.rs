@@ -228,7 +228,7 @@ fn lc_spectral_result_definition_boundaries() -> TestResult {
 /// ´test:integration:lc-spectral-complete-construction-work-boundaries´
 #[test]
 fn lc_spectral_complete_construction_work_boundaries() {
-    for (phase, required) in [490_197, 505_004].into_iter().enumerate() {
+    for (phase, required) in [490_197, 502_180].into_iter().enumerate() {
         for work in [required, required - 1] {
             let mut limits = [Limits::default().work; 2];
             limits[phase] = work;
@@ -292,21 +292,21 @@ fn lc_spectral_output_construction_costs() -> TestResult {
             &crate::spectral_testing::Costs {
                 setup: 62_292,
                 views: [
-                    [15_148, 4_943],
-                    [15_031, 4_975],
-                    [13_891, 7_533],
-                    [13_891, 7_533],
-                    [11_914, 4_081],
-                    [11_978, 4_113]
+                    [15_149, 4_944],
+                    [15_032, 4_976],
+                    [13_892, 7_534],
+                    [13_892, 7_534],
+                    [11_915, 4_082],
+                    [11_979, 4_114]
                 ],
-                components: [[1_306, 304], [1_306, 304], [1_306, 304], [1_306, 304]],
+                components: [[1_307, 305], [1_307, 305], [1_307, 305], [1_307, 305]],
                 overlaps: [
-                    [2_556, 304],
-                    [54_774, 52_522],
-                    [54_774, 52_522],
-                    [54_774, 52_522],
-                    [54_774, 52_522],
-                    [54_774, 52_522]
+                    [2_557, 305],
+                    [54_207, 51_955],
+                    [54_207, 51_955],
+                    [54_207, 51_955],
+                    [54_207, 51_955],
+                    [54_207, 51_955]
                 ],
                 companions: [
                     [8_558, 5_173],
@@ -333,7 +333,7 @@ fn lc_spectral_output_construction_costs() -> TestResult {
                 .map(|cost| cost[0])
                 .sum::<u64>(),
         ),
-        (81_853, 276_426)
+        (81_859, 273_592)
     );
     Ok(())
 }

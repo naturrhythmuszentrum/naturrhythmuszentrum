@@ -7,12 +7,12 @@ use nrz_matrix::{Quantity, QuantityError};
 
 /// Minimum cold allowance, actual cold charge and warm caller charge by exponent.
 const COSTS: [(i64, u64, u64, u64); 6] = [
-    (-2, 607_601, 575_026, 8_999),
-    (-1, 585_999, 549_869, 7_954),
-    (0, 210_169, 210_169, 7_471),
-    (1, 180_714, 180_714, 7_435),
-    (2, 422_827, 418_459, 8_480),
-    (3, 304_494, 304_494, 9_493),
+    (-2, 607_389, 574_814, 8_787),
+    (-1, 585_787, 549_657, 7_742),
+    (0, 209_957, 209_957, 7_259),
+    (1, 180_502, 180_502, 7_223),
+    (2, 422_615, 418_247, 8_268),
+    (3, 304_282, 304_282, 9_281),
 ];
 
 /// Literal cold and warm retained provenance byte totals by exponent.
