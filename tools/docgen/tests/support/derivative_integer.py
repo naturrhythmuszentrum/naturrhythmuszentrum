@@ -91,6 +91,7 @@ def check_row(row):
     if member == "reciprocal":
         assert total[1] < 0 or total[0] > 0, (row["id"], "nonzero domain")
         assert 1 / min(abs(total[0]), abs(total[1])) <= maximum, (row["id"], "value image")
+        assert 1 / min(abs(total[0]), abs(total[1])) ** 2 <= maximum, (row["id"], "derivative image")
     extrema = [Fraction(0), Fraction(0)] if fixed else sorted(derivative(member, end) for end in total)
     nominal_image = [Fraction(0), Fraction(0)] if fixed else sorted(derivative(member, end) for end in nominal)
     range_record = outcome["range"]

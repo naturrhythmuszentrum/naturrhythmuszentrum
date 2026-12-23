@@ -70,7 +70,6 @@ fn member(operation: &str, profile: &str, path: &str) -> Result<Member, Error> {
 pub(super) fn disproves_reciprocal_refusal(
     center: &Rational,
     radius: &Rational,
-    _error: &Rational,
     reason: &str,
     channel: &str,
     budget: &mut Budget,
@@ -87,6 +86,18 @@ pub(super) fn disproves_reciprocal_refusal(
         // Beyond the proposal: on a zero box the native domain guard refuses first, so a finite claim is false.
         return Ok(reason == "finite-representation");
     };
+    if channel == "derivative" {
+        // An unrepresentable value or box already refuses on the value channel.
+        let maximum = bits("0x7fefffffffffffff", false, budget, path)?;
+        if near
+            .mul(&maximum, budget)?
+            .compare(&Rational::one(), budget)?
+            == Ordering::Less
+            || far.compare(&maximum, budget)? == Ordering::Greater
+        {
+            return Ok(true);
+        }
+    }
     let domain_limit = bits("0x0000000000000002", false, budget, path)?;
     if reason == "domain" {
         return Ok(near.compare(&domain_limit, budget)? != Ordering::Less);
@@ -479,7 +490,7 @@ fn entry(
                     )?;
                     ensure(
                         !disproves_reciprocal_refusal(
-                            &center, &total, &error, reason, channel, budget, path,
+                            &center, &total, reason, channel, budget, path,
                         )?,
                         Cause::Expected,
                         path,
@@ -521,8 +532,8 @@ fn entry(
                             return Err(invalid(Cause::Expected, path));
                         };
                     ensure(
-                        near.mul(&maximum, budget)?
-                            .compare(&Rational::one(), budget)?
+                        near.mul(&near, budget)?
+                            .compare(&Rational::one().div(&maximum, budget)?, budget)?
                             != Ordering::Less
                             && far.compare(&maximum, budget)? != Ordering::Greater,
                         Cause::Expected,

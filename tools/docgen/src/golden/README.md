@@ -12,11 +12,11 @@ The public bounded reader dispatches two closed payload formats and tags each ad
 |(`test:unit:derivative-golden-reciprocal-signs`)|Positive and negative Reciprocal families carry independently recomputed extrema and opposite attainment orders.|
 |(`test:unit:derivative-golden-reciprocal-mutations`)|Wrong law, attainment, nominal result, domain and native reading refuse with their own causes.|
 |(`test:unit:derivative-golden-reciprocal-fixed-zero`)|A fixed nonzero operand has a zero derivative under the separate coordinate.|
-|(`test:unit:derivative-golden-reciprocal-screen-boundaries`)|Twelve exact boundary cases distinguish domain, value and derivative claims at their limits.|
+|(`test:unit:derivative-golden-reciprocal-screen-boundaries`)|Thirteen exact boundary cases distinguish domain, value and derivative claims at their limits.|
 |(`test:unit:derivative-golden-reciprocal-refusal-profile`)|Typed refusal rows remain plausible in both seed roles and meet measured Work boundaries.|
 |(`test:unit:derivative-golden-reciprocal-wide-profile`)|Subnormal-radius success rows pin the literal and component ceilings and the unchanged exponent allowance with one-below refusals.|
 |(`test:unit:derivative-golden-reciprocal-fixed-wide-profile`)|Fixed-parameter success rows retain zero derivatives after the wide value request is admitted.|
-|(`test:unit:derivative-golden-reciprocal-fixed-value-boundary`)|Fixed-parameter value admission refuses both signs below the reciprocal representation boundary.|
+|(`test:unit:derivative-golden-reciprocal-fixed-derivative-boundary`)|Fixed-parameter derivative admission refuses both signs below the reciprocal squared-partial boundary.|
 |(`test:unit:derivative-golden-member-long-free-fields`)|Long free fields in both member laws and seed roles measure the admitted Work profile.|
 |(`test:unit:derivative-golden-reciprocal-success-work`)|Three synthetic success rows meet measured Work boundaries and refuse one unit below.|
 |(`test:unit:derivative-golden-refusal-plausibility`)|A broad finite box and the exact safe boundary refuse in both roles.|

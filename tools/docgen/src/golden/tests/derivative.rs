@@ -386,16 +386,16 @@ fn derivative_golden_reciprocal_fixed_zero() {
     assert!(admits(&value).is_ok(), "{:?}", admits(&value));
 }
 
-/// A fixed zero seed cannot admit an unrepresentable reciprocal value.
+/// Neither seed role can admit an unrepresentable squared partial.
 /// # Panics
-/// Panics only if the exact value boundary or its signed twin changes.
-/// ´claim:docgen:derivative-golden-reciprocal-fixed-value-boundary´
-/// ´test:unit:derivative-golden-reciprocal-fixed-value-boundary´
+/// Panics only if the exact derivative boundary or its signed twin changes.
+/// ´claim:docgen:derivative-golden-reciprocal-fixed-derivative-boundary´
+/// ´test:unit:derivative-golden-reciprocal-fixed-derivative-boundary´
 #[test]
-fn derivative_golden_reciprocal_fixed_value_boundary() {
+fn derivative_golden_reciprocal_fixed_derivative_boundary() {
     for (bad, good) in [
-        ("0x0004000000000000", "0x0004000000000001"),
-        ("0x8004000000000000", "0x8004000000000001"),
+        ("0x1ff0000000000000", "0x1ff0000000000001"),
+        ("0x9ff0000000000000", "0x9ff0000000000001"),
     ] {
         let mut invalid = fixed_reciprocal_fixture();
         invalid["entries"][0]["original"]["input"]["center"] = json!(bad);
@@ -432,10 +432,30 @@ fn derivative_golden_reciprocal_fixed_value_boundary() {
         }
         rejects(&invalid, Cause::Expected);
         assert!(admits(&valid).is_ok());
+
+        // The coordinate seed has the same exact partial boundary. A wide
+        // native reading contains every representable derivative in this box.
+        let negative = bad.starts_with("0x9");
+        let mut coordinate_bad = wide_reciprocal_fixture(negative, bad);
+        let mut coordinate_good = wide_reciprocal_fixture(negative, good);
+        for value in [&mut coordinate_bad, &mut coordinate_good] {
+            value["entries"][0]["outcome"]["native"] = json!({
+                "center": "0xffdfffffffffffff", "total": "0x7fdfffffffffffff",
+                "error": "0x7fdfffffffffffff"
+            });
+        }
+        rejects(&coordinate_bad, Cause::Expected);
+        let coordinate_bytes = serde_json::to_vec(&coordinate_good).expect("synthetic JSON");
+        let coordinate_result = read(
+            coordinate_bytes.as_slice(),
+            Limits::default(),
+            &mut budget(3_190_477_918),
+        );
+        assert!(coordinate_result.is_ok(), "{coordinate_result:?}");
     }
 }
 
-/// Twelve exact boundary cases distinguish each channel and inequality.
+/// Thirteen exact boundary cases distinguish each channel and inequality.
 /// # Panics
 /// Panics only if a proved-false claim passes or a plausible claim is screened out.
 /// ´claim:docgen:derivative-golden-reciprocal-screen-boundaries´
@@ -443,7 +463,7 @@ fn derivative_golden_reciprocal_fixed_value_boundary() {
 #[test]
 #[expect(
     clippy::too_many_lines,
-    reason = "the twelve independent boundary claims form one table"
+    reason = "the thirteen independent boundary claims form one table"
 )]
 fn derivative_golden_reciprocal_screen_boundaries() {
     let zero = "0x0000000000000000";
@@ -545,6 +565,14 @@ fn derivative_golden_reciprocal_screen_boundaries() {
             "0x3ff0000000000000",
             true,
         ),
+        (
+            "derivative claim when value already refuses",
+            "finite-representation",
+            "derivative",
+            "0x0004000000000000",
+            zero,
+            true,
+        ),
     ] {
         let mut ledger = budget(100_000_000);
         let c = super::super::derivative::bits(center, false, &mut ledger, name).expect("center");
@@ -553,7 +581,6 @@ fn derivative_golden_reciprocal_screen_boundaries() {
             super::super::derivative::disproves_reciprocal_refusal(
                 &c,
                 &r,
-                &Rational::zero(),
                 reason,
                 channel,
                 &mut ledger,
@@ -610,7 +637,7 @@ fn derivative_golden_reciprocal_refusal_profile() {
             "0x0000000000000000",
             "finite-representation",
             "derivative",
-            [1_517_216, 921_640],
+            [1_587_896, 992_320],
         ),
         (
             "unbounded endpoint",
@@ -664,9 +691,9 @@ fn derivative_golden_reciprocal_refusal_profile() {
 #[test]
 fn derivative_golden_reciprocal_success_work() {
     for (name, value, expected_work) in [
-        ("positive", reciprocal_fixture(false), 160_048),
-        ("negative", reciprocal_fixture(true), 159_920),
-        ("fixed", fixed_reciprocal_fixture(), 135_294),
+        ("positive", reciprocal_fixture(false), 165_152),
+        ("negative", reciprocal_fixture(true), 165_024),
+        ("fixed", fixed_reciprocal_fixture(), 140_398),
     ] {
         let bytes = serde_json::to_vec(&value).expect("synthetic encoding");
         let mut ledger = budget(1_000_000_000);
@@ -691,8 +718,8 @@ fn derivative_golden_reciprocal_success_work() {
 #[test]
 fn derivative_golden_reciprocal_wide_profile() {
     for (negative, center, expected_work) in [
-        (false, "0x7feffffffffffffd", 1_115_083_674),
-        (true, "0xffeffffffffffffd", 1_115_076_706),
+        (false, "0x7feffffffffffffd", 1_115_397_994),
+        (true, "0xffeffffffffffffd", 1_115_391_026),
     ] {
         let value = wide_reciprocal_fixture(negative, center);
         let bytes = serde_json::to_vec(&value).expect("wide encoding");
@@ -745,8 +772,8 @@ fn derivative_golden_reciprocal_wide_profile() {
 #[test]
 fn derivative_golden_reciprocal_fixed_wide_profile() {
     for (negative, center, expected_work) in [
-        (false, "0x7feffffffffffffd", 78_749_810),
-        (true, "0xffeffffffffffffd", 78_766_010),
+        (false, "0x7feffffffffffffd", 79_064_130),
+        (true, "0xffeffffffffffffd", 79_080_330),
     ] {
         let value = fixed_wide_reciprocal_fixture(negative, center);
         let bytes = serde_json::to_vec(&value).expect("wide encoding");
@@ -1928,12 +1955,12 @@ fn derivative_golden_member_long_free_fields() {
         (
             "reciprocal coordinate",
             reciprocal_non_dyadic_enclosure(false),
-            465_546_806,
+            465_551_910,
         ),
         (
             "reciprocal fixed",
             reciprocal_non_dyadic_enclosure(true),
-            1_348_647_744,
+            1_348_652_848,
         ),
     ] {
         let bytes = serde_json::to_vec(&value).expect("closed encoding");
