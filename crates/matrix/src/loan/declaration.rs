@@ -828,10 +828,13 @@ fn loan_general_nonlocal_parameter_closure_lifecycle() -> Result<(), Box<dyn std
                         }
                     }
                 }
+                let before_publication = account.usage().work;
                 let published = match heap.handback_general_loan(loan, &mut account) {
                     GeneralHandbackOutcome::Published(tile) => tile,
                     GeneralHandbackOutcome::Repair(cause, _) => return Err(cause.into()),
                 };
+                // H=3, V=4, C=6, E=3, P=0, R=4: preparation 14 plus closure 12.
+                assert_eq!(account.usage().work - before_publication, 26);
                 let reader = published.reader(&heap, &mut account)?;
                 assert!(!reader.contains(0, 0, &mut account)?);
                 if value_root {
@@ -960,7 +963,7 @@ fn loan_general_value_error_closure_lifecycle() -> Result<(), Box<dyn std::error
 
 /// Prepare a fresh original symbol for one native occupation on the supplied heap.
 #[cfg(test)]
-fn one_general_channel(
+pub(crate) fn one_general_channel(
     heap: &Heap,
     account: &mut ExecutionAccount,
     semantic_budget: &mut nrz_bindings::Budget,
@@ -1171,10 +1174,13 @@ fn loan_general_zero_cell_cleanup() -> Result<(), Box<dyn std::error::Error>> {
             super::GeneralLoanRequest::Granted(loan) => loan,
             super::GeneralLoanRequest::Refused(error, _) => return Err(error.into()),
         };
+        let before = account.usage().work;
         let tile = match heap.handback_general_loan(loan, &mut account) {
             super::GeneralHandbackOutcome::Published(tile) => tile,
             super::GeneralHandbackOutcome::Repair(error, _) => return Err(error.into()),
         };
+        // H=1, V=E=P=R=C=0: preparation 2 plus closure 1.
+        assert_eq!(account.usage().work - before, 3);
         let ticket = tile.pin().ticket()?;
         drop(tile);
         heap.residence(&mut account, 1024)?;
@@ -1796,6 +1802,342 @@ fn loan_general_native_observer_equivalence() -> Result<(), Box<dyn std::error::
                     .any(|(key, value)| key == "phase" && value.contains("rows"))
         }));
         drop(events);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+/// Keep an independent published owner live while another request is admitted.
+fn unrelated_general_publication(
+    heap: &mut Heap,
+    account: &mut ExecutionAccount,
+    semantic_budget: &mut nrz_bindings::Budget,
+    format: GeneralScalarFormat,
+) -> Result<super::GeneralPublishedTile, Box<dyn std::error::Error>> {
+    let prior = one_general_channel(heap, account, semantic_budget, format)?;
+    let loan = match heap.request_general_loan(prior, account) {
+        super::GeneralLoanRequest::Granted(loan) => loan,
+        super::GeneralLoanRequest::Refused(error, _) => return Err(error.into()),
+    };
+    match heap.handback_general_loan(loan, account) {
+        super::GeneralHandbackOutcome::Published(tile) => Ok(tile),
+        super::GeneralHandbackOutcome::Repair(error, _) => Err(error.into()),
+    }
+}
+
+#[cfg(test)]
+/// Execute one selected, empty or invalid handback with an optional observer.
+fn general_publication_case(
+    format: GeneralScalarFormat,
+    case: u8,
+    populated: bool,
+    padded: bool,
+    with_subscriber: bool,
+) -> Result<(u64, u8, Vec<GeneralNativeEvent>), Box<dyn std::error::Error>> {
+    use nrz_bindings::{Budget, Limits};
+
+    let mut heap = Heap::new(crate::HeapLimits::default())?;
+    let mut account = ExecutionAccount::new(Budget::new(Limits::default())?)?;
+    let mut semantic_budget = Budget::new(Limits::default())?;
+    let _prior = if populated {
+        Some(unrelated_general_publication(
+            &mut heap,
+            &mut account,
+            &mut semantic_budget,
+            format,
+        )?)
+    } else {
+        None
+    };
+    let mut request = one_general_channel(&heap, &mut account, &mut semantic_budget, format)?;
+    if padded {
+        request.geometry[0].layout = Layout::strided(Extent::new(1, 1)?, 3, 1, 1, 1)?;
+    }
+    let mut loan = match heap.request_general_loan(request, &mut account) {
+        super::GeneralLoanRequest::Granted(loan) => loan,
+        super::GeneralLoanRequest::Refused(error, _) => return Err(error.into()),
+    };
+    if case != 0 {
+        match format {
+            GeneralScalarFormat::Binary32 => loan.write_f32(
+                0,
+                0,
+                0,
+                if case == 2 { f32::NAN } else { 7.0 },
+                &mut account,
+            )?,
+            GeneralScalarFormat::Binary64 => loan.write_f64(
+                0,
+                0,
+                0,
+                if case == 2 { f64::NAN } else { 7.0 },
+                &mut account,
+            )?,
+        }
+    }
+    let before = account.usage().work;
+    let observer = GeneralNativeObserver::default();
+    let handback = if with_subscriber {
+        crate::observer_dispatch::with_observer(observer.clone(), || {
+            heap.handback_general_loan(loan, &mut account)
+        })
+    } else {
+        crate::observer_dispatch::with_observer(tracing::subscriber::NoSubscriber::new(), || {
+            heap.handback_general_loan(loan, &mut account)
+        })
+    };
+    let after = account.usage().work;
+    let outcome = match handback {
+        super::GeneralHandbackOutcome::Published(tile) => {
+            let selected = tile
+                .reader(&heap, &mut account)?
+                .contains(0, 0, &mut account)?;
+            assert_eq!(selected, case == 1);
+            u8::from(selected)
+        }
+        super::GeneralHandbackOutcome::Repair(
+            LoanError::InvalidGeneralPayload {
+                ordinal: 0,
+                cell: 0,
+                component: 0,
+            },
+            loan,
+        ) => {
+            assert_eq!(case, 2);
+            assert!(matches!(
+                heap.cancel_general_loan(loan, &mut account),
+                super::GeneralCancelOutcome::Cancelled(_)
+            ));
+            2
+        }
+        other @ super::GeneralHandbackOutcome::Repair(..) => {
+            return Err(format!("unexpected publication outcome: {other:?}").into());
+        }
+    };
+    let delta = after - before;
+    let events = observer
+        .events
+        .lock()
+        .map_err(|_| "publication observer lock")?
+        .clone();
+    Ok((delta, outcome, events))
+}
+
+/// Find one named publication receipt without depending on its ordinal position.
+#[cfg(test)]
+fn publication_event<'a>(
+    events: &'a [GeneralNativeEvent],
+    operation: &str,
+    phase: &str,
+) -> Result<&'a [(String, String)], &'static str> {
+    events
+        .iter()
+        .find(|(_, fields)| {
+            fields
+                .iter()
+                .any(|(key, value)| key == "operation" && value == &format!("\"{operation}\""))
+                && fields
+                    .iter()
+                    .any(|(key, value)| key == "phase" && value == &format!("\"{phase}\""))
+        })
+        .map(|(_, fields)| fields.as_slice())
+        .ok_or("missing publication phase")
+}
+
+/// Read a diagnostic field from one observed receipt.
+#[cfg(test)]
+fn publication_field<'a>(
+    fields: &'a [(String, String)],
+    name: &str,
+) -> Result<&'a str, &'static str> {
+    fields
+        .iter()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.as_str())
+        .ok_or("missing publication field")
+}
+
+/// Admitted structure fixes the handback charge across selection and observation.
+/// ´test:unit:loan-general-publication-symbolic-work´
+#[test]
+fn loan_general_publication_symbolic_work() -> Result<(), Box<dyn std::error::Error>> {
+    for format in [GeneralScalarFormat::Binary32, GeneralScalarFormat::Binary64] {
+        for (populated, padded) in [(false, false), (true, false), (false, true), (true, true)] {
+            for case in 0..3 {
+                let (work, outcome, events) =
+                    general_publication_case(format, case, populated, padded, true)?;
+                let (disabled_work, disabled_outcome, _) =
+                    general_publication_case(format, case, populated, padded, false)?;
+                assert_eq!((work, outcome), (disabled_work, disabled_outcome));
+                assert_eq!(work, 7);
+                let parent =
+                    publication_event(&events, "general handback preparation", "preparation")?;
+                let child = publication_event(&events, "general filled closure", "closure")?;
+                let parent_start = publication_field(parent, "interval_start")?.parse::<u64>()?;
+                let parent_end = publication_field(parent, "interval_end")?.parse::<u64>()?;
+                let child_start = publication_field(child, "interval_start")?.parse::<u64>()?;
+                let child_end = publication_field(child, "interval_end")?.parse::<u64>()?;
+                assert_eq!(child_start, parent_start + 4);
+                assert_eq!(parent_end, child_end);
+                assert_eq!(parent_end, parent_start + work);
+                for operation in ["general handback preparation", "general filled closure"] {
+                    assert!(
+                        events
+                            .iter()
+                            .any(|(_, fields)| fields.iter().any(|(key, value)| {
+                                key == "operation" && value == &format!("\"{operation}\"")
+                            }))
+                    );
+                }
+                for phase in [
+                    "authentication",
+                    "preflight",
+                    "temporary lifecycle",
+                    "component flags",
+                    "selected payload",
+                    "reset",
+                    "deletion",
+                    "root scan",
+                    "reachability",
+                    "closure",
+                ] {
+                    assert!(events.iter().any(|(_, fields)| {
+                        fields
+                            .iter()
+                            .any(|(key, value)| key == "phase" && value == &format!("\"{phase}\""))
+                    }));
+                }
+                let mirrored: Vec<_> = events
+                    .iter()
+                    .filter(|(_, fields)| {
+                        fields.iter().any(|(key, value)| {
+                            key == "operation"
+                                && (value == "\"general handback preparation\""
+                                    || value == "\"general filled closure\"")
+                        })
+                    })
+                    .collect();
+                assert_ne!(mirrored.len(), 0);
+                assert!(mirrored.iter().all(|(_, fields)| {
+                    fields
+                        .iter()
+                        .any(|(key, value)| key == "family" && value == "\"matrix.loan\"")
+                        && fields
+                            .iter()
+                            .any(|(key, value)| key == "tariff_revision" && value == "1")
+                        && fields.iter().any(|(key, value)| {
+                            key == "unit"
+                                && [
+                                    "\"cells\"",
+                                    "\"components\"",
+                                    "\"incidences\"",
+                                    "\"words\"",
+                                    "\"objects\"",
+                                    "\"checks\"",
+                                    "\"passes\"",
+                                ]
+                                .contains(&value.as_str())
+                        })
+                        && fields
+                            .iter()
+                            .any(|(key, value)| key == "complete" && value == "true")
+                        && fields
+                            .iter()
+                            .any(|(key, value)| key == "loss" && value == "false")
+                }));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A rejected payload can be cleared and published on the same original loan.
+#[test]
+fn loan_general_clear_cell_retry_publication() -> Result<(), Box<dyn std::error::Error>> {
+    use nrz_bindings::{Budget, Limits};
+
+    for format in [GeneralScalarFormat::Binary32, GeneralScalarFormat::Binary64] {
+        let mut heap = Heap::new(crate::HeapLimits::default())?;
+        let mut account = ExecutionAccount::new(Budget::new(Limits::default())?)?;
+        let mut semantic = Budget::new(Limits::default())?;
+        let request = one_general_channel(&heap, &mut account, &mut semantic, format)?;
+        let mut loan = match heap.request_general_loan(request, &mut account) {
+            super::GeneralLoanRequest::Granted(loan) => loan,
+            super::GeneralLoanRequest::Refused(error, _) => return Err(error.into()),
+        };
+        match format {
+            GeneralScalarFormat::Binary32 => loan.write_f32(0, 0, 0, f32::NAN, &mut account)?,
+            GeneralScalarFormat::Binary64 => loan.write_f64(0, 0, 0, f64::NAN, &mut account)?,
+        }
+        let before = account.usage().work;
+        let mut loan = match heap.handback_general_loan(loan, &mut account) {
+            super::GeneralHandbackOutcome::Repair(
+                LoanError::InvalidGeneralPayload { .. },
+                loan,
+            ) => loan,
+            other => return Err(format!("expected repair: {other:?}").into()),
+        };
+        assert_eq!(account.usage().work - before, 7);
+        loan.clear_cell(0, 0, &mut account)?;
+        match format {
+            GeneralScalarFormat::Binary32 => loan.write_f32(0, 0, 0, 7.0, &mut account)?,
+            GeneralScalarFormat::Binary64 => loan.write_f64(0, 0, 0, 7.0, &mut account)?,
+        }
+        let before_retry = account.usage().work;
+        let tile = match heap.handback_general_loan(loan, &mut account) {
+            super::GeneralHandbackOutcome::Published(tile) => tile,
+            super::GeneralHandbackOutcome::Repair(error, _) => return Err(error.into()),
+        };
+        assert_eq!(account.usage().work - before_retry, 7);
+        assert!(
+            tile.reader(&heap, &mut account)?
+                .contains(0, 0, &mut account)?
+        );
+    }
+    Ok(())
+}
+
+/// Prior ledger spend leaves a refused composed handback at its entered prefix.
+#[test]
+fn loan_general_publication_prior_spend_refusal() -> Result<(), Box<dyn std::error::Error>> {
+    use nrz_bindings::{Budget, Limits};
+
+    for format in [GeneralScalarFormat::Binary32, GeneralScalarFormat::Binary64] {
+        let mut baseline = None;
+        for refused in [false, true] {
+            let mut heap = Heap::new(crate::HeapLimits::default())?;
+            let limit = baseline.map_or_else(|| Limits::default().work, |prior| prior + 6);
+            let mut account = ExecutionAccount::new(Budget::new(Limits {
+                work: limit,
+                ..Limits::default()
+            })?)?;
+            let mut semantic = Budget::new(Limits::default())?;
+            let request = one_general_channel(&heap, &mut account, &mut semantic, format)?;
+            let loan = match heap.request_general_loan(request, &mut account) {
+                super::GeneralLoanRequest::Granted(loan) => loan,
+                super::GeneralLoanRequest::Refused(error, _) => return Err(error.into()),
+            };
+            let before = account.usage().work;
+            if refused {
+                assert_eq!(Some(before), baseline);
+                let loan = match heap.handback_general_loan(loan, &mut account) {
+                    super::GeneralHandbackOutcome::Repair(LoanError::Budget(_), loan) => loan,
+                    other => return Err(format!("expected budget repair: {other:?}").into()),
+                };
+                assert_eq!(account.usage().work - before, 5);
+                assert!(matches!(
+                    heap.cancel_general_loan(loan, &mut account),
+                    super::GeneralCancelOutcome::Cancelled(_)
+                ));
+            } else {
+                baseline = Some(before);
+                assert!(matches!(
+                    heap.handback_general_loan(loan, &mut account),
+                    super::GeneralHandbackOutcome::Published(_)
+                ));
+                assert_eq!(account.usage().work - before, 7);
+            }
+        }
     }
     Ok(())
 }

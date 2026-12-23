@@ -466,6 +466,34 @@ impl ForwardIncidence {
         external: &[bool],
         budget: &mut Budget,
     ) -> Result<&[bool], LoanError> {
+        let before = budget.usage().work;
+        let span = tracing::span!(target: "nrz::work", tracing::Level::TRACE, "general filled closure",
+            family = "matrix.loan", operation = "general filled closure", tariff_revision = 1_u64,
+            interval_start = before, interval_end = tracing::field::Empty);
+        let _entered = span.enter();
+        let result = self.closed_inner(complete, roots, external, budget);
+        let after = budget.usage().work;
+        span.record("interval_end", after);
+        tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+            family = "matrix.loan", operation = "general filled closure", tariff_revision = 1_u64,
+            phase = "closure", action = "selection", count = result.as_ref().map_or(0, |selected| selected.iter().filter(|cell| **cell).count()),
+            unit = "cells", interval_start = before, interval_end = after,
+            outcome = if result.is_ok() { "completed" } else { "refused" }, complete = true, loss = false);
+        result
+    }
+
+    /// Execute the prepaid private bitmap walk and keep all scratch mutation local.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the closure walk keeps its deletion and reachability order visible"
+    )]
+    fn closed_inner(
+        &mut self,
+        complete: &[bool],
+        roots: &[bool],
+        external: &[bool],
+        budget: &mut Budget,
+    ) -> Result<&[bool], LoanError> {
         budget.work(1, AT)?;
         let vertices = self.offsets.len() - 1;
         if complete.len() != vertices
@@ -474,28 +502,41 @@ impl ForwardIncidence {
         {
             return Err(LoanError::LayoutMismatch);
         }
-        let visited_words = vertices.div_ceil(64);
+        let remainder = vertices
+            .checked_add(self.edges.len())
+            .and_then(|total| total.checked_add(self.external_count))
+            .and_then(|total| total.checked_add(roots.len()))
+            .ok_or(LoanError::CountOverflow)?;
         budget.work(
-            u64::try_from(
-                vertices
-                    .checked_add(visited_words)
-                    .ok_or(LoanError::CountOverflow)?,
-            )
-            .map_err(|_| LoanError::CountOverflow)?,
+            u64::try_from(remainder).map_err(|_| LoanError::CountOverflow)?,
             AT,
         )?;
         self.active.copy_from_slice(complete);
         self.visited.fill(0);
         self.stack.clear();
+        tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+            family = "matrix.loan", operation = "general filled closure", tariff_revision = 1_u64,
+            phase = "reset", action = "initialize", count = vertices, unit = "cells",
+            interval_start = budget.usage().work, interval_end = budget.usage().work,
+            outcome = "completed", complete = true, loss = false);
+        tracing::event!(name: "nrz.mask", target: "nrz::work", tracing::Level::TRACE,
+            family = "matrix.loan", operation = "general filled closure", tariff_revision = 1_u64,
+            phase = "reset", action = "initialize", count = self.visited.len(), unit = "words",
+            interval_start = budget.usage().work, interval_end = budget.usage().work,
+            outcome = "completed", complete = true, loss = false);
+        let mut visited_vertices = 0_usize;
+        let mut visited_incidences = 0_usize;
+        let mut passes = 0_usize;
         loop {
+            passes += 1;
             let mut changed = false;
             for vertex in 0..vertices {
-                budget.work(1, AT)?;
+                visited_vertices += 1;
                 if !self.active[vertex] {
                     continue;
                 }
                 for edge in &self.edges[self.offsets[vertex]..self.offsets[vertex + 1]] {
-                    budget.work(1, AT)?;
+                    visited_incidences += 1;
                     let satisfied = match edge {
                         Requirement::Local(target) => self.active[*target],
                         Requirement::External(target) => external[*target],
@@ -511,17 +552,38 @@ impl ForwardIncidence {
                 break;
             }
         }
+        tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+            family = "matrix.loan", operation = "general filled closure", tariff_revision = 1_u64,
+            phase = "deletion", action = "visit", count = visited_vertices, unit = "cells",
+            interval_start = budget.usage().work, interval_end = budget.usage().work,
+            outcome = "completed", complete = true, loss = false);
+        tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+            family = "matrix.loan", operation = "general filled closure", tariff_revision = 1_u64,
+            phase = "deletion", action = "pass", count = passes, unit = "passes",
+            interval_start = budget.usage().work, interval_end = budget.usage().work,
+            outcome = "completed", complete = true, loss = false);
+        tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+            family = "matrix.loan", operation = "general filled closure", tariff_revision = 1_u64,
+            phase = "deletion", action = "visit", count = visited_incidences, unit = "incidences",
+            interval_start = budget.usage().work, interval_end = budget.usage().work,
+            outcome = "completed", complete = true, loss = false);
         for (vertex, &root) in roots.iter().enumerate() {
-            budget.work(1, AT)?;
             if root && self.active[vertex] {
                 mark(&mut self.visited, vertex);
                 self.stack.push(vertex);
             }
         }
+        tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+            family = "matrix.loan", operation = "general filled closure", tariff_revision = 1_u64,
+            phase = "root scan", action = "visit", count = roots.len(), unit = "cells",
+            interval_start = budget.usage().work, interval_end = budget.usage().work,
+            outcome = "completed", complete = true, loss = false);
+        let mut reached_vertices = 0_usize;
+        let mut reached_incidences = 0_usize;
         while let Some(vertex) = self.stack.pop() {
-            budget.work(1, AT)?;
+            reached_vertices += 1;
             for edge in &self.edges[self.offsets[vertex]..self.offsets[vertex + 1]] {
-                budget.work(1, AT)?;
+                reached_incidences += 1;
                 if let Requirement::Local(target) = edge
                     && !marked(&self.visited, *target)
                 {
@@ -530,8 +592,17 @@ impl ForwardIncidence {
                 }
             }
         }
+        tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+            family = "matrix.loan", operation = "general filled closure", tariff_revision = 1_u64,
+            phase = "reachability", action = "visit", count = reached_vertices, unit = "cells",
+            interval_start = budget.usage().work, interval_end = budget.usage().work,
+            outcome = "completed", complete = true, loss = false);
+        tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+            family = "matrix.loan", operation = "general filled closure", tariff_revision = 1_u64,
+            phase = "reachability", action = "visit", count = reached_incidences, unit = "incidences",
+            interval_start = budget.usage().work, interval_end = budget.usage().work,
+            outcome = "completed", complete = true, loss = false);
         for (vertex, selected) in self.active.iter_mut().enumerate() {
-            budget.work(1, AT)?;
             *selected &= marked(&self.visited, vertex);
         }
         Ok(&self.active)
@@ -1230,7 +1301,7 @@ pub(crate) mod tests {
         assert_eq!(size_of::<Requirement>(), 16);
         assert_eq!(size_of::<ForwardIncidence>(), 152);
         let mut exact = Budget::new(Limits {
-            work: 28,
+            work: 19,
             staged_payload_bytes: 250,
             ..Limits::default()
         })?;
@@ -1245,10 +1316,10 @@ pub(crate) mod tests {
             cycle.closed(&[true; 2], &[true, false], &[], &mut exact)?,
             [true; 2]
         );
-        assert_eq!(exact.usage().work, 28);
+        assert_eq!(exact.usage().work, 19);
         assert_eq!(cycle.retained_bytes()?, 250);
         let mut short = Budget::new(Limits {
-            work: 27,
+            work: 18,
             staged_payload_bytes: 250,
             ..Limits::default()
         })?;
@@ -1263,6 +1334,36 @@ pub(crate) mod tests {
             cycle.closed(&[true; 2], &[true, false], &[], &mut short),
             Err(LoanError::Budget(_))
         ));
+        assert_eq!(short.usage().work, 13);
+        let mut no_entry = Budget::new(Limits {
+            work: 0,
+            ..Limits::default()
+        })?;
+        assert!(matches!(
+            cycle.closed(&[true; 2], &[true, false], &[], &mut no_entry),
+            Err(LoanError::Budget(_))
+        ));
+        assert_eq!(no_entry.usage().work, 0);
+        let mut prior = Budget::new(Limits {
+            work: 12,
+            ..Limits::default()
+        })?;
+        prior.work(5, AT)?;
+        assert_eq!(
+            cycle.closed(&[true; 2], &[true, false], &[], &mut prior)?,
+            [true; 2]
+        );
+        assert_eq!(prior.usage().work, 12);
+        let mut prior_short = Budget::new(Limits {
+            work: 11,
+            ..Limits::default()
+        })?;
+        prior_short.work(5, AT)?;
+        assert!(matches!(
+            cycle.closed(&[true; 2], &[true, false], &[], &mut prior_short),
+            Err(LoanError::Budget(_))
+        ));
+        assert_eq!(prior_short.usage().work, 6);
         let mut short_bytes = Budget::new(Limits {
             staged_payload_bytes: 249,
             ..Limits::default()
@@ -1277,6 +1378,37 @@ pub(crate) mod tests {
             ),
             Err(LoanError::Budget(_))
         ));
+        Ok(())
+    }
+
+    /// External predicate slots and empty roots are priced from admitted headers.
+    /// ´test:unit:loan-general-filled-closure-empty-measures´
+    #[test]
+    fn empty_measures() -> TestResult {
+        let mut construction = Budget::new(Limits::default())?;
+        let mut empty =
+            ForwardIncidence::new(vec![0, 0], vec![0], Vec::new(), 2, &mut construction)?;
+        let mut exact = Budget::new(Limits {
+            work: 3,
+            ..Limits::default()
+        })?;
+        assert_eq!(empty.closed(&[], &[], &[false, true], &mut exact)?.len(), 0);
+        assert_eq!(exact.usage().work, 3);
+        let mut malformed = Budget::new(Limits::default())?;
+        assert!(matches!(
+            empty.closed(&[], &[], &[false], &mut malformed),
+            Err(LoanError::LayoutMismatch)
+        ));
+        assert_eq!(malformed.usage().work, 1);
+        let mut short = Budget::new(Limits {
+            work: 2,
+            ..Limits::default()
+        })?;
+        assert!(matches!(
+            empty.closed(&[], &[], &[false, true], &mut short),
+            Err(LoanError::Budget(_))
+        ));
+        assert_eq!(short.usage().work, 1);
         Ok(())
     }
 }

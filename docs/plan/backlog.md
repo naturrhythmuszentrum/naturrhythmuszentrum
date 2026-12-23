@@ -298,7 +298,7 @@ After (`step:nrz:backlog-work-scalar-sincos-pilot`), implement (`sec:nrz:work-ob
 
 **Step (Implement general publication symbolic Work)** · `step:nrz:backlog-work-publication-closure-pilot`
 
-Implement (`sec:nrz:work-observation-publication-closure`) in the existing matrix general handback and filled-closure owners, following native admission ownership. Replace the five preparation and eight closure sites, retaining the six constructor sites under their standalone or native-prepaid owners. Supply checked admitted measures, independent effort bounds, repair and cleanup preservation, mirrored observations and the three focused control groups in (`req:nrz:work-observation-publication-closure-evidence`). Reconcile the closure inventory, lifecycle totals and composed boundary evidence on the implementing parent. This migration proceeds in parallel with LC closing under (`dec:nrz:backlog-work-observation-order`) and adds no closing prerequisite.
+General handback preparation pays `1+H+V+C` and its single filled-closure child pays `1+V+E+P+R` from checked admitted dimensions (`sec:nrz:work-observation-publication-closure`). The five preparation and eight closure leaves are prepaid, with mirrored `matrix.loan` observations; the six row and scratch constructor sites retain their standalone or native-owned accounting. Exact and adjacent Work boundaries, independent closure oracles, repair and cancellation, and observer-disabled equivalence supply the focused controls in (`req:nrz:work-observation-publication-closure-evidence`). This route composes with LC closing under (`dec:nrz:backlog-work-observation-order`) without adding a closing prerequisite.
 
 **Step (Implement joint relation symbolic Work)** · `step:nrz:backlog-work-joint-replay-pilot`
 
