@@ -39,7 +39,7 @@ partitions = [
 ]
 
 imports = [
-  { owner = "ORCHESTRATION", registry = ".linter/imports/orchestration.toml" },
+  { registry = ".linter/imports/orchestration.toml", renames = { ORCHESTRATION = "ORCHESTRATION" } },
 ]
 
 may_cite = [
