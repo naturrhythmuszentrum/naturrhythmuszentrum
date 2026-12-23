@@ -374,6 +374,10 @@ Implement (`sec:nrz:work-observation-enclosure-adapters`) with explicit local in
 
 Implement (`sec:nrz:work-observation-sensitivity-coverage`) with atomic request-only lookup pricing, preserved child transfers and provenance, and reconciled construction controls. Preserve concrete storage and independent native-use schedules. This proceeds in parallel with LC closing without adding a prerequisite.
 
+**Step (Migrate core physical-reading helper tariffs)** · `step:nrz:backlog-work-readings-core-pilot`
+
+Implement the selected atomic tariffs in (`sec:nrz:work-observation-readings-core`) with the evidence in (`req:nrz:work-observation-readings-core-evidence`). Retain the deferred block-shape and kind charges until their measure acquisition and effort prerequisites are established, and retain all other core helper charges. Complete the transitive caller, admission-figure and documentation census with implementation. This proceeds in parallel with LC closing without adding a prerequisite.
+
 **Step (Establish the checker memo migration envelope)** · `step:nrz:backlog-work-checker-memo-envelope`
 
 Establish one of the two envelope paths in (`dec:nrz:work-observation-checker-memo-envelope`) for the physical checker and declaration memo, and supply the evidence in (`req:nrz:work-observation-checker-memo-evidence`). Retain the four installed charges and all admission figures until a reviewed tariff replaces them. This proceeds in parallel with LC closing without adding a prerequisite.
