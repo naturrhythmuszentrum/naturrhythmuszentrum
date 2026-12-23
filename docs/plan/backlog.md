@@ -382,6 +382,10 @@ Implement the selected atomic tariffs in (`sec:nrz:work-observation-readings-cor
 
 Implement the two atomic tariffs in (`sec:nrz:work-observation-readings-reciprocal`) after establishing their finite discovery and payload envelopes, with the controls in (`req:nrz:work-observation-readings-reciprocal-evidence`). Retain the six other charges and reconcile the transitive caller and documentation figures with implementation. This proceeds in parallel with LC closing without adding a prerequisite.
 
+**Step (Implement prepared expm1 lowering tariff)** · `step:nrz:backlog-work-prepared-expm1-pilot`
+
+Implement (`sec:nrz:work-observation-prepared-expm1`) and its evidence requirement (`req:nrz:work-observation-prepared-expm1-evidence`), retaining charged children and storage checks while replacing the generated-record debit. Reconcile reached preparation figures and preserve independent boundary controls. This proceeds in parallel with LC closing without adding a prerequisite.
+
 **Step (Implement LC relation core symbolic Work)** · `step:nrz:backlog-work-lc-relation-core-pilot`
 
 Implement the two narrow tariffs in (`dec:nrz:work-observation-lc-relation-core-tariffs`) with the effort qualifications in (`dec:nrz:work-observation-lc-relation-core-envelopes`) and the controls in (`req:nrz:work-observation-lc-relation-core-evidence`). Retain contained and exact arithmetic children, reconcile reached caller figures, and preserve the clock-refinement and witness schedules in (`sec:nrz:work-observation-lc-relation-clock-refinement`). This proceeds in parallel with LC closing without adding a prerequisite.
