@@ -110,7 +110,6 @@ impl Cas {
             transfer.max(append_peak),
             AT,
         )?;
-        budget.work(bytes, AT)?;
         let mut key = Vec::new();
         key.try_reserve_exact(key_len)
             .map_err(|_| Fault::allocation(AT))?;
@@ -150,7 +149,6 @@ impl Cas {
             .handles()
             .chain(std::iter::once(&receipt.root.judgment))
         {
-            budget.work(1, AT)?;
             dependencies.push(self.state.index(self.checked(handle, budget)?, budget)?);
         }
         let source = self

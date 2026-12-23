@@ -95,11 +95,572 @@ fn indexed_substitution_original_measure() -> TestResult {
     Ok(())
 }
 
-/// Mirrored cache observation leaves both indexed families' results and charges unchanged.
+/// Independent closure enumeration pins both producer tariffs and refused prefixes.
+/// ´test:unit:lc-substitution-symbolic-tariff-boundaries´
 #[expect(
     clippy::too_many_lines,
-    reason = "both indexed families share one observer comparison"
+    reason = "both tags share one measure and refusal table"
 )]
+#[test]
+fn lc_substitution_symbolic_tariff_boundaries() -> TestResult {
+    for tag in [Tag::Box, Tag::MappedCover] {
+        let (mut cas, request, root) = source_fixture(tag)?;
+        let measure = crate::wire_build::measure_originals(
+            &cas,
+            request.root.handles().chain(request.handles()),
+            2,
+            &mut ledger()?,
+        )?;
+        let proof_bytes = cas.lc_root_wire(&root.judgment, &mut ledger()?)?.len() as u64;
+        let construction = 1 + measure.remainder(proof_bytes)?;
+        let expected = match tag {
+            Tag::Box => ((24, 88, 5), 7_154, 13_363),
+            Tag::MappedCover => ((30, 112, 5), 7_184, 13_925),
+        };
+        assert_eq!(
+            (measure.vertices, measure.incidences, measure.rational_bits),
+            expected.0
+        );
+        assert_eq!(construction, expected.1);
+        let mut short = Budget::new(Limits {
+            work: construction - 1,
+            ..Limits::default()
+        })?;
+        assert!(
+            cas.construct_lc_source_substitution(&request, &root, &mut short)
+                .is_err()
+        );
+        assert_eq!(short.usage().work, 1);
+        let mut exact = Budget::new(Limits {
+            work: construction,
+            ..Limits::default()
+        })?;
+        assert!(
+            cas.construct_lc_source_substitution(&request, &root, &mut exact)
+                .is_err()
+        );
+        assert_eq!(exact.usage().work, construction);
+        let mut full = ledger()?;
+        let receipt = cas.construct_lc_source_substitution(&request, &root, &mut full)?;
+        let certificate = Certificate::from_bytes(&receipt.wire, &mut ledger()?)?;
+        let replay = 1 + measure.remainder(receipt.wire.len() as u64)?;
+        assert_eq!(replay, expected.2);
+        let mut replay_short = Budget::new(Limits {
+            work: replay - 1,
+            ..Limits::default()
+        })?;
+        assert!(
+            cas.check_lc_source_substitution(&request, &certificate, &mut replay_short)
+                .is_err()
+        );
+        assert_eq!(replay_short.usage().work, 1);
+        let mut replay_exact = Budget::new(Limits {
+            work: replay,
+            ..Limits::default()
+        })?;
+        assert!(
+            cas.check_lc_source_substitution(&request, &certificate, &mut replay_exact)
+                .is_err()
+        );
+        assert_eq!(replay_exact.usage().work, replay);
+        let mut prior = Budget::new(Limits {
+            work: construction + 6,
+            ..Limits::default()
+        })?;
+        prior.work(7, AT)?;
+        assert!(
+            cas.construct_lc_source_substitution(&request, &root, &mut prior)
+                .is_err()
+        );
+        assert_eq!(prior.usage().work, 8);
+        let mut witness = Budget::new(Limits {
+            witness_bytes: receipt.wire.len() as u64 - 1,
+            ..Limits::default()
+        })?;
+        assert!(
+            cas.check_lc_source_substitution(&request, &certificate, &mut witness)
+                .is_err()
+        );
+        assert_eq!(witness.usage().work, 1);
+        let mut entries = Budget::new(Limits {
+            matrix_entries: 0,
+            ..Limits::default()
+        })?;
+        assert!(
+            cas.construct_lc_source_substitution(&request, &root, &mut entries)
+                .is_err()
+        );
+        assert_eq!(entries.usage().work, 1);
+        let malformed = Certificate::from_bytes(&[0], &mut ledger()?)?;
+        let intake = 1 + measure.remainder(1)?;
+        let mut malformed_exact = Budget::new(Limits {
+            work: intake,
+            ..Limits::default()
+        })?;
+        let refusal = cas
+            .check_lc_source_substitution(&request, &malformed, &mut malformed_exact)
+            .expect_err("one-byte wire accepted");
+        assert!(matches!(
+            refusal.kind,
+            crate::FaultKind::Exhausted {
+                budget: crate::budget::BudgetKind::Work,
+                ..
+            }
+        ));
+        assert_eq!(malformed_exact.usage().work, intake);
+        let mut malformed_short = Budget::new(Limits {
+            work: intake - 1,
+            ..Limits::default()
+        })?;
+        let refusal = cas
+            .check_lc_source_substitution(&request, &malformed, &mut malformed_short)
+            .expect_err("short one-byte intake accepted");
+        assert!(matches!(
+            refusal.kind,
+            crate::FaultKind::Exhausted {
+                budget: crate::budget::BudgetKind::Work,
+                ..
+            }
+        ));
+        assert_eq!(malformed_short.usage().work, 1);
+        let mut malformed_full = ledger()?;
+        assert!(
+            matches!(cas.check_lc_source_substitution(&request, &malformed, &mut malformed_full), Err(error)
+            if matches!(error.kind, crate::FaultKind::Invalid(_)))
+        );
+        let slots = request.sources.capacity()
+            + request.constraints.capacity()
+            + request.substitution.capacity()
+            + request.root.inputs.capacity()
+            + request.root.constraints.capacity();
+        let reserved = cas.counts().payload_bytes
+            + size_of::<Request>() as u64
+            + (slots * size_of::<Handle>()) as u64;
+        let mut scratch = Budget::new(Limits {
+            staged_payload_bytes: reserved,
+            ..Limits::default()
+        })?;
+        let refusal = cas
+            .construct_lc_source_substitution(&request, &root, &mut scratch)
+            .expect_err("measurement storage limit accepted");
+        assert!(matches!(
+            refusal.kind,
+            crate::FaultKind::Exhausted {
+                budget: crate::budget::BudgetKind::StagedPayloadBytes,
+                ..
+            }
+        ));
+        assert_eq!(scratch.usage().work, 1);
+    }
+    Ok(())
+}
+
+/// A refused measure reports an incomplete observation without a diagnostic count pin.
+/// ´test:unit:lc-substitution-refused-measure-observation´
+#[expect(
+    clippy::too_many_lines,
+    reason = "each early acquisition refusal must emit the same schema"
+)]
+#[test]
+fn lc_substitution_refused_measure_observation() -> TestResult {
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tracing::field::{Field, Visit};
+    use tracing::span::{Attributes, Id, Record};
+    use tracing::subscriber::Interest;
+    use tracing::{Event, Metadata, Subscriber};
+
+    struct Fields(BTreeMap<String, String>);
+    impl Visit for Fields {
+        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+            self.0.insert(field.name().to_owned(), format!("{value:?}"));
+        }
+    }
+    struct MeasureSubscriber(Arc<AtomicBool>);
+    impl Subscriber for MeasureSubscriber {
+        fn register_callsite(&self, metadata: &'static Metadata<'static>) -> Interest {
+            if metadata.target() == "nrz::work" && metadata.name() == "nrz.substitution.measure" {
+                Interest::sometimes()
+            } else {
+                Interest::never()
+            }
+        }
+        fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+            metadata.target() == "nrz::work" && metadata.name() == "nrz.substitution.measure"
+        }
+        fn new_span(&self, _: &Attributes<'_>) -> Id {
+            Id::from_u64(1)
+        }
+        fn record(&self, _: &Id, _: &Record<'_>) {}
+        fn record_follows_from(&self, _: &Id, _: &Id) {}
+        fn event(&self, event: &Event<'_>) {
+            let mut fields = Fields(BTreeMap::new());
+            event.record(&mut fields);
+            if fields
+                .0
+                .get("outcome")
+                .is_some_and(|value| value.contains("refused"))
+                && fields
+                    .0
+                    .get("complete")
+                    .is_some_and(|value| value.contains("false"))
+                && fields
+                    .0
+                    .get("loss")
+                    .is_some_and(|value| value.contains("true"))
+            {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+        fn enter(&self, _: &Id) {}
+        fn exit(&self, _: &Id) {}
+    }
+    let (mut cas, request, root) = source_fixture(Tag::Box)?;
+    let _guard = crate::testing::work_trace::dispatcher_guard();
+    let seen = Arc::new(AtomicBool::new(false));
+    tracing::subscriber::with_default(MeasureSubscriber(Arc::clone(&seen)), || -> TestResult {
+        let mut priming = Budget::new(Limits {
+            vertices: 1,
+            ..Limits::default()
+        })?;
+        assert!(
+            cas.construct_lc_source_substitution(&request, &root, &mut priming)
+                .is_err()
+        );
+        tracing::callsite::rebuild_interest_cache();
+        seen.store(false, Ordering::Relaxed);
+        let mut budget = Budget::new(Limits {
+            vertices: 1,
+            ..Limits::default()
+        })?;
+        assert!(
+            cas.construct_lc_source_substitution(&request, &root, &mut budget)
+                .is_err()
+        );
+        assert_eq!(budget.usage().work, 1);
+        assert!(seen.load(Ordering::Relaxed));
+        seen.store(false, Ordering::Relaxed);
+        let mut entries = Budget::new(Limits {
+            matrix_entries: 0,
+            ..Limits::default()
+        })?;
+        assert!(
+            cas.construct_lc_source_substitution(&request, &root, &mut entries)
+                .is_err()
+        );
+        assert_eq!(entries.usage().work, 1);
+        assert!(seen.load(Ordering::Relaxed));
+        seen.store(false, Ordering::Relaxed);
+        let mut changed = request.clone();
+        changed.root.positions.swap(0, 1);
+        assert!(
+            cas.construct_lc_source_substitution(&changed, &root, &mut ledger()?)
+                .is_err()
+        );
+        assert!(seen.load(Ordering::Relaxed));
+        seen.store(false, Ordering::Relaxed);
+        let foreign = source_fixture(Tag::Box)?.2;
+        assert!(
+            cas.construct_lc_source_substitution(&request, &foreign, &mut ledger()?)
+                .is_err()
+        );
+        assert!(seen.load(Ordering::Relaxed));
+        seen.store(false, Ordering::Relaxed);
+        let malformed = Certificate::from_bytes(&[0], &mut ledger()?)?;
+        let mut witness = Budget::new(Limits {
+            witness_bytes: 0,
+            ..Limits::default()
+        })?;
+        assert!(
+            cas.check_lc_source_substitution(&request, &malformed, &mut witness)
+                .is_err()
+        );
+        assert_eq!(witness.usage().work, 1);
+        assert!(seen.load(Ordering::Relaxed));
+        Ok(())
+    })?;
+    assert!(seen.load(Ordering::Relaxed));
+    Ok(())
+}
+
+/// Shared operands are visited by occurrence, while acquisition counts each node once.
+/// ´test:unit:lc-substitution-shared-source-observation´
+#[expect(
+    clippy::too_many_lines,
+    reason = "the shared chain and its observer form one control"
+)]
+#[test]
+fn lc_substitution_shared_source_observation() -> TestResult {
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use tracing::field::{Field, Visit};
+    use tracing::span::{Attributes, Id, Record};
+    use tracing::subscriber::Interest;
+    use tracing::{Event, Metadata, Subscriber};
+
+    struct Fields(BTreeMap<String, String>);
+    impl Visit for Fields {
+        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+            self.0.insert(field.name().to_owned(), format!("{value:?}"));
+        }
+    }
+    struct SourceSubscriber(Arc<AtomicU64>, Arc<AtomicBool>);
+    impl Subscriber for SourceSubscriber {
+        fn register_callsite(&self, metadata: &'static Metadata<'static>) -> Interest {
+            if self.enabled(metadata) {
+                Interest::sometimes()
+            } else {
+                Interest::never()
+            }
+        }
+        fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+            metadata.target() == "nrz::work" && metadata.name() == "nrz.substitution.validation"
+        }
+        fn new_span(&self, _: &Attributes<'_>) -> Id {
+            Id::from_u64(1)
+        }
+        fn record(&self, _: &Id, _: &Record<'_>) {}
+        fn record_follows_from(&self, _: &Id, _: &Id) {}
+        fn event(&self, event: &Event<'_>) {
+            let mut fields = Fields(BTreeMap::new());
+            event.record(&mut fields);
+            if fields
+                .0
+                .get("action")
+                .is_some_and(|value| value.contains("source-occurrence"))
+                && let Some(count) = fields
+                    .0
+                    .get("count")
+                    .and_then(|value| value.parse::<u64>().ok())
+            {
+                self.0.store(count, Ordering::Relaxed);
+                if fields
+                    .0
+                    .get("outcome")
+                    .is_some_and(|value| value.contains("refused"))
+                    && fields
+                        .0
+                        .get("complete")
+                        .is_some_and(|value| value == "false")
+                    && fields.0.get("loss").is_some_and(|value| value == "false")
+                {
+                    self.1.store(true, Ordering::Relaxed);
+                }
+            }
+        }
+        fn enter(&self, _: &Id) {}
+        fn exit(&self, _: &Id) {}
+    }
+
+    let (mut cas, mut request) = source_request_fixture(Tag::MappedCover)?;
+    let context_id = cas.checked(&request.context, &mut ledger()?)?;
+    let header = cas.handle(cas.state.context(context_id, &mut ledger()?)?.header_id);
+    let mut shared = request.substitution[1].clone();
+    for _ in 0..5 {
+        shared = term(
+            &mut cas,
+            &header,
+            Operator::Add,
+            real(),
+            &[shared.clone(), shared],
+        )?;
+    }
+    request.substitution[1] = shared.clone();
+    request.substitution[3] = shared.clone();
+    request.targets = mapped_targets(&mut cas, &header, &shared, &request.root.inputs[2])?;
+    let unfolded = cas
+        .state
+        .expression(cas.checked(&shared, &mut ledger()?)?, &mut ledger()?)?
+        .unfolded;
+    let measured = crate::wire_build::measure_originals(
+        &cas,
+        request.root.handles().chain(request.handles()),
+        2,
+        &mut ledger()?,
+    )?;
+    assert!(unfolded > measured.vertices);
+    let mut plain = ledger()?;
+    crate::testing::work_trace::without_observation(|| {
+        check::verify_originals_prepaid(&cas, &request, &mut plain)
+    })?;
+    let _guard = crate::testing::work_trace::dispatcher_guard();
+    let mut priming = ledger()?;
+    check::verify_originals_prepaid(&cas, &request, &mut priming)?;
+    let seen = Arc::new(AtomicU64::new(0));
+    let refused = Arc::new(AtomicBool::new(false));
+    let mut watched = ledger()?;
+    tracing::subscriber::with_default(
+        SourceSubscriber(Arc::clone(&seen), Arc::clone(&refused)),
+        || {
+            tracing::callsite::rebuild_interest_cache();
+            check::verify_originals_prepaid(&cas, &request, &mut watched)?;
+            let mut invalid = request.clone();
+            invalid.targets[3] = invalid.targets[2].clone();
+            assert!(check::verify_originals_prepaid(&cas, &invalid, &mut ledger()?).is_err());
+            Ok::<(), Fault>(())
+        },
+    )?;
+    assert!(seen.load(Ordering::Relaxed) > measured.vertices);
+    assert!(refused.load(Ordering::Relaxed));
+    assert_eq!(plain.usage(), watched.usage());
+    let next_unfolded = 1 + 2 * unfolded;
+    let next = Draft::Expression(ExpressionDraft {
+        space: None,
+        operator: Operator::Add,
+        sort: real(),
+        header: Reference::Existing(header),
+        scope: Vec::new(),
+        binding: None,
+        operands: vec![
+            Reference::Existing(shared.clone()),
+            Reference::Existing(shared),
+        ],
+    });
+    let mut below = Budget::new(Limits {
+        peak_expression_size: next_unfolded - 1,
+        ..Limits::default()
+    })?;
+    assert!(
+        matches!(cas.admit(std::slice::from_ref(&next), &mut below), Err(error)
+        if matches!(error.kind, crate::FaultKind::Exhausted { budget: crate::budget::BudgetKind::PeakExpressionSize, .. }))
+    );
+    let mut exact = Budget::new(Limits {
+        peak_expression_size: next_unfolded,
+        ..Limits::default()
+    })?;
+    assert_eq!(cas.admit(&[next], &mut exact)?.len(), 1);
+    Ok(())
+}
+
+type ObservationRoutes = (
+    Vec<crate::budget::BudgetUsage>,
+    Vec<Vec<crate::exact_cache::ProbeRecord>>,
+    Vec<Certificate>,
+    Vec<(crate::graph::GraphCounts, usize, usize)>,
+);
+
+/// Exercise both cache hit tiers, ordinary construction and fresh replay.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the compared routes share one observer sample"
+)]
+fn observation_routes() -> TestResult<ObservationRoutes> {
+    let mut work = Vec::new();
+    let mut probes = Vec::new();
+    let mut certificates = Vec::new();
+    let mut states = Vec::new();
+    let (mut cas, request) = source_request_fixture(Tag::MappedCover)?;
+    let mut session = ExactCacheSession::new();
+    let mut warm = ExactWarmIndex::new();
+    let mut budget = ledger()?;
+    let root = cas.construct_lc_root_indexed_with_warm(
+        &mut session,
+        &mut warm,
+        &request.root,
+        &mut budget,
+    )?;
+    work.push(budget.usage());
+    probes.push(
+        root.probe_receipt()
+            .ok_or("root probes")?
+            .iter()
+            .copied()
+            .collect(),
+    );
+    states.push((cas.counts(), session.len(), warm.len()));
+    let mut budget = ledger()?;
+    let cold = cas.construct_lc_source_substitution_indexed_with_warm(
+        &mut session,
+        &mut warm,
+        &request,
+        &root,
+        &mut budget,
+    )?;
+    work.push(budget.usage());
+    states.push((cas.counts(), session.len(), warm.len()));
+    probes.push(
+        cold.probe_receipt()
+            .ok_or("cold probes")?
+            .iter()
+            .copied()
+            .collect(),
+    );
+    let mut budget = ledger()?;
+    let warm_hit = cas.construct_lc_source_substitution_indexed_with_warm(
+        &mut ExactCacheSession::new(),
+        &mut warm,
+        &request,
+        &root,
+        &mut budget,
+    )?;
+    work.push(budget.usage());
+    states.push((cas.counts(), session.len(), warm.len()));
+    probes.push(
+        warm_hit
+            .probe_receipt()
+            .ok_or("warm probes")?
+            .iter()
+            .copied()
+            .collect(),
+    );
+    let mut budget = ledger()?;
+    let session_hit =
+        cas.construct_lc_source_substitution_indexed(&mut session, &request, &root, &mut budget)?;
+    work.push(budget.usage());
+    states.push((cas.counts(), session.len(), warm.len()));
+    probes.push(
+        session_hit
+            .probe_receipt()
+            .ok_or("session probes")?
+            .iter()
+            .copied()
+            .collect(),
+    );
+    for unrelated in [false, true] {
+        let (mut source, request, root) = source_fixture(Tag::MappedCover)?;
+        if unrelated {
+            let other = lc_root::Request {
+                positions: [3, request.root.positions[1]],
+                ..request.root.clone()
+            };
+            source.construct_lc_root_indexed(
+                &mut ExactCacheSession::new(),
+                &other,
+                &mut ledger()?,
+            )?;
+            assert_eq!(source.retained_judgment_count(), 2);
+        }
+        let mut budget = ledger()?;
+        let ordinary = source.construct_lc_source_substitution(&request, &root, &mut budget)?;
+        work.push(budget.usage());
+        states.push((source.counts(), 0, 0));
+        assert_eq!(ordinary.request(&source, &mut ledger()?)?, &request);
+        let certificate = ordinary.certificate(&source, &mut ledger()?)?;
+        certificates.push(certificate.clone());
+        let (mut receiver, expected) = source_request_fixture(Tag::MappedCover)?;
+        if unrelated {
+            let other = lc_root::Request {
+                positions: [3, expected.root.positions[1]],
+                ..expected.root.clone()
+            };
+            receiver.construct_lc_root_indexed(
+                &mut ExactCacheSession::new(),
+                &other,
+                &mut ledger()?,
+            )?;
+            assert!(receiver.retained_judgment_count() > 0);
+        }
+        let mut budget = ledger()?;
+        let replay = receiver.check_lc_source_substitution(&expected, &certificate, &mut budget)?;
+        work.push(budget.usage());
+        states.push((receiver.counts(), 0, 0));
+        assert_eq!(replay.request(&receiver, &mut ledger()?)?, &expected);
+        certificates.push(replay.certificate(&receiver, &mut ledger()?)?);
+    }
+    Ok((work, probes, certificates, states))
+}
+
+/// Mirrored observation leaves the route receipts and Work unchanged.
 #[test]
 fn indexed_cache_observer_equivalence() -> TestResult {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -108,7 +669,7 @@ fn indexed_cache_observer_equivalence() -> TestResult {
     use tracing::subscriber::Interest;
     use tracing::{Event, Subscriber};
 
-    struct CacheSubscriber(Arc<AtomicBool>);
+    struct CacheSubscriber(Arc<AtomicBool>, Arc<AtomicBool>);
     impl Subscriber for CacheSubscriber {
         fn register_callsite(&self, metadata: &'static Metadata<'static>) -> Interest {
             if self.enabled(metadata) {
@@ -120,7 +681,8 @@ fn indexed_cache_observer_equivalence() -> TestResult {
         fn enabled(&self, metadata: &Metadata<'_>) -> bool {
             metadata.target() == "nrz::work"
                 && (metadata.name().starts_with("nrz.cache.")
-                    || metadata.name().starts_with("nrz.root."))
+                    || metadata.name().starts_with("nrz.root.")
+                    || metadata.name().starts_with("nrz.substitution."))
         }
         fn new_span(&self, _: &Attributes<'_>) -> Id {
             Id::from_u64(1)
@@ -131,87 +693,28 @@ fn indexed_cache_observer_equivalence() -> TestResult {
             if event.metadata().name().starts_with("nrz.cache.") {
                 self.0.store(true, Ordering::Relaxed);
             }
+            if event.metadata().name().starts_with("nrz.substitution.") {
+                self.1.store(true, Ordering::Relaxed);
+            }
         }
         fn enter(&self, _: &Id) {}
         fn exit(&self, _: &Id) {}
     }
-    let (mut plain, request) = source_request_fixture(Tag::MappedCover)?;
-    let (mut watched, watched_request) = source_request_fixture(Tag::MappedCover)?;
-    let mut plain_session = ExactCacheSession::new();
-    let mut watched_session = ExactCacheSession::new();
-    let mut plain_warm = ExactWarmIndex::new();
-    let mut watched_warm = ExactWarmIndex::new();
-    let mut plain_budget = ledger()?;
-    let mut watched_budget = ledger()?;
-    let plain_result = crate::testing::work_trace::without_observation(|| -> TestResult<_> {
-        let root = plain.construct_lc_root_indexed_with_warm(
-            &mut plain_session,
-            &mut plain_warm,
-            &request.root,
-            &mut plain_budget,
-        )?;
-        let substitution = plain.construct_lc_source_substitution_indexed_with_warm(
-            &mut plain_session,
-            &mut plain_warm,
-            &request,
-            &root,
-            &mut plain_budget,
-        )?;
-        Ok((
-            root.probe_receipt()
-                .ok_or("root probes")?
-                .iter()
-                .copied()
-                .collect::<Vec<_>>(),
-            substitution
-                .probe_receipt()
-                .ok_or("substitution probes")?
-                .iter()
-                .copied()
-                .collect::<Vec<_>>(),
-        ))
-    });
-    let plain_probes = plain_result?;
+    let plain_result = crate::testing::work_trace::without_observation(observation_routes)?;
     let seen = Arc::new(AtomicBool::new(false));
+    let substitution_seen = Arc::new(AtomicBool::new(false));
     let _guard = crate::testing::work_trace::dispatcher_guard();
-    let watched_probes = tracing::subscriber::with_default(
-        CacheSubscriber(Arc::clone(&seen)),
+    let watched_result = tracing::subscriber::with_default(
+        CacheSubscriber(Arc::clone(&seen), Arc::clone(&substitution_seen)),
         || -> TestResult<_> {
             tracing::callsite::rebuild_interest_cache();
-            let root = watched.construct_lc_root_indexed_with_warm(
-                &mut watched_session,
-                &mut watched_warm,
-                &watched_request.root,
-                &mut watched_budget,
-            )?;
-            let substitution = watched.construct_lc_source_substitution_indexed_with_warm(
-                &mut watched_session,
-                &mut watched_warm,
-                &watched_request,
-                &root,
-                &mut watched_budget,
-            )?;
-            Ok((
-                root.probe_receipt()
-                    .ok_or("root probes")?
-                    .iter()
-                    .copied()
-                    .collect::<Vec<_>>(),
-                substitution
-                    .probe_receipt()
-                    .ok_or("substitution probes")?
-                    .iter()
-                    .copied()
-                    .collect::<Vec<_>>(),
-            ))
+            observation_routes()
         },
     )?;
     assert!(seen.load(Ordering::Relaxed));
-    assert_eq!(plain_probes, watched_probes);
-    assert_eq!(plain_budget.usage(), watched_budget.usage());
-    assert_eq!(plain.counts(), watched.counts());
-    assert_eq!(plain_session.len(), watched_session.len());
-    assert_eq!(plain_warm.len(), watched_warm.len());
+    assert!(substitution_seen.load(Ordering::Relaxed));
+    assert_eq!(plain_result.0[4..6], plain_result.0[6..8]);
+    assert_eq!(plain_result, watched_result);
     Ok(())
 }
 
@@ -1428,10 +1931,10 @@ fn exact_cache_warm_byte_work_neighbors() -> TestResult {
     let sub_work = sub_hit.usage().work;
     assert_eq!(root_cold.usage().work, 294_630);
     assert_eq!(root_work, 143_561);
-    assert_eq!(sub_cold.usage().work, 240_533);
+    assert_eq!(sub_cold.usage().work, 205_024);
     assert_eq!(sub_work, 169_428);
     assert_eq!(root_ordinary.usage().work, 150_865);
-    assert_eq!(sub_ordinary.usage().work, 196_587);
+    assert_eq!(sub_ordinary.usage().work, 169_428);
     assert_eq!(warm.retained_bytes(), 13_794);
     let scope = wire::scope(&cas, &request, &mut ledger()?)?;
     let exact_bytes = Budget::new(Limits {
@@ -1878,6 +2381,74 @@ fn warm_staged_limit(mut call: impl FnMut(&mut Budget) -> Result<(), Fault>) -> 
     Ok(upper)
 }
 
+/// Bound the complete ordinary producer and fresh receiving-store replay peaks.
+/// ´test:unit:lc-substitution-ordinary-staged-neighbors´
+#[test]
+fn lc_substitution_ordinary_staged_neighbors() -> TestResult {
+    for tag in [Tag::Box, Tag::MappedCover] {
+        let (cas, request, root) = source_fixture(tag)?;
+        let construction = warm_staged_limit(|budget| {
+            cas.construct_lc_source_substitution(&request, &root, budget)
+                .map(|_| ())
+        })?;
+        let receipt = cas.construct_lc_source_substitution(&request, &root, &mut ledger()?)?;
+        let certificate = receipt.certificate(&cas, &mut ledger()?)?;
+        let replay = warm_staged_limit(|budget| {
+            let (mut receiver, expected) =
+                source_request_fixture(tag).map_err(|_| Fault::allocation(AT))?;
+            receiver
+                .check_lc_source_substitution(&expected, &certificate, budget)
+                .map(|_| ())
+        })?;
+        let expected = match tag {
+            Tag::Box => (27_279, 49_167),
+            Tag::MappedCover => (30_648, 52_536),
+        };
+        assert_eq!((construction, replay), expected);
+    }
+    Ok(())
+}
+
+/// Bound Box indexed cold and warm-hit Work on a particular retained root.
+/// ´test:unit:lc-substitution-box-indexed-work-neighbors´
+#[test]
+fn lc_substitution_box_indexed_work_neighbors() -> TestResult {
+    let (mut cas, request, root) = source_fixture(Tag::Box)?;
+    let mut session = ExactCacheSession::new();
+    let mut warm = ExactWarmIndex::new();
+    let mut cold = ledger()?;
+    cas.construct_lc_source_substitution_indexed_with_warm(
+        &mut session,
+        &mut warm,
+        &request,
+        &root,
+        &mut cold,
+    )?;
+    let mut hit = ledger()?;
+    cas.construct_lc_source_substitution_indexed_with_warm(
+        &mut ExactCacheSession::new(),
+        &mut warm,
+        &request,
+        &root,
+        &mut hit,
+    )?;
+    let mut one_below = Budget::new(Limits {
+        work: hit.usage().work - 1,
+        ..Limits::default()
+    })?;
+    let before = cas.counts();
+    assert!(
+        matches!(cas.construct_lc_source_substitution_indexed_with_warm(
+        &mut ExactCacheSession::new(), &mut warm, &request, &root, &mut one_below,
+    ), Err(error) if matches!(error.kind, crate::FaultKind::Exhausted { budget: crate::budget::BudgetKind::Work, .. }))
+    );
+    assert_eq!(cas.counts(), before);
+    assert_eq!(cold.usage().work, 186_956);
+    assert_eq!(hit.usage().work, 151_982);
+    assert_eq!(one_below.usage().work, 144_946);
+    Ok(())
+}
+
 /// A crowded session meets the uncrowded exact byte ceilings on the same fixture.
 #[expect(
     clippy::too_many_lines,
@@ -2006,8 +2577,10 @@ fn lc_source_substitution_replay_atomicity() -> TestResult {
     let (mut measured_receiver, expected) = source_request_fixture(Tag::Box)?;
     assert_eq!(measured_receiver.retained_judgment_count(), 0);
     let mut measured = ledger()?;
-    measured_receiver.check_lc_source_substitution(&expected, &certificate, &mut measured)?;
+    let checked =
+        measured_receiver.check_lc_source_substitution(&expected, &certificate, &mut measured)?;
     let work = measured.usage().work;
+    let output = checked.retained_bytes();
     assert_eq!(measured_receiver.retained_judgment_count(), 1);
     let (mut receiver, expected) = source_request_fixture(Tag::Box)?;
     assert_eq!(receiver.retained_judgment_count(), 0);
@@ -2020,6 +2593,22 @@ fn lc_source_substitution_replay_atomicity() -> TestResult {
             .check_lc_source_substitution(&expected, &certificate, &mut short)
             .is_err()
     );
+    assert_eq!(receiver.retained_judgment_count(), 0);
+    let mut late = Budget::new(Limits {
+        output_bytes: output - 1,
+        ..Limits::default()
+    })?;
+    let refusal = receiver
+        .check_lc_source_substitution(&expected, &certificate, &mut late)
+        .expect_err("late receipt output accepted");
+    assert!(matches!(
+        refusal.kind,
+        crate::FaultKind::Exhausted {
+            budget: crate::budget::BudgetKind::OutputBytes,
+            ..
+        }
+    ));
+    assert_eq!(late.usage().work, work);
     assert_eq!(receiver.retained_judgment_count(), 0);
     receiver.check_lc_source_substitution(&expected, &certificate, &mut ledger()?)?;
     assert_eq!(receiver.retained_judgment_count(), 1);
@@ -2148,6 +2737,11 @@ fn lc_source_substitution_resource_boundaries() -> TestResult {
         let mut measured = ledger()?;
         let receipt = cas.construct_lc_source_substitution(&request, &root, &mut measured)?;
         let work = measured.usage().work;
+        let expected = match tag {
+            Tag::Box => (151_982, 329_864),
+            Tag::MappedCover => (169_428, 348_374),
+        };
+        assert_eq!(work, expected.0);
         let bytes = receipt.retained_bytes();
         assert!(work > 0 && bytes > 0);
         let mut exact = Budget::new(Limits {
@@ -2175,7 +2769,109 @@ fn lc_source_substitution_resource_boundaries() -> TestResult {
             cas.construct_lc_source_substitution(&request, &root, &mut one_below_bytes)
                 .is_err()
         );
+        let certificate = receipt.certificate(&cas, &mut ledger()?)?;
+        let (mut receiver, expected_request) = source_request_fixture(tag)?;
+        let mut replay_measured = ledger()?;
+        receiver.check_lc_source_substitution(
+            &expected_request,
+            &certificate,
+            &mut replay_measured,
+        )?;
+        assert_eq!(replay_measured.usage().work, expected.1);
+        let (mut receiver, expected_request) = source_request_fixture(tag)?;
+        let mut replay_exact = Budget::new(Limits {
+            work: expected.1,
+            ..Limits::default()
+        })?;
+        receiver.check_lc_source_substitution(
+            &expected_request,
+            &certificate,
+            &mut replay_exact,
+        )?;
+        assert_eq!(replay_exact.usage().work, expected.1);
+        let (mut receiver, expected_request) = source_request_fixture(tag)?;
+        let mut replay_short = Budget::new(Limits {
+            work: expected.1 - 1,
+            ..Limits::default()
+        })?;
+        assert!(
+            matches!(receiver.check_lc_source_substitution(&expected_request, &certificate, &mut replay_short), Err(error)
+            if matches!(error.kind, crate::FaultKind::Exhausted { budget: crate::budget::BudgetKind::Work, .. }))
+        );
+        assert!(replay_short.usage().work < expected.1);
     }
+    Ok(())
+}
+
+/// Standalone receipt access retains its charged verification and byte-copy entries.
+/// ´test:unit:lc-substitution-standalone-accessor-work´
+#[test]
+fn lc_substitution_standalone_accessor_work() -> TestResult {
+    for tag in [Tag::Box, Tag::MappedCover] {
+        let (cas, request, root) = source_fixture(tag)?;
+        let receipt = cas.construct_lc_source_substitution(&request, &root, &mut ledger()?)?;
+        let (request_work, certificate_work) = match tag {
+            Tag::Box => (27, 13_272),
+            Tag::MappedCover => (29, 13_806),
+        };
+        let mut request_exact = Budget::new(Limits {
+            work: request_work,
+            ..Limits::default()
+        })?;
+        assert_eq!(receipt.request(&cas, &mut request_exact)?, &request);
+        assert_eq!(request_exact.usage().work, request_work);
+        let mut request_short = Budget::new(Limits {
+            work: request_work - 1,
+            ..Limits::default()
+        })?;
+        assert!(
+            matches!(receipt.request(&cas, &mut request_short), Err(error)
+            if matches!(error.kind, crate::FaultKind::Exhausted { budget: crate::budget::BudgetKind::Work, .. }))
+        );
+        let mut certificate_exact = Budget::new(Limits {
+            work: certificate_work,
+            ..Limits::default()
+        })?;
+        receipt.certificate(&cas, &mut certificate_exact)?;
+        assert_eq!(certificate_exact.usage().work, certificate_work);
+        let mut certificate_short = Budget::new(Limits {
+            work: certificate_work - 1,
+            ..Limits::default()
+        })?;
+        assert!(
+            matches!(receipt.certificate(&cas, &mut certificate_short), Err(error)
+            if matches!(error.kind, crate::FaultKind::Exhausted { budget: crate::budget::BudgetKind::Work, .. }))
+        );
+    }
+    Ok(())
+}
+
+/// Ordinary construction authenticates the supplied root's owner and live graph.
+/// ´test:unit:lc-substitution-ordinary-root-authority´
+#[test]
+fn lc_substitution_ordinary_root_authority() -> TestResult {
+    let (mut cas, request) = source_request_fixture(Tag::Box)?;
+    let foreign = source_fixture(Tag::Box)?.2;
+    let refusal = cas
+        .construct_lc_source_substitution(&request, &foreign, &mut ledger()?)
+        .expect_err("foreign root accepted");
+    assert!(matches!(
+        refusal.kind,
+        crate::FaultKind::Invalid(crate::InvalidCode::ForeignHandle)
+    ));
+    let mut stale = None;
+    let aborted: Result<(), Fault> = cas.transaction(&mut ledger()?, |candidate, budget| {
+        stale = Some(candidate.construct_lc_root(&request.root, budget)?);
+        Err(Fault::invalid(crate::InvalidCode::Reference, AT))
+    });
+    assert!(aborted.is_err());
+    let stale = stale.ok_or("missing rolled-back root")?;
+    let before = cas.counts();
+    assert!(
+        cas.construct_lc_source_substitution(&request, &stale, &mut ledger()?)
+            .is_err()
+    );
+    assert_eq!(cas.counts(), before);
     Ok(())
 }
 

@@ -20,17 +20,111 @@ pub(super) fn verify(
     root: &lc_root::Receipt,
     budget: &mut Budget,
 ) -> Result<(), Fault> {
+    verify_with_charge(cas, expected, root, budget, true)
+}
+
+/// Verify local syntax after its enclosing operation has prepaid the owned visits.
+pub(super) fn verify_prepaid(
+    cas: &Cas,
+    expected: &Request,
+    root: &lc_root::Receipt,
+    budget: &mut Budget,
+) -> Result<(), Fault> {
+    verify_with_charge(cas, expected, root, budget, false)
+}
+
+/// Authenticate the particular root, then check local originals under the selected owner.
+fn verify_with_charge(
+    cas: &Cas,
+    expected: &Request,
+    root: &lc_root::Receipt,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<(), Fault> {
     if root.request(cas, budget)? != &expected.root {
         return Err(invalid());
     }
-    verify_originals(cas, expected, budget)
+    verify_originals_with_charge(cas, expected, budget, charge_work)
 }
 
-/// Validate the receiving original statement before replay can publish a root judgment.
-pub(super) fn verify_originals(
+/// Check originals while their local visits are owned by the enclosing tariff.
+pub(super) fn verify_originals_prepaid(
     cas: &Cas,
     expected: &Request,
     budget: &mut Budget,
+) -> Result<(), Fault> {
+    verify_originals_with_charge(cas, expected, budget, false)
+}
+
+/// Charge one local visit only for the standalone receipt accessor.
+fn owned_work(budget: &mut Budget, charge_work: bool) -> Result<(), Fault> {
+    if charge_work {
+        budget.work(1, AT)
+    } else {
+        Ok(())
+    }
+}
+
+/// Count attempted local visits, including the inspected refused prefix.
+#[derive(Default)]
+struct Visits {
+    /// Source declarations inspected.
+    originals: u64,
+    /// Constraint records inspected.
+    constraints: u64,
+    /// Earlier input positions compared with a substitution position.
+    repeated_inputs: u64,
+    /// Recursive source expression occurrences inspected.
+    sources: u64,
+    /// Greatest inspected recursive source depth.
+    depth: u64,
+    /// Source declaration membership comparisons.
+    membership: u64,
+    /// Positive premise comparisons.
+    premises: u64,
+    /// Fixed target shapes inspected.
+    targets: u64,
+}
+
+/// Publish one bounded aggregate for each executed validation category.
+fn report_visits(visits: &Visits, complete: bool) {
+    for (action, count, unit) in [
+        ("original-visit", visits.originals, "records"),
+        ("constraint-visit", visits.constraints, "records"),
+        ("repeated-input", visits.repeated_inputs, "comparisons"),
+        ("source-occurrence", visits.sources, "uses"),
+        ("source-depth", visits.depth, "edges"),
+        ("source-membership", visits.membership, "comparisons"),
+        ("positive-premise", visits.premises, "comparisons"),
+        ("target-check", visits.targets, "records"),
+    ] {
+        tracing::event!(name: "nrz.substitution.validation", target: "nrz::work", tracing::Level::TRACE,
+            family = "lc-substitution", operation = "validate", tariff_revision = 1_u8,
+            phase = "originals", action, count, unit, attempt = 1_u64,
+            outcome = if complete { "completed" } else { "refused" }, complete, loss = false);
+    }
+}
+
+/// Validate originals while preserving ordinary charged graph children.
+fn verify_originals_with_charge(
+    cas: &Cas,
+    expected: &Request,
+    budget: &mut Budget,
+    charge_work: bool,
+) -> Result<(), Fault> {
+    let mut visits = Visits::default();
+    let result = verify_originals_body(cas, expected, budget, charge_work, &mut visits);
+    report_visits(&visits, result.is_ok());
+    result
+}
+
+/// Traverse the admitted originals and retain the actual refused prefix.
+fn verify_originals_body(
+    cas: &Cas,
+    expected: &Request,
+    budget: &mut Budget,
+    charge_work: bool,
+    visits: &mut Visits,
 ) -> Result<(), Fault> {
     if expected.revision != 1 {
         return Err(Fault::invalid(InvalidCode::UnsupportedVersion, AT));
@@ -73,16 +167,18 @@ pub(super) fn verify_originals(
     }
     let header = context.header_id;
     for source in &expected.sources {
+        visits.originals += 1;
         if expected.root.endpoints.contains(source) {
             return Err(invalid());
         }
-        let expression = real(cas, source, header, budget)?;
+        let expression = real(cas, source, header, budget, charge_work)?;
         if !matches!(expression.operator, Operator::Free(_)) {
             return Err(invalid());
         }
     }
     for constraint in &expected.constraints {
-        budget.work(1, AT)?;
+        visits.constraints += 1;
+        owned_work(budget, charge_work)?;
         let expression = cas
             .state
             .expression(cas.checked(constraint, budget)?, budget)?;
@@ -98,11 +194,11 @@ pub(super) fn verify_originals(
         let c = &expected.substitution[expected.root.positions[1]];
         if l == c
             || !matches!(
-                real(cas, l, context.header_id, budget)?.operator,
+                real(cas, l, context.header_id, budget, charge_work)?.operator,
                 Operator::Free(_)
             )
             || !matches!(
-                real(cas, c, context.header_id, budget)?.operator,
+                real(cas, c, context.header_id, budget, charge_work)?.operator,
                 Operator::Free(_)
             )
         {
@@ -110,16 +206,26 @@ pub(super) fn verify_originals(
         }
     }
     for (index, source) in expected.substitution.iter().enumerate() {
-        budget.work(1, AT)?;
+        owned_work(budget, charge_work)?;
         for (earlier, prior) in expected.root.inputs[..index].iter().enumerate() {
-            budget.work(1, AT)?;
+            visits.repeated_inputs += 1;
+            owned_work(budget, charge_work)?;
             if prior == &expected.root.inputs[index] && source != &expected.substitution[earlier] {
                 return Err(invalid());
             }
         }
-        source_expression(cas, source, expected, header, budget, 0)?;
+        source_expression(
+            cas,
+            source,
+            expected,
+            header,
+            budget,
+            0,
+            charge_work,
+            visits,
+        )?;
     }
-    targets(cas, expected, header, budget)
+    targets(cas, expected, header, budget, charge_work, visits)
 }
 
 /// Read one original Real expression under the declared source header.
@@ -128,8 +234,9 @@ fn real<'a>(
     handle: &Handle,
     header: LogicalId,
     budget: &mut Budget,
+    charge_work: bool,
 ) -> Result<&'a Expression, Fault> {
-    budget.work(1, AT)?;
+    owned_work(budget, charge_work)?;
     let expression = cas.state.expression(cas.checked(handle, budget)?, budget)?;
     if expression.header != header
         || !expression.scope.is_empty()
@@ -155,9 +262,12 @@ fn positive(
     request: &Request,
     operand: LogicalId,
     budget: &mut Budget,
+    charge_work: bool,
+    visits: &mut Visits,
 ) -> Result<bool, Fault> {
     for condition in &request.constraints {
-        budget.work(1, AT)?;
+        visits.premises += 1;
+        owned_work(budget, charge_work)?;
         let node = cas
             .state
             .expression(cas.checked(condition, budget)?, budget)?;
@@ -172,6 +282,10 @@ fn positive(
 
 /// Admit only rational affine syntax and explicitly positive monomial/root maps.
 /// The graph is acyclic; the depth bound also protects the caller ledger.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the visit ledger follows one bounded recursive walk"
+)]
 fn source_expression(
     cas: &Cas,
     handle: &Handle,
@@ -179,13 +293,25 @@ fn source_expression(
     header: LogicalId,
     budget: &mut Budget,
     depth: usize,
+    charge_work: bool,
+    visits: &mut Visits,
 ) -> Result<SourceKind, Fault> {
+    visits.sources += 1;
+    visits.depth = visits.depth.max(depth as u64);
     budget.check(BudgetKind::MatrixEntries, depth as u64, AT)?;
-    let expression = real(cas, handle, header, budget)?;
+    let expression = real(cas, handle, header, budget, charge_work)?;
     let operands = &expression.operands;
     match (&request.tag, &expression.operator) {
         (_, Operator::Free(_)) => {
-            if !operands.is_empty() || !request.sources.iter().any(|s| s == handle) {
+            let mut found = false;
+            for source in &request.sources {
+                visits.membership += 1;
+                if source == handle {
+                    found = true;
+                    break;
+                }
+            }
+            if !operands.is_empty() || !found {
                 return Err(invalid());
             }
             return Ok(SourceKind::Affine);
@@ -202,15 +328,33 @@ fn source_expression(
         _ => return Err(invalid()),
     }
     let left = cas.handle(operands[0]);
-    let left_kind = source_expression(cas, &left, request, header, budget, depth + 1)?;
+    let left_kind = source_expression(
+        cas,
+        &left,
+        request,
+        header,
+        budget,
+        depth + 1,
+        charge_work,
+        visits,
+    )?;
     if matches!(expression.operator, Operator::GeneralPower(_)) {
-        if !positive(cas, request, operands[0], budget)? {
+        if !positive(cas, request, operands[0], budget, charge_work, visits)? {
             return Err(invalid());
         }
         return Ok(SourceKind::PositiveMap);
     }
     let right = cas.handle(operands[1]);
-    let right_kind = source_expression(cas, &right, request, header, budget, depth + 1)?;
+    let right_kind = source_expression(
+        cas,
+        &right,
+        request,
+        header,
+        budget,
+        depth + 1,
+        charge_work,
+        visits,
+    )?;
     match expression.operator {
         Operator::Add | Operator::Sub
             if left_kind == SourceKind::Affine && right_kind == SourceKind::Affine =>
@@ -231,8 +375,8 @@ fn source_expression(
             Ok(SourceKind::Affine)
         }
         Operator::Mul | Operator::Div
-            if positive(cas, request, operands[0], budget)?
-                && positive(cas, request, operands[1], budget)? =>
+            if positive(cas, request, operands[0], budget, charge_work, visits)?
+                && positive(cas, request, operands[1], budget, charge_work, visits)? =>
         {
             Ok(SourceKind::PositiveMap)
         }
@@ -246,16 +390,20 @@ fn targets(
     request: &Request,
     header: LogicalId,
     budget: &mut Budget,
+    charge_work: bool,
+    visits: &mut Visits,
 ) -> Result<(), Fault> {
     let product = cas.checked(&request.targets[0], budget)?;
     let root = cas.checked(&request.targets[1], budget)?;
     let l = cas.checked(&request.substitution[request.root.positions[0]], budget)?;
     let c = cas.checked(&request.substitution[request.root.positions[1]], budget)?;
-    let expression = real(cas, &request.targets[0], header, budget)?;
+    visits.targets += 1;
+    let expression = real(cas, &request.targets[0], header, budget, charge_work)?;
     if expression.operator != Operator::Mul || expression.operands != [l, c] {
         return Err(invalid());
     }
-    let expression = real(cas, &request.targets[1], header, budget)?;
+    visits.targets += 1;
+    let expression = real(cas, &request.targets[1], header, budget, charge_work)?;
     if expression.operator != Operator::GeneralPower(Branch::StrictReal)
         || expression.operands.len() != 2
         || expression.operands[0] != product
@@ -266,7 +414,8 @@ fn targets(
     if !matches!(&exponent.operator, Operator::Rational(n) if n.is_half()) {
         return Err(invalid());
     }
-    let expression = real(cas, &request.targets[2], header, budget)?;
+    visits.targets += 1;
+    let expression = real(cas, &request.targets[2], header, budget, charge_work)?;
     if expression.operator != Operator::Div
         || expression.operands.len() != 2
         || expression.operands[1] != root
@@ -277,7 +426,8 @@ fn targets(
     if !matches!(&one.operator, Operator::Rational(n) if n == &crate::Rational::one()) {
         return Err(invalid());
     }
-    let expression = real(cas, &request.targets[3], header, budget)?;
+    visits.targets += 1;
+    let expression = real(cas, &request.targets[3], header, budget, charge_work)?;
     if expression.operator != Operator::Sub
         || expression.operands.len() != 2
         || expression.operands[1] != product

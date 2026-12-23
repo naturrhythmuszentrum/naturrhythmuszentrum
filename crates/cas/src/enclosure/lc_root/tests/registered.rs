@@ -623,7 +623,21 @@ fn lc_root_realization_schema() -> TestResult {
     let observer = RootSubscriber(Arc::clone(&seen));
     let _guard = crate::testing::work_trace::dispatcher_guard();
     tracing::subscriber::with_default(observer, || -> TestResult {
+        let mut primed = fixture()?;
+        let mut prime_limit = Budget::new(Limits {
+            vertices: 1,
+            ..Limits::default()
+        })?;
+        assert!(
+            primed
+                .cas
+                .construct_lc_root(&primed.request, &mut prime_limit)
+                .is_err()
+        );
         tracing::callsite::rebuild_interest_cache();
+        seen.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
         let mut bounded = Budget::new(Limits {
             vertices: 1,
             ..Limits::default()

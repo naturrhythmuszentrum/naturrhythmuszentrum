@@ -7,6 +7,140 @@ use crate::enclosure::lc_root;
 use crate::{Cas, Fault, Handle, InvalidCode};
 use std::sync::Arc;
 
+/// Mirror a completed local phase, or mark its unenumerated refused prefix as lost.
+fn local_phase<T>(
+    operation: &'static str,
+    phase: &'static str,
+    action: &'static str,
+    unit: &'static str,
+    count: u64,
+    run: impl FnOnce() -> Result<T, Fault>,
+) -> Result<T, Fault> {
+    let result = run();
+    tracing::event!(name: "nrz.substitution.realization", target: "nrz::work", tracing::Level::TRACE,
+        family = "lc-substitution", operation, tariff_revision = 1_u8, phase, action,
+        count = if result.is_ok() { count } else { 0 }, unit, attempt = 1_u64,
+        outcome = if result.is_ok() { "completed" } else { "refused" },
+        complete = result.is_ok(), loss = result.is_err());
+    result
+}
+
+/// Pay the miss-owned substitution tariff from discovery's immutable measure.
+fn pay_indexed_tariff(
+    query: crate::exact_cache::CacheMeasure,
+    budget: &mut Budget,
+) -> Result<(), Fault> {
+    let entry = budget.work(1, AT);
+    tracing::event!(name: "nrz.substitution.realization", target: "nrz::work", tracing::Level::TRACE,
+        family = "lc-substitution", operation = "index", tariff_revision = 1_u8,
+        phase = "entry", action = "entry", count = u64::from(entry.is_ok()),
+        unit = "steps", attempt = 1_u64,
+        outcome = if entry.is_ok() { "completed" } else { "refused" },
+        complete = entry.is_ok(), loss = false);
+    entry?;
+    let debit = query.remainder().and_then(|amount| budget.work(amount, AT));
+    tracing::event!(name: "nrz.substitution.measure", target: "nrz::work", tracing::Level::TRACE,
+        family = "lc-substitution", operation = "index", tariff_revision = 1_u8,
+        phase = "measure", action = "borrowed-discovery", count = u64::from(debit.is_ok()),
+        unit = "steps", attempt = 1_u64,
+        outcome = if debit.is_ok() { "completed" } else { "refused" },
+        complete = debit.is_ok(), loss = false);
+    debit
+}
+
+/// Pay the substitution-owned entry before acquiring a bounded original closure.
+fn pay_tariff(
+    cas: &Cas,
+    request: &Request,
+    root: Option<&lc_root::Receipt>,
+    certificate: Option<&Certificate>,
+    budget: &mut Budget,
+) -> Result<(), Fault> {
+    let checking = certificate.is_some();
+    let entry = budget.work(1, AT);
+    tracing::event!(name: "nrz.substitution.realization", target: "nrz::work", tracing::Level::TRACE,
+        family = "lc-substitution", operation = if checking { "check" } else { "construct" },
+        tariff_revision = 1_u8, phase = "entry", action = "entry", count = u64::from(entry.is_ok()),
+        unit = "steps", attempt = 1_u64,
+        outcome = if entry.is_ok() { "completed" } else { "refused" },
+        complete = entry.is_ok(), loss = false);
+    entry?;
+    let acquired: Result<_, Fault> = (|| {
+        for count in [
+            request.root.inputs.len(),
+            request.root.constraints.len(),
+            request.sources.len(),
+            request.constraints.len(),
+            request.substitution.len(),
+        ] {
+            budget.check(BudgetKind::MatrixEntries, count as u64, AT)?;
+        }
+        let supplied = if let Some(root) = root {
+            if root.request(cas, budget)? != &request.root {
+                return Err(Fault::invalid(InvalidCode::UnsupportedCertificate, AT));
+            }
+            u64::try_from(cas.lc_root_wire(&root.judgment, budget)?.len())
+                .map_err(|_| Fault::capacity(BudgetKind::Work, AT))?
+        } else {
+            let length = certificate.map_or(0, |value| value.0.len());
+            let length =
+                u64::try_from(length).map_err(|_| Fault::capacity(BudgetKind::Work, AT))?;
+            budget.check(BudgetKind::WitnessBytes, length, AT)?;
+            length
+        };
+        let graph = cas
+            .counts()
+            .payload_bytes
+            .saturating_sub(cas.retained_judgment_bytes());
+        let judgments =
+            crate::exact_cache::unregistered_graph_bytes(cas, budget).saturating_sub(graph);
+        let handles = request
+            .sources
+            .capacity()
+            .saturating_add(request.constraints.capacity())
+            .saturating_add(request.substitution.capacity())
+            .saturating_add(request.root.inputs.capacity())
+            .saturating_add(request.root.constraints.capacity());
+        let live = (size_of::<Request>() as u64)
+            .saturating_add((handles as u64).saturating_mul(size_of::<Handle>() as u64))
+            .saturating_add(judgments);
+        let measure = budget.with_retained_payload(
+            graph.saturating_add(certificate.map_or(0, |value| value.0.capacity() as u64)),
+            AT,
+            |budget| {
+                budget.with_retained_payload(live, AT, |budget| {
+                    crate::wire_build::measure_originals(
+                        cas,
+                        request.root.handles().chain(request.handles()),
+                        2,
+                        budget,
+                    )
+                })
+            },
+        )?;
+        budget.check(BudgetKind::StagedPayloadBytes, live, AT)?;
+        Ok((measure, supplied))
+    })();
+    if acquired.is_err() {
+        tracing::event!(name: "nrz.substitution.measure", target: "nrz::work", tracing::Level::TRACE,
+            family = "lc-substitution", operation = if checking { "check" } else { "construct" },
+            tariff_revision = 1_u8, phase = "measure", action = "typed-closure", count = 0_u64,
+            unit = "vertices", attempt = 1_u64, outcome = "refused", complete = false, loss = true);
+    }
+    let (measure, supplied) = acquired?;
+    let debit = measure
+        .remainder(supplied)
+        .and_then(|amount| budget.work(amount, AT));
+    tracing::event!(name: "nrz.substitution.measure", target: "nrz::work", tracing::Level::TRACE,
+        family = "lc-substitution", operation = if checking { "check" } else { "construct" },
+        tariff_revision = 1_u8, phase = "measure", action = "typed-closure",
+        count = measure.vertices, vertices = measure.vertices, incidences = measure.incidences,
+        rational_bits = measure.rational_bits, supplied_bytes = supplied, unit = "vertices",
+        attempt = 1_u64, outcome = if debit.is_ok() { "completed" } else { "refused" },
+        complete = debit.is_ok(), loss = false);
+    debit
+}
+
 /// Untrusted portable proposal; possession grants no checked theorem.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Certificate(Vec<u8>);
@@ -253,7 +387,7 @@ impl Cas {
             ])?;
             let scope = budget.with_work_phase("lc-substitution-index", "scope-key", |budget| {
                 budget.with_retained_payload(key_owners, AT, |budget| {
-                    wire::scope_prepaid(self, request, budget)
+                    wire::scope(self, request, budget)
                 })
             })?;
             let root_wire =
@@ -293,7 +427,7 @@ impl Cas {
                     // The encoder's growing proof-key Vec controls the measured phase;
                     // the source and root keys and both indexes overlap that growth.
                     budget.with_retained_payload(retained, AT, |budget| {
-                        wire::encode_prepaid(&scope, &root_wire, budget)
+                        wire::encode(&scope, &root_wire, budget)
                     })
                 },
             )?;
@@ -438,7 +572,6 @@ impl Cas {
                                 &retained.root,
                                 &retained.wire,
                                 budget,
-                                true,
                             )
                         })?;
                     budget.check(
@@ -521,23 +654,47 @@ impl Cas {
                 wire.capacity() as u64,
                 trace,
             ])?;
+            pay_indexed_tariff(query, budget)?;
             let (mut receipt, judgment, proof) =
                 budget.with_retained_payload(publication_storage, AT, |budget| {
-                    check::verify(self, request, root, budget)?;
-                    let receipt = retain(self, request, root, &wire, budget, false)?;
+                    local_phase(
+                        "index",
+                        "originals",
+                        "checked-originals",
+                        "records",
+                        request.handles().count() as u64,
+                        || check::verify_originals_prepaid(self, request, budget),
+                    )?;
+                    let receipt = local_phase(
+                        "index",
+                        "retain",
+                        "copied-bytes",
+                        "bytes",
+                        wire.len() as u64,
+                        || retain(self, request, root, &wire, budget),
+                    )?;
                     let (judgment, proof) =
                         budget.with_retained_payload(receipt.retained_bytes(), AT, |budget| {
-                            self.transaction(budget, |cas, budget| {
-                                cas.retain_lc_source_substitution(
-                                    receipt.clone(),
-                                    proposal
-                                        .retained_bytes()
-                                        .saturating_add(warm_retained)
-                                        .saturating_add(receipt.retained_bytes())
-                                        .saturating_add(probe_bytes),
-                                    budget,
-                                )
-                            })
+                            local_phase(
+                                "index",
+                                "publication",
+                                "publication-attempt",
+                                "steps",
+                                1,
+                                || {
+                                    self.transaction(budget, |cas, budget| {
+                                        cas.retain_lc_source_substitution(
+                                            receipt.clone(),
+                                            proposal
+                                                .retained_bytes()
+                                                .saturating_add(warm_retained)
+                                                .saturating_add(receipt.retained_bytes())
+                                                .saturating_add(probe_bytes),
+                                            budget,
+                                        )
+                                    })
+                                },
+                            )
                         })?;
                     Ok((receipt, judgment, proof))
                 })?;
@@ -577,11 +734,40 @@ impl Cas {
         root: &lc_root::Receipt,
         budget: &mut Budget,
     ) -> Result<Receipt, Fault> {
-        check::verify(self, request, root, budget)?;
-        let scope = wire::scope(self, request, budget)?;
+        pay_tariff(self, request, Some(root), None, budget)?;
+        local_phase(
+            "construct",
+            "originals",
+            "checked-originals",
+            "records",
+            request.handles().count() as u64,
+            || check::verify_originals_prepaid(self, request, budget),
+        )?;
+        let scope = local_phase(
+            "construct",
+            "scope",
+            "scope-key-visits",
+            "records",
+            request.handles().count() as u64,
+            || wire::scope(self, request, budget),
+        )?;
         let root_wire = root.certificate(self, budget)?.to_bytes(budget)?;
-        let wire = wire::encode(&scope, &root_wire, budget)?;
-        retain(self, request, root, &wire, budget, false)
+        let encoded = wire::encode(&scope, &root_wire, budget);
+        tracing::event!(name: "nrz.substitution.realization", target: "nrz::work", tracing::Level::TRACE,
+            family = "lc-substitution", operation = "construct", tariff_revision = 1_u8,
+            phase = "encode", action = "encoded-bytes", unit = "bytes", attempt = 1_u64,
+            count = encoded.as_ref().map_or(0, |bytes| bytes.len() as u64),
+            outcome = if encoded.is_ok() { "completed" } else { "refused" },
+            complete = encoded.is_ok(), loss = encoded.is_err());
+        let wire = encoded?;
+        local_phase(
+            "construct",
+            "retain",
+            "copied-bytes",
+            "bytes",
+            wire.len() as u64,
+            || retain(self, request, root, &wire, budget),
+        )
     }
 
     /// Replay against a receiver's expected original claim and registered root law.
@@ -593,15 +779,51 @@ impl Cas {
         certificate: &Certificate,
         budget: &mut Budget,
     ) -> Result<Receipt, Fault> {
-        let scope = wire::scope(self, expected, budget)?;
-        let root_wire = wire::decode(&certificate.0, &scope, budget)?;
+        pay_tariff(self, expected, None, Some(certificate), budget)?;
+        let scope = local_phase(
+            "check",
+            "scope",
+            "scope-key-visits",
+            "records",
+            expected.handles().count() as u64,
+            || wire::scope(self, expected, budget),
+        )?;
+        let root_wire = local_phase(
+            "check",
+            "decode",
+            "compared-scope-bytes",
+            "bytes",
+            scope.len() as u64,
+            || wire::decode(&certificate.0, &scope, budget),
+        )?;
         let root_certificate = lc_root::Certificate::from_bytes(root_wire, budget)?;
         // Original syntax is checked before the root replay publishes its judgment.
-        check::verify_originals(self, expected, budget)?;
+        local_phase(
+            "check",
+            "originals",
+            "checked-originals",
+            "records",
+            expected.handles().count() as u64,
+            || check::verify_originals_prepaid(self, expected, budget),
+        )?;
         self.transaction(budget, |candidate, budget| {
             let root = candidate.check_lc_root(&expected.root, &root_certificate, budget)?;
-            check::verify(candidate, expected, &root, budget)?;
-            retain(candidate, expected, &root, &certificate.0, budget, false)
+            local_phase(
+                "check",
+                "verify",
+                "checked-originals",
+                "records",
+                expected.handles().count() as u64,
+                || check::verify_prepaid(candidate, expected, &root, budget),
+            )?;
+            local_phase(
+                "check",
+                "retain",
+                "copied-bytes",
+                "bytes",
+                certificate.0.len() as u64,
+                || retain(candidate, expected, &root, &certificate.0, budget),
+            )
         })
     }
 }
@@ -612,10 +834,8 @@ fn retain(
     request: &Request,
     root: &lc_root::Receipt,
     wire: &[u8],
-    budget: &mut Budget,
-    prepaid: bool,
+    budget: &Budget,
 ) -> Result<Receipt, Fault> {
-    let handles = request.handles().count() + request.root.handles().count();
     let arrays = request.sources.len()
         + request.constraints.len()
         + request.substitution.len()
@@ -626,9 +846,6 @@ fn retain(
         .saturating_add(wire.len() as u64);
     budget.check(BudgetKind::StagedPayloadBytes, bytes, AT)?;
     budget.check(BudgetKind::OutputBytes, bytes, AT)?;
-    if !prepaid {
-        budget.work((handles as u64).saturating_add(wire.len() as u64), AT)?;
-    }
     let mut copy = Vec::new();
     copy.try_reserve_exact(wire.len())
         .map_err(|_| Fault::allocation(AT))?;

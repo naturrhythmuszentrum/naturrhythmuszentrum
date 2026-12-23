@@ -20,7 +20,7 @@ pub(crate) struct CacheMeasure {
 
 impl CacheMeasure {
     /// Remainder after the separately paid entry unit.
-    fn remainder(self) -> Result<u64, Fault> {
+    pub(crate) fn remainder(self) -> Result<u64, Fault> {
         self.originals.remainder(self.proof_bytes)
     }
 
