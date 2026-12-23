@@ -630,14 +630,6 @@ fn unary_continued_readings(
     {
         return Err(UnaryPairNumericalError::PredecessorReading);
     }
-    let reciprocal_boxes = if law == NativeUnaryLaw::Reciprocal {
-        Some((
-            super::reciprocal_box(center, total, cell, context)?,
-            super::reciprocal_box(center, error, cell, context)?,
-        ))
-    } else {
-        None
-    };
     let whole = crate::kernels::nonlinear::evaluate_selected(
         center,
         nrz_accuracy::Nonnegative::new(total)
@@ -656,6 +648,14 @@ fn unary_continued_readings(
         context,
     )
     .map_err(UnaryPairNumericalError::Value)?;
+    let reciprocal_boxes = if law == NativeUnaryLaw::Reciprocal {
+        Some((
+            super::reciprocal_box(center, total, cell, context)?,
+            super::reciprocal_box(center, error, cell, context)?,
+        ))
+    } else {
+        None
+    };
     let (derivative_box, nominal_box, candidate) = match law {
         NativeUnaryLaw::Square => {
             let box_for =
@@ -743,4 +743,30 @@ fn unary_continued_readings(
         next_total,
         next_error,
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An overflowing reciprocal predecessor reports the member's value cause.
+    /// ´test:unit:unary-continued-reciprocal-unbounded-image´
+    #[test]
+    fn unary_continued_reciprocal_unbounded_image() -> Result<(), Box<dyn std::error::Error>> {
+        let context = ArithmeticContext::new()?;
+        let result = unary_continued_readings(
+            NativeUnaryLaw::Reciprocal,
+            [f64::MAX, 0.0, 0.0, 0.0, 0.0, 0.0],
+            0,
+            &context,
+        );
+        assert!(matches!(
+            result,
+            Err(UnaryPairNumericalError::Value(crate::KernelError::Domain {
+                reason: crate::DomainReason::UnboundedImage,
+                ..
+            }))
+        ));
+        Ok(())
+    }
 }

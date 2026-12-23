@@ -1306,11 +1306,13 @@ fn unary_pair_reciprocal_original_nominal_mixed() -> TestResult {
     assert!(actual[0] + actual[1] >= 4.0 / 9.0);
     assert!(actual[0] - actual[2] <= 16.0 / 81.0);
     assert!(actual[0] + actual[2] >= 16.0 / 49.0);
+    assert!(actual[2] < actual[1]);
     assert_eq!(actual[3], -0.25);
     assert!(actual[3] - actual[4] <= -16.0 / 27.0);
     assert!(actual[3] + actual[4] >= -16.0 / 125.0);
     assert!(actual[3] - actual[5] <= -128.0 / 343.0);
     assert!(actual[3] + actual[5] >= -128.0 / 729.0);
+    assert!(actual[5] < actual[4]);
     Ok(())
 }
 
@@ -1396,6 +1398,7 @@ fn unary_pair_reciprocal_value_and_derivative_refusals() -> TestResult {
             (1.0, 1.0, false),
             (1.0e-200, 0.0, true),
             (f64::MIN_POSITIVE / 4.0, 0.0, false),
+            (f64::MAX, 0.0, false),
         ] {
             let mut cells = ordinary;
             cells[0] = [center, total, 0.0];
@@ -1422,7 +1425,7 @@ fn unary_pair_reciprocal_value_and_derivative_refusals() -> TestResult {
                         UnaryPairCellOutcome::Refused(UnaryPairNumericalError::Derivative(_))
                     ))
                 ));
-            } else if center.is_subnormal() {
+            } else if center.is_subnormal() || center > 1.0 {
                 assert!(
                     matches!(
                         published.first_failure(),

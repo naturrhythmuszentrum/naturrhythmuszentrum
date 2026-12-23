@@ -794,14 +794,6 @@ fn unary_readings(
     {
         return Err(UnaryPairNumericalError::HostReading);
     }
-    let reciprocal_boxes = if law == NativeUnaryLaw::Reciprocal {
-        Some((
-            reciprocal_box(center, total, cell, context)?,
-            reciprocal_box(center, error, cell, context)?,
-        ))
-    } else {
-        None
-    };
     let whole = crate::kernels::nonlinear::evaluate_selected(
         center,
         nrz_accuracy::Nonnegative::new(total).map_err(|_| UnaryPairNumericalError::HostReading)?,
@@ -818,6 +810,14 @@ fn unary_readings(
         context,
     )
     .map_err(UnaryPairNumericalError::Value)?;
+    let reciprocal_boxes = if law == NativeUnaryLaw::Reciprocal {
+        Some((
+            reciprocal_box(center, total, cell, context)?,
+            reciprocal_box(center, error, cell, context)?,
+        ))
+    } else {
+        None
+    };
     let value_error = nominal.total;
     let value_total = whole.total.max(value_error);
     // Even a fixed seed checks the selected partial. A nonfinite q² is a
@@ -941,8 +941,7 @@ fn reciprocal_partial(
     let q_squared = q
         .square(context)
         .map_err(UnaryPairNumericalError::Derivative)?;
-    Enclosure::new(-q_squared.upper().get(), -q_squared.lower().get())
-        .map_err(UnaryPairNumericalError::Derivative)
+    Ok(q_squared.negated())
 }
 
 impl OwnedUnaryPair {
