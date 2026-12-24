@@ -470,6 +470,14 @@ Classify retained decision-kernel and emptiness charges under (`sec:nrz:work-obs
 
 Preserve the indexed-cache tariff and the retained exact-constant, Pi and number boundaries in (`sec:nrz:work-observation-cas-exact-number`). Supply (`req:nrz:work-observation-cas-exact-number-evidence`) before replacing generated-extent or per-digit detail, with physical ceilings and complete child transfers. This proceeds in parallel with LC closing without adding a prerequisite.
 
+**Step (Review CAS integer proof tariffs)** · `step:nrz:backlog-work-cas-integer-pilot`
+
+Preserve the reached integer proof schedules in (`sec:nrz:work-observation-cas-integer`) and supply (`req:nrz:work-observation-cas-integer-evidence`) before replacing local detail. Reconcile repeated path, group and arithmetic-child totals with concrete byte limits. This proceeds in parallel with LC closing without adding a prerequisite.
+
+**Step (Review CAS decision-adapter tariffs)** · `step:nrz:backlog-work-cas-decision-adapters-pilot`
+
+Preserve the citation, witness, wire and interval boundaries in (`sec:nrz:work-observation-cas-decision-adapters`) and supply (`req:nrz:work-observation-cas-decision-adapter-evidence`) before replacing local detail. Keep supplied proof and separately charged graph children distinct. This proceeds in parallel with LC closing without adding a prerequisite.
+
 **Step (Establish the checker memo migration envelope)** · `step:nrz:backlog-work-checker-memo-envelope`
 
 Establish one of the two envelope paths in (`dec:nrz:work-observation-checker-memo-envelope`) for the physical checker and declaration memo, and supply the evidence in (`req:nrz:work-observation-checker-memo-evidence`). Retain the four installed charges and all admission figures until a reviewed tariff replaces them. This proceeds in parallel with LC closing without adding a prerequisite.
