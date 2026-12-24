@@ -139,6 +139,8 @@ struct Observer {
     constructions: Arc<AtomicU64>,
     /// Native program construction events for prepared expm1 alone.
     expm1_programs: Arc<AtomicU64>,
+    /// Available prepared expm1 storage-estimate layout events.
+    expm1_layouts: Arc<AtomicU64>,
     /// All exact/other events, catching hidden nested receipt traffic.
     events: Arc<AtomicU64>,
     /// Exact ledger lifecycle, phase and construction events only.
@@ -182,6 +184,13 @@ impl Subscriber for Observer {
             event.record(&mut fields);
             if fields.prepared_expm1 && fields.native_program {
                 self.expm1_programs.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        if event.metadata().name() == "nrz.layout" {
+            let mut fields = Expm1Construction::default();
+            event.record(&mut fields);
+            if fields.prepared_expm1 && fields.layout_identity == 7 {
+                self.expm1_layouts.fetch_add(1, Ordering::Relaxed);
             }
         }
     }
@@ -368,18 +377,46 @@ struct Expm1Construction {
     prepared_expm1: bool,
     /// The construction creates the native program.
     native_program: bool,
+    /// Operation, phase and unit bits identify the lowering storage estimate.
+    layout_identity: u8,
 }
 
 impl tracing::field::Visit for Expm1Construction {
     fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
         match field.name() {
             "family" => self.prepared_expm1 = value == "prepared-expm1",
-            "operation" => self.native_program = value == "native program",
+            "operation" => {
+                self.native_program = value == "native program";
+                if value == "nrz.lower" {
+                    self.layout_identity |= 1;
+                }
+            }
+            "phase" if value == "storage estimate" => self.layout_identity |= 2,
+            "unit" if value == "rational bounds" => self.layout_identity |= 4,
             _ => {}
         }
     }
 
     fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn std::fmt::Debug) {}
+}
+
+/// Build the same fresh authority with observation disabled for admission comparison.
+fn disabled_expm1_preparation() -> TestResult<(u64, Counts)> {
+    let mut fixture = Fixture::new()?;
+    let request = broad(&mut fixture, 40)?;
+    let context = ArithmeticContext::new()?;
+    let mut counts = Counts::default();
+    let mut budget = ledger()?;
+    drop(PreparedExpm1::new(
+        &mut fixture.cas,
+        &request,
+        [-2.0, 0.0],
+        Policy::default(),
+        &context,
+        &mut budget,
+        &mut counts,
+    )?);
+    Ok((budget.usage().work, counts))
 }
 
 /// Observed preparation builds authority; native reuse builds nothing.
@@ -392,8 +429,13 @@ impl tracing::field::Visit for Expm1Construction {
 #[test]
 fn prepared_expm1_observed_reuse() -> TestResult {
     let _guard = DISPATCHERS.lock().map_err(|_| "subscriber guard")?;
+    let disabled_preparation = trace::with_observer(
+        tracing::subscriber::NoSubscriber::default(),
+        disabled_expm1_preparation,
+    )?;
     let observer = Observer::default();
     trace::with_observer(observer.clone(), || -> TestResult {
+        tracing::callsite::rebuild_interest_cache();
         let mut f = Fixture::new()?;
         let r = broad(&mut f, 40)?;
         let context = ArithmeticContext::new()?;
@@ -408,6 +450,8 @@ fn prepared_expm1_observed_reuse() -> TestResult {
             &mut budget,
             &mut counts,
         )?;
+        assert_eq!((budget.usage().work, counts.clone()), disabled_preparation);
+        assert!(observer.expm1_layouts.load(Ordering::Relaxed) > 0);
         let events = observer.events.load(Ordering::Relaxed);
         let constructions = observer.constructions.load(Ordering::Relaxed);
         assert!(constructions > 1);

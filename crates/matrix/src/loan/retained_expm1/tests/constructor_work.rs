@@ -83,7 +83,7 @@ fn check_counts(counts: &Counts, warm: bool, degree: u64) {
 }
 
 /// CAS preparation is an isolated lower-layer oracle; all matrix-owned phase terms are explicit.
-/// This checks constructor composition, including the evidence-inventory debit, without using
+/// This checks constructor composition, including the request-derived lowering tariff, without using
 /// a successful constructor's observed total or the production lowering/inventory helper.
 #[test]
 fn retained_law_public_constructor_work_boundaries() -> TestResult {
@@ -106,9 +106,8 @@ fn retained_law_public_constructor_work_boundaries() -> TestResult {
             authority.proof().stages.len(),
             usize::try_from(2 * degree - 1)?
         );
-        // One coefficient visit, two numbers per stage, six bounds and two coordinate endpoints.
-        let inventory = degree + 2 * (2 * degree - 1) + 6 + 2;
-        let lowering = inventory + arithmetic(&authority)?;
+        // The request supplies two handles, two domain endpoints and one coordinate.
+        let lowering = 6 + arithmetic(&authority)?;
         // Both graph scopes register or refresh once, including a cold owner.
         let registration = 2;
         let shells = 1 + 2 + 3 + 2 * 2 + 2;

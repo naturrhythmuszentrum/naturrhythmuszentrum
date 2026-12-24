@@ -4,7 +4,9 @@
 use nrz_bindings::readings::algebra::domain::{
     AmbientDomain, ContextDraft, HeaderDraft, RegionDraft, RegionExpr,
 };
-use nrz_bindings::readings::algebra::enclosure::prepared_expm1::{Counts, Policy, Request};
+use nrz_bindings::readings::algebra::enclosure::prepared_expm1::{
+    Counts, Outcome, Policy, Request,
+};
 use nrz_bindings::readings::algebra::enclosure::{
     CoordinateBound, EnclosureGoal, EnclosureRequest, Interval,
 };
@@ -133,6 +135,105 @@ fn expression(f: &mut Fixture, argument: Handle, bits: u32) -> TestResult<Reques
         bits,
         environment: 1,
     })
+}
+
+/// A failed lowering debit retains the independently measured preparation and caller prefix.
+/// # Errors
+/// Returns fixture or exact preparation failures.
+/// # Panics
+/// Panics only if the request tariff or its atomic refusal prefix changes.
+/// ´test:integration:prepared-expm1-lowering-tariff´
+#[test]
+fn prepared_expm1_lowering_tariff() -> TestResult {
+    for coordinates in [0_u64, 1] {
+        let make = || -> TestResult<(Fixture, Request, [f64; 2])> {
+            let mut fixture = Fixture::new()?;
+            if coordinates == 0 {
+                let request = request(&mut fixture, number(-1, 2)?, 40)?;
+                Ok((fixture, request, [-0.5, -0.5]))
+            } else {
+                let request = broad(&mut fixture, 40)?;
+                Ok((fixture, request, [-2.0, 0.0]))
+            }
+        };
+        let (mut oracle, request, _) = make()?;
+        let mut isolated = ledger()?;
+        let Outcome::Ready(_) = oracle.cas.prepare_expm1(
+            &request,
+            Policy::default(),
+            &mut isolated,
+            &mut Counts::default(),
+        )?
+        else {
+            return Err("unavailable preparation oracle".into());
+        };
+        let preparation = isolated.usage().work;
+        let tariff = 5 + coordinates;
+        for short in [0, 1] {
+            let (mut fixture, request, domain) = make()?;
+            let mut limits = ledger()?.limits().clone();
+            limits.work = 7 + preparation + tariff - short;
+            let mut budget = Budget::new(limits)?;
+            budget.work(
+                7,
+                nrz_bindings::readings::algebra::Location::new("caller prefix"),
+            )?;
+            let result = PreparedExpm1::new(
+                &mut fixture.cas,
+                &request,
+                domain,
+                Policy::default(),
+                &ArithmeticContext::new()?,
+                &mut budget,
+                &mut Counts::default(),
+            );
+            if short == 1 {
+                assert!(matches!(
+                    result,
+                    Err(PreparedExpm1Error::Exact(Fault {
+                        kind: FaultKind::Exhausted {
+                            budget: BudgetKind::Work,
+                            ..
+                        },
+                        ..
+                    }))
+                ));
+                assert_eq!(budget.usage().work, 7 + preparation);
+            } else {
+                assert!(budget.usage().work >= 7 + preparation + tariff);
+            }
+        }
+        let (mut fixture, request, domain) = make()?;
+        let mut limits = ledger()?.limits().clone();
+        limits.matrix_entries = 1;
+        let mut budget = Budget::new(limits)?;
+        budget.work(
+            7,
+            nrz_bindings::readings::algebra::Location::new("caller prefix"),
+        )?;
+        let result = PreparedExpm1::new(
+            &mut fixture.cas,
+            &request,
+            domain,
+            Policy::default(),
+            &ArithmeticContext::new()?,
+            &mut budget,
+            &mut Counts::default(),
+        );
+        assert!(matches!(
+            result,
+            Err(PreparedExpm1Error::Exact(Fault {
+                kind: FaultKind::Exhausted {
+                    budget: BudgetKind::MatrixEntries,
+                    limit: 1,
+                    ..
+                },
+                ..
+            }))
+        ));
+        assert_eq!(budget.usage().work, 7 + preparation);
+    }
+    Ok(())
 }
 
 use nrz_matrix::{PreparedExpm1, PreparedExpm1Error};

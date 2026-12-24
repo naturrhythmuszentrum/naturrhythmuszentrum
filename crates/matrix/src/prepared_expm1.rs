@@ -299,7 +299,7 @@ pub(crate) fn owned_parts(
     })
 }
 
-/// Inventory ceilings and its traversal tariff precede every supplied-record walk.
+/// Inventory ceilings and the request tariff precede every supplied-record walk.
 fn inventory(p: &Prepared, b: &mut Budget) -> Result<u64, Fault> {
     let proof = p.proof();
     b.check(BudgetKind::PolynomialDegree, u64::from(proof.degree), AT)?;
@@ -310,11 +310,12 @@ fn inventory(p: &Prepared, b: &mut Budget) -> Result<u64, Fault> {
         AT,
     )?;
     b.check(BudgetKind::WitnessBytes, proof.scope.len() as u64, AT)?;
-    let records = proof.coefficients.len() as u64
-        + 2 * proof.stages.len() as u64
-        + 6
-        + 2 * p.request().original.coordinates.len() as u64;
-    b.work(records, AT)?;
+    let coordinates = u64::try_from(p.request().original.coordinates.len())
+        .map_err(|_| Fault::capacity(BudgetKind::Work, AT))?;
+    let tariff = 5_u64
+        .checked_add(coordinates)
+        .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
+    b.work(tariff, AT)?;
     let number = |q: &Rational| {
         let (n, d) = q.component_bits();
         (n.div_ceil(8) + d.div_ceil(8))
@@ -346,6 +347,13 @@ fn inventory(p: &Prepared, b: &mut Budget) -> Result<u64, Fault> {
             .saturating_add(number(coordinate.interval.lower()))
             .saturating_add(number(coordinate.interval.upper()));
     }
+    tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+        family = "prepared-expm1", operation = "nrz.lower", tariff_revision = 1_u64,
+        phase = "storage estimate", action = "metadata-visit",
+        count = proof.stages.len().saturating_mul(2).saturating_add(6)
+            .saturating_add(p.request().original.coordinates.len().saturating_mul(2)),
+        unit = "rational bounds", estimated_bytes = bytes,
+        outcome = "completed", complete = true, loss = false);
     Ok(bytes)
 }
 
