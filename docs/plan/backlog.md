@@ -506,6 +506,14 @@ Preserve the reached polynomial and univariate schedules in (`sec:nrz:work-obser
 
 Preserve the reached rewrite, substitution, parser, request and wire schedules in (`sec:nrz:work-observation-cas-parser-wire`) and supply (`req:nrz:work-observation-cas-parser-wire-evidence`) before a request-derived replacement. Keep complete wire intake and charged children distinct. This proceeds in parallel with LC closing without adding a prerequisite.
 
+**Step (Review CAS production-adapter tariffs)** · `step:nrz:backlog-work-cas-production-adapters-pilot`
+
+Preserve the reached adapter schedules in (`sec:nrz:work-observation-cas-production-adapters`) and supply (`req:nrz:work-observation-cas-production-adapters-evidence`) before replacing any local price. Bound retained-proof freeze and duplicate searches while keeping charged children and byte admission distinct. This proceeds in parallel with LC closing without adding a prerequisite.
+
+**Step (Review CAS top-level service tariffs)** · `step:nrz:backlog-work-cas-top-level-services-pilot`
+
+Classify the remaining top-level schedules under (`sec:nrz:work-observation-cas-top-level-services`) and supply (`req:nrz:work-observation-cas-top-level-services-evidence`) before replacement. Keep central ledger helpers, existing identity probes and full-graph snapshot admission distinct. This proceeds in parallel with LC closing without adding a prerequisite.
+
 **Step (Establish the checker memo migration envelope)** · `step:nrz:backlog-work-checker-memo-envelope`
 
 Establish one of the two envelope paths in (`dec:nrz:work-observation-checker-memo-envelope`) for the physical checker and declaration memo, and supply the evidence in (`req:nrz:work-observation-checker-memo-evidence`). Retain the four installed charges and all admission figures until a reviewed tariff replaces them. This proceeds in parallel with LC closing without adding a prerequisite.
