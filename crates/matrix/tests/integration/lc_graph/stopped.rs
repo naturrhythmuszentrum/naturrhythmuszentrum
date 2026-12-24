@@ -12,10 +12,10 @@ use nrz_matrix::*;
 use nrz_scalar::Scalar;
 
 pub(super) fn run<P: Scalar + 'static>() -> Result {
-    // Pre-account construction needs 154_513 Work. The 275_448 remainder pays
-    // 91_486 input inventory + 13_091 graph admission + 5_838 host setup,
-    // leaving 165_033 for drive. Drive spends 164_569 before a 1_600-Work
-    // exact preparation, so the same-step refusal spans 274_984..=276_583.
+    // Pre-account construction leaves 275_448 Work. Input declaration spends
+    // 91_516, graph fixture admission 12_978 and post-admission setup 1_988,
+    // leaving 168_966 for drive. Drive spends 168_795 before the typed-witness
+    // DAG refuses a debit needing 275_510 total Work from the seeded prefix.
     let Setup {
         mut heap,
         mut account,

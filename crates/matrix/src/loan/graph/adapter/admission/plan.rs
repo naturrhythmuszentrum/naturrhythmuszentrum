@@ -133,7 +133,7 @@ impl Plan {
             + 2 * usize::from(capacity.nodes != 0)
             + 2 * usize::from(!nodes.is_empty())
             + usize::from(capacity.edges != 0)
-            + usize::from(original_capacity != 0);
+            + 1;
         let work = add(
             4 + allocations,
             add(records, add(capacity.edges, capacity.nodes)?)?,
@@ -141,7 +141,7 @@ impl Plan {
         charge(&mut account.ledger, work)?;
         Ok(Self {
             bytes: adapter_bytes,
-            allocations: allocations - usize::from(original_capacity != 0),
+            allocations: allocations - 1,
             sink,
         })
     }

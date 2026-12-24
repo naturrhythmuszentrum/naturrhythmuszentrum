@@ -160,7 +160,10 @@ impl Plan {
             )?,
         )?;
         let initialization = channels
-            .checked_mul(add(length, add(plan.component_words, plan.cell_words)?)?)
+            .checked_mul(add(
+                declaration.extent.entries(),
+                add(plan.component_words, plan.cell_words)?,
+            )?)
             .ok_or(LoanError::CountOverflow)?;
         let slots = 3;
         let preparation = add(plan.cleanup.records, add(plan.cleanup.edges + 1, slots)?)?;

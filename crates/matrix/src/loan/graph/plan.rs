@@ -91,8 +91,8 @@ impl Plan {
             ready,
             args.nodes,
             membership,
-            bytes::<Frame>(args.nodes)? / size_of::<usize>(),
-            bytes::<Scope>(args.scopes)? / size_of::<usize>(),
+            args.nodes.checked_mul(2).ok_or(LoanError::CountOverflow)?,
+            args.scopes.checked_mul(4).ok_or(LoanError::CountOverflow)?,
         ] {
             work = add(work, count)?;
         }

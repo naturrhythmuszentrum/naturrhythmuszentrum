@@ -392,7 +392,7 @@ Implemented (`sec:nrz:work-observation-matrix-mask`) with (`req:nrz:work-observa
 
 **Step (Implement matrix loan graph component tariffs)** · `step:nrz:backlog-work-matrix-loan-graph-pilot`
 
-Implement (`sec:nrz:work-observation-matrix-loan-graph`) with the controls in (`req:nrz:work-observation-matrix-loan-graph-evidence`). Reconcile callers, refusal prefixes and measured admission figures while retaining storage checks and charged children. This proceeds in parallel with LC closing without adding a prerequisite.
+Implemented (`sec:nrz:work-observation-matrix-loan-graph`) with the controls in (`req:nrz:work-observation-matrix-loan-graph-evidence`). Caller receipts and refusal prefixes use request tariffs while retaining storage checks and charged children. This proceeds in parallel with LC closing without adding a prerequisite.
 
 **Step (Migrate matrix reading-adapter tariffs)** · `step:nrz:backlog-work-matrix-binding-adapters-pilot`
 

@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Four focused controls; literal expectations are independent of production cost helpers.
+//!
+//! # Test index
+//!
+//! | Test | Scope | Purpose |
+//! |------|-------|---------|
+//! | [`graph_ready_lookup_observation_equivalence`] | unit | Layout observation leaves the ready receipt unchanged. |
+//! | [`graph_transition_maximum_tariffs`] | unit | Append and phase Work ignore linked-neighbour position. |
 
 mod audit;
 mod boundaries;
@@ -378,6 +385,95 @@ fn demand_join() -> TestResult {
         core.abandon(&account, |demand| releases.push(demand))
             .map_err(|(error, _)| error)?;
         assert_eq!(releases, [0, 1]);
+    }
+    Ok(())
+}
+
+/// Layout observation leaves ready selection and its Work receipt unchanged.
+/// ´test:unit:graph-ready-lookup-observation-equivalence´
+#[test]
+fn graph_ready_lookup_observation_equivalence() -> TestResult {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    struct Observer(Arc<AtomicBool>);
+    struct Operation(bool);
+    impl tracing::field::Visit for Operation {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0 |= field.name() == "operation" && format!("{value:?}") == "\"ready lookup\"";
+        }
+    }
+    impl tracing::Subscriber for Observer {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            let mut operation = Operation(false);
+            event.record(&mut operation);
+            if event.metadata().name() == "nrz.layout" && operation.0 {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+    let run = || -> TestResult<(u64, usize, usize)> {
+        let mut account = account()?;
+        let mut core = graph(1, &[3], &[], &mut account)?;
+        let before = account.usage().work;
+        let Visit::Started(handle) = drive(&mut core, &mut account)? else {
+            return Err("ready lookup did not start".into());
+        };
+        Ok((
+            account.usage().work - before,
+            handle.slot,
+            core.reservation.backing.nodes.len(),
+        ))
+    };
+    let seen = Arc::new(AtomicBool::new(false));
+    let observed = crate::observer_dispatch::with_observer(Observer(Arc::clone(&seen)), || {
+        tracing::callsite::rebuild_interest_cache();
+        run()
+    })?;
+    let unobserved =
+        crate::observer_dispatch::with_observer(tracing::subscriber::NoSubscriber::new(), run)?;
+    assert_eq!(observed, unobserved);
+    assert!(seen.load(Ordering::Relaxed));
+    Ok(())
+}
+
+/// Append and phase preservation cost the same with or without linked neighbours.
+/// `test:unit:graph-transition-maximum-tariffs`
+#[test]
+fn graph_transition_maximum_tariffs() -> TestResult {
+    for (capacity, append, park) in [(2, 6, 7), (4097, 8, 9)] {
+        let mut account = account()?;
+        let mut core = graph(capacity, &[8, 8], &[], &mut account)?;
+        let handles = [core.handle(0, &mut account)?, core.handle(1, &mut account)?];
+        for handle in handles {
+            let before = account.usage().work;
+            core.wait_native(handle, &mut account)?;
+            assert_eq!(account.usage().work - before, append);
+        }
+        for handle in handles {
+            let before = account.usage().work;
+            core.park(handle, &mut account)?;
+            assert_eq!(account.usage().work - before, park);
+        }
+        let remaining = Limits::default().work - account.usage().work - (park - 1);
+        account.ledger.work(remaining, crate::loan::AT)?;
+        let before = account.usage().work;
+        assert!(matches!(
+            core.park(handles[0], &mut account),
+            Err(Error::Native(crate::LoanError::Budget(_)))
+        ));
+        assert_eq!(account.usage().work - before, 3);
     }
     Ok(())
 }

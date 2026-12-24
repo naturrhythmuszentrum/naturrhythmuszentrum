@@ -120,9 +120,9 @@ fn graph_probe_destination_precedes_attempt() -> TestResult {
         assert_eq!(destination.probes, 0);
         assert_eq!(core.reservation.backing.nodes[0].attempts, attempts);
         assert_eq!(core.reservation.backing.drive, drive);
-        // H entry + M search read + N phase + N attempt + H cursor + M path;
+        // H entry + M prepaid search + N phase + N attempt + H cursor + M path;
         // sink H entry + M status + six fixed destination fields.
-        assert_eq!(account.usage().work - before, 14);
+        assert_eq!(account.usage().work - before, 15);
         drop(pull);
         let result = core.drive_prepared(
             1,

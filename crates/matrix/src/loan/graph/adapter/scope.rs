@@ -136,19 +136,27 @@ fn validate(
             return Err(LoanError::StaleOccupation.into());
         }
     }
+    let lookup = 1_usize
+        .checked_add(roots.len())
+        .and_then(|n| n.checked_add(owned.len()))
+        .ok_or(LoanError::CountOverflow)?;
+    charge(budget, lookup)?;
+    let mut compared = 0_usize;
     for root in roots {
         let mut found = false;
         for member in owned {
-            charge(budget, 1)?; // A recorded boundary membership comparison.
+            compared += 1;
             if root == member {
                 found = true;
                 break;
             }
         }
         if !found {
+            tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE, family = "matrix.graph", operation = "scope membership", tariff_revision = 1_u64, phase = "lookup", action = "identity-comparison", count = compared, unit = "comparisons", outcome = "missing", complete = true, loss = false);
             return Err(LoanError::UnsupportedContract.into());
         }
     }
+    tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE, family = "matrix.graph", operation = "scope membership", tariff_revision = 1_u64, phase = "lookup", action = "identity-comparison", count = compared, unit = "comparisons", outcome = "found", complete = true, loss = false);
     Ok(())
 }
 

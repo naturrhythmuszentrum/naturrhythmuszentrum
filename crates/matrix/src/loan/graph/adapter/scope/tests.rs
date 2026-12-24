@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Isolated scope counters reach the actual admission transaction without global seeds.
+//!
+//! # Test index
+//!
+//! | Test | Scope | Purpose |
+//! |------|-------|---------|
+//! | [`lc_omega_graph_scope_membership_tariff`] | unit | Membership Work ignores match position. |
 
 use super::{Boundary, Progress, begin, step};
 use crate::loan::graph::{
@@ -117,6 +123,39 @@ fn lc_omega_graph_scope_generation() -> TestResult {
             );
             assert_eq!(core.reservation.backing.drive, drive);
         }
+    }
+    Ok(())
+}
+
+/// Membership prepays one Work per supplied handle, whichever position matches.
+/// `test:unit:lc-omega-graph-scope-membership-tariff`
+#[test]
+fn lc_omega_graph_scope_membership_tariff() -> TestResult {
+    let mut account = ExecutionAccount::new(Budget::new(Limits::default())?)?;
+    let core = owner(&mut account)?;
+    let first = core.handle(0, &mut account)?;
+    let second = core.handle(1, &mut account)?;
+    let third = core.handle(2, &mut account)?;
+    let all = [first, second, third];
+    // Prior 17, two per authenticated handle, then one atomic 1+R+O.
+    for (root, owned, limit, spent, accepted) in [
+        (first, &all[..], 30, 30, true),
+        (third, &all[..], 30, 30, true),
+        (third, &all[..], 29, 25, false),
+        (third, &all[..2], 27, 27, false),
+    ] {
+        let mut budget = Budget::new(Limits {
+            work: limit,
+            ..Limits::default()
+        })?;
+        budget.work(17, crate::loan::AT)?;
+        let result = super::validate(&core.reservation.backing, &[root], owned, &mut budget);
+        assert_eq!(result.is_ok(), accepted);
+        assert_eq!(
+            matches!(result, Err(Error::Native(LoanError::Budget(_)))),
+            limit == 29
+        );
+        assert_eq!(budget.usage().work, spent);
     }
     Ok(())
 }

@@ -14,22 +14,22 @@ pub(super) fn search() -> TestResult {
     let first = core.handle(0, &mut account)?;
     let before = account.usage().work;
     assert_eq!(drive(&mut core, &mut account)?, Visit::Started(first));
-    // H entry+cursor2, N phase+application2, M base search1 + complete path3.
-    assert_eq!(account.usage().work - before, 8);
+    // H entry+cursor2, N phase+application2, M prepaid search4 + complete path3.
+    assert_eq!(account.usage().work - before, 11);
     let before = account.usage().work;
     let Visit::Started(second) = drive(&mut core, &mut account)? else {
         return Err("missing second root".into());
     };
     assert_eq!(second.slot, 64);
-    // Search base0, summary0, base1: three reads; dispatch's other seven events unchanged.
-    assert_eq!(account.usage().work - before, 10);
+    // Search base0, summary0, base1: three reads under one prepaid lookup; dispatch's other seven events unchanged.
+    assert_eq!(account.usage().work - before, 11);
     core.complete(first, &mut account)?;
     let before = account.usage().work;
     assert_eq!(
         drive(&mut core, &mut account)?,
         Visit::Control(Control::Notified(0))
     );
-    // Cursor65: base1 -> summary0 -> top (no successor), wrap base0: M4.
+    // Cursor65: base1 -> summary0 -> top (no successor), wrap base0: prepaid M4.
     // H entry+cursor2, N phase+source+target3, E1, both complete paths M6.
     assert_eq!(account.usage().work - before, 16);
     assert_eq!(core.reservation.backing.nodes[1].counts[0], 0);

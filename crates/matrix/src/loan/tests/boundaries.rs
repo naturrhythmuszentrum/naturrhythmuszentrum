@@ -703,11 +703,11 @@ fn mapped_bytes<P: Scalar + 'static>() -> TestResult {
 }
 
 /// Three channels initialize 161 physical scalars, three logical-flag words and two cell words.
-/// Fixed host preparation is 71+15h+3h, hence 623 Work units, including fixture preparation.
+/// Fixed host preparation uses 130 logical components, hence 530 Work units, including fixture preparation.
 /// ´test:unit:loan-dense-layout-literal-work-boundary´
 #[test]
 fn loan_dense_layout_literal_work_boundary() -> TestResult {
-    for (work, success) in [(623, true), (622, false)] {
+    for (work, success) in [(530, true), (529, false)] {
         let (mut heap, mut account, declaration) = fixture::<f64>(
             65,
             2,
@@ -721,7 +721,7 @@ fn loan_dense_layout_literal_work_boundary() -> TestResult {
         let request = heap.request_loan_with_layout(declaration, layout, &mut account);
         if success {
             let loan = granted(request)?;
-            assert_eq!(account.usage().work, 623);
+            assert_eq!(account.usage().work, 530);
             assert!(matches!(
                 heap.cancel_loan(loan, &mut account),
                 CancelOutcome::Cancelled(_)

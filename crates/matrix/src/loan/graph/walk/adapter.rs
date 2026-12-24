@@ -135,14 +135,11 @@ impl Core {
                     }
                     let node = backing.nodes[handle.slot];
                     let waiting = node.flags & super::WAITING != 0;
-                    let neighbours = if waiting {
-                        usize::from(node.links[2] != super::NONE)
-                            + usize::from(node.links[3] != super::NONE)
-                            + 1
-                    } else {
-                        0
-                    };
-                    charge(budget, bitmap::height(backing.nodes.len()) + neighbours)?;
+                    let tariff = bitmap::height(backing.nodes.len())
+                        .checked_add(3)
+                        .ok_or(LoanError::CountOverflow)?;
+                    charge(budget, tariff)?;
+                    tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE, family = "matrix.graph", operation = "native phase preservation", tariff_revision = 1_u64, phase = "transition", action = "link-repair", count = usize::from(waiting), unit = "nodes", outcome = "accepted", complete = true, loss = false);
                     if waiting {
                         super::waiting::remove(backing, handle.slot);
                     }

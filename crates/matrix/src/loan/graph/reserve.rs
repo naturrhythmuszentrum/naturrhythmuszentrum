@@ -37,9 +37,6 @@ impl Reservation {
         identity: impl FnOnce() -> Result<u64, crate::HeapError>,
     ) -> Result<Self, LoanError> {
         Inventory::authenticate(prior, account)?;
-        if account.delivery.is_some() {
-            charge(&mut account.ledger, 1)?;
-        }
         let delivery = super::sink::live_bytes(account)?;
         let plan =
             account

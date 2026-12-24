@@ -42,15 +42,8 @@ pub(super) fn set(words: &mut [u64], capacity: usize, slot: usize, mut value: bo
         index /= 64;
     }
 }
-/// Inspect one word and remove unused tail bits; every actual read is M.
-fn read(
-    words: &[u64],
-    capacity: usize,
-    level: usize,
-    index: usize,
-    budget: &mut Budget,
-) -> Result<u64, LoanError> {
-    charge(budget, 1)?;
+/// Inspect one word and remove unused tail bits under the prepaid lookup tariff.
+fn read(words: &[u64], capacity: usize, level: usize, index: usize) -> u64 {
     let represented = if level == 0 {
         capacity
     } else {
@@ -62,7 +55,8 @@ fn read(
     } else {
         u64::MAX
     };
-    Ok(words[offset(capacity, level) + index] & mask)
+    tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE, family = "matrix.graph", operation = "ready lookup", tariff_revision = 1_u64, phase = "lookup", action = "word-read", count = 1_usize, unit = "words", outcome = "visited", complete = true, loss = false);
+    words[offset(capacity, level) + index] & mask
 }
 /// The top word can prove that no wrap is necessary without caching lower ancestors.
 struct Search {
@@ -77,7 +71,6 @@ fn interval(
     capacity: usize,
     start: usize,
     bound: usize,
-    budget: &mut Budget,
 ) -> Result<Search, LoanError> {
     if start >= bound {
         return Ok(Search {
@@ -89,7 +82,7 @@ fn interval(
     let mut index = start / 64;
     let mut skip = start % 64;
     loop {
-        let mut word = read(words, capacity, level, index, budget)?;
+        let mut word = read(words, capacity, level, index);
         if level + 1 == height(capacity) && word == 0 {
             return Ok(Search {
                 found: None,
@@ -140,9 +133,13 @@ pub(super) fn next(
     if capacity == 0 {
         return Ok(None);
     }
-    let forward = interval(words, capacity, cursor, capacity, budget)?;
+    let tariff = height(capacity)
+        .checked_add(1)
+        .ok_or(LoanError::CountOverflow)?;
+    charge(budget, tariff)?;
+    let forward = interval(words, capacity, cursor, capacity)?;
     if forward.found.is_some() || forward.empty {
         return Ok(forward.found);
     }
-    Ok(interval(words, capacity, 0, cursor, budget)?.found)
+    Ok(interval(words, capacity, 0, cursor)?.found)
 }

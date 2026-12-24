@@ -1,10 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Independent charged-prefix arithmetic and required receipt/owner histories.
+//!
+//! # Test index
+//!
+//! | Test | Scope | Purpose |
+//! |------|-------|---------|
+//! | [`graph_sink_existing_registration_work_boundary`] | unit | Existing registration keeps its prior spend and atomic admission. |
+//! | [`graph_reservation_registration_independence`] | unit | Reservation Work ignores delivery registration. |
 
 use super::{
     CAPACITY, Encoding, Error, Evidence, NODES, Outcome, Sink, Status, TestResult, account,
     live_bytes,
 };
+use crate::LoanError;
 use nrz_bindings::Limits;
 
 /// Admission H3, M18, I55, P11 =87; prior5 is retained. No T or A is hidden here.
@@ -317,5 +325,56 @@ fn probe_prefixes() -> TestResult {
         };
         assert_eq!(account.usage().work, 92 + spent);
     }
+    Ok(())
+}
+
+/// An existing delivery registration has no early Work debit and retains its prior spend.
+/// ´test:unit:graph-sink-existing-registration-work-boundary´
+#[test]
+fn graph_sink_existing_registration_work_boundary() -> TestResult {
+    for short in [0, 1] {
+        let mut account = account(Limits {
+            work: 5 + ADMISSION * 2 - short,
+            ..Limits::default()
+        })?;
+        let first = Sink::admit(&NODES, CAPACITY, &[], &mut account)?;
+        assert_eq!(account.usage().work, 5 + ADMISSION);
+        let second = Sink::admit(&NODES, CAPACITY, &[], &mut account);
+        if short == 0 {
+            drop(second?);
+            assert_eq!(account.usage().work, 5 + ADMISSION * 2);
+        } else {
+            assert!(matches!(second, Err(Error::Native(LoanError::Budget(_)))));
+            assert_eq!(account.usage().work, 5 + ADMISSION + 6);
+        }
+        drop(first);
+    }
+    Ok(())
+}
+
+/// Reservation Work does not depend on an existing delivery registration.
+/// `test:unit:graph-reservation-registration-independence`
+#[test]
+fn graph_reservation_registration_independence() -> TestResult {
+    use crate::loan::graph::{Arguments, Reservation};
+    let mut spent = Vec::new();
+    for registered in [false, true] {
+        let mut account = account(Limits::default())?;
+        if registered {
+            drop(Sink::admit(&NODES, CAPACITY, &[], &mut account)?);
+        }
+        let before = account.usage().work;
+        let args = Arguments {
+            nodes: 2,
+            edges: 1,
+            proposed_edges: 1,
+            scopes: 1,
+            drive: 1_000,
+            attempts: &[100, 200],
+        };
+        drop(Reservation::reserve::<f32>(args, &[], &mut account)?);
+        spent.push(account.usage().work - before);
+    }
+    assert_eq!(spent[0], spent[1]);
     Ok(())
 }

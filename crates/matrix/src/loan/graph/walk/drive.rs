@@ -226,7 +226,8 @@ pub(super) fn append(backing: &mut Backing, slot: usize, budget: &mut Budget) ->
         .checked_add(1)
         .ok_or(LoanError::CountOverflow)?;
     let tail = backing.control.waiting[1];
-    charge(budget, 1 + usize::from(tail != NONE))?; // H membership/header transition + N previous tail.
+    charge(budget, 2)?; // H membership/header transition and bounded link repair.
+    tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE, family = "matrix.graph", operation = "waiting append", tariff_revision = 1_u64, phase = "transition", action = "link-repair", count = usize::from(tail != NONE), unit = "links", outcome = "accepted", complete = true, loss = false);
     backing.nodes[slot].flags |= WAITING;
     backing.nodes[slot].epochs[3] = serial;
     backing.nodes[slot].epochs[2] = backing.control.epochs[3];

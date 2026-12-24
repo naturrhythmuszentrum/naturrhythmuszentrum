@@ -227,8 +227,8 @@ pub(super) fn drive_receipt() -> TestResult {
     let mut account = account()?;
     let mut core = graph(1, &[4], &[], &mut account)?;
     let root = core.handle(0, &mut account)?;
-    // H entry + M search + N phase + N application + H cursor + M clear = 6.
-    let remaining = Limits::default().work - account.usage().work - 6;
+    // H entry + M prepaid search + N phase + N application + H cursor + M clear = 7.
+    let remaining = Limits::default().work - account.usage().work - 7;
     account.ledger.work(remaining, crate::loan::AT)?;
     let mut receipt = None;
     let capacity = super::Capacity::Wait {

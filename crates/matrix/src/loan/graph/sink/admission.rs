@@ -121,7 +121,7 @@ impl Plan {
             )?,
         )?;
         let allocations = 1
-            + usize::from(registration)
+            + 1
             + [capacity.records, capacity.words, capacity.witnesses]
                 .into_iter()
                 .filter(|n| *n != 0)
@@ -129,11 +129,11 @@ impl Plan {
         // P: allocations, registration edge, debit update, abandonment status and each record.
         let cleanup = add(allocations + 3, capacity.records)?;
         let initialize = add(
-            bytes::<Slot>(capacity.records)?.div_ceil(8),
-            add(
-                capacity.words,
-                add(capacity.witnesses, usize::from(registration))?,
-            )?,
+            capacity
+                .records
+                .checked_mul(11)
+                .ok_or(LoanError::CountOverflow)?,
+            add(capacity.words, add(capacity.witnesses, 1)?)?,
         )?;
         let source = add(
             records.checked_mul(4).ok_or(LoanError::CountOverflow)?,
@@ -185,9 +185,6 @@ impl Sink {
             )?,
         )?;
         // H entry + M owner/generation, route and attempt count of each node contract.
-        if account.delivery.is_some() {
-            charge(&mut account.ledger, 1)?;
-        }
         let plan = Plan::new(nodes, capacity, account.delivery.is_none())?;
         let registration = usize::from(plan.registration) * rc_bytes::<Cell<usize>>();
         let combined = add(
@@ -240,6 +237,8 @@ impl Sink {
                 bytes: plan.bytes,
             },
         });
+        tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE, family = "matrix.graph", operation = "sink admission", tariff_revision = 1_u64, phase = "storage", action = "initialized-record", count = capacity.records, unit = "records", outcome = "completed", complete = true, loss = false);
+        tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE, family = "matrix.graph", operation = "sink admission", tariff_revision = 1_u64, phase = "storage", action = "registration-allocation", count = usize::from(plan.registration), unit = "allocations", outcome = "completed", complete = true, loss = false);
         Ok(Self { backing })
     }
 }
