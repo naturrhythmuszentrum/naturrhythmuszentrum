@@ -9,6 +9,8 @@
 //! | [`entry_preflight_tests::distinct_entry_row_schedules`] | tile | Distinct rows retain separate leaf schedules. |
 //! | [`entry_preflight_tests::distinct_cell_sources`] | tile | Missing coverage stays local to its cell and a stale source refuses. |
 //! | [`entry_admission_tests::multirow_tile_admission`] | tile | Both formats publish multirow extrema and pin adjacent member bytes. |
+//! | [`entry_admission_tests::entry_loan_byte_boundaries`] | tile | General loan admission checks both byte ceilings. |
+//! | [`entry_row_invalidation_tests::endpoint_overlap_is_cell_local`] | tile | A critical overlap leaves the other cell complete. |
 
 use super::{TestResult, limits, original};
 use crate::loan::{
@@ -2589,6 +2591,13 @@ mod entry_preflight_tests {
 
 #[cfg(test)]
 mod entry_admission_tests {
+    //! # Test index
+    //!
+    //! | Test | Area | Claim |
+    //! |------|------|-------|
+    //! | [`multirow_tile_admission`] | tile | Both formats publish multirow results. |
+    //! | [`entry_loan_byte_boundaries`] | tile | General loan admission observes adjacent byte ceilings. |
+
     use super::*;
     use crate::loan::retained_sincos::payload::{
         EntryPreparedRows, EntryTileRecords, NativeRecords, PointRecord,
@@ -2599,14 +2608,7 @@ mod entry_admission_tests {
         NumericalInputRequest, SincosEntryRow,
     };
 
-    /// ´test:unit:sincos-multirow-tile-admission´
-    #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "both formats share the complete admission fixture"
-    )]
-    fn multirow_tile_admission() -> TestResult {
-        macro_rules! run {
+    macro_rules! run {
             ($p:ty, $variant:ident, $format:ident, $goal:expr, $record:ident, $entry:ident, $read:ident, $case:expr) => {{
                 let case = $case;
                 let wide = case == 11;
@@ -2768,7 +2770,12 @@ mod entry_admission_tests {
                 assert!(expected_scratch > 0);
                 assert!(expected_scratch < row_scratch.iter().sum());
                 let mut heap = Heap::new(HeapLimits::default())?;
-                let mut account = ExecutionAccount::new(Budget::new(limits())?)?;
+                let mut account_limits = limits();
+                if case == 13 { account_limits.output_bytes = if std::mem::size_of::<$p>() == 4 { 164_749 } else { 165_861 }; }
+                if case == 14 { account_limits.output_bytes = if std::mem::size_of::<$p>() == 4 { 164_750 } else { 165_862 }; }
+                if case == 15 { account_limits.staged_payload_bytes = if std::mem::size_of::<$p>() == 4 { 367_551 } else { 368_663 }; }
+                if case == 16 { account_limits.staged_payload_bytes = if std::mem::size_of::<$p>() == 4 { 367_552 } else { 368_664 }; }
+                let mut account = ExecutionAccount::new(Budget::new(account_limits)?)?;
                 let mut pi_budget = PiBudget::new(PiLimits {
                     work: 10_000_000,
                     steps: 100,
@@ -3168,21 +3175,46 @@ mod entry_admission_tests {
                         ))
                     })
                     .collect::<Result<Vec<_>, LoanError>>()?;
+                let mut roots = Vec::with_capacity(if (15..=16).contains(&case) { 262_144 } else if (13..=14).contains(&case) { 131_072 } else { 10 });
+                roots.extend((0..10).map(|index| case != 1 || index % 2 == 0));
                 let request = GeneralNativeRequest::new(
                     GeneralTileDeclaration::from_membership(membership),
                     selected,
                     geometry,
-                    (0..10).map(|index| case != 1 || index % 2 == 0).collect(),
+                    roots,
                     uses,
                     Vec::new(),
                 )
                 .with_sincos(member);
+                if (13..=16).contains(&case) {
+                    account.ledger.work(7, Location::new("tile admission prior spend"))?;
+                }
+                let before_byte_request = account.ledger.usage().work;
                 let mut loan = match heap.request_general_loan(request, &mut account) {
-                    GeneralLoanRequest::Granted(loan) if case != 3 => loan,
+                    GeneralLoanRequest::Granted(loan) if case != 3 && case != 13 && case != 15 => loan,
+                    GeneralLoanRequest::Refused(LoanError::Heap(crate::HeapError::ResourceBytes { staged, used, limit }), returned) if case == 13 || case == 15 => {
+                        assert!(returned.sincos.is_some());
+                        assert!(account.ledger.usage().work > before_byte_request);
+                        if case == 13 {
+                            let exact = if std::mem::size_of::<$p>() == 4 { 164_750 } else { 165_862 };
+                            assert!(!staged);
+                            assert_eq!((used, limit), (exact, exact - 1));
+                        } else {
+                            assert!(staged);
+                            let exact = if std::mem::size_of::<$p>() == 4 { 367_424 } else { 368_536 };
+                            assert_eq!((used, limit), (exact, exact - 1));
+                        }
+                        continue;
+                    },
                     GeneralLoanRequest::Granted(_) => return Err("underdeclared ready cells admitted".into()),
                     GeneralLoanRequest::Refused(LoanError::LayoutMismatch, _) if case == 3 => continue,
                     GeneralLoanRequest::Refused(cause, _) => return Err(cause.into()),
                 };
+                if matches!(case, 14 | 16) {
+                    assert!(account.ledger.usage().work > before_byte_request);
+                    assert!(matches!(heap.cancel_general_loan(loan, &mut account), crate::loan::GeneralCancelOutcome::Cancelled(_)));
+                    continue;
+                }
                 let (detached, retained) = loan.sincos_payload().ok_or("tile payload")?;
                 assert_eq!(detached.demand[0], if case == 1 { 1 } else { 3 });
                 assert_eq!(detached.ready[0], if case == 2 { 0 } else if case == 1 { 1 } else { 3 });
@@ -3206,8 +3238,8 @@ mod entry_admission_tests {
                             for cell in 0..2 {
                                 let lower = reader.$read(3, cell, 0, &mut account)?;
                                 let upper = reader.$read(4, cell, 0, &mut account)?;
-                                assert!(lower <= -1.0 as $p);
-                                assert!(upper >= 1.0 as $p);
+                                assert_eq!(lower.to_bits(), (-1.0 as $p).to_bits());
+                                assert_eq!(upper.to_bits(), (1.0 as $p).to_bits());
                             }
                         }
                         GeneralHandbackOutcome::Repair(cause, loan) => {
@@ -3583,6 +3615,9 @@ mod entry_admission_tests {
                 }
             }};
         }
+    /// ´test:unit:sincos-multirow-tile-admission´
+    #[test]
+    fn multirow_tile_admission() -> TestResult {
         for case in 0..12 {
             run!(
                 f32,
@@ -3594,6 +3629,8 @@ mod entry_admission_tests {
                 read_f32,
                 case
             );
+        }
+        for case in 0..12 {
             run!(
                 f64,
                 Published64,
@@ -3607,6 +3644,37 @@ mod entry_admission_tests {
         }
         Ok(())
     }
+    /// ´test:unit:sincos-entry-loan-byte-boundaries´
+    #[test]
+    fn entry_loan_byte_boundaries() -> TestResult {
+        for case in 13..=16 {
+            for _ in 0..1 {
+                run!(
+                    f32,
+                    Published32,
+                    Binary32,
+                    1e-6_f32,
+                    Binary32,
+                    Entry32,
+                    read_f32,
+                    case
+                );
+            }
+            for _ in 0..1 {
+                run!(
+                    f64,
+                    Published64,
+                    Binary64,
+                    5e-16_f64,
+                    Binary64,
+                    Entry64,
+                    read_f64,
+                    case
+                );
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -3616,6 +3684,7 @@ mod entry_row_invalidation_tests {
     //! | Test | Area | Claim |
     //! |------|------|-------|
     //! | [`row_local_invalidation_releases_pins`] | tile | Missing coverage stays local to its cell and cancellation releases its funded use. |
+    //! | [`endpoint_overlap_is_cell_local`] | tile | An unresolved critical row refuses only its cell. |
 
     use super::*;
     use crate::loan::retained_sincos::payload::{
@@ -3627,244 +3696,285 @@ mod entry_row_invalidation_tests {
         NumericalInputRequest, SincosEntryRow,
     };
 
-    /// ´test:unit:sincos-entry-row-local-invalidation-pin-release´
-    #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "both formats share one complete two-cell fixture"
-    )]
-    fn row_local_invalidation_releases_pins() -> TestResult {
-        macro_rules! run {
-            ($p:ty, $variant:ident, $rows:ident, $format:ident, $record:ident, $goal:expr) => {{
-                let (owner, original, _) = angle_pair()?;
-                let first = entry_source(&owner, &original, 1)?;
-                let second = entry_source(&owner, &original, 1)?;
-                let entries = Rc::new(CheckedNumericalInputEntries::new(
-                    [2, 1],
-                    &owner,
-                    &[Rc::clone(&original)],
-                    vec![
-                        NumericalInputRequest {
-                            owner: Rc::clone(&owner),
-                            original: Rc::clone(&original),
-                            requested: 0,
-                            declaration: Rc::clone(&first.declaration),
-                            token: &first.token,
-                            leaves: &first.leaves,
-                            nodes: &first.nodes,
-                        },
-                        NumericalInputRequest {
-                            owner: Rc::clone(&owner),
-                            original: Rc::clone(&original),
-                            requested: 0,
-                            declaration: Rc::clone(&second.declaration),
-                            token: &second.token,
-                            leaves: &second.leaves,
-                            nodes: &second.nodes,
-                        },
-                    ],
-                    &[
-                        NumericalInputEntry {
-                            cell: 0,
-                            component: 0,
-                            row: 0,
-                        },
-                        NumericalInputEntry {
-                            cell: 1,
-                            component: 0,
-                            row: 1,
-                        },
-                    ],
-                    &[&first.leaves, &second.leaves],
-                    &[
-                        first.source.0.symbols.clone(),
-                        second.source.0.symbols.clone(),
-                    ],
-                    &[&[0], &[1]],
-                    &mut Budget::new(limits())?,
-                )?);
-                let sine = Rc::new(CheckedTrigLowering::new(
-                    &owner,
-                    TrigApplication::builtin(TrigBuiltin::Sine, &original),
-                    &mut Budget::new(limits())?,
-                )?);
-                let point = Rc::new(CheckedSincosNamedPointEntries::new(
-                    &owner,
-                    Rc::clone(&entries),
-                    &[TrigBuiltin::Sine],
-                    vec![vec![sine]],
-                    vec![
-                        SincosEntryRow {
-                            original: Rc::clone(&original),
-                            support: NamedPointSupport::Singleton,
-                        },
-                        SincosEntryRow {
-                            original: Rc::clone(&original),
-                            support: NamedPointSupport::Singleton,
-                        },
-                    ],
-                    &mut Budget::new(limits())?,
-                )?);
-                let arithmetic = ArithmeticContext::new()?;
-                let envelope = NumericalInputEnvelope {
-                    domain: Enclosure::new(0.0 as $p, 0.2 as $p)?,
-                    diameter: 0.01 as $p,
-                };
-                let rows = [
-                    crate::PreparedPublishedEntryRow::new(
-                        Rc::clone(&entries),
-                        0,
-                        Rc::clone(&original),
-                        &first.leaves,
-                        &[envelope],
-                        &arithmetic,
-                        &mut Budget::new(limits())?,
-                    )?,
-                    crate::PreparedPublishedEntryRow::new(
-                        Rc::clone(&entries),
-                        1,
-                        Rc::clone(&original),
-                        &second.leaves,
-                        &[envelope],
-                        &arithmetic,
-                        &mut Budget::new(limits())?,
-                    )?,
-                ];
-                let mut heap = Heap::new(HeapLimits::default())?;
-                let mut account = ExecutionAccount::new(Budget::new(limits())?)?;
-                let mut pi_budget = PiBudget::new(PiLimits {
-                    work: 10_000_000,
-                    steps: 100,
-                    staged_bytes: 4096,
-                    output_bytes: 8192,
-                });
-                let law = heap.prepare_retained_sincos(
-                    &owner,
-                    &original,
-                    super::super::support_for(&owner, &original)?,
-                    SincosPreparationSpec::$variant {
-                        pi_goals: &[$goal],
-                        semantic: Rc::clone(&first.source.1),
-                        bindings: &first.leaves,
-                        envelopes: &[envelope],
-                        max_degree: 12,
-                        sine_target: Some(1.0 as $p),
-                        cosine_target: None,
+    macro_rules! run {
+        ($p:ty, $variant:ident, $rows:ident, $format:ident, $record:ident, $goal:expr, $critical:expr) => {{
+            let critical = $critical;
+            let (owner, original, _) = angle_pair()?;
+            let first = entry_source(&owner, &original, 1)?;
+            let second = entry_source(&owner, &original, 1)?;
+            let entries = Rc::new(CheckedNumericalInputEntries::new(
+                [2, 1],
+                &owner,
+                &[Rc::clone(&original)],
+                vec![
+                    NumericalInputRequest {
+                        owner: Rc::clone(&owner),
+                        original: Rc::clone(&original),
+                        requested: 0,
+                        declaration: Rc::clone(&first.declaration),
+                        token: &first.token,
+                        leaves: &first.leaves,
+                        nodes: &first.nodes,
                     },
-                    &mut pi_budget,
-                    &arithmetic,
-                    &mut account,
-                )?;
-                let operation =
-                    PreparedSincosOperation::new(&law, Rc::clone(&original), &mut account.ledger)?;
-                let live = pin::<$p>(&mut heap, &mut account, &first.source.0.symbols, true)?;
-                let stale = pin::<$p>(&mut heap, &mut account, &second.source.0.symbols, false)?;
-                let stale_use = Rc::downgrade(&stale.record);
-                let dependency = |use_ordinal| SincosPublishedDependency {
-                    value: ExternalPinSelection::new(use_ordinal, GeneralTargetChannel::General(0)),
-                    error: ExternalPinSelection::new(use_ordinal, GeneralTargetChannel::General(2)),
-                };
-                let mut points = Vec::new();
-                for index in 0..2 {
-                    let mut selected = PointRecord::named(1);
-                    for role in &mut selected {
-                        role.dependency_start = index;
-                    }
-                    points.extend(selected);
-                }
-                let records = EntryTileRecords::new(
-                    Rc::clone(&entries),
-                    &[0, 0],
-                    &[None, None],
-                    vec![dependency(0), dependency(1)],
-                    points,
-                    1,
-                )?;
-                let member = MemberRequest::new(law, operation, 2, 1, 1, 0, 0, Vec::new())?
-                    .with_entries(
-                        Rc::clone(&point),
-                        records,
-                        EntryPreparedRows::$rows(rows.into()),
-                        Vec::new(),
-                        Vec::new(),
-                        2,
-                        &arithmetic,
-                        &mut Budget::new(limits())?,
-                    )?;
-                let mut selected = Vec::new();
-                let mut channels = Vec::new();
-                for (ordinal, symbol) in point.outputs().iter().enumerate() {
-                    let role = match ordinal {
-                        1 => ManagedRole::DeterministicBound,
-                        2 => ManagedRole::NumericalError,
-                        _ => ManagedRole::Value,
-                    };
-                    let managed = ManagedSymbol::Quantity(symbol.clone());
-                    let targets = (0..2)
-                        .map(|entry| {
-                            if matches!(ordinal, 1 | 2) {
-                                vec![ManagedTarget::Local { channel: 0, entry }]
-                            } else {
-                                Vec::new()
+                    NumericalInputRequest {
+                        owner: Rc::clone(&owner),
+                        original: Rc::clone(&original),
+                        requested: 0,
+                        declaration: Rc::clone(&second.declaration),
+                        token: &second.token,
+                        leaves: &second.leaves,
+                        nodes: &second.nodes,
+                    },
+                ],
+                &[
+                    NumericalInputEntry {
+                        cell: 0,
+                        component: 0,
+                        row: 0,
+                    },
+                    NumericalInputEntry {
+                        cell: 1,
+                        component: 0,
+                        row: 1,
+                    },
+                ],
+                &[&first.leaves, &second.leaves],
+                &[
+                    first.source.0.symbols.clone(),
+                    second.source.0.symbols.clone(),
+                ],
+                &[&[0], &[1]],
+                &mut Budget::new(limits())?,
+            )?);
+            let sine = Rc::new(CheckedTrigLowering::new(
+                &owner,
+                TrigApplication::builtin(TrigBuiltin::Sine, &original),
+                &mut Budget::new(limits())?,
+            )?);
+            let point = Rc::new(CheckedSincosNamedPointEntries::new(
+                &owner,
+                Rc::clone(&entries),
+                &[TrigBuiltin::Sine],
+                vec![vec![sine]],
+                vec![
+                    SincosEntryRow {
+                        original: Rc::clone(&original),
+                        support: if critical {
+                            NamedPointSupport::DeclaredInterval {
+                                lower: nrz_bindings::Rational::zero(),
+                                upper: super::super::exact(
+                                    15_707_963_267_948_966,
+                                    10_000_000_000_000_000,
+                                )?,
+                                lower_closed: true,
+                                upper_closed: true,
                             }
-                        })
-                        .collect();
-                    channels.push(ManagedChannel::new(managed.clone(), role, targets));
-                    selected.push(managed);
+                        } else {
+                            NamedPointSupport::Singleton
+                        },
+                    },
+                    SincosEntryRow {
+                        original: Rc::clone(&original),
+                        support: NamedPointSupport::Singleton,
+                    },
+                ],
+                &mut Budget::new(limits())?,
+            )?);
+            let arithmetic = ArithmeticContext::new()?;
+            let envelope = NumericalInputEnvelope {
+                domain: Enclosure::new(0.0 as $p, if critical { 2.0 as $p } else { 0.2 as $p })?,
+                diameter: 0.01 as $p,
+            };
+            let rows = [
+                crate::PreparedPublishedEntryRow::new(
+                    Rc::clone(&entries),
+                    0,
+                    Rc::clone(&original),
+                    &first.leaves,
+                    &[envelope],
+                    &arithmetic,
+                    &mut Budget::new(limits())?,
+                )?,
+                crate::PreparedPublishedEntryRow::new(
+                    Rc::clone(&entries),
+                    1,
+                    Rc::clone(&original),
+                    &second.leaves,
+                    &[envelope],
+                    &arithmetic,
+                    &mut Budget::new(limits())?,
+                )?,
+            ];
+            let mut heap = Heap::new(HeapLimits::default())?;
+            let mut account = ExecutionAccount::new(Budget::new(limits())?)?;
+            let mut pi_budget = PiBudget::new(PiLimits {
+                work: 10_000_000,
+                steps: 100,
+                staged_bytes: 4096,
+                output_bytes: 8192,
+            });
+            let mut support = super::super::support_for(&owner, &original)?;
+            if critical {
+                support.intervals[0].upper = super::super::exact(2, 1)?;
+                support.sine[0].last = super::super::exact(1, 1)?;
+            }
+            let law = heap.prepare_retained_sincos(
+                &owner,
+                &original,
+                support,
+                SincosPreparationSpec::$variant {
+                    pi_goals: &[$goal],
+                    semantic: Rc::clone(&first.source.1),
+                    bindings: &first.leaves,
+                    envelopes: &[envelope],
+                    max_degree: 12,
+                    sine_target: Some(1.0 as $p),
+                    cosine_target: None,
+                },
+                &mut pi_budget,
+                &arithmetic,
+                &mut account,
+            )?;
+            let operation =
+                PreparedSincosOperation::new(&law, Rc::clone(&original), &mut account.ledger)?;
+            let live = pin::<$p>(&mut heap, &mut account, &first.source.0.symbols, true)?;
+            let stale = pin::<$p>(&mut heap, &mut account, &second.source.0.symbols, critical)?;
+            let stale_use = Rc::downgrade(&stale.record);
+            let dependency = |use_ordinal| SincosPublishedDependency {
+                value: ExternalPinSelection::new(use_ordinal, GeneralTargetChannel::General(0)),
+                error: ExternalPinSelection::new(use_ordinal, GeneralTargetChannel::General(2)),
+            };
+            let mut points = Vec::new();
+            for index in 0..2 {
+                let mut selected = if critical && index == 0 {
+                    PointRecord::interval(1)
+                } else {
+                    PointRecord::named(1)
+                };
+                for role in &mut selected {
+                    role.dependency_start = index;
                 }
-                let inventory = ManagedInventory::check(channels, &mut Budget::new(limits())?)?;
-                let uses = vec![
-                    GeneralInputUse::General(live),
-                    GeneralInputUse::General(stale),
-                ];
-                assert_eq!(
-                    member.preflight_entries(
-                        &inventory,
-                        &selected,
-                        &uses,
-                        account.identity,
-                        &mut Budget::new(limits())?,
-                    )?,
-                    vec![true, false],
-                );
-                let membership = match heap.prepare_managed_membership(
-                    ManagedMembershipRequest::new(selected.clone(), inventory),
-                    &mut account,
-                ) {
-                    ManagedMembershipOutcome::Prepared(membership) => membership,
-                    ManagedMembershipOutcome::Refused(cause, _) => return Err(cause.into()),
-                };
-                let axis = heap.create_cell_axis(2, &mut Budget::new(limits())?)?;
-                let geometry = (0..5)
-                    .map(|_| {
-                        Ok(GeneralChannelGeometry::new(
-                            axis,
-                            Layout::contiguous(Extent::new(2, 1)?)?,
-                            GeneralScalarFormat::$format,
-                        ))
-                    })
-                    .collect::<Result<Vec<_>, LoanError>>()?;
-                let request = GeneralNativeRequest::new(
-                    GeneralTileDeclaration::from_membership(membership),
-                    selected,
-                    geometry,
-                    vec![true; 10],
-                    uses,
+                points.extend(selected);
+            }
+            let records = EntryTileRecords::new(
+                Rc::clone(&entries),
+                &[0, 0],
+                &[
+                    critical.then_some(SincosEndpointPair::$format([
+                        Enclosure::new(0.0 as $p, 0.0 as $p)?,
+                        Enclosure::new(
+                            <$p>::from_f64_nearest(1_570_796_3_f64 / 10_000_000_f64),
+                            <$p>::from_f64_nearest(1_570_796_4_f64 / 10_000_000_f64),
+                        )?,
+                    ])),
+                    None,
+                ],
+                vec![dependency(0), dependency(1)],
+                points,
+                1,
+            )?;
+            let member = MemberRequest::new(law, operation, 2, 1, 1, 0, 0, Vec::new())?
+                .with_entries(
+                    Rc::clone(&point),
+                    records,
+                    EntryPreparedRows::$rows(rows.into()),
                     Vec::new(),
-                )
-                .with_sincos(member);
-                let mut loan = match heap.request_general_loan(request, &mut account) {
-                    GeneralLoanRequest::Granted(loan) => loan,
-                    GeneralLoanRequest::Refused(cause, _) => return Err(cause.into()),
+                    Vec::new(),
+                    2,
+                    &arithmetic,
+                    &mut Budget::new(limits())?,
+                )?;
+            let mut selected = Vec::new();
+            let mut channels = Vec::new();
+            for (ordinal, symbol) in point.outputs().iter().enumerate() {
+                let role = match ordinal {
+                    1 => ManagedRole::DeterministicBound,
+                    2 => ManagedRole::NumericalError,
+                    _ => ManagedRole::Value,
                 };
-                let (detached, _) = loan.sincos_payload().ok_or("row-local payload")?;
-                assert_eq!(detached.ready[0], 1);
-                loan.evaluate_named_point_sincos(&arithmetic, &mut account)?;
-                let (_, retained) = loan.sincos_payload().ok_or("row-local result")?;
-                let borrowed = retained.records.borrow();
-                let NativeRecords::$record(tile) = &*borrowed else {
-                    return Err("row-local format".into());
-                };
+                let managed = ManagedSymbol::Quantity(symbol.clone());
+                let targets = (0..2)
+                    .map(|entry| {
+                        if matches!(ordinal, 1 | 2) {
+                            vec![ManagedTarget::Local { channel: 0, entry }]
+                        } else {
+                            Vec::new()
+                        }
+                    })
+                    .collect();
+                channels.push(ManagedChannel::new(managed.clone(), role, targets));
+                selected.push(managed);
+            }
+            let inventory = ManagedInventory::check(channels, &mut Budget::new(limits())?)?;
+            let uses = vec![
+                GeneralInputUse::General(live),
+                GeneralInputUse::General(stale),
+            ];
+            assert_eq!(
+                member.preflight_entries(
+                    &inventory,
+                    &selected,
+                    &uses,
+                    account.identity,
+                    &mut Budget::new(limits())?,
+                )?,
+                if critical {
+                    vec![true, true]
+                } else {
+                    vec![true, false]
+                },
+            );
+            let membership = match heap.prepare_managed_membership(
+                ManagedMembershipRequest::new(selected.clone(), inventory),
+                &mut account,
+            ) {
+                ManagedMembershipOutcome::Prepared(membership) => membership,
+                ManagedMembershipOutcome::Refused(cause, _) => return Err(cause.into()),
+            };
+            let axis = heap.create_cell_axis(2, &mut Budget::new(limits())?)?;
+            let geometry = (0..5)
+                .map(|_| {
+                    Ok(GeneralChannelGeometry::new(
+                        axis,
+                        Layout::contiguous(Extent::new(2, 1)?)?,
+                        GeneralScalarFormat::$format,
+                    ))
+                })
+                .collect::<Result<Vec<_>, LoanError>>()?;
+            let request = GeneralNativeRequest::new(
+                GeneralTileDeclaration::from_membership(membership),
+                selected,
+                geometry,
+                vec![true; 10],
+                uses,
+                Vec::new(),
+            )
+            .with_sincos(member);
+            let mut loan = match heap.request_general_loan(request, &mut account) {
+                GeneralLoanRequest::Granted(loan) => loan,
+                GeneralLoanRequest::Refused(cause, _) => return Err(cause.into()),
+            };
+            let (detached, _) = loan.sincos_payload().ok_or("row-local payload")?;
+            assert_eq!(detached.ready[0], if critical { 3 } else { 1 });
+            loan.evaluate_named_point_sincos(&arithmetic, &mut account)?;
+            let (_, retained) = loan.sincos_payload().ok_or("row-local result")?;
+            let borrowed = retained.records.borrow();
+            let NativeRecords::$record(tile) = &*borrowed else {
+                return Err("row-local format".into());
+            };
+            if critical {
+                assert!(matches!(
+                    tile.native.outcomes[0],
+                    crate::loan::retained_sincos::payload::CellOutcome::Refused {
+                        stage: crate::loan::retained_sincos::payload::RefusalStage::Critical,
+                        ..
+                    }
+                ));
+                assert_eq!(
+                    tile.native.outcomes[1],
+                    crate::loan::retained_sincos::payload::CellOutcome::Completed
+                );
+            } else {
                 assert_eq!(
                     tile.native.outcomes,
                     [
@@ -3872,17 +3982,60 @@ mod entry_row_invalidation_tests {
                         crate::loan::retained_sincos::payload::CellOutcome::MissingInput,
                     ],
                 );
-                drop(borrowed);
-                assert!(stale_use.upgrade().is_some());
-                assert!(matches!(
-                    heap.cancel_general_loan(loan, &mut account),
-                    crate::loan::GeneralCancelOutcome::Cancelled(_)
-                ));
-                assert!(stale_use.upgrade().is_none());
-            }};
-        }
-        run!(f32, Published32, Binary32, Binary32, Entry32, 1e-6_f32);
-        run!(f64, Published64, Binary64, Binary64, Entry64, 5e-16_f64);
+            }
+            drop(borrowed);
+            assert!(stale_use.upgrade().is_some());
+            assert!(matches!(
+                heap.cancel_general_loan(loan, &mut account),
+                crate::loan::GeneralCancelOutcome::Cancelled(_)
+            ));
+            assert!(stale_use.upgrade().is_none());
+        }};
+    }
+    /// ´test:unit:sincos-entry-row-local-invalidation-pin-release´
+    #[test]
+    fn row_local_invalidation_releases_pins() -> TestResult {
+        run!(
+            f32,
+            Published32,
+            Binary32,
+            Binary32,
+            Entry32,
+            1e-6_f32,
+            false
+        );
+        run!(
+            f64,
+            Published64,
+            Binary64,
+            Binary64,
+            Entry64,
+            5e-16_f64,
+            false
+        );
+        Ok(())
+    }
+    /// ´test:unit:sincos-entry-critical-overlap-local´
+    #[test]
+    fn endpoint_overlap_is_cell_local() -> TestResult {
+        run!(
+            f32,
+            Published32,
+            Binary32,
+            Binary32,
+            Entry32,
+            1e-6_f32,
+            true
+        );
+        run!(
+            f64,
+            Published64,
+            Binary64,
+            Binary64,
+            Entry64,
+            5e-16_f64,
+            true
+        );
         Ok(())
     }
 }
