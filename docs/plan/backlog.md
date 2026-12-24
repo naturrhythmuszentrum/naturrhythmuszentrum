@@ -390,6 +390,10 @@ Implemented (`sec:nrz:work-observation-prepared-expm1`) with a request-derived l
 
 Implement (`sec:nrz:work-observation-matrix-mask`) with (`req:nrz:work-observation-matrix-mask-evidence`), retaining packed-word schedules and charged storage children while replacing gather search-prefix charges with the entry and atomic remainder. Reconcile admission boundaries and preserve original-cell associations. This proceeds in parallel with LC closing without adding a prerequisite.
 
+**Step (Implement matrix loan graph component tariffs)** · `step:nrz:backlog-work-matrix-loan-graph-pilot`
+
+Implement (`sec:nrz:work-observation-matrix-loan-graph`) with the controls in (`req:nrz:work-observation-matrix-loan-graph-evidence`). Reconcile callers, refusal prefixes and measured admission figures while retaining storage checks and charged children. This proceeds in parallel with LC closing without adding a prerequisite.
+
 **Step (Implement matrix publication symbolic tariffs)** · `step:nrz:backlog-work-matrix-publication-pilot`
 
 Implement (`sec:nrz:work-observation-matrix-publication`) with (`req:nrz:work-observation-matrix-publication-evidence`), preserving refusal prefixes, charged children and storage admission. Complete and measure the transitive pin and prose census. This proceeds in parallel with LC closing without adding a prerequisite.
