@@ -127,6 +127,10 @@ output = "docs/design/cas-trig-design.md"
 requires = []
 
 [[document]]
+output = "docs/design/cas-harmonic-enclosures-concept.md"
+requires = []
+
+[[document]]
 output = "docs/design/cas-elementary-chain-design.md"
 requires = []
 
