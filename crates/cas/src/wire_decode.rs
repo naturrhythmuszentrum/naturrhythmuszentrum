@@ -41,13 +41,6 @@ pub(crate) struct DecodedUnionRoot {
     /// Canonical source scope, binding table and child identities.
     pub(crate) closure: crate::wire_build::UnionRootClosure,
     /// Source request reconstructed from the checked root binding table.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the union receipt consumes the checked source scope"
-        )
-    )]
     pub(crate) sources: crate::enclosure::lc_future_ray::FutureRayRequest,
 }
 
@@ -68,13 +61,6 @@ pub(crate) struct DecodedUnionBridge {
 
 /// One canonical table containing the shared root, pending bridges and proofs.
 #[derive(Clone, Debug)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the union receipt consumes these decoded dependencies"
-    )
-)]
 pub(crate) struct DecodedUnionDependencies {
     /// Original question and reconstructed source scope.
     pub(crate) root: std::sync::Arc<DecodedUnionRoot>,
@@ -348,10 +334,6 @@ pub(crate) fn inspect_union_bridge(
 }
 
 /// Import one canonical multi-root dependency table for a union receipt.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the union receipt imports the complete closure")
-)]
 pub(crate) fn inspect_union_dependencies(
     cas: &mut Cas,
     bytes: &[u8],

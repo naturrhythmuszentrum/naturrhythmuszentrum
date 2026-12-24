@@ -483,6 +483,9 @@ pub(crate) fn clipped_shared_inventory(
     let mut changed = expected.clone();
     changed.bridges.reverse();
     reject_changed(changed)?;
+    let mut changed = expected.clone();
+    changed.bridges[0].direction ^= 1;
+    reject_changed(changed)?;
     if let Some((wire, receipt, split_wire, split_receipt, first_split)) = external {
         let (foreign_wire, foreign_receipt) = if first_split {
             (split_wire, split_receipt)
@@ -966,6 +969,7 @@ fn assert_canonical_dependencies(encoded: &[u8]) -> TestResult {
     Ok(())
 }
 
+/// ´test:unit:lc-future-union-two-projection-window´
 /// Two checked lift projections with the requested gap-filling time cut.
 #[test]
 #[expect(
@@ -1076,6 +1080,29 @@ fn two_lift_gap_filling_window() -> TestResult {
                 fault.kind,
                 crate::FaultKind::Exhausted {
                     budget: crate::budget::BudgetKind::WitnessBytes,
+                    ..
+                }
+            ))
+        );
+    }
+    for (bytes, one_below) in [(&first_bytes, 1_174), (&second_bytes, 1_387)] {
+        let mut exact = Limits::blind_cubic();
+        exact.staged_payload_bytes = bytes.len() as u64;
+        crate::enclosure::lc_future_ray::FutureRayCertificate::from_bytes(
+            bytes,
+            &mut Budget::new(exact)?,
+        )?;
+        let mut short = Limits::blind_cubic();
+        short.staged_payload_bytes = one_below;
+        assert!(
+            crate::enclosure::lc_future_ray::FutureRayCertificate::from_bytes(
+                bytes,
+                &mut Budget::new(short)?,
+            )
+            .is_err_and(|fault| matches!(
+                fault.kind,
+                crate::FaultKind::Exhausted {
+                    budget: crate::budget::BudgetKind::StagedPayloadBytes,
                     ..
                 }
             ))

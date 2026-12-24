@@ -15,10 +15,6 @@ use crate::{Cas, Fault, Handle, InvalidCode};
 ///
 /// # Errors
 /// Refuses a changed root, child, branch pair or requested direction.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "cited only by the pending union receipt owner")
-)]
 #[expect(
     clippy::too_many_arguments,
     reason = "the independent question, guarded cell, bridge and child remain distinct premises"

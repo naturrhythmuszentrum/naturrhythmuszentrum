@@ -136,13 +136,6 @@ pub(super) struct Original<'a> {
 ///
 /// # Errors
 /// Refuses a changed root, malformed original question or unsupported scope.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the inventory receipt will call the original-root entry"
-    )
-)]
 pub(super) fn check_original(
     cas: &Cas,
     original: &Original<'_>,

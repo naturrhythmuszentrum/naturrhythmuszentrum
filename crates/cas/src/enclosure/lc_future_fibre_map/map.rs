@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Total coordinate-frame and time-independence preflight for candidate maps.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the bridge judgment consumes checked map support")
-)]
-
 use super::{AT, ExtendedFrame, MapBodies, child::ChildFibre, invalid};
 use crate::budget::{Budget, BudgetKind};
 use crate::graph::LogicalId;

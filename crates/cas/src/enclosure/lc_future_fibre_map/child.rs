@@ -1,14 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Checker-built affine child graph before elimination or projection.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the bridge judgment consumes the rebuilt child fibre"
-    )
-)]
-
 use super::{AT, ExtendedFrame, Fibre, FutureRayForm, FutureRaySource, MapBodies, Occurrence};
 use super::{affine_future_phase, domain, elaborate, free_key, graph_term, invalid};
 use crate::budget::{Budget, BudgetKind};

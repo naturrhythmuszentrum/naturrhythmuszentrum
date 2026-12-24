@@ -57,6 +57,11 @@ pub(crate) mod lc_future_union;
     reason = "no production consumer until the LC relation owner cites the receipt"
 )]
 pub(crate) mod lc_joint;
+/// Portable checked union request and receipt surface.
+pub use lc_future_union::{
+    ExpectedUnionRequest, Receipt as LcFutureUnionReceipt, UnionBridgeClaim,
+    UnionBridgeCoordinates, UnionBridgeObservation, UnionInitialRestriction, UnionQuestion,
+};
 pub mod lc_root;
 pub mod lc_source_substitution;
 mod log;

@@ -105,10 +105,6 @@ struct IdentityInventoryInput<'a> {
 }
 
 /// Independent root and exact bridge association for each reached future leaf.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the portable union receipt calls this entry")
-)]
 #[derive(Clone, Copy)]
 pub(super) struct LeafBridgeInventoryInput<'a> {
     /// Full mathematical root, independent of the cover producer.
@@ -141,10 +137,6 @@ pub(super) struct LeafBridgeInventoryInput<'a> {
 ///
 /// # Errors
 /// Refuses a missing leaf, mismatched child or selector, or non-Forward bridge.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the portable union receipt calls this entry")
-)]
 pub(super) fn check_leaf_bridge_inventory(
     cas: &Cas,
     input: &LeafBridgeInventoryInput<'_>,
@@ -320,10 +312,6 @@ impl CheckedInventoryView<'_> {
 }
 
 /// Checked leaf admission and its independently authenticated child lines.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the portable union receipt uses this inventory")
-)]
 pub(super) struct CheckedLeafBridgeInventory {
     /// Complete original cover disposition.
     dispositions: cover::Pending,
@@ -332,10 +320,6 @@ pub(super) struct CheckedLeafBridgeInventory {
 }
 
 /// Build the same private inventory view from a checked leaf bridge route.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the portable union receipt uses this inventory")
-)]
 pub(super) fn check_leaf_bridge_lines(
     cas: &Cas,
     input: &LeafBridgeInventoryInput<'_>,

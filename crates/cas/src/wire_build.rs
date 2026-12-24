@@ -113,70 +113,72 @@ pub(crate) struct UnionBridgeClosure {
 
 /// Attachment fields whose values must match the caller's independent claim.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct UnionBridgeClaim {
+pub struct UnionBridgeClaim {
     /// Exact original leaf domain.
-    pub(crate) cell: crate::Handle,
+    pub cell: crate::Handle,
     /// Original future time coordinate.
-    pub(crate) future_time: crate::Handle,
+    pub future_time: crate::Handle,
     /// Physical and observation coordinates in declared roles.
-    pub(crate) coordinates: UnionBridgeCoordinates,
+    pub coordinates: UnionBridgeCoordinates,
     /// Original role positions.
-    pub(crate) roles: Vec<u32>,
-    /// Original constraint occurrence positions.
-    pub(crate) occurrences: Vec<[u32; 2]>,
+    pub roles: Vec<u32>,
+    /// Lower and upper original constraint positions for each source occurrence.
+    /// A leaf-bound turn stores `u32::MAX` as its lower position.
+    pub occurrences: Vec<[u32; 2]>,
     /// Leaf-bound turn occurrence and guard ordinal pairs.
-    pub(crate) leaf_guards: Vec<[u32; 2]>,
+    pub leaf_guards: Vec<[u32; 2]>,
     /// Checked initial restriction associations.
-    pub(crate) restrictions: Vec<UnionInitialRestriction>,
+    pub restrictions: Vec<UnionInitialRestriction>,
     /// Root and checked child branch positions.
-    pub(crate) branch: [u32; 2],
+    pub branch: [u32; 2],
     /// First requested original time.
-    pub(crate) start: crate::enclosure::lc_affine_fibre::PiAffine,
-    /// Direction tag, zero for Forward and one for Lifting.
-    pub(crate) direction: u8,
+    pub start: crate::enclosure::lc_affine_fibre::PiAffine,
+    /// Direction tag: zero for Forward, one for Lifting. A union inventory
+    /// accepts only Forward; every other value refuses.
+    pub direction: u8,
 }
 
 /// Complete original coordinate role association.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct UnionBridgeCoordinates {
+pub struct UnionBridgeCoordinates {
     /// Physical rate.
-    pub(crate) rate: crate::Handle,
+    pub rate: crate::Handle,
     /// Initial phase.
-    pub(crate) initial: crate::Handle,
+    pub initial: crate::Handle,
     /// Optional common clock offset.
-    pub(crate) clock: Option<crate::Handle>,
+    pub clock: Option<crate::Handle>,
     /// Optional common phase offset.
-    pub(crate) offset: Option<crate::Handle>,
+    pub offset: Option<crate::Handle>,
     /// Ordered observation coordinates.
-    pub(crate) observations: Vec<UnionBridgeObservation>,
+    pub observations: Vec<UnionBridgeObservation>,
 }
 
 /// One observation's time, error and turn roles.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct UnionBridgeObservation {
+pub struct UnionBridgeObservation {
     /// Optional independent timestamp.
-    pub(crate) time: Option<crate::Handle>,
+    pub time: Option<crate::Handle>,
     /// Optional independent timestamp error.
-    pub(crate) error: Option<crate::Handle>,
+    pub error: Option<crate::Handle>,
     /// Original Integer turn coordinate.
-    pub(crate) turn: crate::Handle,
+    pub turn: crate::Handle,
 }
 
 /// One exact ordered initial restriction association.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct UnionInitialRestriction {
+pub struct UnionInitialRestriction {
     /// Original source occurrence position.
-    pub(crate) source_position: u32,
+    pub source_position: u32,
     /// Original source version.
-    pub(crate) source_version: u64,
+    pub source_version: u64,
     /// Initial coordinate role.
-    pub(crate) initial_role: u32,
+    pub initial_role: u32,
     /// Declaration position within that role.
-    pub(crate) declaration: u32,
+    pub declaration: u32,
     /// Ordered original bound occurrence positions.
-    pub(crate) root: [u32; 2],
+    pub root: [u32; 2],
     /// Rebuilt child occurrence position.
-    pub(crate) child_occurrence: u32,
+    pub child_occurrence: u32,
 }
 
 /// Large synthetic theorem fields are retained only by actual conclusion entities.
@@ -1016,10 +1018,6 @@ fn indexed_table_with_visits(
 
 /// Index one shared dependency closure for ordered independent roots.
 /// Equal roots and dependencies receive the same canonical record index.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the portable union receipt consumes shared roots")
-)]
 pub(crate) fn indexed_roots(
     cas: &Cas,
     roots: Vec<Entity>,
@@ -1307,10 +1305,6 @@ where
 }
 
 /// Frame one canonical dependency table with its ordered object roots.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the portable union receipt uses shared roots")
-)]
 pub(crate) fn envelope_roots(
     records: Vec<Vec<u8>>,
     roots: &[u32],

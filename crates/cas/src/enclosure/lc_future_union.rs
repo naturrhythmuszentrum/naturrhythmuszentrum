@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Pending finite circular-union checking over independently expected roots.
+//! Checked finite circular-union inventory with portable expected-claim replay.
 //!
-//! Faces, the original finite cover and source inventory have separate owners.
-//! Only a future checked receipt may promote their combined result.
+//! Faces, original cover and source inventory retain separate checked owners.
 
 #![expect(
     clippy::redundant_pub_crate,
@@ -29,9 +28,11 @@ mod service;
 pub(crate) mod window;
 pub(crate) mod wire;
 
-pub(crate) use service::ExpectedUnionRequest;
-#[cfg(test)]
-pub(crate) use service::Receipt;
+pub use crate::enclosure::lc_joint::Question as UnionQuestion;
+pub use crate::wire_build::{
+    UnionBridgeClaim, UnionBridgeCoordinates, UnionBridgeObservation, UnionInitialRestriction,
+};
+pub use service::{ExpectedUnionRequest, Receipt};
 
 /// Closed checked-inventory schema for a complete original future union.
 pub(crate) const SCHEMA: crate::proof::LemmaSchema = crate::proof::LemmaSchema {

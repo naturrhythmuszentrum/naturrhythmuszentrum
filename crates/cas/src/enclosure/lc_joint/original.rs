@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Authenticate the independently expected original joint question.
-#![expect(
-    clippy::redundant_pub_crate,
-    reason = "the sibling graph owner retains the exact expected question"
-)]
-
 use super::{AT, invalid, visit};
 use crate::budget::{Budget, BudgetKind};
 use crate::graph::Vertex;
@@ -13,7 +8,7 @@ use crate::{Cas, Fault, Handle};
 
 /// Complete original scope; child positions never substitute for this inventory.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Question {
+pub struct Question {
     /// Original context and conditional admissible region.
     pub context: Handle,
     /// Ordered original variables, including coordinates reached by neither child.

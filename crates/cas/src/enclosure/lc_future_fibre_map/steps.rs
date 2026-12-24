@@ -1,14 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Closed local implications for the first original-to-future graph bridge.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the registered bridge consumes closed step records"
-    )
-)]
-
 use super::{AT, domain, graph_term, invalid};
 use crate::budget::{Budget, BudgetKind};
 use crate::domain_model::ContextDraft;

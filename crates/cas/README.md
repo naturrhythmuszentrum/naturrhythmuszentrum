@@ -2351,7 +2351,7 @@ Formal schema `lc-future-fibre-map`, version 1. One checked whole-domain map fro
 
 Formal schema `lc-future-union`, version 1. The complete original root is covered by its ordered checked future children through authenticated forward maps. Physical lifting and finite or whole-ray conclusions require their separate checked premises. Required premises: Original question and source scope, complete ordered cover, independently checked child future rays, typed original-to-child maps and selector facts; stronger conclusions require exact lifting, finite-face, gap or tail evidence. Standing: Lemma; instances are CAS-checked.
 
-The crate-internal checked receipt exports the canonical `NRZLFU01` inventory under staged and output byte limits. Replay in an independent store compares the complete expected claim before publication. Exact and one-below Work and byte controls cover the clipped and identity-split routes.
+A checked receipt exports the canonical `NRZLFU01` inventory under staged and output byte limits. Public receiving-store replay compares the complete independently supplied expected claim before publication and returns such a receipt. Constructing an inventory from new evidence remains crate-internal, so a public caller starts from existing `NRZLFU01` bytes. Exact and one-below Work and byte controls cover the clipped and identity-split routes. A public constructor, relative-period law, descriptor binding and live publication remain open.
 
 **Theorem (Finite common-clock and common-phase LC fibre)** · `thm:cas:lc-affine-fibre-clock-phase`
 

@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Rebuild closed bridge steps from typed graph references in a receiving store.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the union receipt calls bridge path replay")
-)]
-
 use super::{AT, ExpectedAttachment, direction, domain, invalid, linear_order, steps, wire};
 use crate::budget::{Budget, BudgetKind};
 use crate::enclosure::lc_future_fibre_map::service::Receipt;

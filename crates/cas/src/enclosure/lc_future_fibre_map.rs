@@ -70,10 +70,6 @@ pub(crate) fn replay_union_bridge(
 /// Reconstruct one bridge's checked statement from its typed union record.
 /// The enclosing union must still compare its full decoded claim with the
 /// independently requested union statement before publishing a conclusion.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the union receipt calls typed bridge replay")
-)]
 pub(crate) fn replay_decoded_union_bridge(
     cas: &mut Cas,
     pending: &crate::wire_decode::DecodedUnionBridge,

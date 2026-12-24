@@ -11,27 +11,27 @@ use std::sync::Arc;
 
 /// Complete independently supplied mathematical inventory claim.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct ExpectedUnionRequest {
+pub struct ExpectedUnionRequest {
     /// Complete original question in declaration order.
-    pub(crate) question: Question,
+    pub question: Question,
     /// Independently expected original source request.
-    pub(crate) sources: FutureRayRequest,
+    pub sources: FutureRayRequest,
     /// Guarded original domain.
-    pub(crate) domain: Handle,
+    pub domain: Handle,
     /// Optional original rest predicate.
-    pub(crate) rest: Option<Handle>,
+    pub rest: Option<Handle>,
     /// Original Integer selector coordinate.
-    pub(crate) selector: Handle,
+    pub selector: Handle,
     /// Ordered complete child requests.
-    pub(crate) children: Vec<FutureRayRequest>,
+    pub children: Vec<FutureRayRequest>,
     /// Ordered typed original-to-child map claims.
-    pub(crate) bridges: Vec<crate::wire_build::UnionBridgeClaim>,
+    pub bridges: Vec<crate::wire_build::UnionBridgeClaim>,
     /// Expected selector values in leaf order.
-    pub(crate) values: Vec<Rational>,
+    pub values: Vec<Rational>,
     /// Original and child branch positions in leaf order.
-    pub(crate) branches: Vec<[u32; 2]>,
+    pub branches: Vec<[u32; 2]>,
     /// First requested original time.
-    pub(crate) start: PiAffine,
+    pub start: PiAffine,
 }
 
 impl ExpectedUnionRequest {
@@ -114,7 +114,7 @@ impl ExpectedUnionRequest {
 
 /// Store-qualified checked union inventory.
 #[derive(Clone, Debug)]
-pub(crate) struct Receipt {
+pub struct Receipt {
     /// Graph-owned checked judgment.
     judgment: Handle,
     /// Store identity guard for direct same-store access.
@@ -123,16 +123,16 @@ pub(crate) struct Receipt {
 
 impl Receipt {
     /// Borrow the generation-qualified judgment handle.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the union inventory consumer cites this judgment")
-    )]
-    pub(crate) const fn judgment(&self) -> &Handle {
+    #[must_use]
+    pub const fn judgment(&self) -> &Handle {
         &self.judgment
     }
 
     /// Authenticate and borrow the complete checked claim.
-    pub(crate) fn claim<'a>(
+    ///
+    /// # Errors
+    /// Refuses a foreign receipt or an invalid graph judgment.
+    pub fn claim<'a>(
         &self,
         cas: &'a Cas,
         budget: &mut Budget,
@@ -144,7 +144,10 @@ impl Receipt {
     }
 
     /// Export the canonical portable dependency and inventory transcript.
-    pub(crate) fn certificate(&self, cas: &Cas, budget: &mut Budget) -> Result<Vec<u8>, Fault> {
+    ///
+    /// # Errors
+    /// Refuses a foreign receipt or an exhausted byte or work limit.
+    pub fn certificate(&self, cas: &Cas, budget: &mut Budget) -> Result<Vec<u8>, Fault> {
         self.claim(cas, budget)?;
         let bytes = cas.lc_future_union_wire(&self.judgment, budget)?;
         budget.check(BudgetKind::StagedPayloadBytes, bytes.len() as u64, AT)?;
@@ -170,8 +173,23 @@ impl Cas {
         self.check_lc_future_union(&expected, &bytes, budget)
     }
 
+    /// Export the canonical portable inventory from a checked receipt.
+    ///
+    /// # Errors
+    /// Refuses a foreign receipt or a resource limit exceeded by export.
+    pub fn export_lc_future_union(
+        &self,
+        receipt: &Receipt,
+        budget: &mut Budget,
+    ) -> Result<Vec<u8>, Fault> {
+        receipt.certificate(self, budget)
+    }
+
     /// Replay one union against a separate complete expected request.
-    pub(crate) fn check_lc_future_union(
+    ///
+    /// # Errors
+    /// Refuses altered claims, malformed wire, foreign handles, and exhausted limits.
+    pub fn check_lc_future_union(
         &mut self,
         expected: &ExpectedUnionRequest,
         bytes: &[u8],
