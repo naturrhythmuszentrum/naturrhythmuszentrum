@@ -165,3 +165,6 @@ mod defined_total;
 mod defined_total_frames;
 
 mod defined_total_walk;
+
+mod lc_future_union_external;
+mod lc_future_union_producers;

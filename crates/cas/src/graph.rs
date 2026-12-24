@@ -52,7 +52,7 @@ mod lemmas;
 mod retained_map;
 #[cfg(test)]
 pub(crate) mod retry_comparison;
-pub(crate) use lemmas::CheckedFutureRay;
+pub use lemmas::CheckedFutureRay;
 pub(crate) use lemmas::{AnonymousLemma, PendingJudgment, PiIndex, PiInventory, ScalarInventory};
 
 pub(crate) use intern::InterningSnapshot;

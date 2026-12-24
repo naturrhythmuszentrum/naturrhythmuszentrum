@@ -182,9 +182,19 @@ fn retain(
 ) -> Result<Receipt, Fault> {
     let authorities = proofs(&checked, local, root, budget)?;
     let relation = relation::from_checked(checked, expected.branch, expected.cell)?;
-    let question_bytes = expected
-        .question
-        .heap_bytes()
+    // A clone allocates by length, so the caller's spare capacity is not copied.
+    let question = expected.question;
+    let listed = [
+        question.variables.len(),
+        question.constraints.len(),
+        question.predicates.len(),
+        question.denominators.len(),
+        question.queries.len(),
+    ]
+    .into_iter()
+    .fold(0_u64, |sum, len| sum.saturating_add(len as u64));
+    let question_bytes = listed
+        .saturating_mul(size_of::<Handle>() as u64)
         .saturating_add(size_of::<crate::enclosure::lc_joint::Question>() as u64);
     let copy_bytes = question_bytes;
     budget.check(BudgetKind::StagedPayloadBytes, copy_bytes, AT)?;

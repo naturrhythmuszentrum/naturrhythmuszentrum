@@ -57,6 +57,12 @@ pub(crate) mod lc_future_union;
     reason = "no production consumer until the LC relation owner cites the receipt"
 )]
 pub(crate) mod lc_joint;
+pub use crate::graph::CheckedFutureRay;
+pub use crate::region_check::SelectorPartition;
+pub use lc_future_fibre_map::{
+    BridgeFrame, BridgeLinearOrder, BridgeLink, BridgePath, BridgePremise, BridgeProposal,
+    BridgeStep, BridgeTurn, ProducedBridge,
+};
 /// Portable checked union request and receipt surface.
 pub use lc_future_union::{
     ExpectedUnionRequest, Receipt as LcFutureUnionReceipt, UnionBridgeClaim,

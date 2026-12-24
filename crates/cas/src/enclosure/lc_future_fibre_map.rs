@@ -17,6 +17,11 @@ mod linear_order;
 mod map;
 mod membership;
 mod portable_paths;
+mod public;
+pub use public::{
+    BridgeFrame, BridgeLinearOrder, BridgeLink, BridgePath, BridgePremise, BridgeProposal,
+    BridgeStep, BridgeTurn, ProducedBridge,
+};
 pub(crate) mod relation;
 mod restrictions;
 mod service;
@@ -7661,6 +7666,257 @@ mod tests {
                 &mut budget()?,
             )?;
             let typed = wire::typed_references(&expected, &[], &root_paths, &mut budget()?)?;
+            let public_paths: Vec<_> = root_paths
+                .iter()
+                .map(|path| {
+                    Ok::<_, Box<dyn std::error::Error>>(public::BridgePath {
+                        source: path.source,
+                        links: path
+                            .links
+                            .iter()
+                            .map(|link| {
+                                let steps::Step::LinearOrder {
+                                    rate,
+                                    coordinates,
+                                    turn,
+                                    premises,
+                                    pi,
+                                } = link.step
+                                else {
+                                    return Err("closed order path".into());
+                                };
+                                Ok(public::BridgeLink {
+                                    source: link.implication.source.clone(),
+                                    target: link.implication.target.clone(),
+                                    domain: link.implication.domain.clone(),
+                                    step: public::BridgeStep::LinearOrder(Box::new(
+                                        public::BridgeLinearOrder {
+                                            rate: rate.clone(),
+                                            coordinates: coordinates.to_vec(),
+                                            turn: turn.map(|item| public::BridgeTurn {
+                                                coordinate: item.coordinate.clone(),
+                                                literal: item.literal.clone(),
+                                                equality: item.equality.clone(),
+                                                ordinal: item.ordinal,
+                                            }),
+                                            premises: premises
+                                                .iter()
+                                                .map(|item| public::BridgePremise {
+                                                    predicate: item.predicate.clone(),
+                                                    ordinal: item.ordinal,
+                                                    multiplier: item.multiplier.clone(),
+                                                    scaled: item.scaled.map(|(rate, proof)| {
+                                                        (rate.clone(), proof.clone())
+                                                    }),
+                                                })
+                                                .collect(),
+                                            pi: pi.cloned(),
+                                        },
+                                    )),
+                                })
+                            })
+                            .collect::<Result<Vec<_>, Box<dyn std::error::Error>>>()?,
+                    })
+                })
+                .collect::<Result<_, _>>()?;
+            let public_claim =
+                wire::claim(&expected, direction::Direction::Forward, &mut budget()?)?;
+            let produced = cas.construct_lc_future_union_bridge(
+                &public::BridgeProposal {
+                    question: &question,
+                    sources: &sources,
+                    child: &checked,
+                    claim: &public_claim,
+                    local: &[],
+                    root: &public_paths,
+                },
+                &mut budget()?,
+            )?;
+            assert_eq!(produced.judgment(), forward.judgment());
+            assert_eq!(produced.claim(), &public_claim);
+            assert_eq!(produced.transcript(), wire);
+            assert_eq!(produced.references(), typed);
+            let proposal = public::BridgeProposal {
+                question: &question,
+                sources: &sources,
+                child: &checked,
+                claim: &public_claim,
+                local: &[],
+                root: &public_paths,
+            };
+            let mut measured = budget()?;
+            measured.work(17, AT)?;
+            let again = cas.construct_lc_future_union_bridge(&proposal, &mut measured)?;
+            let exact_work = measured.usage().work;
+            let (work_pin, output_pin, staged_pin) = if index == 0 {
+                (951_448_u64, 28_537_u64, 105_051_u64)
+            } else {
+                (988_823_u64, 28_921_u64, 207_811_u64)
+            };
+            assert_eq!(again.judgment(), forward.judgment());
+            assert_eq!(exact_work, work_pin);
+            let mut spare_question = question.clone();
+            spare_question.variables.reserve(32);
+            spare_question.constraints.reserve(32);
+            assert!(spare_question.variables.capacity() > spare_question.variables.len());
+            let mut spare_budget = budget()?;
+            spare_budget.work(17, AT)?;
+            cas.construct_lc_future_union_bridge(
+                &public::BridgeProposal {
+                    question: &spare_question,
+                    ..proposal
+                },
+                &mut spare_budget,
+            )?;
+            assert_eq!(spare_budget.usage().work, work_pin);
+            assert_eq!(wire.len() as u64, output_pin);
+            let mut short_work = Budget::new(Limits {
+                work: exact_work - 1,
+                ..Limits::blind_cubic()
+            })?;
+            short_work.work(17, AT)?;
+            assert!(
+                cas.construct_lc_future_union_bridge(&proposal, &mut short_work)
+                    .is_err_and(|fault| matches!(
+                        fault.kind,
+                        crate::FaultKind::Exhausted {
+                            budget: BudgetKind::Work,
+                            ..
+                        }
+                    ))
+            );
+            let mut short_output = Budget::new(Limits {
+                output_bytes: wire.len() as u64 - 1,
+                ..Limits::blind_cubic()
+            })?;
+            short_output.work(17, AT)?;
+            assert!(
+                cas.construct_lc_future_union_bridge(&proposal, &mut short_output)
+                    .is_err_and(|fault| matches!(
+                        fault.kind,
+                        crate::FaultKind::Exhausted {
+                            budget: BudgetKind::OutputBytes,
+                            ..
+                        }
+                    ))
+            );
+            let mut exact_output = Budget::new(Limits {
+                output_bytes: wire.len() as u64,
+                ..Limits::blind_cubic()
+            })?;
+            exact_output.work(17, AT)?;
+            cas.construct_lc_future_union_bridge(&proposal, &mut exact_output)?;
+            let mut short_staged = Budget::new(Limits {
+                staged_payload_bytes: staged_pin - 1,
+                ..Limits::blind_cubic()
+            })?;
+            short_staged.work(17, AT)?;
+            assert!(
+                cas.construct_lc_future_union_bridge(&proposal, &mut short_staged)
+                    .is_err_and(|fault| matches!(
+                        fault.kind,
+                        crate::FaultKind::Exhausted {
+                            budget: BudgetKind::StagedPayloadBytes,
+                            ..
+                        }
+                    ))
+            );
+            let mut exact = Budget::new(Limits {
+                work: work_pin,
+                staged_payload_bytes: staged_pin,
+                output_bytes: output_pin,
+                ..Limits::blind_cubic()
+            })?;
+            exact.work(17, AT)?;
+            cas.construct_lc_future_union_bridge(&proposal, &mut exact)?;
+            assert_eq!(exact.usage().work, work_pin);
+            let mut foreign = Cas::new(Limits::blind_cubic())?;
+            let foreign_header = foreign
+                .admit(
+                    &[Draft::Header(HeaderDraft::Core(Environment::default()))],
+                    &mut budget()?,
+                )?
+                .pop()
+                .ok_or("foreign header")?;
+            let mut foreign_paths = public_paths.clone();
+            foreign_paths[0].links[0].source = foreign_header.clone();
+            assert!(
+                cas.construct_lc_future_union_bridge(
+                    &public::BridgeProposal {
+                        root: &foreign_paths,
+                        ..proposal
+                    },
+                    &mut budget()?,
+                )
+                .is_err_and(|fault| matches!(
+                    fault.kind,
+                    crate::FaultKind::Invalid(InvalidCode::ForeignHandle)
+                ))
+            );
+            let foreign_context_receipt = cas.construct_lc_future_ray(&child, &mut budget()?)?;
+            assert!(
+                cas.retain_checked_future_ray(
+                    foreign_context_receipt,
+                    &foreign_header,
+                    &mut budget()?,
+                )
+                .is_err_and(|fault| matches!(
+                    fault.kind,
+                    crate::FaultKind::Invalid(InvalidCode::ForeignHandle)
+                ))
+            );
+            let mut changed_claim = public_claim.clone();
+            changed_claim.branch[0] = u32::MAX;
+            assert!(
+                cas.construct_lc_future_union_bridge(
+                    &public::BridgeProposal {
+                        claim: &changed_claim,
+                        ..proposal
+                    },
+                    &mut budget()?,
+                )
+                .is_err()
+            );
+            let mut lifting_claim = public_claim.clone();
+            lifting_claim.direction = 1;
+            assert!(
+                cas.construct_lc_future_union_bridge(
+                    &public::BridgeProposal {
+                        claim: &lifting_claim,
+                        ..proposal
+                    },
+                    &mut budget()?,
+                )
+                .is_err()
+            );
+            let mut unsupported_paths = public_paths.clone();
+            unsupported_paths[0].links[0].step = public::BridgeStep::Unsupported;
+            assert!(
+                cas.construct_lc_future_union_bridge(
+                    &public::BridgeProposal {
+                        root: &unsupported_paths,
+                        ..proposal
+                    },
+                    &mut budget()?,
+                )
+                .is_err()
+            );
+            let prepared = cas.prepare_lc_future_union_bridge(
+                &public::BridgeProposal {
+                    question: &question,
+                    sources: &sources,
+                    child: &checked,
+                    claim: &public_claim,
+                    local: &[],
+                    root: &public_paths,
+                },
+                &mut budget()?,
+            )?;
+            assert_eq!(prepared.root_domain(), &attachment.root_domain);
+            assert_eq!(
+                prepared.child_coordinates(),
+                child_fibre.original.coordinates
+            );
             pending_bridges.push((
                 wire::claim(&expected, direction::Direction::Forward, &mut budget()?)?,
                 wire.clone(),
@@ -7756,6 +8012,78 @@ mod tests {
                 &mut budget()?,
             )?;
             lifts.push(lifting_receipt.judgment().clone());
+            let public_lifting: Vec<_> = lifting_paths
+                .iter()
+                .map(|path| {
+                    Ok::<_, Box<dyn std::error::Error>>(public::BridgePath {
+                        source: path.source,
+                        links: path
+                            .links
+                            .iter()
+                            .map(|link| {
+                                let steps::Step::LinearOrder {
+                                    rate,
+                                    coordinates,
+                                    turn,
+                                    premises,
+                                    pi,
+                                } = link.step
+                                else {
+                                    return Err("closed lifting path".into());
+                                };
+                                Ok(public::BridgeLink {
+                                    source: link.implication.source.clone(),
+                                    target: link.implication.target.clone(),
+                                    domain: link.implication.domain.clone(),
+                                    step: public::BridgeStep::LinearOrder(Box::new(
+                                        public::BridgeLinearOrder {
+                                            rate: rate.clone(),
+                                            coordinates: coordinates.to_vec(),
+                                            turn: turn.map(|item| public::BridgeTurn {
+                                                coordinate: item.coordinate.clone(),
+                                                literal: item.literal.clone(),
+                                                equality: item.equality.clone(),
+                                                ordinal: item.ordinal,
+                                            }),
+                                            premises: premises
+                                                .iter()
+                                                .map(|item| public::BridgePremise {
+                                                    predicate: item.predicate.clone(),
+                                                    ordinal: item.ordinal,
+                                                    multiplier: item.multiplier.clone(),
+                                                    scaled: item.scaled.map(|(rate, proof)| {
+                                                        (rate.clone(), proof.clone())
+                                                    }),
+                                                })
+                                                .collect(),
+                                            pi: pi.cloned(),
+                                        },
+                                    )),
+                                })
+                            })
+                            .collect::<Result<Vec<_>, Box<dyn std::error::Error>>>()?,
+                    })
+                })
+                .collect::<Result<_, _>>()?;
+            let lifting_claim =
+                wire::claim(&expected, direction::Direction::Lifting, &mut budget()?)?;
+            let produced_lifting = cas.construct_lc_future_union_bridge(
+                &public::BridgeProposal {
+                    question: &question,
+                    sources: &sources,
+                    child: &checked,
+                    claim: &lifting_claim,
+                    local: &[],
+                    root: &public_lifting,
+                },
+                &mut budget()?,
+            )?;
+            assert_eq!(produced_lifting.judgment(), lifting_receipt.judgment());
+            assert_eq!(produced_lifting.claim(), &lifting_claim);
+            assert_eq!(
+                produced_lifting.transcript(),
+                lifting_receipt.certificate(&cas, &mut budget()?)?
+            );
             let changed_ordinal = guard_targets
                 .iter()
                 .position(|item| item == root_endpoint)

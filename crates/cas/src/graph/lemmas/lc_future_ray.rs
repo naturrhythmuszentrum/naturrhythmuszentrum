@@ -31,7 +31,7 @@ pub(crate) struct LcFutureRayLemma {
 
 /// A generation-qualified reference to one graph-owned checked ray.
 #[derive(Clone, Debug)]
-pub(crate) struct CheckedFutureRay {
+pub struct CheckedFutureRay {
     /// The graph's checked judgment node.
     handle: Handle,
     /// Store identity; a copied graph cannot authenticate this reference.
@@ -40,7 +40,8 @@ pub(crate) struct CheckedFutureRay {
 
 impl CheckedFutureRay {
     /// The authenticated graph node cited by a bridge dependency.
-    pub(crate) const fn handle(&self) -> &Handle {
+    #[must_use]
+    pub const fn handle(&self) -> &Handle {
         &self.handle
     }
 }
@@ -165,7 +166,7 @@ impl Cas {
         clippy::too_many_lines,
         reason = "one graph preflight and append preserve the owner boundary"
     )]
-    pub(crate) fn retain_checked_future_ray(
+    pub fn retain_checked_future_ray(
         &mut self,
         receipt: FutureRayReceipt,
         context: &Handle,

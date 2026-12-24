@@ -176,7 +176,7 @@ pub struct UnionBridgeEvidence<'a> {
 
 /// Borrowed producer evidence for a new checked union inventory.
 /// The complete expected request is supplied separately from these proof records.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct UnionConstructionRequest<'a> {
     /// Complete independently expected union claim.
     pub expected: &'a ExpectedUnionRequest,

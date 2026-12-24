@@ -5,7 +5,7 @@ mod enclosure;
 mod lc_future_fibre_map;
 mod lc_future_ray;
 mod lc_future_union;
-pub(crate) use lc_future_ray::CheckedFutureRay;
+pub use lc_future_ray::CheckedFutureRay;
 mod lc_joint;
 mod lc_root;
 mod lc_source_substitution;
