@@ -434,6 +434,18 @@ Supply (`req:nrz:work-observation-matrix-prepared-evidence`), retaining the clas
 
 Supply (`req:nrz:work-observation-matrix-quantity-evidence`), tracing gateway schedules and preserving child receipt reconciliation before any replacement. Retain installed phase charges until the complete request and effort boundary is established. This proceeds in parallel with LC closing without adding a prerequisite.
 
+**Step (Verify matrix invariant materialization)** · `step:nrz:backlog-work-matrix-invariant-materialization`
+
+Supply (`req:nrz:work-observation-matrix-invariant-evidence`) while preserving the checked kernel schedule, selected-source units and separate finder receipt. This proceeds in parallel with LC closing without adding a prerequisite.
+
+**Step (Design future-union publication migration)** · `step:nrz:backlog-work-future-union-publication`
+
+Complete the claim-field measure and envelope in (`sec:nrz:work-observation-future-union-publication`) before replacing the ABI-derived Work price. Reconcile combined controls and retain concrete byte admission. This proceeds in parallel with LC closing without adding a prerequisite.
+
+**Step (Migrate CAS request-closure probes)** · `step:nrz:backlog-work-cas-identity-probes`
+
+Complete the route envelopes and evidence in (`req:nrz:work-observation-cas-identity-probes-evidence`) before replacing local population schedules. Preserve charged children and supplied-proof prepayment. This proceeds in parallel with LC closing without adding a prerequisite.
+
 **Step (Establish the checker memo migration envelope)** · `step:nrz:backlog-work-checker-memo-envelope`
 
 Establish one of the two envelope paths in (`dec:nrz:work-observation-checker-memo-envelope`) for the physical checker and declaration memo, and supply the evidence in (`req:nrz:work-observation-checker-memo-evidence`). Retain the four installed charges and all admission figures until a reviewed tariff replaces them. This proceeds in parallel with LC closing without adding a prerequisite.
