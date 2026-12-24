@@ -84,7 +84,13 @@ const PACKAGES: [Package; 10] = [
     Package {
         name: "nrz-physics",
         manifest: "crates/physics/Cargo.toml",
-        normal: &["nrz-bindings", "nrz-matrix", "nrz-scalar", "thiserror"],
+        normal: &[
+            "nrz-bindings",
+            "nrz-matrix",
+            "nrz-scalar",
+            "thiserror",
+            "tracing",
+        ],
         build: &[],
         development: &[],
     },

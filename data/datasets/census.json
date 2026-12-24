@@ -177,7 +177,8 @@
         "nrz-bindings",
         "nrz-matrix",
         "nrz-scalar",
-        "thiserror"
+        "thiserror",
+        "tracing"
       ],
       "path": "crates/physics"
     }

@@ -351,7 +351,7 @@ fn lc_physics_shared_voltage_rebound_retirement() -> TestResult {
 /// ´test:integration:lc-physics-shared-voltage-rebound-late-phase-refusal´
 #[test]
 fn lc_physics_shared_voltage_rebound_late_phase_refusal() -> TestResult {
-    for (binary32, binary64) in [(596_329, 596_473), (596_328, 596_472)] {
+    for (binary32, binary64) in [(596_333, 596_477), (596_332, 596_476)] {
         assert_eq!(
             exercise_with_late_phase::<f32>(
                 Mode::Nominal,
@@ -820,8 +820,8 @@ fn exercise_with_late_phase<P: Scalar + 'static>(
         let execution_work = budget.usage().work;
         if let Some(limit) = late_phase {
             let phase_exact = match P::PRECISION {
-                Precision::F32 => 596_329,
-                Precision::F64 => 596_473,
+                Precision::F32 => 596_333,
+                Precision::F64 => 596_477,
             };
             assert!(limit == phase_exact || limit + 1 == phase_exact);
             let expected = if limit == phase_exact {
@@ -847,7 +847,7 @@ fn exercise_with_late_phase<P: Scalar + 'static>(
             }
             if limit != phase_exact {
                 let mut exact_lookup = Budget::new(Limits {
-                    work: 3,
+                    work: 4,
                     ..Limits::default()
                 })?;
                 let refusal = bound
@@ -867,15 +867,15 @@ fn exercise_with_late_phase<P: Scalar + 'static>(
                 assert!(matches!(fault.kind, FaultKind::Exhausted {
                 budget: BudgetKind::Work, needed, ..
             } if needed == phase_exact));
-                assert_eq!(exact_lookup.usage().work, 3);
+                assert_eq!(exact_lookup.usage().work, 4);
                 let mut below_lookup = Budget::new(Limits {
-                    work: 2,
+                    work: 3,
                     ..Limits::default()
                 })?;
                 assert!(matches!(
                     bound.driven_failure(73, LcDrivenStratum::Phase, &mut below_lookup),
                     Err(LcPlanError::Exact(fault)) if matches!(fault.kind, FaultKind::Exhausted {
-                        budget: BudgetKind::Work, needed: 3, ..
+                        budget: BudgetKind::Work, needed: 4, ..
                     })
                 ));
             }

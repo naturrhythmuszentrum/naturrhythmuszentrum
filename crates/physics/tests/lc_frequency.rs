@@ -262,7 +262,7 @@ fn run<P: Scalar + 'static>() -> TestResult {
         Err(LcPlanError::Spectral(nrz_matrix::SpectralError::Identity))
     ));
     let mut short = Budget::new(Limits {
-        work: 1,
+        work: 3,
         ..Limits::default()
     })?;
     assert!(matches!(
@@ -270,7 +270,7 @@ fn run<P: Scalar + 'static>() -> TestResult {
         Err(LcPlanError::Spectral(nrz_matrix::SpectralError::Exact(fault)))
             if matches!(fault.kind, FaultKind::Exhausted { budget: BudgetKind::Work, .. })
     ));
-    assert_eq!(short.usage().work, 1);
+    assert_eq!(short.usage().work, 3);
     let first =
         bound.publish_frequency(1, &mut heap, &pi, &exact_policy(), &context, &mut budget)?;
     let second =

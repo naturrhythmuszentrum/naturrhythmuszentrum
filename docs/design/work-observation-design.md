@@ -1920,7 +1920,7 @@ Reconcile the visited-point and visited-chain descriptions in (`tab:nrz:lc-work-
 
 The statistical reuse search in bind_with_covariance at lc.rs:945 is explicitly deferred. A hit stops the scan and reuses a retained statistical declaration, while a miss constructs a separately charged declaration. Prepaying only the scan removes hit-position variation but does not settle the skipped constructor's accounting. Decide the logical declaration boundary and reuse contract before migrating this path; do not suppress a miss-path child or duplicate a successful receipt.
 
-Implement the three lookup replacements through (`step:nrz:backlog-work-physics-lookups-pilot`). Verify empty and nonempty inventories, first/last/absent keys, exact/one-below and prior-spend boundaries, unmetered historical getters, unchanged child allowances, typed refusals and retained-state behavior. A bounded index may improve lookup effort without changing the adopted symbolic tariff.
+The three lookup replacements are installed through (`step:nrz:backlog-work-physics-lookups-pilot`). Their controls verify empty and nonempty inventories, first/last/absent keys, exact/one-below and prior-spend boundaries, unmetered historical getters, unchanged child allowances, typed refusals and retained-state behavior. A bounded index may improve lookup effort without changing the adopted symbolic tariff.
 
 ## Later pilot outlines · `sec:nrz:work-observation-later-pilots`
 

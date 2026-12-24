@@ -17,6 +17,7 @@ nrz-bindings = { path = "../bindings" }
 nrz-matrix = { path = "../matrix" }
 nrz-scalar.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 
 [lints]
 workspace = true

@@ -817,6 +817,7 @@ dependencies = [
  "nrz-matrix",
  "nrz-scalar",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]

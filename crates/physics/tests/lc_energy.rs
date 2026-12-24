@@ -705,14 +705,14 @@ fn energy<P: Scalar + 'static>(
     let mut last = None;
     let mut chain_limits = Limits::default();
     if with_joint {
-        chain_limits.work = 68_938;
+        chain_limits.work = 68_950;
     }
     let mut chain_budget = Budget::new(chain_limits)?;
     for _ in 0..6 {
         last = bound.advance_energy(7, &mut heap, &context, &mut chain_budget)?;
     }
     if with_joint {
-        assert_eq!(chain_budget.usage().work, 68_938);
+        assert_eq!(chain_budget.usage().work, 68_950);
     }
     let result = last.ok_or("energy result")?;
     let output = result.output().first().ok_or("energy output")?;
@@ -895,7 +895,7 @@ fn energy<P: Scalar + 'static>(
             &mut Budget::new(Limits::default())?,
         )?;
         let mut below_chain = Budget::new(Limits {
-            work: 68_937,
+            work: 68_949,
             ..Limits::default()
         })?;
         let mut refused = None;
@@ -903,7 +903,7 @@ fn energy<P: Scalar + 'static>(
             match refusal.advance_energy(7, &mut refusal_heap, &context, &mut below_chain) {
                 Ok(Some(_)) => {}
                 Err(error) => {
-                    assert_exhausted(&error, BudgetKind::Work, 68_938);
+                    assert_exhausted(&error, BudgetKind::Work, 68_950);
                     refused = Some(error);
                     break;
                 }
@@ -911,7 +911,7 @@ fn energy<P: Scalar + 'static>(
             }
         }
         let saved_request_error = refused.ok_or("expected final Work refusal")?;
-        assert_eq!(below_chain.usage().work, 68_937);
+        assert_eq!(below_chain.usage().work, 68_949);
         assert!(refusal.energy_output(7, 5, 0).is_none());
         assert!(refusal.energy_output(7, 0, 0).is_some());
         assert!(
@@ -1196,7 +1196,7 @@ fn check_stale_projection<P: Scalar + 'static>(
         Err(LcPlanError::Energy(error))
             if matches!(error.as_ref(), nrz_matrix::ForwardError::BlockedByProjection(index) if *index == refused_projection)
     ));
-    assert_eq!(retry_budget.usage().work, 3);
+    assert_eq!(retry_budget.usage().work, 5);
     assert_eq!(format!("{heap:?}"), before);
     Ok(())
 }
@@ -1251,7 +1251,7 @@ fn lc_physics_projected_statistical_target_refuses() -> TestResult {
             &mut heap,
             &ArithmeticContext::new()?,
             &mut Budget::new(Limits {
-                work: 1_984,
+                work: 1_986,
                 ..Limits::default()
             })?,
         );
@@ -1389,7 +1389,7 @@ fn prefix_retirement<P: Scalar + 'static>() -> TestResult {
             )
             .map_err(|error| format!("unretired bind {attempt}: {error:?}"))?;
         let mut budget = Budget::new(Limits {
-            work: 1_984,
+            work: 1_986,
             ..Limits::default()
         })?;
         let refusal = bound.advance_energy(7, &mut heap, &context, &mut budget);
@@ -1415,7 +1415,7 @@ fn prefix_retirement<P: Scalar + 'static>() -> TestResult {
             )
             .map_err(|error| format!("retired bind {attempt}: {error:?}"))?;
         let mut budget = Budget::new(Limits {
-            work: 1_984,
+            work: 1_986,
             ..Limits::default()
         })?;
         assert!(

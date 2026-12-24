@@ -28,6 +28,12 @@ use thiserror::Error;
 /// Accounting location for the declaration and binding adapter.
 const AT: Location = Location::new("LC physical plan");
 
+/// One checked request-derived lookup tariff before any key traversal.
+fn lookup_tariff(keys: usize) -> Result<u64, LcPlanError> {
+    let keys = u64::try_from(keys).map_err(|_| LcPlanError::Capacity)?;
+    1_u64.checked_add(keys).ok_or(LcPlanError::Capacity)
+}
+
 /// A predeclared spectrum slot with its stable original point key.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LcPlanSlot {
@@ -1159,13 +1165,14 @@ fn covariance_rows(
     budget: &mut Budget,
 ) -> [Result<usize, LcPlanError>; 2] {
     points.map(|point| {
-        for (row, candidate) in slots.iter().enumerate() {
-            budget.work(1, AT)?;
-            if candidate.point == point {
-                return Ok(row);
-            }
-        }
-        Err(LcPlanError::UnknownPoint)
+        budget.work(lookup_tariff(slots.len())?, AT)?;
+        let found = slots.iter().position(|candidate| candidate.point == point);
+        tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+            family = "physics.lc", operation = "LC covariance point lookup",
+            tariff_revision = 1_u64, phase = "lookup", action = "key-comparison",
+            count = found.map_or(slots.len(), |row| row + 1), unit = "comparisons",
+            outcome = if found.is_some() { "hit" } else { "miss" }, complete = true, loss = false);
+        found.ok_or(LcPlanError::UnknownPoint)
     })
 }
 
@@ -1248,8 +1255,8 @@ impl<P: Scalar + 'static> LcBoundPlan<P> {
 
     /// Historical typed refusal for one declared driven stratum at a point key.
     ///
-    /// The bounded point-key walk charges one Work per visited key. This does
-    /// not retry a refused numerical node or read a live heap value.
+    /// The bounded point-key lookup prepays one Work plus one per retained key.
+    /// This does not retry a refused numerical node or read a live heap value.
     /// # Errors
     /// Refuses an undeclared point, absent driven plan or exhausted caller Work.
     pub fn driven_failure(
@@ -1444,34 +1451,44 @@ impl<P: Scalar + 'static> LcBoundPlan<P> {
         let row = self
             .row_for_point(point, Some(budget))?
             .ok_or(LcPlanError::UnknownPoint)?;
-        for (index, chain) in &mut self.energy {
-            budget.work(1, AT)?;
-            if *index == row {
-                return chain
-                    .advance(heap, context, budget)
-                    .map_err(LcPlanError::from);
-            }
-        }
-        Err(LcPlanError::NoEnergy)
+        budget.work(lookup_tariff(self.energy.len())?, AT)?;
+        let found = self.energy.iter().position(|(index, _)| *index == row);
+        tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+            family = "physics.lc", operation = "LC energy chain lookup",
+            tariff_revision = 1_u64, phase = "lookup", action = "key-comparison",
+            count = found.map_or(self.energy.len(), |index| index + 1), unit = "comparisons",
+            outcome = if found.is_some() { "hit" } else { "miss" }, complete = true, loss = false);
+        let index = found.ok_or(LcPlanError::NoEnergy)?;
+        self.energy
+            .get_mut(index)
+            .ok_or(LcPlanError::NoEnergy)?
+            .1
+            .advance(heap, context, budget)
+            .map_err(LcPlanError::from)
     }
     /// Resolve a declared point by one bounded key walk.
     ///
-    /// A supplied ledger pays one Work for each visited key. Historical status
+    /// A supplied ledger prepays one plus the retained key count. Historical status
     /// uses the same lookup without a ledger or a numerical attempt.
     fn row_for_point(
         &self,
         point: u64,
-        mut budget: Option<&mut Budget>,
+        budget: Option<&mut Budget>,
     ) -> Result<Option<usize>, LcPlanError> {
-        for (row, key) in self.batch().point_keys().enumerate() {
-            if let Some(budget) = budget.as_deref_mut() {
-                budget.work(1, AT)?;
-            }
-            if key == point {
-                return Ok(Some(row));
-            }
+        let keys = self.batch().point_keys().len();
+        let metered = budget.is_some();
+        if let Some(budget) = budget {
+            budget.work(lookup_tariff(keys)?, AT)?;
         }
-        Ok(None)
+        let found = self.batch().point_keys().position(|key| key == point);
+        if metered {
+            tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+                family = "physics.lc", operation = "LC point-key lookup",
+                tariff_revision = 1_u64, phase = "lookup", action = "key-comparison",
+                count = found.map_or(keys, |row| row + 1), unit = "comparisons",
+                outcome = if found.is_some() { "hit" } else { "miss" }, complete = true, loss = false);
+        }
+        Ok(found)
     }
 
     /// Stable original point keys; only predeclared slots are returned.
@@ -1600,35 +1617,124 @@ impl<P: Scalar + 'static> LcBoundPlan<P> {
 
 #[cfg(test)]
 mod covariance_rows_tests {
+    //! # Test index
+    //!
+    //! | Test | Level | Purpose |
+    //! |------|-------|---------|
+    //! | [`lc_plan_covariance_point_lookup_work`] | unit | Independent atomic point lookups. |
+    //! | [`lc_plan_covariance_lookup_inventory_and_observation`] | unit | Empty, hit, miss, prior spend and observed lookup equivalence. |
     use super::{LcPlanError, LcPlanSlot, covariance_rows};
     use nrz_bindings::{
         Budget, Limits,
         readings::algebra::{FaultKind, limits::BudgetKind},
     };
 
-    /// Two nonadjacent points visit four admitted keys; an absent point refuses distinctly.
+    #[derive(Clone)]
+    struct Observer(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+    struct Operation(bool);
+
+    impl tracing::field::Visit for Operation {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0 |= field.name() == "operation"
+                && format!("{value:?}") == "\"LC covariance point lookup\"";
+        }
+    }
+
+    impl tracing::Subscriber for Observer {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            let mut operation = Operation(false);
+            event.record(&mut operation);
+            if event.metadata().name() == "nrz.layout" && operation.0 {
+                self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    /// Two independent lookups prepay four each; an absent point refuses distinctly.
     /// ´test:unit:lc-plan-covariance-point-lookup-work´
     #[test]
     fn lc_plan_covariance_point_lookup_work() -> Result<(), Box<dyn std::error::Error>> {
         let slots = [41, 57, 73].map(LcPlanSlot::new);
         let mut below = Budget::new(Limits {
-            work: 3,
+            work: 7,
             ..Limits::default()
         })?;
         let [first, second] = covariance_rows(&slots, [41, 73], &mut below);
         assert_eq!(first?, 0);
         assert!(matches!(second, Err(LcPlanError::Exact(fault))
-            if matches!(fault.kind, FaultKind::Exhausted { budget: BudgetKind::Work, needed: 4, .. })));
+            if matches!(fault.kind, FaultKind::Exhausted { budget: BudgetKind::Work, needed: 8, .. })));
         let mut exact = Budget::new(Limits {
-            work: 4,
+            work: 8,
             ..Limits::default()
         })?;
         let [first, second] = covariance_rows(&slots, [41, 73], &mut exact);
         assert_eq!([first?, second?], [0, 2]);
-        assert_eq!(exact.usage().work, 4);
+        assert_eq!(exact.usage().work, 8);
         let mut unknown = Budget::new(Limits::default())?;
         let [_, missing] = covariance_rows(&slots, [41, 99], &mut unknown);
         assert!(matches!(missing, Err(LcPlanError::UnknownPoint)));
+        Ok(())
+    }
+
+    /// Empty and nonempty inventories preserve atomic prefixes and observation equivalence.
+    /// ´test:unit:lc-plan-covariance-lookup-inventory-and-observation´
+    #[test]
+    fn lc_plan_covariance_lookup_inventory_and_observation()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let empty: [LcPlanSlot; 0] = [];
+        let mut budget = Budget::new(Limits {
+            work: 2,
+            ..Limits::default()
+        })?;
+        let [first, second] = covariance_rows(&empty, [1, 2], &mut budget);
+        assert!(matches!(first, Err(LcPlanError::UnknownPoint)));
+        assert!(matches!(second, Err(LcPlanError::UnknownPoint)));
+        assert_eq!(budget.usage().work, 2);
+        let slots = [41, 57, 73].map(LcPlanSlot::new);
+        for points in [[41, 73], [73, 41], [41, 99]] {
+            let mut budget = Budget::new(Limits::default())?;
+            budget.work(5, super::AT)?;
+            let [first, second] = covariance_rows(&slots, points, &mut budget);
+            assert!(first.is_ok());
+            assert_eq!(second.is_ok(), points[1] != 99);
+            assert_eq!(budget.usage().work, 13);
+        }
+        let mut below = Budget::new(Limits {
+            work: 12,
+            ..Limits::default()
+        })?;
+        below.work(5, super::AT)?;
+        let [first, second] = covariance_rows(&slots, [41, 73], &mut below);
+        assert_eq!(first?, 0);
+        assert!(matches!(second, Err(LcPlanError::Exact(fault))
+            if matches!(fault.kind, FaultKind::Exhausted { budget: BudgetKind::Work, needed: 13, .. })));
+        assert_eq!(below.usage().work, 9);
+
+        let run = || -> Result<(u64, [usize; 2]), Box<dyn std::error::Error>> {
+            let mut budget = Budget::new(Limits::default())?;
+            let [first, second] = covariance_rows(&slots, [41, 73], &mut budget);
+            Ok((budget.usage().work, [first?, second?]))
+        };
+        let disabled =
+            tracing::subscriber::with_default(tracing::subscriber::NoSubscriber::default(), run)?;
+        let seen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let enabled = tracing::subscriber::with_default(Observer(seen.clone()), || {
+            tracing::callsite::rebuild_interest_cache();
+            run()
+        })?;
+        assert_eq!(enabled, disabled);
+        assert!(seen.load(std::sync::atomic::Ordering::Relaxed));
         Ok(())
     }
 }

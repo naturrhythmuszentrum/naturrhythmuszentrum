@@ -18,9 +18,9 @@ use nrz_bindings::{
     readings::algebra::{FaultKind, limits::BudgetKind},
 };
 use nrz_matrix::{
-    LcDrivenStratum, LcSpectralBatchLimits, LcSpectralSchema, LcSpectralStatus, SpectralError,
+    Heap, LcDrivenStratum, LcSpectralBatchLimits, LcSpectralSchema, LcSpectralStatus, SpectralError,
 };
-use nrz_physics::{LcPlan, LcPlanError, LcPlanSlot, LcSlotBinding};
+use nrz_physics::{LcBoundPlan, LcPlan, LcPlanError, LcPlanSlot, LcSlotBinding};
 use nrz_scalar::{ArithmeticContext, LiteralLimits, Scalar};
 use spectral_testing::{Fixture, TestResult};
 
@@ -61,6 +61,39 @@ fn lc_physics_plan_rebinds_autonomous_slots() -> TestResult {
     rebinds::<f64>(&fixture, &plan)
 }
 
+fn check_unmetered_and_empty_energy<P: Scalar + 'static>(
+    bound: &mut LcBoundPlan<P>,
+    heap: &mut Heap,
+    context: &ArithmeticContext,
+    budget: &Budget,
+) -> TestResult {
+    let before_getters = budget.usage().work;
+    assert_eq!(bound.status(7), Some(LcSpectralStatus::Pending));
+    assert_eq!(bound.status(8), None);
+    assert_eq!(budget.usage().work, before_getters);
+    let mut no_energy = Budget::new(Limits {
+        work: 4,
+        ..Limits::default()
+    })?;
+    assert!(matches!(
+        bound.advance_energy(7, heap, context, &mut no_energy),
+        Err(LcPlanError::NoEnergy)
+    ));
+    assert_eq!(no_energy.usage().work, 4);
+    let mut no_energy_below = Budget::new(Limits {
+        work: 3,
+        ..Limits::default()
+    })?;
+    assert!(matches!(
+        bound.advance_energy(7, heap, context, &mut no_energy_below),
+        Err(LcPlanError::Exact(fault)) if matches!(fault.kind, FaultKind::Exhausted {
+            budget: BudgetKind::Work, needed: 4, ..
+        })
+    ));
+    assert_eq!(no_energy_below.usage().work, 3);
+    Ok(())
+}
+
 fn rebinds<P: Scalar + 'static>(fixture: &Fixture, plan: &LcPlan) -> TestResult {
     let context = ArithmeticContext::new()?;
     for (quarter, expected) in [(P::ONE / P::from_u8(4), 8.0), (P::ONE, 4.0)] {
@@ -79,8 +112,7 @@ fn rebinds<P: Scalar + 'static>(fixture: &Fixture, plan: &LcPlan) -> TestResult 
             &mut budget,
         )?;
         assert_eq!(bound.point_keys().collect::<Vec<_>>(), [7, 19]);
-        assert_eq!(bound.status(7), Some(LcSpectralStatus::Pending));
-        assert_eq!(bound.status(8), None);
+        check_unmetered_and_empty_energy(&mut bound, &mut heap, &context, &budget)?;
         assert_eq!(bound.current_covariance_absence(), None);
         assert!(matches!(
             bound.driven_failure(7, LcDrivenStratum::Phase, &mut budget),
@@ -110,16 +142,16 @@ fn rebinds<P: Scalar + 'static>(fixture: &Fixture, plan: &LcPlan) -> TestResult 
             }))
         );
         let mut missing = Budget::new(Limits {
-            work: 1,
+            work: 3,
             ..Limits::default()
         })?;
         assert!(matches!(
             bound.publish_impedance(7, &mut heap, &context, &mut missing),
             Err(LcPlanError::NoImpedance)
         ));
-        assert_eq!(missing.usage().work, 1);
+        assert_eq!(missing.usage().work, 3);
         let mut short = Budget::new(Limits {
-            work: 0,
+            work: 2,
             ..Limits::default()
         })?;
         assert!(matches!(
@@ -335,28 +367,28 @@ fn binding_refusals(fixture: &Fixture, plan: &LcPlan) -> TestResult {
         &mut Budget::new(Limits::default())?,
     )?;
     let mut lookup_exact = Budget::new(Limits {
-        work: 2,
+        work: 3,
         ..Limits::default()
     })?;
     assert!(matches!(
         bound.result(99, &heap, &context, &mut lookup_exact),
         Err(LcPlanError::UnknownPoint)
     ));
-    assert_eq!(lookup_exact.usage().work, 2);
+    assert_eq!(lookup_exact.usage().work, 3);
     let mut lookup_short = Budget::new(Limits {
-        work: 1,
+        work: 2,
         ..Limits::default()
     })?;
     assert!(matches!(
         bound.result(99, &heap, &context, &mut lookup_short),
         Err(LcPlanError::Exact(fault)) if matches!(fault.kind, FaultKind::Exhausted {
             budget: BudgetKind::Work,
-            limit: 1,
-            needed: 2,
+            limit: 2,
+            needed: 3,
             ..
         })
     ));
-    assert_eq!(lookup_short.usage().work, 1);
+    assert_eq!(lookup_short.usage().work, 0);
     let (_, foreign) = fixture.import::<f64>([[0.25, 0.0, 0.0], [0.0625, 0.0, 0.0]])?;
     assert!(matches!(
         plan.bind(

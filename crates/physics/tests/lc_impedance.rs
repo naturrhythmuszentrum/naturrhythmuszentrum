@@ -367,23 +367,23 @@ fn driven<P: Scalar + 'static>(
     }
     bound.execute(&mut heap, &context, &mut allowance)?;
     let mut access_exact = Budget::new(Limits {
-        work: 6,
+        work: 9,
         ..Limits::default()
     })?;
     bound.publish_impedance(9, &mut heap, &context, &mut access_exact)?;
-    assert_eq!(access_exact.usage().work, 6);
+    assert_eq!(access_exact.usage().work, 9);
     let mut access_below = Budget::new(Limits {
-        work: 5,
+        work: 8,
         ..Limits::default()
     })?;
     assert!(matches!(
         bound.publish_impedance(9, &mut heap, &context, &mut access_below),
         Err(LcPlanError::Impedance(cause)) if matches!(cause.as_ref(), LcDrivenError::Resources(fault)
             if matches!(fault.kind, nrz_bindings::readings::algebra::FaultKind::Exhausted {
-                budget: nrz_bindings::readings::algebra::limits::BudgetKind::Work, needed: 6, ..
+                budget: nrz_bindings::readings::algebra::limits::BudgetKind::Work, needed: 9, ..
             }))
     ));
-    assert_eq!(access_below.usage().work, 5);
+    assert_eq!(access_below.usage().work, 8);
     for point in [9, 41, 73] {
         assert_eq!(
             bound.driven_statuses(point).map(|row| row[0]),
