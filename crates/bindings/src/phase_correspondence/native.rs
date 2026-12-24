@@ -102,7 +102,7 @@ fn decode<P: Scalar>(value: P, budget: &mut Budget) -> Result<Rational, PhaseCor
 }
 
 /// Decode both actual endpoints of one outward native interval.
-fn endpoints<P: Scalar>(
+pub(super) fn endpoints<P: Scalar>(
     value: Enclosure<P>,
     budget: &mut Budget,
 ) -> Result<[Rational; 2], PhaseCorrespondenceError> {

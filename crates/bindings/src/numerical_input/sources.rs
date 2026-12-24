@@ -2,7 +2,9 @@
 //! Ordered original-source images authenticate selected readings across graph owners.
 
 use super::CheckedNumericalInput;
-use crate::{AdmissionError, BindingSymbols, readings::ReadingSource};
+use crate::{
+    AdmissionError, BindingSymbols, LcWaveformBinding, NumericalInputNode, readings::ReadingSource,
+};
 use nrz_cas::{
     Cas, Handle, Location,
     limits::{Budget, BudgetKind},
@@ -265,6 +267,24 @@ impl CheckedNumericalInputSources {
         )?;
         self.family_ordinals = attached;
         Ok(())
+    }
+
+    /// Borrow the exact selected graph root and original direct leaf.
+    ///
+    /// The pair retains syntax and source identity, not a live value or bound.
+    /// Composite schedules and rows with more than one source have no direct leaf.
+    #[must_use]
+    pub const fn direct_leaf(&self) -> Option<(&Handle, &LcWaveformBinding)> {
+        if !matches!(self.input.nodes.as_slice(), [NumericalInputNode::Leaf(0)]) {
+            return None;
+        }
+        let [root] = self.roots.as_slice() else {
+            return None;
+        };
+        let [leaf] = self.input.leaves.as_slice() else {
+            return None;
+        };
+        Some((root, leaf))
     }
 
     /// Ordered source-family definition for one original leaf occurrence.

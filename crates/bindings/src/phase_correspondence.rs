@@ -22,6 +22,14 @@ mod native;
 pub use native::{CheckedPhaseNativeRow, PhaseNativeRequest};
 mod input;
 pub use input::{CheckedPhaseInputCorrespondence, PhaseOriginalMap};
+mod cover;
+pub use cover::{CheckedPhasePreparationAuthority, PhaseAuthorityRequest, PhaseAuthorityStore};
+mod support;
+pub use support::{CheckedPhaseSupport, PhaseSupportRequest};
+mod endpoint;
+pub use endpoint::{CheckedPhaseEndpointPair, PhaseEndpointRequest};
+mod preparation;
+pub use preparation::{CheckedPhasePreparation, PhasePreparationRequest, PhasePreparationRow};
 
 /// Resource location for the physical source wrapper.
 const AT: Location = Location::new("bindings phase source correspondence");
@@ -527,12 +535,13 @@ mod tests {
     use std::rc::Rc;
 
     use nrz_cas::domain::{AmbientDomain, ContextDraft, RegionDraft, RegionExpr};
-    use nrz_cas::limits::{Budget, Limits as CasLimits};
+    use nrz_cas::limits::{Budget, BudgetKind, Limits as CasLimits};
     use nrz_cas::proof::{ApplicationDraft, Certificate, DomainContract, Primitive, Statement};
     use nrz_cas::syntax::{AtomicSort, Draft, ExpressionDraft, Field, Operator, Sort};
     use nrz_cas::{
-        Cas, CheckedPhaseChart, Handle, PhaseArgument, PhaseArgumentChart, PhaseChart, PhaseSource,
-        Rational, Reference, check_phase_chart_signs, check_phase_source,
+        Cas, CheckedPhaseChart, FaultKind, Handle, PhaseArgument, PhaseArgumentChart, PhaseChart,
+        PhaseCoverEvidence, PhaseNormalizationEvidence, PhaseSource, PhaseSourceGuards, Rational,
+        Reference, check_phase_chart_signs, check_phase_source,
     };
     use nrz_scalar::{
         ArithmeticContext, Enclosure, Finite, PhaseChartProgram, PhaseCoefficients, PhaseRecipe,
@@ -548,8 +557,11 @@ mod tests {
     };
 
     use super::{
-        CheckedPhaseCorrespondence, CheckedPhaseInputCorrespondence, CheckedPhaseMeaning,
-        PhaseConsumer, PhaseNativeRequest, PhaseOriginalMap, negated_product,
+        CheckedPhaseCorrespondence, CheckedPhaseEndpointPair, CheckedPhaseInputCorrespondence,
+        CheckedPhaseMeaning, CheckedPhasePreparation, CheckedPhasePreparationAuthority,
+        CheckedPhaseSupport, PhaseAuthorityRequest, PhaseAuthorityStore, PhaseConsumer,
+        PhaseCorrespondenceError, PhaseEndpointRequest, PhaseNativeRequest, PhaseOriginalMap,
+        PhasePreparationRequest, PhasePreparationRow, negated_product,
     };
 
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -686,6 +698,21 @@ mod tests {
         )?)
     }
 
+    #[derive(Debug)]
+    struct PhaseAuthorityProofs {
+        root: Handle,
+        domain: Handle,
+        rho: Handle,
+        defined_a: nrz_cas::proof::VerifiedWitness,
+        defined_b: nrz_cas::proof::VerifiedWitness,
+        positive_rho: nrz_cas::proof::VerifiedWitness,
+        equality: nrz_cas::proof::VerifiedWitness,
+        exact_a: nrz_cas::proof::VerifiedWitness,
+        exact_b: nrz_cas::proof::VerifiedWitness,
+        cover: nrz_cas::proof::VerifiedWitness,
+        subset: nrz_cas::proof::VerifiedWitness,
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "the fixture constructs the complete original theorem inventory in one store"
@@ -695,7 +722,11 @@ mod tests {
         context: &Handle,
         a: &Handle,
         b: &Handle,
-    ) -> TestResult<(nrz_cas::proof::VerifiedWitness, CheckedPhaseChart)> {
+    ) -> TestResult<(
+        nrz_cas::proof::VerifiedWitness,
+        CheckedPhaseChart,
+        PhaseAuthorityProofs,
+    )> {
         let header = cas.expression_header(a, &mut budget()?)?;
         let rho = term(
             cas,
@@ -767,6 +798,52 @@ mod tests {
             }],
             &mut budget()?,
         )?;
+        let voltage_literal = term(
+            cas,
+            &header,
+            Operator::Rational(Rational::from_ratio(3, 1, &mut budget()?)?),
+            &[],
+        )?;
+        let product_literal = term(
+            cas,
+            &header,
+            Operator::Rational(Rational::from_ratio(4, 1, &mut budget()?)?),
+            &[],
+        )?;
+        let exact_a = cas.check_proof(
+            &root,
+            &[ApplicationDraft {
+                rule: Primitive::RationalIdentity,
+                context: root.clone(),
+                conclusion: Statement::Equality {
+                    left: a.clone(),
+                    right: voltage_literal,
+                    domain: domain.clone(),
+                    domain_contract: DomainContract::DefinedAndEqual,
+                },
+                premises: Vec::new(),
+                substitutions: Vec::new(),
+                certificate: Certificate::None,
+            }],
+            &mut budget()?,
+        )?;
+        let exact_b = cas.check_proof(
+            &root,
+            &[ApplicationDraft {
+                rule: Primitive::RationalIdentity,
+                context: root.clone(),
+                conclusion: Statement::Equality {
+                    left: b.clone(),
+                    right: product_literal,
+                    domain: domain.clone(),
+                    domain_contract: DomainContract::DefinedAndEqual,
+                },
+                premises: Vec::new(),
+                substitutions: Vec::new(),
+                certificate: Certificate::None,
+            }],
+            &mut budget()?,
+        )?;
         let chart_a = cas.prove_strict_sign(context, a, &mut budget()?)?;
         let source = check_phase_source(
             cas,
@@ -801,6 +878,19 @@ mod tests {
                 superset: domain.clone(),
             },
         )?;
+        let proofs = PhaseAuthorityProofs {
+            root: root.clone(),
+            domain: domain.clone(),
+            rho: rho.clone(),
+            defined_a: defined_a.clone(),
+            defined_b: defined_b.clone(),
+            positive_rho: positive_rho.clone(),
+            equality: equality.clone(),
+            exact_a,
+            exact_b,
+            cover: cover.clone(),
+            subset: subset.clone(),
+        };
         let argument = PhaseArgument {
             source: PhaseSource::RealPair {
                 a: a.clone(),
@@ -828,7 +918,7 @@ mod tests {
             ],
             &mut budget()?,
         )?;
-        Ok((witness, checked_chart))
+        Ok((witness, checked_chart, proofs))
     }
 
     /// Both sealed binary formats bind one actual row and refuse an absent sign.
@@ -915,6 +1005,257 @@ mod tests {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exact and adjacent budgets share one candidate fixture"
+    )]
+    fn prepared_point_format<P: Scalar>(
+        authority: &Rc<CheckedPhasePreparationAuthority>,
+        support: &Rc<CheckedPhaseSupport>,
+        chart: &CheckedPhaseChart,
+        meaning: &CheckedPhaseMeaning,
+        expected_bytes: u64,
+    ) -> TestResult {
+        let arithmetic = ArithmeticContext::new()?;
+        let goals = [P::parse_nearest("0.001").ok_or("pi goal")?];
+        let make_request = || -> TestResult<PhasePreparationRequest<'_, P>> {
+            let native = [
+                Enclosure::singleton(Finite::new(P::from_u8(3))?),
+                Enclosure::singleton(Finite::new(P::from_u8(4))?),
+            ];
+            let endpoint = CheckedPhaseEndpointPair::new(
+                PhaseEndpointRequest {
+                    support: Rc::clone(support),
+                    corner: 0,
+                    native,
+                    discrepancy: [Rational::zero(), Rational::zero()],
+                },
+                &mut native_budget()?,
+            )?;
+            let target = P::parse_nearest("0.01").ok_or("phase target")?;
+            let schedule = PhaseRow {
+                recipe: PhaseRecipe::ADenominator(PhaseShift::None),
+                scale: P::ONE,
+                denominator_floor: P::ONE,
+                ratio_cap: P::from_u8(2),
+                reduced_cap: P::parse_nearest("0.34").ok_or("radius cap")?.next_down(),
+                radius_numerator: 17,
+                radius_denominator: 50,
+                endpoint_error: target,
+                target,
+            };
+            Ok(PhasePreparationRequest {
+                goals: &goals,
+                max_degree: 2,
+                pi_limits: PiLimits {
+                    work: 100_000,
+                    steps: 100,
+                    staged_bytes: 1024,
+                    output_bytes: 4096,
+                },
+                rows: vec![PhasePreparationRow {
+                    chart: chart.clone(),
+                    support: Rc::clone(support),
+                    schedule,
+                    corners: vec![endpoint],
+                    row_sign: None,
+                }],
+            })
+        };
+        let mut measured = native_budget()?;
+        let prepared = CheckedPhasePreparation::new(
+            Rc::clone(authority),
+            make_request()?,
+            &arithmetic,
+            &mut measured,
+        )?;
+        let exact_work = measured.usage().work;
+        assert!(exact_work > 1);
+        assert_eq!(prepared.direct_bytes(), expected_bytes);
+        let mut limits = native_budget()?.limits().clone();
+        limits.work = exact_work;
+        let mut exact = Budget::new(limits.clone())?;
+        CheckedPhasePreparation::new(
+            Rc::clone(authority),
+            make_request()?,
+            &arithmetic,
+            &mut exact,
+        )?;
+        assert_eq!(exact.usage().work, exact_work);
+        limits.work = exact_work - 1;
+        let mut one_below = Budget::new(limits)?;
+        assert!(
+            CheckedPhasePreparation::new(
+                Rc::clone(authority),
+                make_request()?,
+                &arithmetic,
+                &mut one_below,
+            )
+            .is_err()
+        );
+        assert!(one_below.usage().work > 0);
+        assert_eq!(prepared.checked().len(), 1);
+        assert_eq!(prepared.checked()[0].len(), 1);
+        let mut measured_check = native_budget()?;
+        prepared.check_expected(authority, meaning, &arithmetic, &mut measured_check)?;
+        let mut check_limits = native_budget()?.limits().clone();
+        check_limits.work = measured_check.usage().work - 1;
+        assert!(
+            prepared
+                .check_expected(
+                    authority,
+                    meaning,
+                    &arithmetic,
+                    &mut Budget::new(check_limits)?,
+                )
+                .is_err()
+        );
+        let copied = Rc::new(authority.as_ref().clone());
+        assert!(
+            prepared
+                .check_expected(&copied, meaning, &arithmetic, &mut native_budget()?,)
+                .is_err()
+        );
+        Ok(())
+    }
+
+    /// An exact width refusal at one degree still tries the next degree.
+    fn later_candidate_format<P: Scalar>(
+        authority: &Rc<CheckedPhasePreparationAuthority>,
+        support: &Rc<CheckedPhaseSupport>,
+        chart: &CheckedPhaseChart,
+    ) -> TestResult {
+        let arithmetic = ArithmeticContext::new()?;
+        let goals = [P::parse_nearest("0.001").ok_or("pi goal")?];
+        let pi_limits = PiLimits {
+            work: 100_000,
+            steps: 100,
+            staged_bytes: 1024,
+            output_bytes: 4096,
+        };
+        let native = [
+            Enclosure::singleton(Finite::new(P::from_u8(3))?),
+            Enclosure::singleton(Finite::new(P::from_u8(4))?),
+        ];
+        let schedule = |target: P| -> TestResult<PhaseRow<P>> {
+            Ok(PhaseRow {
+                recipe: PhaseRecipe::ADenominator(PhaseShift::None),
+                scale: P::ONE,
+                denominator_floor: P::ONE,
+                ratio_cap: P::from_u8(2),
+                reduced_cap: P::parse_nearest("0.34").ok_or("radius cap")?.next_down(),
+                radius_numerator: 17,
+                radius_denominator: 50,
+                endpoint_error: target,
+                target,
+            })
+        };
+        let mut pi_budget = PiBudget::new(pi_limits);
+        let pi = PiEnclosure::new(Finite::new(goals[0])?, &arithmetic, &mut pi_budget)?;
+        let coefficients = PhaseCoefficients::new(1, &arithmetic)?;
+        let wide = schedule(P::ONE)?;
+        let program =
+            PhaseChartProgram::new(&wide, &coefficients, pi, &arithmetic, &mut pi_budget)?;
+        let value = program.evaluate(native[0], native[1], &arithmetic)?;
+        let target = Enclosure::singleton(value.upper())
+            .sub(Enclosure::singleton(value.lower()), &arithmetic)?
+            .upper()
+            .get();
+        let endpoint = CheckedPhaseEndpointPair::new(
+            PhaseEndpointRequest {
+                support: Rc::clone(support),
+                corner: 0,
+                native,
+                discrepancy: [Rational::zero(), Rational::zero()],
+            },
+            &mut native_budget()?,
+        )?;
+        let prepared = CheckedPhasePreparation::new(
+            Rc::clone(authority),
+            PhasePreparationRequest {
+                goals: &goals,
+                max_degree: 2,
+                pi_limits,
+                rows: vec![PhasePreparationRow {
+                    chart: chart.clone(),
+                    support: Rc::clone(support),
+                    schedule: schedule(target)?,
+                    corners: vec![endpoint],
+                    row_sign: None,
+                }],
+            },
+            &arithmetic,
+            &mut native_budget()?,
+        )?;
+        assert_eq!(prepared.candidate().degree(), 2);
+        Ok(())
+    }
+
+    fn endpoint_boundaries<P: Scalar>(
+        authority: &Rc<CheckedPhasePreparationAuthority>,
+        support: &Rc<CheckedPhaseSupport>,
+        expected_bytes: u64,
+    ) -> TestResult {
+        let native = [
+            Enclosure::singleton(Finite::new(P::from_u8(3))?),
+            Enclosure::singleton(Finite::new(P::from_u8(4))?),
+        ];
+        let request = || PhaseEndpointRequest {
+            support: Rc::clone(support),
+            corner: 0,
+            native,
+            discrepancy: [Rational::zero(), Rational::zero()],
+        };
+        let bytes = u64::try_from(std::mem::size_of::<CheckedPhaseEndpointPair<P>>())?;
+        assert_eq!(bytes, expected_bytes);
+        let mut limits = native_budget()?.limits().clone();
+        limits.output_bytes = bytes;
+        let endpoint = CheckedPhaseEndpointPair::new(request(), &mut Budget::new(limits.clone())?)?;
+        endpoint.check_expected(authority, support, 0, &mut native_budget()?)?;
+        limits.output_bytes = bytes - 1;
+        assert!(matches!(
+            CheckedPhaseEndpointPair::new(request(), &mut Budget::new(limits)?),
+            Err(PhaseCorrespondenceError::Algebra(fault))
+                if matches!(fault.kind, FaultKind::Exhausted {
+                    budget: BudgetKind::OutputBytes, ..
+                })
+        ));
+        let mut staged = native_budget()?.limits().clone();
+        staged.staged_payload_bytes = bytes;
+        CheckedPhaseEndpointPair::new(request(), &mut Budget::new(staged.clone())?)?;
+        staged.staged_payload_bytes = bytes - 1;
+        assert!(matches!(
+            CheckedPhaseEndpointPair::new(request(), &mut Budget::new(staged)?),
+            Err(PhaseCorrespondenceError::Algebra(fault))
+                if matches!(fault.kind, FaultKind::Exhausted {
+                    budget: BudgetKind::StagedPayloadBytes, ..
+                })
+        ));
+        let short = [Enclosure::singleton(Finite::new(P::from_u8(2))?), native[1]];
+        assert!(
+            CheckedPhaseEndpointPair::new(
+                PhaseEndpointRequest {
+                    native: short,
+                    ..request()
+                },
+                &mut native_budget()?
+            )
+            .is_err()
+        );
+        let discrepancy = Rational::from_ratio(1, 1, &mut budget()?)?;
+        assert!(
+            CheckedPhaseEndpointPair::new(
+                PhaseEndpointRequest {
+                    discrepancy: [discrepancy, Rational::zero()],
+                    ..request()
+                },
+                &mut native_budget()?
+            )
+            .is_err()
+        );
+        Ok(())
+    }
+
     /// The original negated product keeps the scale and current in source order.
     /// ´test:unit:phase-consumer-original-product´
     #[expect(
@@ -942,8 +1283,23 @@ mod tests {
             current.clone(),
             voltage.clone(),
         )?;
-        let mut context =
-            Context::with_real_symbols(registry, Limits::default(), &["R", "i0", "other", "v0"])?;
+        let environment = nrz_cas::syntax::Environment {
+            declarations: ["R", "i0", "other", "v0"]
+                .into_iter()
+                .map(|key| nrz_cas::syntax::Declaration {
+                    key: key.into(),
+                    display_name: key.into(),
+                    sort: Sort::Value(AtomicSort::Scalar(Field::Real)),
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let mut context = Context::with_cas_limits(
+            registry,
+            Limits::default(),
+            environment,
+            native_budget()?.limits().clone(),
+        )?;
         for (name, kind, value) in [
             ("R", impedance, 2),
             ("i0", current.clone(), -2),
@@ -983,7 +1339,7 @@ mod tests {
                 )?))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let (witness, chart) = {
+        let (witness, chart, proofs) = {
             let mut cas = context.engine()?;
             phase_theorem(
                 &mut cas,
@@ -1026,12 +1382,198 @@ mod tests {
         )?;
         assert_eq!(bound.angle(), &angle);
         assert_eq!(bound.consumer(), PhaseConsumer::OscillationCandidate);
+        let cover_charts = [chart.clone()];
+        let cover_subsets = [proofs.subset.clone()];
+        let request = PhaseAuthorityRequest {
+            source_guards: PhaseSourceGuards::RealPair {
+                a: &proofs.defined_a,
+                b: &proofs.defined_b,
+            },
+            normalization: PhaseNormalizationEvidence {
+                context: &proofs.root,
+                domain: &proofs.domain,
+                rho: &proofs.rho,
+                positive: &proofs.positive_rho,
+                equality: &proofs.equality,
+            },
+            cover: PhaseCoverEvidence {
+                charts: &cover_charts,
+                cover: &proofs.cover,
+                subsets: &cover_subsets,
+                disjoint: &[],
+            },
+        };
+        let mut measured_authority = native_budget()?;
+        let authority = CheckedPhasePreparationAuthority::new(
+            PhaseAuthorityStore::RealPair(Rc::clone(&owner)),
+            &bound,
+            request,
+            &mut measured_authority,
+        )?;
+        let authority = Rc::new(authority);
+        let support = Rc::new(CheckedPhaseSupport::exact_constants(
+            Rc::clone(&authority),
+            0,
+            [
+                Rational::from_ratio(3, 1, &mut budget()?)?,
+                Rational::from_ratio(4, 1, &mut budget()?)?,
+            ],
+            [proofs.exact_a.clone(), proofs.exact_b.clone()],
+            &mut native_budget()?,
+        )?);
+        support.check_expected(&authority, &mut native_budget()?)?;
+        let copied_authority = Rc::new(authority.as_ref().clone());
+        assert!(
+            support
+                .check_expected(&copied_authority, &mut native_budget()?)
+                .is_err()
+        );
+        let exact_values = [
+            Rational::from_ratio(3, 1, &mut budget()?)?,
+            Rational::from_ratio(4, 1, &mut budget()?)?,
+        ];
+        let wrong_values = [
+            Rational::from_ratio(2, 1, &mut budget()?)?,
+            exact_values[1].clone(),
+        ];
+        assert!(
+            CheckedPhaseSupport::exact_constants(
+                Rc::clone(&authority),
+                0,
+                wrong_values,
+                [proofs.exact_a.clone(), proofs.exact_b.clone()],
+                &mut native_budget()?,
+            )
+            .is_err()
+        );
+        assert!(
+            CheckedPhaseSupport::exact_constants(
+                Rc::clone(&authority),
+                0,
+                exact_values.clone(),
+                [proofs.exact_b.clone(), proofs.exact_a.clone()],
+                &mut native_budget()?,
+            )
+            .is_err()
+        );
+        let mut support_limits = native_budget()?.limits().clone();
+        support_limits.work = 2;
+        assert!(matches!(
+            CheckedPhaseSupport::exact_constants(
+                Rc::clone(&authority),
+                0,
+                exact_values,
+                [proofs.exact_a.clone(), proofs.exact_b.clone()],
+                &mut Budget::new(support_limits)?,
+            ),
+            Err(PhaseCorrespondenceError::Algebra(fault))
+                if matches!(fault.kind, FaultKind::Exhausted {
+                    budget: BudgetKind::Work, ..
+                })
+        ));
+        prepared_point_format::<f32>(&authority, &support, &chart, &bound, 5_024)?;
+        prepared_point_format::<f64>(&authority, &support, &chart, &bound, 5_336)?;
+        later_candidate_format::<f32>(&authority, &support, &chart)?;
+        later_candidate_format::<f64>(&authority, &support, &chart)?;
+        endpoint_boundaries::<f32>(&authority, &support, 176)?;
+        endpoint_boundaries::<f64>(&authority, &support, 192)?;
+        assert!(
+            CheckedPhasePreparationAuthority::new(
+                PhaseAuthorityStore::RealPair(Rc::clone(&owner)),
+                &bound,
+                PhaseAuthorityRequest {
+                    source_guards: PhaseSourceGuards::RealPair {
+                        a: &proofs.defined_b,
+                        b: &proofs.defined_a,
+                    },
+                    ..request
+                },
+                &mut native_budget()?,
+            )
+            .is_err()
+        );
+        assert!(
+            CheckedPhasePreparationAuthority::new(
+                PhaseAuthorityStore::RealPair(Rc::clone(&owner)),
+                &bound,
+                PhaseAuthorityRequest {
+                    normalization: PhaseNormalizationEvidence {
+                        rho: &proofs.root,
+                        ..request.normalization
+                    },
+                    ..request
+                },
+                &mut native_budget()?,
+            )
+            .is_err()
+        );
+        assert!(
+            CheckedPhasePreparationAuthority::new(
+                PhaseAuthorityStore::RealPair(Rc::clone(&owner)),
+                &bound,
+                PhaseAuthorityRequest {
+                    cover: PhaseCoverEvidence {
+                        subsets: &[],
+                        ..request.cover
+                    },
+                    ..request
+                },
+                &mut native_budget()?,
+            )
+            .is_err()
+        );
+        assert!(
+            CheckedPhasePreparationAuthority::new(
+                PhaseAuthorityStore::RealPair(Rc::clone(&owner)),
+                &bound,
+                PhaseAuthorityRequest {
+                    normalization: PhaseNormalizationEvidence {
+                        domain: &proofs.root,
+                        ..request.normalization
+                    },
+                    ..request
+                },
+                &mut native_budget()?,
+            )
+            .is_err()
+        );
+        assert_eq!(authority.cover().charts().len(), 1);
+        let exact_work = measured_authority.usage().work;
+        let mut one_below_limits = native_budget()?.limits().clone();
+        one_below_limits.work = exact_work;
+        let mut exact = Budget::new(one_below_limits.clone())?;
+        CheckedPhasePreparationAuthority::new(
+            PhaseAuthorityStore::RealPair(Rc::clone(&owner)),
+            &bound,
+            request,
+            &mut exact,
+        )?;
+        assert_eq!(exact.usage().work, exact_work);
+        one_below_limits.work = exact_work - 1;
+        let mut one_below = Budget::new(one_below_limits)?;
+        assert!(
+            CheckedPhasePreparationAuthority::new(
+                PhaseAuthorityStore::RealPair(Rc::clone(&owner)),
+                &bound,
+                request,
+                &mut one_below,
+            )
+            .is_err()
+        );
+        assert!(one_below.usage().work > 0);
+        authority.check_expected(&bound, &mut native_budget()?)?;
+
         assert!(bound.oscillation_operands().is_some());
         let (declaration, token) = waveform_pair(&checked, "R")?;
         let joined = bound
             .clone()
             .join_waveform(&cas, &declaration, &token, &mut budget()?)?;
         assert_eq!(joined.consumer(), PhaseConsumer::Oscillation);
+        assert!(
+            authority
+                .check_expected(&joined, &mut native_budget()?)
+                .is_err()
+        );
         let (substituted, substituted_token) = waveform_pair(&checked, "other")?;
         assert!(
             bound
