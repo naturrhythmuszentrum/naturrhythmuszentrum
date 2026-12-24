@@ -15,9 +15,9 @@ use nrz_matrix::{DecisionSnapshotError, Heap, HeapLimits};
 #[test]
 fn lattice_inputs_work_boundaries() -> TestResult {
     for (kind, capture_limits, check_limits) in [
-        (0, [4124, 4123], [114, 113]),
-        (1, [6434, 6433], [178, 177]),
-        (2, [6434, 6433], [178, 177]),
+        (0, [128, 127], [114, 113]),
+        (1, [200, 199], [178, 177]),
+        (2, [200, 199], [178, 177]),
     ] {
         let association = lattice_inputs::association(kind)?;
         let mut heap = Heap::new(HeapLimits::default())?;
@@ -117,7 +117,7 @@ fn lattice_inputs_storage_boundaries() -> TestResult {
             assert_eq!(budget.usage().work, 17);
         } else {
             assert_eq!(result?.retained_payload_bytes(), 6240);
-            assert_eq!(budget.usage().work, 6434);
+            assert_eq!(budget.usage().work, 200);
         }
         assert_eq!(heap.provenance_usage(), records);
     }

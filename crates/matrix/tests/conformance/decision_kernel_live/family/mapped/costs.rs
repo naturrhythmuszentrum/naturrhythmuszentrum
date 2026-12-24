@@ -82,14 +82,14 @@ fn exhausted(fault: &Fault, limit: u64, expected: u64) {
 /// ´claim:matrix:kernel-mapped-family-trace-work-boundary´
 #[test]
 fn kernel_mapped_family_trace_work_boundary() -> TestResult {
-    for work in [351_808, 351_807] {
+    for work in [345_304, 345_303] {
         let mut source = Fixture::new()?;
         let graph = source.source.frame.cas.counts();
         let heap = source.heap.provenance_usage();
         let mut budget = allowance(work)?;
         let limits = budget.limits().clone();
         let result = source.trace(&mut budget);
-        if work == 351_808 {
+        if work == 345_304 {
             let trace = result?;
             assert_eq!(trace.evidence().scalar_usage().work, 1796);
             assert_eq!(trace.retained_payload_bytes(), 10_408);
@@ -98,12 +98,12 @@ fn kernel_mapped_family_trace_work_boundary() -> TestResult {
             let Err(LiveDecisionError::Algebra(fault)) = result else {
                 panic!("trace owner must exhaust before receipt copy");
             };
-            exhausted(&fault, work, 351_808);
+            exhausted(&fault, work, 345_304);
             assert_eq!(fault.location, Location::new("retained kind count"));
             assert!(budget.usage().work >= 17);
         }
         assert_eq!(budget.limits(), &limits);
-        if work != 351_808 {
+        if work != 345_304 {
             assert_eq!(source.source.frame.cas.counts(), graph);
         }
         assert_eq!(source.heap.provenance_usage(), heap);
@@ -154,7 +154,7 @@ fn kernel_mapped_family_selection_work_boundary() -> TestResult {
 /// ´claim:matrix:kernel-mapped-family-preparation-work-boundary´
 #[test]
 fn kernel_mapped_family_preparation_work_boundary() -> TestResult {
-    for work in [7001, 7000] {
+    for work in [1011, 1010] {
         let mut source = Fixture::new()?;
         let trace = source.trace(&mut ledger()?)?;
         let witness = select(&mut source.source, &trace, &mut ledger()?)?;
@@ -169,7 +169,7 @@ fn kernel_mapped_family_preparation_work_boundary() -> TestResult {
             witness,
             &mut budget,
         );
-        if work == 7001 {
+        if work == 1011 {
             result?;
             assert_eq!(budget.usage().work, work);
         } else {
@@ -179,7 +179,7 @@ fn kernel_mapped_family_preparation_work_boundary() -> TestResult {
             let nrz_bindings::DecisionError::Algebra(fault) = *fault else {
                 panic!("native preparation must name Work exhaustion");
             };
-            exhausted(&fault, work, 7001);
+            exhausted(&fault, work, 1011);
             assert!(budget.usage().work >= 17);
         }
         assert_eq!(budget.limits(), &limits);

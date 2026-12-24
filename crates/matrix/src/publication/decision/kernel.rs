@@ -132,7 +132,20 @@ impl Heap {
                 .saturating_add(records::reading_bytes(&frozen))
                 .saturating_add(4096);
             budget.check(BudgetKind::OutputBytes, scratch, AT)?;
-            budget.work(scratch - frozen.retained_payload_bytes(), AT)?;
+            tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+                family = "matrix.publication", operation = "ratio kernel trace",
+                tariff_revision = 1_u64, phase = "storage estimate", action = "metadata-estimate",
+                count = scratch, unit = "bytes", outcome = "completed",
+                complete = true, loss = false);
+            let inputs =
+                u64::try_from(frozen.operands().len()).map_err(|_| LiveDecisionError::Recipe)?;
+            let mapped = u64::try_from(frozen.association().case().source().input_readings().len())
+                .map_err(|_| LiveDecisionError::Recipe)?;
+            let tariff = inputs
+                .checked_add(mapped)
+                .and_then(|value| value.checked_add(1))
+                .ok_or(LiveDecisionError::Recipe)?;
+            budget.work(tariff, AT)?;
             let evidence = budget.with_retained_payload(scratch, AT, |budget| {
                 let (records, scalar_usage) = records::execute(&frozen, order, arithmetic, budget)?;
                 let laws = records::convert(&frozen, order, &records, pi, budget)?;
@@ -198,7 +211,12 @@ impl Heap {
                     ))
                 })?;
                 let (_, supplied) = authority.integer_selection_evidence(&witness, budget)?;
-                budget.work(trace.evidence.original.retained_bytes(), AT)?;
+                budget.work(2, AT)?;
+                tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+                    family = "matrix.publication", operation = "ratio kernel preparation",
+                    tariff_revision = 1_u64, phase = "comparison", action = "contract-equality",
+                    count = 1_u64, unit = "comparisons", outcome = "completed",
+                    complete = true, loss = false);
                 if supplied != trace.evidence.contract() {
                     return Err(LiveDecisionError::Recipe);
                 }

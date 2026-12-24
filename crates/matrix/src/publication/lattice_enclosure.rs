@@ -186,7 +186,8 @@ fn contain<P: Scalar>(
     Ok(result)
 }
 
-/// Original syntax handles carry their source-store identity; names or equal values do not.
+/// Original syntax handles carry source-store identity; names or equal values do not.
+/// Prepay the complete retained candidate inventory before searching.
 fn original_slot<P: Scalar>(
     frozen: &FrozenLatticeInputs<P>,
     target: &DecisionCoordinate,
@@ -201,16 +202,30 @@ fn original_slot<P: Scalar>(
     let original = target
         .checked()
         .map_err(|cause| LiveDecisionError::Admission(Box::new(cause)))?;
+    let count = u64::try_from(frozen.association().operands().len())
+        .map_err(|_| LiveDecisionError::Recipe)?;
+    budget.work(count.checked_add(1).ok_or(LiveDecisionError::Recipe)?, AT)?;
+    let mut compared = 0_usize;
     for (slot, operand) in frozen.association().operands().iter().enumerate() {
-        budget.work(1, AT)?;
+        compared += 1;
         let candidate = operand
             .original()
             .map_err(|cause| LiveDecisionError::Admission(Box::new(cause)))?;
         if candidate.original().syntax == original.original().syntax
             && operand.name() == target.name()
         {
+            tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+                family = "matrix.publication", operation = "lattice original slot",
+                tariff_revision = 1_u64, phase = "lookup", action = "candidate-probe",
+                count = compared, unit = "candidates", outcome = "matched",
+                complete = true, loss = false);
             return Ok(slot);
         }
     }
+    tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+        family = "matrix.publication", operation = "lattice original slot",
+        tariff_revision = 1_u64, phase = "lookup", action = "candidate-probe",
+        count = compared, unit = "candidates", outcome = "missing",
+        complete = true, loss = false);
     Err(LiveDecisionError::Recipe)
 }

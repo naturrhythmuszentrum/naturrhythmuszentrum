@@ -174,9 +174,9 @@ fn lattice_live_widened_undecided() -> TestResult {
     drop(cas);
     retired(&fixture)?;
     assert_eq!(fixture.heap.provenance_usage(), records);
-    assert_eq!(containment, 27_679);
-    assert_eq!(preparation, 157_025);
-    assert_eq!(budget.usage().work, 328_714);
+    assert_eq!(containment, 21_452);
+    assert_eq!(preparation, 150_798);
+    assert_eq!(budget.usage().work, 320_634);
     Ok(())
 }
 

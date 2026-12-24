@@ -41,7 +41,19 @@ impl Heap {
         let LatticeEnclosure::Original(original) = attempt.enclosure() else {
             return Err(LiveDecisionError::Recipe);
         };
-        budget.work(enclosure.original.retained_bytes(), AT)?;
+        let coordinates = u64::try_from(enclosure.original.contract().coordinates.len())
+            .map_err(|_| LiveDecisionError::Recipe)?;
+        budget.work(
+            coordinates
+                .checked_add(1)
+                .ok_or(LiveDecisionError::Recipe)?,
+            AT,
+        )?;
+        tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+            family = "matrix.publication", operation = "lattice attempt selection",
+            tariff_revision = 1_u64, phase = "comparison", action = "contract-equality",
+            count = 1_u64, unit = "comparisons", outcome = "completed",
+            complete = true, loss = false);
         if &original.original != enclosure.original.contract() {
             return Err(LiveDecisionError::Enclosure);
         }

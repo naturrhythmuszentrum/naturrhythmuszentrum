@@ -104,9 +104,9 @@ const fn expected() -> [Costs; 2] {
     [
         Costs {
             kind: 0,
-            capture: 4107,
-            enclosure: 59_601,
-            preparation: 1694,
+            capture: 111,
+            enclosure: 59_604,
+            preparation: 104,
             publication: 225,
             current: 98,
             current_for: 112,
@@ -118,9 +118,9 @@ const fn expected() -> [Costs; 2] {
         },
         Costs {
             kind: 1,
-            capture: 6417,
-            enclosure: 21_326,
-            preparation: 2022,
+            capture: 183,
+            enclosure: 21_333,
+            preparation: 169,
             publication: 289,
             current: 162,
             current_for: 184,

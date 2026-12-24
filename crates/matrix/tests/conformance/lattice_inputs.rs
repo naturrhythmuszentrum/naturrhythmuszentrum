@@ -64,21 +64,21 @@ fn lattice_inputs_costs() -> TestResult {
     for expected in [
         Costs {
             kind: 0,
-            capture: 4107,
+            capture: 111,
             check: 97,
             bytes: 4000,
             operands: 3,
         },
         Costs {
             kind: 1,
-            capture: 6417,
+            capture: 183,
             check: 161,
             bytes: 6240,
             operands: 5,
         },
         Costs {
             kind: 2,
-            capture: 6417,
+            capture: 183,
             check: 161,
             bytes: 6240,
             operands: 5,

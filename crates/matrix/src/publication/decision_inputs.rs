@@ -165,7 +165,7 @@ pub(super) fn snapshot_bytes<P: Scalar, T>(length: usize) -> Result<u64, HeapErr
         .ok_or(HeapError::Capacity)
 }
 
-/// Authenticate all symbols first, then capture the complete ordered native inventory.
+/// Pay the local operand inventory after byte ceilings, then authenticate and capture.
 pub(super) fn capture<P: Scalar + 'static>(
     heap: &Heap,
     inputs: &[ValueBinding<P>],
@@ -183,7 +183,7 @@ pub(super) fn capture<P: Scalar + 'static>(
     budget.check(BudgetKind::MatrixEntries, count, AT)?;
     budget.check(BudgetKind::StagedPayloadBytes, staged, AT)?;
     budget.check(BudgetKind::OutputBytes, bytes, AT)?;
-    budget.work(bytes, AT)?;
+    budget.work(count.checked_add(1).ok_or(HeapError::Capacity)?, AT)?;
     let symbols = inputs.iter().map(ValueBinding::symbols).collect::<Vec<_>>();
     authenticate(&symbols, budget)
         .map_err(|cause| DecisionSnapshotError::Association(Box::new(cause)))?;
@@ -194,6 +194,11 @@ pub(super) fn capture<P: Scalar + 'static>(
     for binding in inputs {
         operands.push(capture_operand(heap, binding, budget)?);
     }
+    tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+        family = "matrix.publication", operation = "decision input capture",
+        tariff_revision = 1_u64, phase = "capture", action = "operand-visit",
+        count = operands.len(), unit = "operands", outcome = "completed",
+        complete = true, loss = false);
     Ok(operands)
 }
 

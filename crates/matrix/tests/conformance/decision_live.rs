@@ -80,13 +80,13 @@ fn decision_live_lc_costs() -> TestResult {
         archived.value(),
         &nrz_bindings::readings::algebra::Rational::from_ratio(3, 1, &mut ledger()?)?
     );
-    assert_eq!(capture, 2952);
+    assert_eq!(capture, 75);
     assert_eq!(admission - selection, 2491);
     assert_eq!(publication - admission, 193);
     assert_eq!(materialization - publication, 125);
     assert_eq!(current - materialization, 66);
-    assert_eq!(materialization, 5_764);
-    assert_eq!(current, 5_830);
+    assert_eq!(materialization, 2_887);
+    assert_eq!(current, 2_953);
     Ok(())
 }
 
@@ -399,12 +399,12 @@ fn decision_live_admission_work_boundaries() -> TestResult {
 
 /// Physical source, case, association and every live stage share the original caller allowance.
 /// ´test:integration:decision-live-complete-lc-work-boundaries´
-/// ´claim:matrix:decision-live-complete-lc-work-boundaries´ Frozen input environments and exact count-sign admission measure complete cumulative LC Work at `108_669` with atomic one-below refusal.
+/// ´claim:matrix:decision-live-complete-lc-work-boundaries´ Frozen input environments and exact count-sign admission measure complete cumulative LC Work at `105_792` with atomic one-below refusal.
 #[test]
 fn decision_live_complete_lc_work_boundaries() -> TestResult {
     // The complete allowance includes 27 first-kind retentions, one cold
     // Machin probe (71 Work), and 17 prior Work on the same ledger.
-    for (work, accepted) in [(108_669, true), (108_668, false)] {
+    for (work, accepted) in [(105_792, true), (105_791, false)] {
         let mut budget = nrz_bindings::Budget::new(nrz_bindings::Limits {
             work,
             ..nrz_bindings::Limits::default()
@@ -435,8 +435,8 @@ fn decision_live_complete_lc_work_boundaries() -> TestResult {
         let result = published.count(&heap, 3, &mut budget);
         if accepted {
             assert_eq!(result?.current(&heap, &mut ledger()?)?.value(), 3);
-            assert_eq!(budget.usage().work, 108_669);
-            assert_eq!(budget.usage().work - 17, 108_652);
+            assert_eq!(budget.usage().work, 105_792);
+            assert_eq!(budget.usage().work - 17, 105_775);
         } else {
             let Err(LiveDecisionError::Admission(error)) = result else {
                 panic!("one-below complete LC Work must refuse");
@@ -514,7 +514,7 @@ fn lattice_live_scalar_baseline() -> TestResult {
     );
     assert_eq!(heap.provenance_usage(), records);
     assert_eq!(originals, 102_888);
-    assert_eq!(captured - originals, 2952);
+    assert_eq!(captured - originals, 75);
     assert_eq!(selected - captured, 3);
     assert_eq!(admitted - selected, 2491);
     assert_eq!(attached - admitted, 193);
@@ -522,7 +522,7 @@ fn lattice_live_scalar_baseline() -> TestResult {
     assert_eq!(current - materialized, 66);
     assert_eq!(retired - current, 34);
     assert_eq!(budget.usage().work - retired, 1);
-    assert_eq!(budget.usage().work, 108_753);
+    assert_eq!(budget.usage().work, 105_876);
     assert_eq!(graph_records.vertices, 36);
     assert_eq!(graph_records.edges, 96);
     assert_eq!(records.records(), 0);
@@ -629,8 +629,8 @@ fn kernel_live_baseline() -> TestResult {
         before
     );
     assert_eq!(heap.provenance_usage(), records);
-    assert_eq!(capture, 2969);
-    assert_eq!(budget.usage().work, 5460);
+    assert_eq!(capture, 92);
+    assert_eq!(budget.usage().work, 2583);
     assert_eq!(before.vertices, 36);
     assert_eq!(before.edges, 96);
     assert_eq!(

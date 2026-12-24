@@ -159,7 +159,7 @@ fn decision_frozen_inputs_costs() -> TestResult {
     heap.check_decision_inputs(&frozen, &mut budget)?;
     assert_eq!(frozen.operands().len(), 2);
     assert_eq!(heap.provenance_usage(), before);
-    assert_eq!(capture, 2952);
+    assert_eq!(capture, 75);
     assert_eq!(budget.usage().work - capture, 65);
     assert_eq!(frozen.retained_payload_bytes(), 2880);
     Ok(())
@@ -196,7 +196,7 @@ fn decision_frozen_inputs_provenance_locality() -> TestResult {
         } else {
             baseline = Some(exact);
         }
-        for (limit, accepted) in [(exact, true), (2951, false)] {
+        for (limit, accepted) in [(exact, true), (74, false)] {
             let mut budget = nrz_bindings::Budget::new(nrz_bindings::Limits {
                 work: limit,
                 ..nrz_bindings::Limits::default()
@@ -216,7 +216,7 @@ fn decision_frozen_inputs_provenance_locality() -> TestResult {
     }
     assert_eq!(usages[1].work() - usages[0].work(), 8 * 3);
     assert_eq!(usages[1].records() - usages[0].records(), 8 * 2);
-    assert_eq!(baseline, Some(2952));
+    assert_eq!(baseline, Some(75));
     Ok(())
 }
 
@@ -269,10 +269,10 @@ fn decision_frozen_inputs_boundaries() -> TestResult {
     let inputs = inputs(&mut heap, &association)?;
     let before = heap.provenance_usage();
     for (work, staged, output, accepted) in [
-        (2969, 2909, 2880, true),
-        (2968, 2909, 2880, false),
-        (2969, 2908, 2880, false),
-        (2969, 2909, 2879, false),
+        (92, 2909, 2880, true),
+        (91, 2909, 2880, false),
+        (92, 2908, 2880, false),
+        (92, 2909, 2879, false),
     ] {
         let mut budget = nrz_bindings::Budget::new(nrz_bindings::Limits {
             work,
@@ -287,7 +287,7 @@ fn decision_frozen_inputs_boundaries() -> TestResult {
         });
         if accepted {
             assert_eq!(result?.operands().len(), 2);
-            assert_eq!(budget.usage().work, 2969);
+            assert_eq!(budget.usage().work, 92);
         } else {
             assert!(matches!(result, Err(DecisionSnapshotError::Resources(_))));
         }
@@ -315,5 +315,57 @@ fn decision_frozen_inputs_boundaries() -> TestResult {
     }
     heap.check_decision_inputs(&frozen, &mut ledger()?)?;
     assert_eq!(heap.provenance_usage(), before);
+    Ok(())
+}
+
+/// Capture emits a layout observation without changing the owner ledger.
+/// ´test:integration:decision-capture-observation-equivalence´
+#[test]
+fn decision_capture_observation_equivalence() -> TestResult {
+    #[derive(Clone)]
+    struct Observer(std::sync::Arc<std::sync::atomic::AtomicBool>);
+    struct Operation(bool);
+    impl tracing::field::Visit for Operation {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0 |=
+                field.name() == "operation" && format!("{value:?}") == "\"decision input capture\"";
+        }
+    }
+    impl tracing::Subscriber for Observer {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            let mut operation = Operation(false);
+            event.record(&mut operation);
+            if event.metadata().name() == "nrz.layout" && operation.0 {
+                self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+    let run = || -> TestResult<(u64, u64)> {
+        let association = association()?;
+        let mut heap = Heap::new(HeapLimits::default())?;
+        let inputs = inputs(&mut heap, &association)?;
+        let mut budget = ledger()?;
+        let frozen = heap.freeze_decision_inputs(&association, &inputs, &mut budget)?;
+        Ok((budget.usage().work, frozen.retained_payload_bytes()))
+    };
+    let seen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let enabled = crate::observer_dispatch::with_observer(Observer(seen.clone()), || {
+        tracing::callsite::rebuild_interest_cache();
+        run()
+    })?;
+    let disabled =
+        crate::observer_dispatch::with_observer(tracing::subscriber::NoSubscriber::default(), run)?;
+    assert!(seen.load(std::sync::atomic::Ordering::Relaxed));
+    assert_eq!(enabled, disabled);
     Ok(())
 }

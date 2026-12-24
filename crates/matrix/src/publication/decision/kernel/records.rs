@@ -294,7 +294,7 @@ fn source<P: Scalar>(
     })
 }
 
-/// Conservative Machin payload ownership, prepaid before cloning any untrusted rational.
+/// Conservative Machin payload ownership reserved before cloning any untrusted rational.
 pub(super) fn pi_bytes(pi: &PiBoundCertificate) -> u64 {
     [&pi.lower, &pi.upper, &pi.sums[0], &pi.sums[1]]
         .into_iter()
@@ -334,7 +334,7 @@ pub(super) fn family_bytes<P: Scalar>(frozen: &FrozenDecisionInputs<P>) -> u64 {
         })
 }
 
-/// Extra actual scalar records and exact map fields are prepaid before execution and cloning.
+/// Extra actual scalar records and exact map fields are reserved before execution and cloning.
 pub(super) fn reading_bytes<P: Scalar>(frozen: &FrozenDecisionInputs<P>) -> u64 {
     frozen
         .association()

@@ -110,9 +110,9 @@ enum Boundary {
 #[test]
 fn lattice_live_attempt_work_boundaries() -> TestResult {
     for (owner, limits) in [
-        (Boundary::Containment, [27_696, 27_695]),
-        (Boundary::Preparation, [157_042, 157_041]),
-        (Boundary::Decision, [328_731, 328_730]),
+        (Boundary::Containment, [21_469, 21_468]),
+        (Boundary::Preparation, [150_815, 150_814]),
+        (Boundary::Decision, [320_651, 320_650]),
     ] {
         for (position, work) in limits.into_iter().enumerate() {
             boundary(owner, work, position == 0)?;

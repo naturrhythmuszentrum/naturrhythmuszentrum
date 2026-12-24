@@ -88,14 +88,14 @@ fn exhausted(fault: &Fault, limit: u64, expected: u64) {
 /// ´claim:matrix:kernel-live-trace-work-boundary´
 #[test]
 fn kernel_live_trace_work_boundary() -> TestResult {
-    for work in [394_235, 394_234] {
+    for work in [389_450, 389_449] {
         let mut source = Fixture::new()?;
         let graph = source.source.frame.cas.counts();
         let heap = source.heap.provenance_usage();
         let mut budget = allowance(work)?;
         let limits = budget.limits().clone();
         let result = source.trace(&mut budget);
-        if work == 394_235 {
+        if work == 389_450 {
             let trace = result?;
             super::records(&trace)?;
             assert_eq!(trace.retained_payload_bytes(), 8320);
@@ -104,12 +104,12 @@ fn kernel_live_trace_work_boundary() -> TestResult {
             let Err(LiveDecisionError::Algebra(fault)) = result else {
                 panic!("trace owner must exhaust before receipt copy");
             };
-            exhausted(&fault, work, 394_235);
+            exhausted(&fault, work, 389_450);
             assert_eq!(fault.location, Location::new("checked scalar records"));
-            assert_eq!(budget.usage().work, 394_233);
+            assert_eq!(budget.usage().work, 389_448);
         }
         assert_eq!(budget.limits(), &limits);
-        if work == 394_235 {
+        if work == 389_450 {
             assert_eq!(
                 source.source.frame.cas.counts().vertices,
                 graph.vertices + 2
@@ -170,7 +170,7 @@ fn kernel_live_selection_work_boundary() -> TestResult {
 /// ´claim:matrix:kernel-live-preparation-work-boundary´
 #[test]
 fn kernel_live_preparation_work_boundary() -> TestResult {
-    for work in [4966, 4965] {
+    for work in [296, 295] {
         let mut source = Fixture::new()?;
         let trace = source.trace(&mut ledger()?)?;
         let witness = select(&mut source.source, &trace, &mut ledger()?)?;
@@ -185,7 +185,7 @@ fn kernel_live_preparation_work_boundary() -> TestResult {
             witness,
             &mut budget,
         );
-        if work == 4966 {
+        if work == 296 {
             result?;
             assert_eq!(budget.usage().work, work);
         } else {
@@ -195,7 +195,7 @@ fn kernel_live_preparation_work_boundary() -> TestResult {
             let nrz_bindings::DecisionError::Algebra(fault) = *fault else {
                 panic!("native preparation must name Work exhaustion");
             };
-            exhausted(&fault, work, 4966);
+            exhausted(&fault, work, 296);
             assert!(budget.usage().work >= 17);
         }
         assert_eq!(budget.limits(), &limits);

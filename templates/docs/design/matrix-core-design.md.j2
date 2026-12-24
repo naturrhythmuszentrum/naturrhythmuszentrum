@@ -503,7 +503,7 @@ The implemented exclusive native binding captures complete value and companion d
 
 **Rule (Implemented original-input snapshot primitive)** · `rule:nrz:matrix-core-decision-frozen-inputs`
 
-The native scalar receiver now matches bindings-designated original value and companion symbols, captures all three numerical channels and their heap versions under one immutable borrow, and rechecks them on a cumulative caller ledger (`[MATRIX-rule:matrix:decision-frozen-inputs]`). The LC capture costs 2,952 Work and 2,880 returned bytes; a current-version check costs 65 Work on the imported-input heap, with independent literal Work and payload refusal boundaries (`[MATRIX-ex:matrix:decision-frozen-input-costs]`). This implements frozen input authentication; the closed quotient admission, publication and descendant-retirement path is implemented by (`rule:nrz:matrix-core-live-decision-publication`).
+The native scalar receiver now matches bindings-designated original value and companion symbols, captures all three numerical channels and their heap versions under one immutable borrow, and rechecks them on a cumulative caller ledger (`[MATRIX-rule:matrix:decision-frozen-inputs]`). The LC capture costs 75 Work and 2,880 returned bytes; a current-version check costs 65 Work on the imported-input heap, with independent literal Work and payload refusal boundaries (`[MATRIX-ex:matrix:decision-frozen-input-costs]`). This implements frozen input authentication; the closed quotient admission, publication and descendant-retirement path is implemented by (`rule:nrz:matrix-core-live-decision-publication`).
 
 **Rule (Implemented closed-quotient live publication)** · `rule:nrz:matrix-core-live-decision-publication`
 
