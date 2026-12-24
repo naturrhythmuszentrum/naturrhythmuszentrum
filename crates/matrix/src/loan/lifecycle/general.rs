@@ -139,6 +139,24 @@ impl OwnedGeneralLoan {
         use nrz_bindings::readings::algebra::Location;
 
         account.authenticate(self.core.identity.account)?;
+        let is_entry = {
+            let records = self
+                .core
+                .bundle
+                .sincos
+                .get()
+                .ok_or(LoanError::WrongLoan)?
+                .records
+                .try_borrow()
+                .map_err(|_| LoanError::WrongLoan)?;
+            matches!(
+                &*records,
+                NativeRecords::Entry32(_) | NativeRecords::Entry64(_)
+            )
+        };
+        if is_entry {
+            return self.evaluate_entry_tile_sincos(context, account);
+        }
         let detached = self.sincos.as_mut().ok_or(LoanError::UnsupportedContract)?;
         let payload = self.core.bundle.sincos.get().ok_or(LoanError::WrongLoan)?;
         let attachment = payload.law.sincos()?;
@@ -191,6 +209,9 @@ impl OwnedGeneralLoan {
             let records = match &mut *record_set {
                 NativeRecords::Binary32(records) => &mut records.outcomes,
                 NativeRecords::Binary64(records) => &mut records.outcomes,
+                NativeRecords::Entry32(_) | NativeRecords::Entry64(_) => {
+                    return Err(LoanError::UnsupportedContract);
+                }
             };
             records[0] = CellOutcome::MissingInput;
             return Ok(());
@@ -481,6 +502,543 @@ impl OwnedGeneralLoan {
         }
     }
 
+    /// Traverse the sealed entry table with one reusable map scratch allocation.
+    /// # Errors
+    /// Refuses a substituted declaration or exhausted Work before any source load.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "both scalar formats share one cell-atomic traversal"
+    )]
+    fn evaluate_entry_tile_sincos(
+        &mut self,
+        context: &ArithmeticContext,
+        account: &mut ExecutionAccount,
+    ) -> Result<(), LoanError> {
+        use crate::loan::retained_sincos::{
+            SincosEndpointPair,
+            critical_image::{self, CriticalImageFailure, Faces, Selection},
+            payload::{CellOutcome, NativeRecords, NativeScratch, PointRecord, RefusalStage},
+            stages,
+        };
+        account.authenticate(self.core.identity.account)?;
+        let detached = self.sincos.as_mut().ok_or(LoanError::WrongLoan)?;
+        let payload = self.core.bundle.sincos.get().ok_or(LoanError::WrongLoan)?;
+        let mut record_set = payload
+            .records
+            .try_borrow_mut()
+            .map_err(|_| LoanError::WrongLoan)?;
+        if matches!(
+            detached.scratch,
+            crate::loan::retained_sincos::payload::NativeScratch::None
+        ) && match &*record_set {
+            crate::loan::retained_sincos::payload::NativeRecords::Entry32(tile) => {
+                tile.records.entries.shape()[0] == 0
+            }
+            crate::loan::retained_sincos::payload::NativeRecords::Entry64(tile) => {
+                tile.records.entries.shape()[0] == 0
+            }
+            _ => false,
+        } {
+            crate::loan::retained_sincos::stages::prepay_evaluation(
+                payload.plan,
+                &mut account.ledger,
+            )?;
+            return Ok(());
+        }
+        macro_rules! traverse {
+            ($float:ty, $scratch:ident, $entry:ident, $endpoint:ident, $evaluate:ident, $guards:ident) => {{
+                let NativeScratch::$scratch(scratch) = &mut detached.scratch else {
+                    return Err(LoanError::WrongLoan);
+                };
+                let NativeRecords::$entry(tile) = &mut *record_set else {
+                    return Err(LoanError::WrongLoan);
+                };
+                let entries = &tile.records.entries;
+                let [cells, components] = entries.shape();
+                let cells = usize::try_from(cells).map_err(|_| LoanError::CountOverflow)?;
+                let components =
+                    usize::try_from(components).map_err(|_| LoanError::CountOverflow)?;
+                let logical = cells
+                    .checked_mul(components)
+                    .ok_or(LoanError::CountOverflow)?;
+                if !Rc::ptr_eq(tile.point.input(), entries)
+                    || tile.records.rows.len()
+                        != logical.checked_add(1).ok_or(LoanError::CountOverflow)?
+                    || tile.native.outcomes.len() != cells
+                    || tile.native.points.len()
+                        != logical.checked_mul(3).ok_or(LoanError::CountOverflow)?
+                    || tile.operations.len() != tile.laws.len()
+                    || self.core.channels.len() != tile.point.outputs().len()
+                    || self.core.declaration.original().len() != tile.point.outputs().len()
+                {
+                    return Err(LoanError::LayoutMismatch);
+                }
+                for (ordinal, (symbol, channel)) in tile
+                    .point
+                    .outputs()
+                    .iter()
+                    .zip(&self.core.channels)
+                    .enumerate()
+                {
+                    let nrz_bindings::ManagedSymbol::Quantity(selected) =
+                        &self.core.declaration.original()[ordinal]
+                    else {
+                        return Err(LoanError::TargetMismatch);
+                    };
+                    if symbol.node() != selected.node()
+                        || !symbol.shares_graph(selected)
+                        || channel.extent.rows() != cells
+                        || channel.extent.columns() != components
+                        || channel.format != Format::of::<$float>()
+                    {
+                        return Err(LoanError::TargetMismatch);
+                    }
+                }
+                for (law, operation) in tile.laws.iter().zip(&tile.operations) {
+                    let attachment = law.sincos()?;
+                    attachment.validate()?;
+                    account.ledger.with_work_phase(
+                        crate::loan::FAMILY,
+                        "sincos tile law authentication",
+                        |budget| operation.authenticate(attachment.law(), budget),
+                    )?;
+                }
+                for index in 0..logical {
+                    let cell = index % cells;
+                    let component = index / cells;
+                    let cell_id = u32::try_from(cell).map_err(|_| LoanError::CountOverflow)?;
+                    let component_id =
+                        u32::try_from(component).map_err(|_| LoanError::CountOverflow)?;
+                    let ordinal = entries
+                        .row_ordinal(cell, component)
+                        .ok_or(LoanError::TargetMismatch)?;
+                    let row = tile
+                        .prepared
+                        .get(ordinal)
+                        .ok_or(LoanError::TargetMismatch)?;
+                    let record = &tile.records.rows[index];
+                    let operation = tile
+                        .operations
+                        .get(record.law_ordinal)
+                        .ok_or(LoanError::TargetMismatch)?;
+                    let end = tile.records.rows[index + 1].dependency_offset;
+                    let count = end
+                        .checked_sub(record.dependency_offset)
+                        .ok_or(LoanError::TargetMismatch)?;
+                    let roles = if record.endpoints.is_some() {
+                        PointRecord::interval(count)
+                    } else {
+                        PointRecord::named(count)
+                    };
+                    let target = tile
+                        .point
+                        .outputs()
+                        .first()
+                        .and_then(|symbol| symbol.named_point_target())
+                        .ok_or(LoanError::TargetMismatch)?;
+                    let support = target
+                        .support_at(cell_id, component_id)
+                        .ok_or(LoanError::TargetMismatch)?;
+                    let interval = matches!(
+                        support,
+                        nrz_bindings::NamedPointSupport::DeclaredInterval {
+                            lower_closed: true,
+                            upper_closed: true,
+                            ..
+                        }
+                    );
+                    if !Rc::ptr_eq(row.entries(), entries)
+                        || row.row_ordinal() != ordinal
+                        || !std::ptr::eq(row.original(), operation.original().as_ref())
+                        || target.witness_row(cell_id, component_id) != Some(ordinal)
+                        || interval != record.endpoints.is_some()
+                        || !tile.native.points[index * 3..][..3].iter().zip(roles).all(
+                            |(point, mut role)| {
+                                role.dependency_start = record.dependency_offset;
+                                role.stratum = tile.native.points[index * 3].stratum;
+                                point.matches_selection(&role)
+                            },
+                        )
+                    {
+                        return Err(LoanError::TargetMismatch);
+                    }
+                }
+                stages::prepay_evaluation(payload.plan, &mut account.ledger)?;
+                let critical_stride = if logical == 0 {
+                    0
+                } else {
+                    tile.native.critical.len() / logical
+                };
+                for cell in 0..cells {
+                    if !bit(&detached.demand, cell) {
+                        continue;
+                    }
+                    if !bit(&detached.ready, cell) {
+                        tile.native.outcomes[cell] = CellOutcome::MissingInput;
+                        continue;
+                    }
+                    tile.native.outcomes[cell] = CellOutcome::Pending;
+                    let mut failure = None;
+                    for component in 0..components {
+                        let index = component * cells + cell;
+                        let ordinal = entries
+                            .row_ordinal(cell, component)
+                            .ok_or(LoanError::TargetMismatch)?;
+                        let row = &tile.prepared[ordinal];
+                        let record = &tile.records.rows[index];
+                        let law = tile.laws[record.law_ordinal].sincos()?.law();
+                        let lowerings = tile
+                            .point
+                            .component_lowerings(component)
+                            .ok_or(LoanError::TargetMismatch)?;
+                        let selection = Selection {
+                            sine: lowerings
+                                .iter()
+                                .any(|lowering| lowering.builtin() == TrigBuiltin::Sine),
+                            cosine: lowerings
+                                .iter()
+                                .any(|lowering| lowering.builtin() == TrigBuiltin::Cosine),
+                        };
+                        let start = record.dependency_offset;
+                        let mut results = [None; 3];
+                        let mut nominal_input = None;
+                        for (point_index, slot) in results.iter_mut().enumerate() {
+                            let literal = match (record.endpoints, point_index) {
+                                (Some(SincosEndpointPair::$endpoint(values)), 0 | 1) => {
+                                    Some(values[point_index])
+                                }
+                                (Some(SincosEndpointPair::$endpoint(_)) | None, _) => None,
+                                _ => return Err(LoanError::WrongLoan),
+                            };
+                            let input = if let Some(value) = literal {
+                                Ok(value)
+                            } else {
+                                row.evaluate_point(context, scratch, |leaf, entry| {
+                                    let dependency = tile
+                                        .records
+                                        .dependencies
+                                        .get(start + leaf)
+                                        .ok_or(crate::NumericalInputFailure::Original)?;
+                                    let load = |selection: crate::loan::ExternalPinSelection| {
+                                        self.core
+                                            .external
+                                            .get(selection.use_ordinal())
+                                            .ok_or(LoanError::TargetMismatch)?
+                                            .read_named_point::<$float>(selection.channel(), entry)
+                                    };
+                                    let value = load(dependency.value)
+                                        .map_err(|_| crate::NumericalInputFailure::Original)?;
+                                    let error = load(dependency.error)
+                                        .map_err(|_| crate::NumericalInputFailure::Original)?;
+                                    Ok((value, error))
+                                })
+                                .map_err(crate::PreparedTrigFailure::from)
+                            };
+                            let output = input.and_then(|input| {
+                                law.$evaluate(tile.native.points[index * 3].stratum, input, context)
+                                    .map(|output| (input, output))
+                            });
+                            let (input, output) = match output {
+                                Ok(value) => value,
+                                Err(error) => {
+                                    let cause = match error {
+                                        crate::PreparedTrigFailure::Native(cause) => Some(cause),
+                                        _ => None,
+                                    };
+                                    failure = Some(CellOutcome::Refused {
+                                        component,
+                                        stage: RefusalStage::Point,
+                                        cause,
+                                        critical_row: None,
+                                    });
+                                    break;
+                                }
+                            };
+                            if point_index == 2 {
+                                nominal_input = Some(input);
+                            }
+                            let point = 3 * index + point_index;
+                            tile.native.points[point].active =
+                                u8::try_from(output.alternatives.iter().flatten().count())
+                                    .map_err(|_| LoanError::CountOverflow)?;
+                            for (alternative, value) in output.alternatives.iter().enumerate() {
+                                tile.native.alternatives[2 * point + alternative] = *value;
+                            }
+                            *slot = Some(output);
+                        }
+                        if failure.is_some() {
+                            break;
+                        }
+                        let input = nominal_input.ok_or(LoanError::WrongLoan)?;
+                        let guards = law.$guards()?;
+                        let (_, rows) = law.critical_support()?;
+                        let lower = results[0].ok_or(LoanError::WrongLoan)?;
+                        let upper = results[1].ok_or(LoanError::WrongLoan)?;
+                        let nominal = results[2].ok_or(LoanError::WrongLoan)?;
+                        let interval_image = if let Some(pair) = record.endpoints {
+                            let SincosEndpointPair::$endpoint([lower_bound, upper_bound]) = pair
+                            else {
+                                return Err(LoanError::WrongLoan);
+                            };
+                            if input.lower().get() < lower_bound.upper().get()
+                                || input.upper().get() > upper_bound.lower().get()
+                            {
+                                failure = Some(CellOutcome::Refused {
+                                    component,
+                                    stage: RefusalStage::Point,
+                                    cause: None,
+                                    critical_row: None,
+                                });
+                                break;
+                            }
+                            let decisions = match critical_image::classify(
+                                rows,
+                                guards,
+                                lower_bound,
+                                upper_bound,
+                                Faces {
+                                    lower_closed: true,
+                                    upper_closed: true,
+                                },
+                                selection,
+                            ) {
+                                Ok(decisions) => decisions,
+                                Err(CriticalImageFailure::UnresolvedMembership { row }) => {
+                                    failure = Some(CellOutcome::Refused {
+                                        component,
+                                        stage: RefusalStage::Critical,
+                                        cause: None,
+                                        critical_row: Some(row),
+                                    });
+                                    break;
+                                }
+                                Err(_) => return Err(LoanError::WrongLoan),
+                            };
+                            for (row, status) in decisions.active().iter().enumerate() {
+                                if let Some(status) = status {
+                                    let critical =
+                                        &mut tile.native.critical[index * critical_stride + row];
+                                    critical.row = row;
+                                    critical.active = true;
+                                    critical.status = *status;
+                                }
+                            }
+                            Some(
+                                critical_image::image(rows, &decisions, lower, upper, selection)
+                                    .map_err(|_| LoanError::WrongLoan)?,
+                            )
+                        } else {
+                            for (row, guard) in guards.iter().take(rows.rows().len()).enumerate() {
+                                let requested = match rows.rows()[row].component() {
+                                    nrz_bindings::readings::algebra::CriticalComponent::Sine => {
+                                        selection.sine
+                                    }
+                                    nrz_bindings::readings::algebra::CriticalComponent::Cosine => {
+                                        selection.cosine
+                                    }
+                                };
+                                if !requested {
+                                    continue;
+                                }
+                                let status = guard
+                                    .as_ref()
+                                    .ok_or(LoanError::WrongLoan)?
+                                    .classify(input, input, true, true);
+                                let critical =
+                                    &mut tile.native.critical[index * critical_stride + row];
+                                critical.row = row;
+                                critical.active = true;
+                                critical.status = status;
+                                if status == SincosCriticalStatus::Unresolved {
+                                    failure = Some(CellOutcome::Refused {
+                                        component,
+                                        stage: RefusalStage::Critical,
+                                        cause: None,
+                                        critical_row: Some(row),
+                                    });
+                                    break;
+                                }
+                            }
+                            None
+                        };
+                        if failure.is_some() {
+                            break;
+                        }
+                        for (function, lowering) in lowerings.iter().enumerate() {
+                            let select = |output: nrz_scalar::SincosOutput<$float>| match lowering
+                                .builtin()
+                            {
+                                TrigBuiltin::Sine => Ok(output.sine),
+                                TrigBuiltin::Cosine => Ok(output.cosine),
+                                TrigBuiltin::Arctangent => Err(LoanError::UnsupportedContract),
+                            };
+                            let (lower, upper) = if let Some(image) = interval_image {
+                                let enclosure = match lowering.builtin() {
+                                    TrigBuiltin::Sine => image.sine,
+                                    TrigBuiltin::Cosine => image.cosine,
+                                    TrigBuiltin::Arctangent => None,
+                                }
+                                .ok_or(LoanError::WrongLoan)?;
+                                (enclosure.lower(), enclosure.upper())
+                            } else {
+                                (select(lower)?.lower(), select(upper)?.upper())
+                            };
+                            let nominal = select(nominal)?;
+                            let a = nominal.lower().get();
+                            let b = nominal.upper().get();
+                            let midpoint = if (b - a).is_finite() {
+                                (b - a).mul_add(0.5 as $float, a)
+                            } else {
+                                b.mul_add(0.5 as $float, a * (0.5 as $float))
+                            };
+                            let values = (|| -> Result<[$float; 5], LoanError> {
+                                let center = Finite::new(midpoint)
+                                    .map_err(|_| LoanError::UnsupportedContract)?;
+                                let image = Enclosure::new(lower.get(), upper.get())
+                                    .map_err(|_| LoanError::UnsupportedContract)?;
+                                let total = image
+                                    .displacement_from(center, context)
+                                    .map_err(|_| LoanError::UnsupportedContract)?;
+                                let error = nominal
+                                    .displacement_from(center, context)
+                                    .map_err(|_| LoanError::UnsupportedContract)?;
+                                let total = if total < error { error } else { total };
+                                Ok([
+                                    center.get(),
+                                    total.get(),
+                                    error.get(),
+                                    lower.get(),
+                                    upper.get(),
+                                ])
+                            })();
+                            let Ok(values) = values else {
+                                failure = Some(CellOutcome::Refused {
+                                    component,
+                                    stage: RefusalStage::Reading,
+                                    cause: None,
+                                    critical_row: None,
+                                });
+                                break;
+                            };
+                            for (role, value) in values.into_iter().enumerate() {
+                                store_entry_named_point(
+                                    &mut self.core.channels[5 * function + role],
+                                    cell,
+                                    component,
+                                    value,
+                                )?;
+                            }
+                        }
+                        if failure.is_some() {
+                            break;
+                        }
+                    }
+                    if let Some(outcome) = failure {
+                        clear_entry_cell(&mut self.core.channels, cell, components);
+                        tile.native.outcomes[cell] = outcome;
+                    } else {
+                        tile.native.outcomes[cell] = CellOutcome::Completed;
+                    }
+                }
+                Ok(())
+            }};
+        }
+        let format = match (&detached.scratch, &*record_set) {
+            (NativeScratch::Binary32(_), NativeRecords::Entry32(_)) => Format::Binary32,
+            (NativeScratch::Binary64(_), NativeRecords::Entry64(_)) => Format::Binary64,
+            _ => return Err(LoanError::WrongLoan),
+        };
+        match format {
+            Format::Binary32 => traverse!(
+                f32,
+                Binary32,
+                Entry32,
+                Binary32,
+                evaluate_entry_endpoint_f32,
+                guards_f32
+            ),
+            Format::Binary64 => traverse!(
+                f64,
+                Binary64,
+                Entry64,
+                Binary64,
+                evaluate_entry_endpoint_f64,
+                guards_f64
+            ),
+        }
+    }
+
+    /// Validate every tile cell's terminal state and joint channel flags.
+    fn validate_entry_cells(&self, account: &mut ExecutionAccount) -> Result<(), LoanError> {
+        use crate::loan::retained_sincos::payload::{CellOutcome, NativeRecords};
+        let Some(detached) = &self.sincos else {
+            return Ok(());
+        };
+        let payload = self.core.bundle.sincos.get().ok_or(LoanError::WrongLoan)?;
+        let records = payload
+            .records
+            .try_borrow()
+            .map_err(|_| LoanError::WrongLoan)?;
+        let outcomes = match &*records {
+            NativeRecords::Entry32(tile) => &tile.native.outcomes,
+            NativeRecords::Entry64(tile) => &tile.native.outcomes,
+            NativeRecords::Binary32(_) | NativeRecords::Binary64(_) => return Ok(()),
+        };
+        account.authenticate(self.core.identity.account)?;
+        let cells = outcomes.len();
+        let channels = self.core.channels.len();
+        let components = self
+            .core
+            .channels
+            .first()
+            .map_or(0, |channel| channel.extent.columns());
+        let visits = cells
+            .checked_add(
+                channels
+                    .checked_mul(cells)
+                    .and_then(|n| n.checked_mul(components))
+                    .ok_or(LoanError::CountOverflow)?,
+            )
+            .ok_or(LoanError::CountOverflow)?;
+        account.ledger.with_work_phase(
+            crate::loan::FAMILY,
+            "sincos tile terminal validation",
+            |budget| {
+                charge(budget, visits)?;
+                if self.core.channels.iter().any(|channel| {
+                    channel.extent.rows() != cells || channel.extent.columns() != components
+                }) {
+                    return Err(LoanError::LayoutMismatch);
+                }
+                for (cell, outcome) in outcomes.iter().enumerate() {
+                    let demand = bit(&detached.demand, cell);
+                    let ready = bit(&detached.ready, cell);
+                    let mut filled = true;
+                    let mut empty = true;
+                    for channel in &self.core.channels {
+                        for component in 0..components {
+                            let present =
+                                bit(&channel.payload.components, cell + cells * component);
+                            filled &= present;
+                            empty &= !present;
+                        }
+                    }
+                    let valid = match outcome {
+                        CellOutcome::Completed => demand && ready && filled,
+                        CellOutcome::NotRequested => !demand && empty,
+                        CellOutcome::MissingInput => demand && !ready && empty,
+                        CellOutcome::Refused { .. } => demand && ready && empty,
+                        CellOutcome::Pending => false,
+                    };
+                    if !valid {
+                        return Err(LoanError::CoverageMismatch);
+                    }
+                }
+                Ok(())
+            },
+        )
+    }
+
     /// Inspect the common Bundle debit rather than maintaining a member inventory.
     #[cfg(test)]
     pub(in crate::loan) fn sincos_debit(
@@ -687,6 +1245,9 @@ impl Heap {
         loan: OwnedGeneralLoan,
         account: &mut ExecutionAccount,
     ) -> GeneralHandbackOutcome {
+        if let Err(error) = loan.validate_entry_cells(account) {
+            return GeneralHandbackOutcome::Repair(error, loan);
+        }
         super::publication::general::handback(self, loan, account)
     }
 
@@ -743,6 +1304,42 @@ fn store_named_point<P: Scalar + 'static>(
     channel.payload.matrix.write(address, value)?;
     set(&mut channel.payload.components, 0, true);
     Ok(())
+}
+
+/// Store one already prepaid tile role at its checked cell and component.
+fn store_entry_named_point<P: Scalar + 'static>(
+    channel: &mut GeneralLoanChannel,
+    cell: usize,
+    component: usize,
+    value: P,
+) -> Result<(), LoanError> {
+    if channel.format != Format::of::<P>()
+        || cell >= channel.extent.rows()
+        || component >= channel.extent.columns()
+    {
+        return Err(LoanError::LayoutMismatch);
+    }
+    let address = channel.layout.components.index(cell, component)?;
+    channel.payload.matrix.write(address, value)?;
+    set(
+        &mut channel.payload.components,
+        cell + channel.extent.rows() * component,
+        true,
+    );
+    Ok(())
+}
+
+/// Clear one failed tile cell's prospective mask across every output role.
+fn clear_entry_cell(channels: &mut [GeneralLoanChannel], cell: usize, components: usize) {
+    for channel in channels {
+        for component in 0..components {
+            set(
+                &mut channel.payload.components,
+                cell + channel.extent.rows() * component,
+                false,
+            );
+        }
+    }
 }
 
 /// Private core width is counted in the native owner reservation.

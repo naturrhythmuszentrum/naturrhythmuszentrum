@@ -13,18 +13,18 @@ use nrz_bindings::readings::{
     CompanionParameters, CompanionReading, CompanionReadingKind, CoordinateFamily, EntryMeaning,
 };
 use nrz_bindings::{
-    BindingSymbols, Budget, CheckedNumericalInput, CheckedNumericalInputSources,
-    CheckedTrigLowering, CompanionKind, Context, Declaration, Evidence, ExponentPolicy, LcQuantity,
-    LcRelation, LcWaveformBinding, LcWaveformDeclaration, LcWaveformDeclarationToken,
-    LcWaveformEmbedding, LcWaveformOccurrence, LcWaveformPosition, LcWaveformRole, Limits,
-    NumericalInputNode, NumericalInputRequest, Rational, ReferenceDefinition, Registry,
-    TrigApplication, TrigBuiltin,
+    BindingSymbols, Budget, CheckedNumericalInput, CheckedNumericalInputEntries,
+    CheckedNumericalInputSources, CheckedTrigLowering, CompanionKind, Context, Declaration,
+    Evidence, ExponentPolicy, LcQuantity, LcRelation, LcWaveformBinding, LcWaveformDeclaration,
+    LcWaveformDeclarationToken, LcWaveformEmbedding, LcWaveformOccurrence, LcWaveformPosition,
+    LcWaveformRole, Limits, NumericalInputEntry, NumericalInputNode, NumericalInputRequest,
+    Rational, ReferenceDefinition, Registry, TrigApplication, TrigBuiltin,
 };
 use nrz_matrix::{
     ExecutionAccount, Heap, HeapLimits, NumericalInputEnvelope, NumericalInputFailure,
-    PreparedPublishedNumericalInput, SincosPreparationSpec,
+    PreparedPublishedEntryRow, PreparedPublishedNumericalInput, SincosPreparationSpec,
 };
-use nrz_scalar::{ArithmeticContext, Enclosure, PiBudget, PiLimits, Scalar};
+use nrz_scalar::{ArithmeticContext, Enclosure, Finite, PiBudget, PiLimits, Scalar};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -232,6 +232,29 @@ fn prepare<P: PublishedFormat>() -> TestResult {
         NumericalInputNode::Leaf(0),
         NumericalInputNode::Mul(0, 1),
     ];
+    let entries = Rc::new(CheckedNumericalInputEntries::new(
+        [1, 1],
+        &owner,
+        &[Rc::clone(&original)],
+        vec![NumericalInputRequest {
+            owner: Rc::clone(&owner),
+            original: Rc::clone(&original),
+            requested: 0,
+            declaration: Rc::clone(&declaration),
+            token: &token,
+            leaves: std::slice::from_ref(&binding),
+            nodes: &nodes,
+        }],
+        &[NumericalInputEntry {
+            cell: 0,
+            component: 0,
+            row: 0,
+        }],
+        &[std::slice::from_ref(&binding)],
+        std::slice::from_ref(&binding.symbols),
+        &[&[0]],
+        &mut budget,
+    )?);
     let semantic = Rc::new(
         CheckedNumericalInput::new(
             NumericalInputRequest {
@@ -261,6 +284,33 @@ fn prepare<P: PublishedFormat>() -> TestResult {
         &arithmetic,
         &mut resources,
     )?;
+    let mut row_budget = Budget::new(Limits::default())?;
+    let row = PreparedPublishedEntryRow::new(
+        Rc::clone(&entries),
+        0,
+        Rc::clone(&original),
+        std::slice::from_ref(&binding),
+        &envelopes,
+        &arithmetic,
+        &mut row_budget,
+    )?;
+    assert!(Rc::ptr_eq(row.entries(), &entries));
+    assert_eq!(row.row_ordinal(), 0);
+    assert_eq!(row.leaves().len(), 1);
+    assert_eq!(row_budget.usage().work, resources.usage().work);
+    assert_eq!(
+        row.direct_bytes(),
+        map.direct_bytes()
+            + u64::try_from(
+                std::mem::size_of::<PreparedPublishedEntryRow<P>>()
+                    - std::mem::size_of::<PreparedPublishedNumericalInput<P>>()
+            )?
+    );
+    let mut scratch = Vec::with_capacity(row.point_scratch_slots()?);
+    let point = row.evaluate_point(&arithmetic, &mut scratch, |_, _| {
+        Ok((P::from_f64_nearest(0.25), P::ZERO))
+    })?;
+    assert!(point.contains(Finite::new(P::from_f64_nearest(0.5))?));
     assert!(std::ptr::eq(map.original(), original.as_ref()));
     assert!(map.coherent_envelope().domain.lower().get() <= P::ZERO);
     assert!(map.coherent_envelope().domain.upper().get() >= P::from_u8(2));

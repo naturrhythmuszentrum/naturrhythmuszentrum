@@ -483,13 +483,28 @@ impl<P: Scalar + 'static> PreparedTrigAllocation<P> {
         endpoint: Enclosure<P>,
         context: &ArithmeticContext,
     ) -> Result<SincosOutput<P>, PreparedTrigFailure> {
+        self.apply_entry_endpoint(0, endpoint, context)
+    }
+
+    /// Apply an authenticated endpoint through its selected prepared stratum.
+    /// # Errors
+    /// Refuses a foreign map, stratum, environment or native target.
+    pub(crate) fn apply_entry_endpoint(
+        &self,
+        stratum: usize,
+        endpoint: Enclosure<P>,
+        context: &ArithmeticContext,
+    ) -> Result<SincosOutput<P>, PreparedTrigFailure> {
         if self.published_map.is_none() || self.input_map.is_some() {
             return Err(PreparedTrigFailure::InputMapMismatch);
         }
-        self.program.admits_input(0, endpoint, context)?;
-        Ok(self
-            .program
-            .evaluate_stratum_prepared(0, endpoint, &self.coefficients, context)?)
+        self.program.admits_input(stratum, endpoint, context)?;
+        Ok(self.program.evaluate_stratum_prepared(
+            stratum,
+            endpoint,
+            &self.coefficients,
+            context,
+        )?)
     }
 
     /// Authenticate a declared closed coherent interval against the frozen support.
@@ -522,6 +537,20 @@ impl<P: Scalar + 'static> PreparedTrigAllocation<P> {
         context: &ArithmeticContext,
         budget: &mut Budget,
     ) -> Result<(), PreparedTrigFailure> {
+        self.check_entry_endpoint_import(0, source, enclosure, context, budget)
+    }
+
+    /// Check an exact endpoint import against one selected frozen stratum.
+    /// # Errors
+    /// Refuses a missing source, foreign stratum or exhausted exact Work.
+    pub(crate) fn check_entry_endpoint_import(
+        &self,
+        stratum: usize,
+        source: &Rational,
+        enclosure: Enclosure<P>,
+        context: &ArithmeticContext,
+        budget: &mut Budget,
+    ) -> Result<(), PreparedTrigFailure> {
         budget.work(1, AT)?;
         let lower = exact(enclosure.lower().get(), budget)?;
         let upper = exact(enclosure.upper().get(), budget)?;
@@ -530,7 +559,7 @@ impl<P: Scalar + 'static> PreparedTrigAllocation<P> {
         {
             return Err(PreparedTrigFailure::InputMapMismatch);
         }
-        self.program.admits_input(0, enclosure, context)?;
+        self.program.admits_input(stratum, enclosure, context)?;
         Ok(())
     }
 
@@ -544,6 +573,50 @@ impl<P: Scalar + 'static> PreparedTrigAllocation<P> {
                 && Rc::ptr_eq(&self.original, point.original())
                 && Rc::ptr_eq(&self.owner, point.owner())
         })
+    }
+
+    /// Accept another sealed row of the same original within a frozen stratum.
+    #[allow(dead_code, reason = "the tile request constructor checks every row")]
+    pub(crate) fn admits_entry_row(
+        &self,
+        row: &crate::PreparedPublishedEntryRow<P>,
+        stratum: usize,
+        context: &ArithmeticContext,
+    ) -> bool {
+        let Some(bounds) = self.program.stratum_bounds(stratum) else {
+            return false;
+        };
+        let point = row.coherent_envelope();
+        std::ptr::eq(self.original.as_ref(), row.original())
+            && context.revision() == self.program.arithmetic_revision()
+            && point.diameter <= bounds.diameter
+            && point.domain.abs().upper().get() <= bounds.magnitude
+    }
+
+    /// Certify one sealed interval row and both exact endpoint imports together.
+    /// # Errors
+    /// Refuses a foreign row, uncovered support, endpoint or exact budget.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the checked row, support and two endpoints are separate evidence"
+    )]
+    pub(crate) fn certify_entry_interval(
+        &self,
+        row: &crate::PreparedPublishedEntryRow<P>,
+        stratum: usize,
+        support: &WaveformSupport,
+        lower: &Rational,
+        upper: &Rational,
+        endpoints: [Enclosure<P>; 2],
+        context: &ArithmeticContext,
+        budget: &mut Budget,
+    ) -> Result<(), PreparedTrigFailure> {
+        if row.leaves().len() != 1 || !self.admits_entry_row(row, stratum, context) {
+            return Err(PreparedTrigFailure::SupportMismatch);
+        }
+        self.check_declared_interval(support, lower, upper, budget)?;
+        self.check_entry_endpoint_import(stratum, lower, endpoints[0], context, budget)?;
+        self.check_entry_endpoint_import(stratum, upper, endpoints[1], context, budget)
     }
 
     /// Authenticate this prepared published map against the request-owned use array.

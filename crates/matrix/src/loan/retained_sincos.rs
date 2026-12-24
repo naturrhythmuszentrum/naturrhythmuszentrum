@@ -59,6 +59,24 @@ pub(in crate::loan) fn validate_named_point_publication(
     components_complete: bool,
     budget: &mut nrz_bindings::Budget,
 ) -> Result<(), LoanError> {
+    let records = payload
+        .records
+        .try_borrow()
+        .map_err(|_| LoanError::WrongLoan)?;
+    match &*records {
+        payload::NativeRecords::Entry32(tile) => {
+            return validate_entry_publication(
+                tile, external, inventory, selected, account, budget,
+            );
+        }
+        payload::NativeRecords::Entry64(tile) => {
+            return validate_entry_publication(
+                tile, external, inventory, selected, account, budget,
+            );
+        }
+        payload::NativeRecords::Binary32(_) | payload::NativeRecords::Binary64(_) => {}
+    }
+    drop(records);
     let operation = payload.operation.as_ref().ok_or(LoanError::WrongLoan)?;
     if operation.named_point().is_none() && operation.interval().is_none() {
         return Err(LoanError::UnsupportedContract);
@@ -100,9 +118,135 @@ pub(in crate::loan) fn validate_named_point_publication(
                     .zip(expected_points)
                     .all(|(point, expected)| point.matches_selection(&expected))
         }
+        payload::NativeRecords::Entry32(_) | payload::NativeRecords::Entry64(_) => false,
     };
     if !completed {
         return Err(LoanError::CoverageMismatch);
+    }
+    Ok(())
+}
+
+/// Recheck every sealed tile association and terminal cell before publication.
+/// # Errors
+/// Refuses a substituted declaration, source, funded law or incomplete cell.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one publication pass authenticates the sealed declaration and all retained rows"
+)]
+fn validate_entry_publication<P: Scalar + 'static>(
+    tile: &payload::EntryTileRetained<P>,
+    external: &[super::GeneralExternalUse],
+    inventory: &nrz_bindings::ManagedInventory,
+    selected: &[nrz_bindings::ManagedSymbol],
+    account: u64,
+    budget: &mut nrz_bindings::Budget,
+) -> Result<(), LoanError> {
+    use nrz_bindings::{ManagedRole, ManagedSymbol, NamedPointRole};
+    let entries = &tile.records.entries;
+    let [cells, components] = entries.shape();
+    let cells = usize::try_from(cells).map_err(|_| LoanError::CountOverflow)?;
+    let components = usize::try_from(components).map_err(|_| LoanError::CountOverflow)?;
+    let logical = cells
+        .checked_mul(components)
+        .ok_or(LoanError::CountOverflow)?;
+    if !Rc::ptr_eq(tile.point.input(), entries)
+        || tile.records.rows.len() != logical.checked_add(1).ok_or(LoanError::CountOverflow)?
+        || tile.native.outcomes.len() != cells
+        || tile.operations.len() != tile.laws.len()
+        || selected.len() != tile.point.outputs().len()
+        || inventory.channels().len() != selected.len()
+    {
+        return Err(LoanError::LayoutMismatch);
+    }
+    let visits = external
+        .len()
+        .checked_add(
+            tile.records
+                .dependencies
+                .len()
+                .checked_mul(2)
+                .ok_or(LoanError::CountOverflow)?,
+        )
+        .and_then(|n| n.checked_add(logical))
+        .and_then(|n| n.checked_add(selected.len()))
+        .ok_or(LoanError::CountOverflow)?;
+    budget.work(
+        u64::try_from(visits).map_err(|_| LoanError::CountOverflow)?,
+        nrz_bindings::readings::algebra::Location::new("sincos tile publication recheck"),
+    )?;
+    for (index, ((expected, actual), channel)) in tile
+        .point
+        .outputs()
+        .iter()
+        .zip(selected)
+        .zip(inventory.channels())
+        .enumerate()
+    {
+        let ManagedSymbol::Quantity(actual) = actual else {
+            return Err(LoanError::TargetMismatch);
+        };
+        let target = actual
+            .named_point_target()
+            .ok_or(LoanError::TargetMismatch)?;
+        let role = match index % 5 {
+            0 => (NamedPointRole::Center, ManagedRole::Value),
+            1 => (NamedPointRole::Total, ManagedRole::DeterministicBound),
+            2 => (NamedPointRole::Error, ManagedRole::NumericalError),
+            3 => (NamedPointRole::Lower, ManagedRole::Value),
+            _ => (NamedPointRole::Upper, ManagedRole::Value),
+        };
+        if expected.node() != actual.node()
+            || !expected.shares_graph(actual)
+            || target.role() != role.0
+            || target.function() != index / 5
+            || channel.role() != role.1
+        {
+            return Err(LoanError::TargetMismatch);
+        }
+    }
+    for (law, operation) in tile.laws.iter().zip(&tile.operations) {
+        let attachment = law.sincos()?;
+        attachment.validate()?;
+        operation.authenticate(attachment.law(), budget)?;
+    }
+    for index in 0..logical {
+        let component = index / cells;
+        let cell = index % cells;
+        let ordinal = entries
+            .row_ordinal(cell, component)
+            .ok_or(LoanError::TargetMismatch)?;
+        let row = tile
+            .prepared
+            .get(ordinal)
+            .ok_or(LoanError::TargetMismatch)?;
+        let record = &tile.records.rows[index];
+        let operation = tile
+            .operations
+            .get(record.law_ordinal)
+            .ok_or(LoanError::TargetMismatch)?;
+        if !std::ptr::eq(row.original(), operation.original().as_ref()) {
+            return Err(LoanError::TargetMismatch);
+        }
+    }
+    let dependency_at = |index: usize| {
+        let start = tile.records.rows.get(index)?.dependency_offset;
+        let end = tile.records.rows.get(index + 1)?.dependency_offset;
+        tile.records.dependencies.get(start..end)
+    };
+    let covered = crate::prepared_numerical_input::preflight_entry_dependencies_indexed(
+        entries,
+        &tile.prepared,
+        logical,
+        dependency_at,
+        external,
+        account,
+    )?;
+    for (cell, outcome) in tile.native.outcomes.iter().enumerate() {
+        if matches!(outcome, payload::CellOutcome::Pending)
+            || (matches!(outcome, payload::CellOutcome::Completed) && !covered[cell])
+        {
+            return Err(LoanError::CoverageMismatch);
+        }
     }
     Ok(())
 }
@@ -480,6 +624,113 @@ impl RetainedSincos {
         Ok((degree, functions, frozen.critical.rows().len()))
     }
 
+    /// Scalar and arithmetic revisions sealed by the funded law.
+    #[allow(
+        dead_code,
+        reason = "the tile request constructor uses this internal law check"
+    )]
+    pub(in crate::loan) fn stage_revisions(&self) -> Result<[u32; 2], LoanError> {
+        Ok(self.frozen()?.seal.revisions)
+    }
+
+    /// Check one sealed row against this law's original and frozen stratum.
+    #[allow(
+        dead_code,
+        reason = "the tile request constructor checks each distinct row"
+    )]
+    pub(in crate::loan) fn admits_entry_row_f32(
+        &self,
+        row: &crate::PreparedPublishedEntryRow<f32>,
+        stratum: usize,
+        context: &ArithmeticContext,
+    ) -> Result<bool, LoanError> {
+        let NativeLaw::Binary32(law) = &self.frozen()?.native else {
+            return Err(LoanError::LayoutMismatch);
+        };
+        Ok(law.admits_entry_row(row, stratum, context))
+    }
+
+    /// Check one binary64 row against this law's frozen stratum.
+    #[allow(
+        dead_code,
+        reason = "the tile request constructor checks each distinct row"
+    )]
+    pub(in crate::loan) fn admits_entry_row_f64(
+        &self,
+        row: &crate::PreparedPublishedEntryRow<f64>,
+        stratum: usize,
+        context: &ArithmeticContext,
+    ) -> Result<bool, LoanError> {
+        let NativeLaw::Binary64(law) = &self.frozen()?.native else {
+            return Err(LoanError::LayoutMismatch);
+        };
+        Ok(law.admits_entry_row(row, stratum, context))
+    }
+
+    /// Certify an exact closed interval on a selected binary32 row.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the row, exact support and endpoint imports are separate evidence"
+    )]
+    pub(in crate::loan) fn certify_entry_interval_f32(
+        &self,
+        row: &crate::PreparedPublishedEntryRow<f32>,
+        stratum: usize,
+        lower: &nrz_bindings::Rational,
+        upper: &nrz_bindings::Rational,
+        endpoints: [Enclosure<f32>; 2],
+        context: &ArithmeticContext,
+        budget: &mut nrz_bindings::Budget,
+    ) -> Result<(), RetainedSincosError> {
+        let frozen = self.frozen()?;
+        let NativeLaw::Binary32(law) = &frozen.native else {
+            return Err(LoanError::LayoutMismatch.into());
+        };
+        law.certify_entry_interval(
+            row,
+            stratum,
+            &frozen.support,
+            lower,
+            upper,
+            endpoints,
+            context,
+            budget,
+        )?;
+        Ok(())
+    }
+
+    /// Certify an exact closed interval on a selected binary64 row.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the row, exact support and endpoint imports are separate evidence"
+    )]
+    pub(in crate::loan) fn certify_entry_interval_f64(
+        &self,
+        row: &crate::PreparedPublishedEntryRow<f64>,
+        stratum: usize,
+        lower: &nrz_bindings::Rational,
+        upper: &nrz_bindings::Rational,
+        endpoints: [Enclosure<f64>; 2],
+        context: &ArithmeticContext,
+        budget: &mut nrz_bindings::Budget,
+    ) -> Result<(), RetainedSincosError> {
+        let frozen = self.frozen()?;
+        let NativeLaw::Binary64(law) = &frozen.native else {
+            return Err(LoanError::LayoutMismatch.into());
+        };
+        law.certify_entry_interval(
+            row,
+            stratum,
+            &frozen.support,
+            lower,
+            upper,
+            endpoints,
+            context,
+            budget,
+        )?;
+        Ok(())
+    }
+
     /// Authenticate the exact published numerical input bound to this funded law use.
     /// # Errors
     /// Refuses a live or absent map, changed source, companion or account.
@@ -635,6 +886,23 @@ impl RetainedSincos {
         law.apply_endpoint(endpoint, context)
     }
 
+    /// Apply a tile endpoint using its authenticated stratum.
+    pub(in crate::loan) fn evaluate_entry_endpoint_f32(
+        &self,
+        stratum: usize,
+        endpoint: Enclosure<f32>,
+        context: &ArithmeticContext,
+    ) -> Result<SincosOutput<f32>, PreparedTrigFailure> {
+        let NativeLaw::Binary32(law) = &self
+            .frozen()
+            .map_err(|_| PreparedTrigFailure::ScheduleMismatch)?
+            .native
+        else {
+            return Err(PreparedTrigFailure::ScheduleMismatch);
+        };
+        law.apply_entry_endpoint(stratum, endpoint, context)
+    }
+
     /// Apply one authenticated preparation-imported binary64 endpoint.
     /// # Errors
     /// Refuses a foreign format or frozen native guard.
@@ -651,6 +919,23 @@ impl RetainedSincos {
             return Err(PreparedTrigFailure::ScheduleMismatch);
         };
         law.apply_endpoint(endpoint, context)
+    }
+
+    /// Apply a tile endpoint using its authenticated stratum.
+    pub(in crate::loan) fn evaluate_entry_endpoint_f64(
+        &self,
+        stratum: usize,
+        endpoint: Enclosure<f64>,
+        context: &ArithmeticContext,
+    ) -> Result<SincosOutput<f64>, PreparedTrigFailure> {
+        let NativeLaw::Binary64(law) = &self
+            .frozen()
+            .map_err(|_| PreparedTrigFailure::ScheduleMismatch)?
+            .native
+        else {
+            return Err(PreparedTrigFailure::ScheduleMismatch);
+        };
+        law.apply_entry_endpoint(stratum, endpoint, context)
     }
 
     /// The exact owner associated with this funded use.

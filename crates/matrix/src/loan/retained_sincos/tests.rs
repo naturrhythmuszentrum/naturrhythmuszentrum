@@ -7,6 +7,8 @@
 //! | [`retained_sincos_general_payload`] | matrix | Both formats reserve native sidecars through the general owner. |
 //! | [`retained_sincos_pair_inventory`] | matrix | Distinct pair factors determine every native sidecar byte and element. |
 //! | [`retained_sincos_stage_allowance`] | matrix | The point and cell tariff pins the bounded native stage in both formats. |
+//! | [`retained_sincos_opposite_extrema`] | matrix | Both formats include interior positive and negative extrema in a closed image. |
+//! | [`published::entry_preflight_tests::distinct_cell_sources`] | matrix | Distinct cell rows retain local coverage and reject mixed source publications. |
 
 use super::{
     Attachment, Binding, NativeGuards, NativeLaw, PreparedSincosOperation, SincosPreparationSpec,
@@ -42,17 +44,7 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 mod published;
 
-fn limits() -> Limits {
-    Limits {
-        work: 4_000_000_000,
-        arithmetic_steps: 40_000_000,
-        component_bits: 32_768,
-        intermediate_bits: 65_536,
-        output_bytes: 4_194_304,
-        staged_payload_bytes: 64_000_000,
-        ..Limits::default()
-    }
-}
+use crate::published_source_testing::limits;
 
 fn exact(value: i64, denominator: u64) -> TestResult<Rational> {
     Ok(Rational::from_ratio(
@@ -101,9 +93,17 @@ fn original_expression(
     )?;
     let expression = Rc::new(context.check(&context.parse("trig:retained:angle", source)?)?);
     let owner = Rc::new(context.freeze()?);
+    let support = support_for(&owner, &expression)?;
+    Ok((owner, expression, support))
+}
+
+fn support_for(
+    owner: &Rc<CheckedDeclarations>,
+    expression: &Rc<CheckedExpression>,
+) -> TestResult<WaveformSupport> {
     let coordinate = nrz_bindings::CheckedTrigLowering::new(
-        &owner,
-        nrz_bindings::TrigApplication::builtin(nrz_bindings::TrigBuiltin::Sine, &expression),
+        owner,
+        nrz_bindings::TrigApplication::builtin(nrz_bindings::TrigBuiltin::Sine, expression),
         &mut Budget::new(limits())?,
     )?
     .coordinate()
@@ -137,7 +137,7 @@ fn original_expression(
             upper: Rational::parse("640/203", &mut pi_terms)?,
         },
     };
-    Ok((owner, expression, support))
+    Ok(support)
 }
 
 /// General admission owns the member arrays under its original Core and Bundle locators.
@@ -1159,6 +1159,96 @@ fn retained_sincos_owner_and_use() -> TestResult {
     let mut foreign = crate::loan::retained_law::RetainedLawAttachment::empty();
     foreign.install_dyadic_power(dyadic);
     assert!(foreign.sincos().is_err());
+    Ok(())
+}
+
+/// A broad closed support includes opposite interior extrema in both formats.
+/// ´test:unit:retained-sincos-opposite-extrema´
+#[test]
+fn retained_sincos_opposite_extrema() -> TestResult {
+    macro_rules! run {
+        ($variant:ident, $format:ident, $evaluate:ident, $float:ty, $goal:expr) => {{
+            let (owner, original, mut support) = original()?;
+            support.intervals = vec![SupportInterval {
+                lower: exact(-4, 1)?,
+                upper: exact(4, 1)?,
+                lower_closed: true,
+                upper_closed: true,
+            }];
+            support.sine = vec![CriticalIndexRange {
+                first: exact(-1, 1)?,
+                last: exact(0, 1)?,
+            }];
+            support.cosine = vec![CriticalIndexRange {
+                first: exact(-1, 1)?,
+                last: exact(1, 1)?,
+            }];
+            let mut heap = Heap::new(HeapLimits::default())?;
+            let mut account = ExecutionAccount::new(Budget::new(limits())?)?;
+            let arithmetic = ArithmeticContext::new()?;
+            let domains = [TrigSourceRow::Represented(TrigNativeDomain {
+                lower: -4.0 as $float,
+                upper: 4.0 as $float,
+            })];
+            let mut pi_budget = PiBudget::new(PiLimits {
+                work: 10_000_000,
+                steps: 100,
+                staged_bytes: 4096,
+                output_bytes: 8192,
+            });
+            let law = heap.prepare_retained_sincos(
+                &owner,
+                &original,
+                support,
+                SincosPreparationSpec::$variant {
+                    pi_goals: &[$goal],
+                    domains: &domains,
+                    max_degree: 12,
+                    sine_target: Some(1.0 as $float),
+                    cosine_target: Some(1.0 as $float),
+                },
+                &mut pi_budget,
+                &arithmetic,
+                &mut account,
+            )?;
+            let lower = Enclosure::new(-4.0 as $float, -4.0 as $float)?;
+            let upper = Enclosure::new(4.0 as $float, 4.0 as $float)?;
+            let NativeGuards::$format(guards) = &law.frozen()?.guards else {
+                return Err("critical guard format".into());
+            };
+            let decisions = super::critical_image::classify(
+                &law.frozen()?.critical,
+                guards,
+                lower,
+                upper,
+                Faces {
+                    lower_closed: true,
+                    upper_closed: true,
+                },
+                Selection {
+                    sine: true,
+                    cosine: true,
+                },
+            )?;
+            let image = super::critical_image::image(
+                &law.frozen()?.critical,
+                &decisions,
+                law.$evaluate(0, -4.0 as $float, &arithmetic)?,
+                law.$evaluate(0, 4.0 as $float, &arithmetic)?,
+                Selection {
+                    sine: true,
+                    cosine: true,
+                },
+            )?;
+            for component in [image.sine, image.cosine] {
+                let enclosure = component.ok_or("missing selected image")?;
+                assert_eq!(enclosure.lower().get(), -1.0 as $float);
+                assert_eq!(enclosure.upper().get(), 1.0 as $float);
+            }
+        }};
+    }
+    run!(Binary32, Binary32, evaluate_f32, f32, 1e-6_f32);
+    run!(Binary64, Binary64, evaluate_f64, f64, 5e-16_f64);
     Ok(())
 }
 

@@ -23,11 +23,123 @@ pub(in crate::loan) struct StagePlan {
     /// Complete request-scoped evaluation prepayment.
     pub(super) evaluation: u64,
     /// Reserved point headers including inactive support slots.
-    pub(super) points: usize,
+    pub(in crate::loan) points: usize,
     /// Reserved quadrant alternative records.
     pub(super) alternatives: usize,
     /// Reserved critical classifications.
     pub(super) critical: usize,
+}
+
+/// One logical entry's frozen map costs and active point-call count.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::loan) struct EntryRowStage {
+    /// Ordered published leaves in the selected row.
+    pub(in crate::loan) leaves: usize,
+    /// One interval call or three named-point calls.
+    pub(in crate::loan) map_calls: usize,
+    /// Frozen Work for one point-map evaluation.
+    pub(in crate::loan) point_work: u64,
+}
+
+/// Counted tile sidecars and the two disjoint prepaid evaluation schedules.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::loan) struct EntryTileStagePlan {
+    /// Existing bounded native stages and point/alternative/critical capacities.
+    pub(in crate::loan) native: StagePlan,
+    /// Maximum ready cells declared by the request.
+    pub(in crate::loan) ready: usize,
+    /// One sentinel plus every logical cell/component row record.
+    pub(in crate::loan) row_records: usize,
+    /// Value/error dependency records across all logical rows.
+    pub(in crate::loan) dependency_records: usize,
+    /// Reused map Work prepaid once per ready cell.
+    pub(in crate::loan) map_evaluation: u64,
+    /// Member initialization excluding general native channel initialization.
+    pub(in crate::loan) initialization: usize,
+}
+
+/// Plan the finite entry table without changing the singleton route's tariff.
+///
+/// `rows` is in logical component-major order, including cells without demand.
+/// The maximum map-call and point-Work costs are intentionally combined before
+/// multiplying by the ready-cell count; unused paths remain prepaid.
+/// # Errors
+/// Refuses inconsistent row counts, unsupported calls or count overflow.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is an independent tile limit"
+)]
+pub(in crate::loan) fn plan_entries(
+    capacity: usize,
+    components: usize,
+    functions: usize,
+    degree: usize,
+    critical_rows: usize,
+    ready: usize,
+    rows: &[EntryRowStage],
+    scalar_bytes: usize,
+) -> Result<EntryTileStagePlan, LoanError> {
+    let logical = capacity
+        .checked_mul(components)
+        .ok_or(LoanError::CountOverflow)?;
+    if rows.len() != logical || rows.iter().any(|row| !matches!(row.map_calls, 1 | 3)) {
+        return Err(LoanError::UnsupportedContract);
+    }
+    let dependency_records = rows.iter().try_fold(0_usize, |sum, row| {
+        sum.checked_add(row.leaves).ok_or(LoanError::CountOverflow)
+    })?;
+    let max_leaves = rows.iter().map(|row| row.leaves).max().unwrap_or(0);
+    let max_calls = rows.iter().map(|row| row.map_calls).max().unwrap_or(0);
+    let max_point_work = rows.iter().map(|row| row.point_work).max().unwrap_or(0);
+    let source_loads = rows.iter().try_fold(0_usize, |maximum, row| {
+        row.leaves
+            .checked_mul(row.map_calls)
+            .and_then(|n| n.checked_mul(2))
+            .map(|loads| maximum.max(loads))
+            .ok_or(LoanError::CountOverflow)
+    })?;
+    let mut native = plan(
+        capacity,
+        components,
+        1,
+        functions,
+        degree,
+        critical_rows,
+        ready,
+        source_loads,
+        max_leaves,
+        scalar_bytes,
+    )?;
+    let map_per_cell = count(components)?
+        .checked_mul(count(max_calls)?)
+        .and_then(|n| n.checked_mul(max_point_work))
+        .ok_or(LoanError::CountOverflow)?;
+    let map_evaluation = count(ready)?
+        .checked_mul(map_per_cell)
+        .ok_or(LoanError::CountOverflow)?;
+    native.evaluation = native
+        .evaluation
+        .checked_add(map_evaluation)
+        .ok_or(LoanError::CountOverflow)?;
+    let row_records = logical.checked_add(1).ok_or(LoanError::CountOverflow)?;
+    let initialization = capacity
+        .div_ceil(64)
+        .checked_mul(2)
+        .and_then(|n| n.checked_add(capacity))
+        .and_then(|n| n.checked_add(native.points))
+        .and_then(|n| n.checked_add(native.alternatives))
+        .and_then(|n| n.checked_add(native.critical))
+        .and_then(|n| n.checked_add(row_records))
+        .and_then(|n| n.checked_add(dependency_records))
+        .ok_or(LoanError::CountOverflow)?;
+    Ok(EntryTileStagePlan {
+        native,
+        ready,
+        row_records,
+        dependency_records,
+        map_evaluation,
+        initialization,
+    })
 }
 
 /// Build all four tariffs and every member capacity before any allocation.
@@ -138,4 +250,57 @@ fn add(left: u64, right: u64) -> Result<u64, LoanError> {
 /// Refuse an unrepresentable count product before any allocation.
 fn mul(left: u64, right: u64) -> Result<u64, LoanError> {
     left.checked_mul(right).ok_or(LoanError::CountOverflow)
+}
+
+#[cfg(test)]
+mod entry_tests {
+    use super::{EntryRowStage, plan, plan_entries};
+
+    #[test]
+    fn tile_counts_and_maximum_prepaid_paths() -> Result<(), crate::loan::LoanError> {
+        let rows = [
+            EntryRowStage {
+                leaves: 1,
+                map_calls: 3,
+                point_work: 7,
+            },
+            EntryRowStage {
+                leaves: 3,
+                map_calls: 1,
+                point_work: 11,
+            },
+            EntryRowStage {
+                leaves: 2,
+                map_calls: 3,
+                point_work: 13,
+            },
+            EntryRowStage {
+                leaves: 1,
+                map_calls: 1,
+                point_work: 5,
+            },
+        ];
+        for width in [4, 8] {
+            let tile = plan_entries(2, 2, 2, 5, 2, 2, &rows, width)?;
+            let native = plan(2, 2, 1, 2, 5, 2, 2, 12, 3, width)?;
+            assert_eq!(tile.native.evaluation, native.evaluation + 156);
+            assert_eq!(tile.native.points, native.points);
+            assert_eq!(tile.native.alternatives, native.alternatives);
+            assert_eq!(tile.native.critical, native.critical);
+            assert_eq!(tile.row_records, 5);
+            assert_eq!(tile.dependency_records, 7);
+            assert_eq!(tile.native.points, 12);
+            assert_eq!(tile.native.alternatives, 24);
+            assert_eq!(tile.native.critical, 8);
+            assert_eq!(tile.map_evaluation, 156);
+            assert_eq!(tile.initialization, 60);
+            let empty = plan_entries(0, 2, 2, 5, 2, 0, &[], width)?;
+            assert_eq!(empty.row_records, 1);
+            assert_eq!(empty.dependency_records, 0);
+            assert_eq!(empty.native.points, 0);
+            assert_eq!(empty.map_evaluation, 0);
+            assert_eq!(empty.initialization, 1);
+        }
+        Ok(())
+    }
 }

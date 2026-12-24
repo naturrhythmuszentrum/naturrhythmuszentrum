@@ -1,12 +1,33 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Flat, admitted native records for one masked sine/cosine result.
 
-use super::{PreparedSincosOperation, RetainedSincos, stages::StagePlan};
+use super::{
+    PreparedSincosOperation, RetainedSincos, SincosEndpointPair,
+    stages::{EntryRowStage, EntryTileStagePlan, StagePlan},
+};
 use crate::{
+    PreparedPublishedEntryRow,
     loan::{LoanError, preparation::Preparation},
     storage::Format,
 };
+use nrz_bindings::{
+    Budget, CheckedNumericalInputEntries, CheckedSincosNamedPointEntries, ManagedInventory,
+    ManagedRole, ManagedSymbol, NamedPointRole,
+};
 use nrz_scalar::{Enclosure, Scalar, SincosAlternative, SincosCriticalStatus, SincosFailure};
+use std::rc::Rc;
+
+/// Preserve exact budget refusals while reducing a foreign row to mismatch.
+fn entry_certification_error(error: super::RetainedSincosError) -> LoanError {
+    match error {
+        super::RetainedSincosError::Exact(fault)
+        | super::RetainedSincosError::Prepared(crate::PreparedTrigFailure::Exact(fault)) => {
+            LoanError::Budget(fault)
+        }
+        super::RetainedSincosError::Ownership(error) => error,
+        _ => LoanError::TargetMismatch,
+    }
+}
 
 /// One checked published value/error dependency of the named point.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -15,6 +36,244 @@ pub(crate) struct SincosPublishedDependency {
     pub(crate) value: crate::loan::ExternalPinSelection,
     /// External use and channel for the witness leaf's numerical error.
     pub(crate) error: crate::loan::ExternalPinSelection,
+}
+
+/// One logical cell/component row and its next dependency offset.
+#[allow(dead_code, reason = "only a tile request constructs these rows")]
+#[derive(Clone, Copy, Debug)]
+pub(in crate::loan) struct EntryRowRecord {
+    /// First value/error pair in the flat dependency table.
+    pub(in crate::loan) dependency_offset: usize,
+    /// Funded component law named by this row.
+    pub(in crate::loan) law_ordinal: usize,
+    /// Exact imported bounds for a conditional interval row.
+    pub(in crate::loan) endpoints: Option<SincosEndpointPair>,
+}
+
+/// Original tile selections move into flat retained records without another copy.
+#[allow(dead_code, reason = "only a tile request constructs these records")]
+#[derive(Debug)]
+pub(in crate::loan) struct EntryTileRecords {
+    /// Shared sealed table for all logical rows and output roles.
+    pub(in crate::loan) entries: Rc<CheckedNumericalInputEntries>,
+    /// Logical rows plus the final dependency-offset sentinel.
+    pub(in crate::loan) rows: Vec<EntryRowRecord>,
+    /// Ordered value/error pairs for every logical row, including inactive cells.
+    pub(in crate::loan) dependencies: Vec<SincosPublishedDependency>,
+    /// Three roles per logical entry; moved into the native point records.
+    pub(in crate::loan) points: Vec<PointRecord>,
+}
+
+/// Distinct frozen rows share one scalar representation across the tile.
+#[allow(
+    dead_code,
+    reason = "the tile admission borrows these rows before moving them"
+)]
+#[derive(Debug)]
+pub(in crate::loan) enum EntryPreparedRows {
+    /// Binary32 source schedules.
+    Binary32(Vec<PreparedPublishedEntryRow<f32>>),
+    /// Binary64 source schedules.
+    Binary64(Vec<PreparedPublishedEntryRow<f64>>),
+}
+
+/// Admission-owned tile authority before the fallible common reservation.
+#[allow(
+    dead_code,
+    reason = "the tile admission moves this authority into its records"
+)]
+#[derive(Debug)]
+pub(in crate::loan) struct EntryTileRequest {
+    /// Shared checked output declaration and role symbols.
+    pub(in crate::loan) point: Rc<CheckedSincosNamedPointEntries>,
+    /// Flat logical rows, dependencies and moved point selections.
+    pub(in crate::loan) records: EntryTileRecords,
+    /// Distinct source schedules, indexed by checked row ordinal.
+    pub(in crate::loan) prepared: EntryPreparedRows,
+    /// Extra funded laws after the first law in the common member field.
+    pub(in crate::loan) laws: Vec<RetainedSincos>,
+    /// Checked original pair for each extra funded law.
+    pub(in crate::loan) operations: Vec<PreparedSincosOperation>,
+    /// Exact tile capacities and separate map prepayment.
+    pub(in crate::loan) plan: EntryTileStagePlan,
+}
+
+impl EntryTileRequest {
+    /// Direct retained tile bytes beyond the common singleton shell and sidecars.
+    fn retained_bytes(&self) -> Result<usize, LoanError> {
+        fn typed<P: Scalar + 'static>(
+            tile: &EntryTileRequest,
+            rows: &[PreparedPublishedEntryRow<P>],
+            row_capacity: usize,
+        ) -> Result<usize, LoanError> {
+            let backing = rows.iter().try_fold(0_usize, |sum, row| {
+                let direct =
+                    usize::try_from(row.direct_bytes()).map_err(|_| LoanError::ByteOverflow)?;
+                sum.checked_add(
+                    direct
+                        .checked_sub(size_of::<PreparedPublishedEntryRow<P>>())
+                        .ok_or(LoanError::ByteOverflow)?,
+                )
+                .ok_or(LoanError::ByteOverflow)
+            })?;
+            size_of::<EntryTileRetained<P>>()
+                .checked_add(
+                    row_capacity
+                        .checked_mul(size_of::<PreparedPublishedEntryRow<P>>())
+                        .ok_or(LoanError::ByteOverflow)?,
+                )
+                .and_then(|n| n.checked_add(backing))
+                .and_then(|n| {
+                    n.checked_add(
+                        tile.records
+                            .rows
+                            .capacity()
+                            .checked_mul(size_of::<EntryRowRecord>())?,
+                    )
+                })
+                .and_then(|n| {
+                    n.checked_add(
+                        tile.records
+                            .dependencies
+                            .capacity()
+                            .checked_mul(size_of::<SincosPublishedDependency>())?,
+                    )
+                })
+                .and_then(|n| {
+                    n.checked_add(
+                        tile.records
+                            .points
+                            .capacity()
+                            .checked_sub(tile.plan.native.points)?
+                            .checked_mul(size_of::<PointRecord>())?,
+                    )
+                })
+                .and_then(|n| {
+                    n.checked_add(
+                        tile.laws
+                            .capacity()
+                            .checked_add(1)?
+                            .checked_mul(size_of::<
+                                crate::loan::retained_law::RetainedLawAttachment,
+                            >())?,
+                    )
+                })
+                .and_then(|n| {
+                    n.checked_add(
+                        tile.operations
+                            .capacity()
+                            .checked_add(1)?
+                            .checked_mul(size_of::<PreparedSincosOperation>())?,
+                    )
+                })
+                .ok_or(LoanError::ByteOverflow)
+        }
+        match &self.prepared {
+            EntryPreparedRows::Binary32(rows) => typed(self, rows, rows.capacity()),
+            EntryPreparedRows::Binary64(rows) => typed(self, rows, rows.capacity()),
+        }
+    }
+
+    /// Cleanup entitlements for allocations moved into the tile variant.
+    fn allocations(&self) -> usize {
+        // The tile box and the law and operation vectors always exist.
+        3 + usize::from(self.records.rows.capacity() != 0)
+            + usize::from(self.records.dependencies.capacity() != 0)
+            + usize::from(self.prepared.capacity() != 0)
+    }
+}
+
+impl EntryPreparedRows {
+    /// Allocated distinct-row slots retained by this format.
+    pub(in crate::loan) const fn capacity(&self) -> usize {
+        match self {
+            Self::Binary32(rows) => rows.capacity(),
+            Self::Binary64(rows) => rows.capacity(),
+        }
+    }
+}
+
+#[allow(
+    dead_code,
+    reason = "the tile admission calls this after its preflight"
+)]
+impl EntryTileRecords {
+    /// Check the complete table layout before the native resource reservation.
+    /// # Errors
+    /// Refuses a foreign row count, dependency offset, role or law ordinal.
+    pub(in crate::loan) fn new(
+        entries: Rc<CheckedNumericalInputEntries>,
+        law_ordinals: &[usize],
+        endpoints: &[Option<SincosEndpointPair>],
+        dependencies: Vec<SincosPublishedDependency>,
+        points: Vec<PointRecord>,
+        laws: usize,
+    ) -> Result<Self, LoanError> {
+        let [cells, components] = entries.shape();
+        let cells = usize::try_from(cells).map_err(|_| LoanError::CountOverflow)?;
+        let components = usize::try_from(components).map_err(|_| LoanError::CountOverflow)?;
+        let logical = cells
+            .checked_mul(components)
+            .ok_or(LoanError::CountOverflow)?;
+        if components == 0
+            || law_ordinals.len() != logical
+            || endpoints.len() != logical
+            || points.len() != logical.checked_mul(3).ok_or(LoanError::CountOverflow)?
+        {
+            return Err(LoanError::LayoutMismatch);
+        }
+        let mut rows =
+            crate::loan::vector(logical.checked_add(1).ok_or(LoanError::CountOverflow)?)?;
+        let mut offset = 0_usize;
+        for component in 0..components {
+            for cell in 0..cells {
+                let index = component * cells + cell;
+                let ordinal = entries
+                    .row_ordinal(cell, component)
+                    .ok_or(LoanError::TargetMismatch)?;
+                let source = entries
+                    .distinct_row(ordinal)
+                    .ok_or(LoanError::TargetMismatch)?;
+                let count = source.source_count();
+                let law_ordinal = law_ordinals[index];
+                if law_ordinal >= laws || law_ordinal != law_ordinals[component * cells] {
+                    return Err(LoanError::TargetMismatch);
+                }
+                let expected = if endpoints[index].is_some() {
+                    PointRecord::interval(count)
+                } else {
+                    PointRecord::named(count)
+                };
+                for (actual, mut role) in points[index * 3..][..3].iter().zip(expected) {
+                    role.dependency_start = offset;
+                    role.stratum = points[index * 3].stratum;
+                    if !actual.matches_selection(&role) || actual.active != 0 {
+                        return Err(LoanError::TargetMismatch);
+                    }
+                }
+                rows.push(EntryRowRecord {
+                    dependency_offset: offset,
+                    law_ordinal,
+                    endpoints: endpoints[index],
+                });
+                offset = offset.checked_add(count).ok_or(LoanError::CountOverflow)?;
+            }
+        }
+        if offset != dependencies.len() {
+            return Err(LoanError::LayoutMismatch);
+        }
+        rows.push(EntryRowRecord {
+            dependency_offset: offset,
+            law_ordinal: 0,
+            endpoints: None,
+        });
+        Ok(Self {
+            entries,
+            rows,
+            dependencies,
+            points,
+        })
+    }
 }
 
 /// Stage at which a selected cell first refused numerical evaluation.
@@ -176,6 +435,27 @@ pub(in crate::loan) enum NativeRecords {
     Binary32(Retained<f32>),
     /// Binary64 sidecars.
     Binary64(Retained<f64>),
+    /// Boxed binary32 tile tables and sidecars.
+    Entry32(Box<EntryTileRetained<f32>>),
+    /// Boxed binary64 tile tables and sidecars.
+    Entry64(Box<EntryTileRetained<f64>>),
+}
+
+/// Boxed tile metadata keeps the singleton native-record shell size stable.
+#[derive(Debug)]
+pub(in crate::loan) struct EntryTileRetained<P: Scalar> {
+    /// Native sidecars with the moved request point vector.
+    pub(in crate::loan) native: Retained<P>,
+    /// Shared checked output declaration.
+    pub(in crate::loan) point: Rc<CheckedSincosNamedPointEntries>,
+    /// Flat logical rows and dependency records.
+    pub(in crate::loan) records: EntryTileRecords,
+    /// Distinct source schedules.
+    pub(in crate::loan) prepared: Vec<PreparedPublishedEntryRow<P>>,
+    /// Ordered funded law-use attachments.
+    pub(in crate::loan) laws: Vec<crate::loan::retained_law::RetainedLawAttachment>,
+    /// Sealed original and binding pair per law.
+    pub(in crate::loan) operations: Vec<PreparedSincosOperation>,
 }
 
 /// A checked use and all native result records travel in the same Bundle debit.
@@ -218,6 +498,8 @@ pub(in crate::loan) struct MemberRequest {
     pub(in crate::loan) mapped: Vec<crate::PublishedNumericalLeaf>,
     /// Exclusive direct member dependencies for the named point.
     pub(in crate::loan) dependencies: Vec<SincosPublishedDependency>,
+    /// Entry-tile mode; absent on every existing singleton route.
+    pub(in crate::loan) tile: Option<Box<EntryTileRequest>>,
 }
 
 /// Disjoint addition to the general owner's one common resource permit.
@@ -238,6 +520,114 @@ pub(in crate::loan) struct MemberInventory {
 }
 
 impl MemberRequest {
+    /// Charge and authenticate every declared tile row before resource planning.
+    /// # Errors
+    /// Refuses a foreign role, source, account or dependency with spent Work.
+    pub(in crate::loan) fn preflight_entries(
+        &self,
+        inventory: &ManagedInventory,
+        selected: &[ManagedSymbol],
+        uses: &[crate::loan::GeneralInputUse],
+        account: u64,
+        budget: &mut Budget,
+    ) -> Result<Vec<bool>, LoanError> {
+        let tile = self.tile.as_ref().ok_or(LoanError::UnsupportedContract)?;
+        let logical = tile
+            .records
+            .rows
+            .len()
+            .checked_sub(1)
+            .ok_or(LoanError::LayoutMismatch)?;
+        let visits = uses
+            .len()
+            .checked_add(
+                tile.records
+                    .dependencies
+                    .len()
+                    .checked_mul(2)
+                    .ok_or(LoanError::CountOverflow)?,
+            )
+            .and_then(|n| n.checked_add(tile.records.points.len()))
+            .and_then(|n| n.checked_add(logical))
+            .and_then(|n| n.checked_add(selected.len()))
+            .ok_or(LoanError::CountOverflow)?;
+        budget.work(
+            u64::try_from(visits).map_err(|_| LoanError::CountOverflow)?,
+            nrz_bindings::readings::algebra::Location::new("sincos entry tile preflight"),
+        )?;
+        let shape = tile.records.entries.shape();
+        if !Rc::ptr_eq(tile.point.input(), &tile.records.entries)
+            || usize::try_from(shape[0]).map_err(|_| LoanError::CountOverflow)? != self.capacity
+            || usize::try_from(shape[1]).map_err(|_| LoanError::CountOverflow)? != self.components
+        {
+            return Err(LoanError::LayoutMismatch);
+        }
+        if tile.point.outputs().len() != selected.len()
+            || inventory.channels().len() != selected.len()
+        {
+            return Err(LoanError::LayoutMismatch);
+        }
+        for (index, ((expected, actual), channel)) in tile
+            .point
+            .outputs()
+            .iter()
+            .zip(selected)
+            .zip(inventory.channels())
+            .enumerate()
+        {
+            let ManagedSymbol::Quantity(actual) = actual else {
+                return Err(LoanError::TargetMismatch);
+            };
+            let target = actual
+                .named_point_target()
+                .ok_or(LoanError::TargetMismatch)?;
+            let role = match index % 5 {
+                0 => (NamedPointRole::Center, ManagedRole::Value),
+                1 => (NamedPointRole::Total, ManagedRole::DeterministicBound),
+                2 => (NamedPointRole::Error, ManagedRole::NumericalError),
+                3 => (NamedPointRole::Lower, ManagedRole::Value),
+                _ => (NamedPointRole::Upper, ManagedRole::Value),
+            };
+            if expected.node() != actual.node()
+                || !expected.shares_graph(actual)
+                || target.role() != role.0
+                || target.function() != index / 5
+                || channel.role() != role.1
+            {
+                return Err(LoanError::TargetMismatch);
+            }
+        }
+        let entries = &tile.records.entries;
+        let dependencies = &tile.records.dependencies;
+        let offsets = &tile.records.rows;
+        let dependency_at = |index: usize| {
+            let start = offsets.get(index)?.dependency_offset;
+            let end = offsets.get(index + 1)?.dependency_offset;
+            dependencies.get(start..end)
+        };
+        match &tile.prepared {
+            EntryPreparedRows::Binary32(rows) => {
+                crate::prepared_numerical_input::preflight_entry_dependencies_indexed(
+                    entries,
+                    rows,
+                    logical,
+                    dependency_at,
+                    uses,
+                    account,
+                )
+            }
+            EntryPreparedRows::Binary64(rows) => {
+                crate::prepared_numerical_input::preflight_entry_dependencies_indexed(
+                    entries,
+                    rows,
+                    logical,
+                    dependency_at,
+                    uses,
+                    account,
+                )
+            }
+        }
+    }
     /// Seal member counts to the retained law and its native scalar partition.
     /// # Errors
     /// Refuses a foreign law format or any count outside the finite stage schedule.
@@ -294,6 +684,7 @@ impl MemberRequest {
             mapped,
             dependencies: Vec::new(),
             scratch_slots: 0,
+            tile: None,
         })
     }
 
@@ -348,6 +739,210 @@ impl MemberRequest {
         Ok(self)
     }
 
+    /// Attach all logical entry rows and distinct additional funded laws.
+    /// # Errors
+    /// Refuses a foreign table, format, law revision, row order or capacity.
+    #[expect(clippy::too_many_arguments, reason = "the checked owners are separate")]
+    #[expect(clippy::too_many_lines, reason = "all tile counts precede admission")]
+    #[allow(
+        dead_code,
+        reason = "the checked tile request is constructed by its application caller"
+    )]
+    pub(in crate::loan) fn with_entries(
+        mut self,
+        point: Rc<CheckedSincosNamedPointEntries>,
+        records: EntryTileRecords,
+        prepared: EntryPreparedRows,
+        laws: Vec<RetainedSincos>,
+        operations: Vec<PreparedSincosOperation>,
+        ready: usize,
+        context: &nrz_scalar::ArithmeticContext,
+        budget: &mut nrz_bindings::Budget,
+    ) -> Result<Self, LoanError> {
+        let entries = &records.entries;
+        let shape = entries.shape();
+        let cells = usize::try_from(shape[0]).map_err(|_| LoanError::CountOverflow)?;
+        let components = usize::try_from(shape[1]).map_err(|_| LoanError::CountOverflow)?;
+        if self.tile.is_some()
+            || !self.dependencies.is_empty()
+            || !self.mapped.is_empty()
+            || !Rc::ptr_eq(point.input(), entries)
+            || cells != self.capacity
+            || components != self.components
+            || operations.len() != laws.len()
+            || records.rows.len()
+                != cells
+                    .checked_mul(components)
+                    .and_then(|n| n.checked_add(1))
+                    .ok_or(LoanError::CountOverflow)?
+        {
+            return Err(LoanError::LayoutMismatch);
+        }
+        budget.work(
+            1,
+            nrz_bindings::readings::algebra::Location::new("sincos entry tile request"),
+        )?;
+        let (_, functions, _) = self.law.stage_shape()?;
+        let revisions = self.law.stage_revisions()?;
+        let mut degree = 0_usize;
+        let mut critical_rows = 0_usize;
+        for law in std::iter::once(&self.law).chain(&laws) {
+            let (law_degree, law_functions, law_critical) = law.stage_shape()?;
+            if law.format()? != self.law.format()?
+                || law.stage_revisions()? != revisions
+                || law_functions != functions
+            {
+                return Err(LoanError::TargetMismatch);
+            }
+            degree = degree.max(law_degree);
+            critical_rows = critical_rows.max(law_critical);
+        }
+        let row_count = entries.row_count();
+        let prepared_count = match &prepared {
+            EntryPreparedRows::Binary32(rows) if self.format == Format::Binary32 => rows.len(),
+            EntryPreparedRows::Binary64(rows) if self.format == Format::Binary64 => rows.len(),
+            _ => return Err(LoanError::LayoutMismatch),
+        };
+        if prepared_count != row_count {
+            return Err(LoanError::LayoutMismatch);
+        }
+        let logical = cells
+            .checked_mul(components)
+            .ok_or(LoanError::CountOverflow)?;
+        let target = point
+            .outputs()
+            .first()
+            .and_then(|symbol| symbol.named_point_target())
+            .ok_or(LoanError::TargetMismatch)?;
+        let mut stages = crate::loan::vector(logical)?;
+        let mut scratch_slots = 0_usize;
+        for component in 0..components {
+            for cell in 0..cells {
+                let index = component * cells + cell;
+                let ordinal = entries
+                    .row_ordinal(cell, component)
+                    .ok_or(LoanError::TargetMismatch)?;
+                let law_ordinal = records.rows[index].law_ordinal;
+                let law = if law_ordinal == 0 {
+                    &self.law
+                } else {
+                    laws.get(law_ordinal - 1).ok_or(LoanError::TargetMismatch)?
+                };
+                let stratum = records.points[index * 3].stratum;
+                let support = target
+                    .support_at(
+                        u32::try_from(cell).map_err(|_| LoanError::CountOverflow)?,
+                        u32::try_from(component).map_err(|_| LoanError::CountOverflow)?,
+                    )
+                    .ok_or(LoanError::TargetMismatch)?;
+                let interval = match support {
+                    nrz_bindings::NamedPointSupport::Singleton
+                        if records.rows[index].endpoints.is_none() =>
+                    {
+                        None
+                    }
+                    nrz_bindings::NamedPointSupport::DeclaredInterval {
+                        lower,
+                        upper,
+                        lower_closed: true,
+                        upper_closed: true,
+                    } => Some((lower, upper)),
+                    _ => return Err(LoanError::TargetMismatch),
+                };
+                let (leaves, point_work, row_scratch) = match &prepared {
+                    EntryPreparedRows::Binary32(rows) => {
+                        let row = rows.get(ordinal).ok_or(LoanError::TargetMismatch)?;
+                        if !Rc::ptr_eq(row.entries(), entries) || row.row_ordinal() != ordinal {
+                            return Err(LoanError::TargetMismatch);
+                        }
+                        if !law.admits_entry_row_f32(row, stratum, context)? {
+                            return Err(LoanError::TargetMismatch);
+                        }
+                        if let Some((lower, upper)) = interval {
+                            let Some(SincosEndpointPair::Binary32(endpoints)) =
+                                records.rows[index].endpoints
+                            else {
+                                return Err(LoanError::TargetMismatch);
+                            };
+                            law.certify_entry_interval_f32(
+                                row, stratum, lower, upper, endpoints, context, budget,
+                            )
+                            .map_err(entry_certification_error)?;
+                        }
+                        (
+                            row.leaves().len(),
+                            row.point_work()
+                                .map_err(|_| LoanError::UnsupportedContract)?,
+                            row.point_scratch_slots()
+                                .map_err(|_| LoanError::UnsupportedContract)?,
+                        )
+                    }
+                    EntryPreparedRows::Binary64(rows) => {
+                        let row = rows.get(ordinal).ok_or(LoanError::TargetMismatch)?;
+                        if !Rc::ptr_eq(row.entries(), entries) || row.row_ordinal() != ordinal {
+                            return Err(LoanError::TargetMismatch);
+                        }
+                        if !law.admits_entry_row_f64(row, stratum, context)? {
+                            return Err(LoanError::TargetMismatch);
+                        }
+                        if let Some((lower, upper)) = interval {
+                            let Some(SincosEndpointPair::Binary64(endpoints)) =
+                                records.rows[index].endpoints
+                            else {
+                                return Err(LoanError::TargetMismatch);
+                            };
+                            law.certify_entry_interval_f64(
+                                row, stratum, lower, upper, endpoints, context, budget,
+                            )
+                            .map_err(entry_certification_error)?;
+                        }
+                        (
+                            row.leaves().len(),
+                            row.point_work()
+                                .map_err(|_| LoanError::UnsupportedContract)?,
+                            row.point_scratch_slots()
+                                .map_err(|_| LoanError::UnsupportedContract)?,
+                        )
+                    }
+                };
+                scratch_slots = scratch_slots.max(row_scratch);
+                stages.push(EntryRowStage {
+                    leaves,
+                    map_calls: if records.rows[index].endpoints.is_some() {
+                        1
+                    } else {
+                        3
+                    },
+                    point_work,
+                });
+            }
+        }
+        let tile_plan = super::stages::plan_entries(
+            cells,
+            components,
+            functions,
+            degree,
+            critical_rows,
+            ready,
+            &stages,
+            match self.format {
+                Format::Binary32 => 4,
+                Format::Binary64 => 8,
+            },
+        )?;
+        self.plan = tile_plan.native;
+        self.scratch_slots = scratch_slots;
+        self.tile = Some(Box::new(EntryTileRequest {
+            point,
+            records,
+            prepared,
+            laws,
+            operations,
+            plan: tile_plan,
+        }));
+        Ok(self)
+    }
+
     /// Authenticate all point roles and dependency indices before resource planning.
     /// # Errors
     /// Refuses a substituted role, inactive slot, source map or indexed stratum.
@@ -375,6 +970,10 @@ impl MemberRequest {
     pub(in crate::loan) fn inventory(&self) -> Result<MemberInventory, LoanError> {
         let core_bytes = Detached::bytes(self.capacity, self.scratch_slots, self.format)?;
         let (elements, records) = NativeRecords::inventory(self.format, self.plan, self.capacity)?;
+        let tile_bytes = self
+            .tile
+            .as_ref()
+            .map_or(Ok(0), |tile| tile.retained_bytes())?;
         let bundle_bytes = size_of::<RetainedPayload>()
             .checked_add(size_of::<crate::loan::retained_law::RetainedLawAttachment>())
             .and_then(|n| n.checked_add(records))
@@ -392,6 +991,7 @@ impl MemberRequest {
                         .checked_mul(size_of::<SincosPublishedDependency>())?,
                 )
             })
+            .and_then(|n| n.checked_add(tile_bytes))
             .ok_or(LoanError::ByteOverflow)?;
         let words = self.capacity.div_ceil(64);
         let allocations = 2
@@ -404,21 +1004,26 @@ impl MemberRequest {
             .checked_add(usize::from(self.mapped.capacity() != 0))
             .and_then(|n| n.checked_add(usize::from(self.dependencies.capacity() != 0)))
             .and_then(|n| n.checked_add(usize::from(self.scratch_slots != 0)))
+            .and_then(|n| n.checked_add(self.tile.as_ref().map_or(0, |tile| tile.allocations())))
             .ok_or(LoanError::CountOverflow)?;
-        let initialization = words
+        let singleton_initialization = words
             .checked_mul(2)
             .and_then(|n| n.checked_add(self.capacity))
             .and_then(|n| n.checked_add(self.plan.points))
             .and_then(|n| n.checked_add(self.plan.alternatives))
             .and_then(|n| n.checked_add(self.plan.critical))
             .ok_or(LoanError::CountOverflow)?;
+        let initialization = self
+            .tile
+            .as_ref()
+            .map_or(singleton_initialization, |tile| tile.plan.initialization);
         Ok(MemberInventory {
             core_bytes,
             bundle_bytes,
             elements,
             allocations,
             initialization,
-            edges: 1,
+            edges: 1 + self.tile.as_ref().map_or(0, |tile| tile.laws.len()),
         })
     }
 }
@@ -468,27 +1073,36 @@ impl<P: Scalar> Retained<P> {
         plan: StagePlan,
         capacity: usize,
         guard: &mut Preparation,
+        imported_points: Option<Vec<PointRecord>>,
     ) -> Result<Self, LoanError> {
         let mut outcomes = crate::loan::vector(capacity)?;
         if capacity != 0 {
             guard.acquired(false)?;
         }
         outcomes.resize(capacity, CellOutcome::NotRequested);
-        let mut points = crate::loan::vector(plan.points)?;
-        if plan.points != 0 {
-            guard.acquired(false)?;
-        }
-        points.resize(
-            plan.points,
-            PointRecord {
-                dependency_start: 0,
-                dependency_count: 0,
-                stratum: 0,
-                role: PointRole::Inactive,
-                selected: false,
-                active: 0,
-            },
-        );
+        let points = if let Some(points) = imported_points {
+            if !points.is_empty() && points.len() != plan.points {
+                return Err(LoanError::LayoutMismatch);
+            }
+            points
+        } else {
+            let mut points = crate::loan::vector(plan.points)?;
+            if plan.points != 0 {
+                guard.acquired(false)?;
+            }
+            points.resize(
+                plan.points,
+                PointRecord {
+                    dependency_start: 0,
+                    dependency_count: 0,
+                    stratum: 0,
+                    role: PointRole::Inactive,
+                    selected: false,
+                    active: 0,
+                },
+            );
+            points
+        };
         let mut alternatives = crate::loan::vector(plan.alternatives)?;
         if plan.alternatives != 0 {
             guard.acquired(false)?;
@@ -516,6 +1130,60 @@ impl<P: Scalar> Retained<P> {
 }
 
 impl NativeRecords {
+    /// Reserve tile sidecars while leaving request-owned rows and points intact
+    /// until all fallible admission preparation has completed.
+    /// # Errors
+    /// Refuses a failed tile shell or law-vector reservation.
+    pub(in crate::loan) fn new_entries(
+        tile: &EntryTileRequest,
+        plan: StagePlan,
+        capacity: usize,
+        guard: &mut Preparation,
+    ) -> Result<Self, LoanError> {
+        let count = tile
+            .laws
+            .len()
+            .checked_add(1)
+            .ok_or(LoanError::CountOverflow)?;
+        let laws = crate::loan::vector(count)?;
+        guard.acquired(false)?;
+        let operations = crate::loan::vector(count)?;
+        guard.acquired(false)?;
+        let records = EntryTileRecords {
+            entries: Rc::clone(&tile.records.entries),
+            rows: Vec::new(),
+            dependencies: Vec::new(),
+            points: Vec::new(),
+        };
+        match &tile.prepared {
+            EntryPreparedRows::Binary32(_) => {
+                let native = Retained::<f32>::new(plan, capacity, guard, Some(Vec::new()))?;
+                let record = Box::new(EntryTileRetained {
+                    native,
+                    point: Rc::clone(&tile.point),
+                    records,
+                    prepared: Vec::new(),
+                    laws,
+                    operations,
+                });
+                guard.acquired(false)?;
+                Ok(Self::Entry32(record))
+            }
+            EntryPreparedRows::Binary64(_) => {
+                let native = Retained::<f64>::new(plan, capacity, guard, Some(Vec::new()))?;
+                let record = Box::new(EntryTileRetained {
+                    native,
+                    point: Rc::clone(&tile.point),
+                    records,
+                    prepared: Vec::new(),
+                    laws,
+                    operations,
+                });
+                guard.acquired(false)?;
+                Ok(Self::Entry64(record))
+            }
+        }
+    }
     /// Count the alternative scalar elements and complete retained record storage.
     pub(in crate::loan) fn inventory(
         format: Format,
@@ -543,8 +1211,8 @@ impl NativeRecords {
         guard: &mut Preparation,
     ) -> Result<Self, LoanError> {
         match format {
-            Format::Binary32 => Ok(Self::Binary32(Retained::new(plan, capacity, guard)?)),
-            Format::Binary64 => Ok(Self::Binary64(Retained::new(plan, capacity, guard)?)),
+            Format::Binary32 => Ok(Self::Binary32(Retained::new(plan, capacity, guard, None)?)),
+            Format::Binary64 => Ok(Self::Binary64(Retained::new(plan, capacity, guard, None)?)),
         }
     }
 }

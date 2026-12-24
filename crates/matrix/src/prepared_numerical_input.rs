@@ -21,7 +21,14 @@ mod envelope;
 mod published;
 use envelope::FrozenInputEnvelope;
 pub use envelope::NumericalInputEnvelope;
-pub use published::{PreparedPublishedNumericalInput, PublishedNumericalLeaf};
+pub use published::{
+    PreparedPublishedEntryRow, PreparedPublishedNumericalInput, PublishedNumericalLeaf,
+};
+#[allow(unused_imports, reason = "some of these names are used only by tests")]
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) use published::{
+    SourceUse, preflight_entry_dependencies, preflight_entry_dependencies_indexed,
+};
 
 /// Request-owned metadata and native traversal tariff location.
 const AT: Location = Location::new("matrix prepared numerical input");

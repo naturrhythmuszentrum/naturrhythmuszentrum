@@ -72,7 +72,7 @@ pub use prepared_expm1::{
 pub use prepared_expm1::{PreparedTanh, PreparedTanhError, TanhEvaluation, TanhPreparationPolicy};
 pub use prepared_numerical_input::{
     NumericalInputEnvelope, NumericalInputFailure, PreparedNumericalInput,
-    PreparedPublishedNumericalInput, PublishedNumericalLeaf,
+    PreparedPublishedEntryRow, PreparedPublishedNumericalInput, PublishedNumericalLeaf,
 };
 pub use prepared_sincos::{
     PreparedTrigAllocation, PreparedTrigFailure, TrigNativeDomain, TrigSourceRow,
@@ -380,6 +380,10 @@ mod recovery_testing;
     reason = "exact reading fixtures are shared across the corresponding test layers"
 )]
 mod reading_testing;
+
+#[cfg(test)]
+#[path = "testing/published_source.rs"]
+mod published_source_testing;
 
 #[cfg(test)]
 #[path = "testing/copies.rs"]

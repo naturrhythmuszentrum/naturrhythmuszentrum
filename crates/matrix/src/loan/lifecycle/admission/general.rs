@@ -91,7 +91,16 @@ pub(in crate::loan) struct Checked {
     /// Ordered coordinates used to derive pinned coverage exactly once.
     pub(in crate::loan) sources: Vec<ExternalSource>,
     /// Covered named-point dependency conjunction, absent on target-derived routes.
-    pub(in crate::loan) named_ready: Option<bool>,
+    pub(in crate::loan) named_ready: Option<NamedReady>,
+}
+
+/// Authenticated named-point coverage before mask initialization.
+#[derive(Debug)]
+pub(in crate::loan) enum NamedReady {
+    /// Original singleton conjunction.
+    Singleton(bool),
+    /// One conjunction for each logical tile cell.
+    Entries(Vec<bool>),
 }
 
 /// Pay request-sized metadata before comparing membership, then authenticate pinned targets.
@@ -621,6 +630,11 @@ fn try_request(
     }
     if let Some(member) = &borrowed.sincos {
         member.law.authenticate_account(account)?;
+        if let Some(tile) = &member.tile {
+            for law in &tile.laws {
+                law.authenticate_account(account)?;
+            }
+        }
         let (_, functions, _) = member.law.stage_shape()?;
         let channels = functions.checked_mul(5).ok_or(LoanError::CountOverflow)?;
         let expected = borrowed.geometry.len() == channels
@@ -643,7 +657,17 @@ fn try_request(
                     binding,
                     heap,
                     budget,
-                )
+                )?;
+                if let Some(tile) = &member.tile {
+                    for (law, operation) in tile.laws.iter().zip(&tile.operations) {
+                        operation.authenticate(law, budget)?;
+                        let binding = crate::loan::retained_sincos::Binding::of(law)?;
+                        crate::loan::retained_sincos::Attachment::prepare_validation(
+                            law, binding, heap, budget,
+                        )?;
+                    }
+                }
+                Ok::<(), LoanError>(())
             },
         )?;
     }
@@ -651,10 +675,9 @@ fn try_request(
         .sincos
         .as_ref()
         .map(|member| {
-            member
-                .law
-                .has_published_map()
-                .map(|published| published || !member.dependencies.is_empty())
+            member.law.has_published_map().map(|published| {
+                published || !member.dependencies.is_empty() || member.tile.is_some()
+            })
         })
         .transpose()?
         .unwrap_or(false);
@@ -669,48 +692,92 @@ fn try_request(
                     budget,
                 )?;
                 let named_ready = if let Some(member) = &borrowed.sincos {
-                    if (member.operation.named_point().is_some()
-                        || member.operation.interval().is_some())
-                        && member.dependencies.is_empty()
-                    {
-                        return Err(LoanError::UnsupportedContract);
-                    }
-                    if member.dependencies.is_empty() {
-                        member.law.preflight_published(
-                            borrowed.declaration.inventory(),
-                            &sources,
-                            &borrowed.external,
-                            &borrowed.selections,
-                            &member.mapped,
-                            account.identity,
-                            budget,
-                        )?;
-                        None
-                    } else {
-                        let first_root = borrowed
-                            .roots
-                            .first()
-                            .copied()
-                            .ok_or(LoanError::LayoutMismatch)?;
+                    if member.tile.is_some() {
                         if !member.mapped.is_empty()
+                            || !member.dependencies.is_empty()
                             || !borrowed.selections.is_empty()
-                            || borrowed.roots.iter().any(|root| *root != first_root)
                         {
                             return Err(LoanError::LayoutMismatch);
                         }
-                        Some(member.law.preflight_dependencies(
-                            member.capacity,
-                            member.components,
-                            &member.dependencies,
+                        if borrowed.roots.len()
+                            != member
+                                .capacity
+                                .checked_mul(borrowed.geometry.len())
+                                .ok_or(LoanError::CountOverflow)?
+                        {
+                            return Err(LoanError::LayoutMismatch);
+                        }
+                        for cell in 0..member.capacity {
+                            let root = borrowed.roots[cell];
+                            if (1..borrowed.geometry.len()).any(|channel| {
+                                borrowed.roots[channel * member.capacity + cell] != root
+                            }) {
+                                return Err(LoanError::LayoutMismatch);
+                            }
+                        }
+                        let covered = member.preflight_entries(
+                            borrowed.declaration.inventory(),
+                            &borrowed.selected,
                             &borrowed.external,
                             account.identity,
                             budget,
-                        )?)
+                        )?;
+                        let ready = covered
+                            .iter()
+                            .zip(&borrowed.roots)
+                            .filter(|(covered, root)| **covered && **root)
+                            .count();
+                        let declared = member.tile.as_ref().map_or(0, |tile| tile.plan.ready);
+                        if ready > declared {
+                            return Err(LoanError::LayoutMismatch);
+                        }
+                        Some(NamedReady::Entries(covered))
+                    } else {
+                        if (member.operation.named_point().is_some()
+                            || member.operation.interval().is_some())
+                            && member.dependencies.is_empty()
+                        {
+                            return Err(LoanError::UnsupportedContract);
+                        }
+                        if member.dependencies.is_empty() {
+                            member.law.preflight_published(
+                                borrowed.declaration.inventory(),
+                                &sources,
+                                &borrowed.external,
+                                &borrowed.selections,
+                                &member.mapped,
+                                account.identity,
+                                budget,
+                            )?;
+                            None
+                        } else {
+                            let first_root = borrowed
+                                .roots
+                                .first()
+                                .copied()
+                                .ok_or(LoanError::LayoutMismatch)?;
+                            if !member.mapped.is_empty()
+                                || !borrowed.selections.is_empty()
+                                || borrowed.roots.iter().any(|root| *root != first_root)
+                            {
+                                return Err(LoanError::LayoutMismatch);
+                            }
+                            Some(NamedReady::Singleton(member.law.preflight_dependencies(
+                                member.capacity,
+                                member.components,
+                                &member.dependencies,
+                                &borrowed.external,
+                                account.identity,
+                                budget,
+                            )?))
+                        }
                     }
                 } else {
                     None
                 };
-                if let Some(member) = &borrowed.sincos {
+                if let Some(member) = &borrowed.sincos
+                    && member.tile.is_none()
+                {
                     member.operation.authenticate_named_point(
                         borrowed.declaration.inventory(),
                         &borrowed.selected,
@@ -1073,17 +1140,44 @@ fn prepare(
                 member.format,
                 &mut guard,
             )?;
-            if let Some(covered) = checked.named_ready {
-                let demanded = request.roots.iter().all(|root| *root);
-                detached.demand[0] = u64::from(demanded);
-                detached.ready[0] = u64::from(demanded && covered);
+            if let Some(readiness) = &checked.named_ready {
+                match readiness {
+                    NamedReady::Singleton(covered) => {
+                        let demanded = request.roots.iter().all(|root| *root);
+                        detached.demand[0] = u64::from(demanded);
+                        detached.ready[0] = u64::from(demanded && *covered);
+                    }
+                    NamedReady::Entries(covered) => {
+                        if covered.len() != member.capacity {
+                            return Err(LoanError::LayoutMismatch);
+                        }
+                        for (cell, row_covered) in covered.iter().copied().enumerate() {
+                            let mask = 1_u64 << (cell % 64);
+                            if request.roots[cell] {
+                                detached.demand[cell / 64] |= mask;
+                                if row_covered {
+                                    detached.ready[cell / 64] |= mask;
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            let mut records =
-                NativeRecords::new(member.format, member.plan, member.capacity, &mut guard)?;
-            if member.operation.named_point().is_some() || member.operation.interval().is_some() {
+            let mut records = if let Some(tile) = &member.tile {
+                NativeRecords::new_entries(tile, member.plan, member.capacity, &mut guard)?
+            } else {
+                NativeRecords::new(member.format, member.plan, member.capacity, &mut guard)?
+            };
+            if member.tile.is_none()
+                && (member.operation.named_point().is_some()
+                    || member.operation.interval().is_some())
+            {
                 let points = match &mut records {
                     NativeRecords::Binary32(records) => &mut records.points,
                     NativeRecords::Binary64(records) => &mut records.points,
+                    NativeRecords::Entry32(_) | NativeRecords::Entry64(_) => {
+                        return Err(LoanError::UnsupportedContract);
+                    }
                 };
                 points.copy_from_slice(&member.point_selections);
             }
@@ -1120,6 +1214,19 @@ fn prepare(
         }
         if member.dependencies.capacity() != 0 {
             guard.acquired(false)?;
+        }
+        if let Some(tile) = &member.tile {
+            // Successful admission moves these request-owned backings into the tile.
+            for present in [
+                tile.records.rows.capacity() != 0,
+                tile.records.dependencies.capacity() != 0,
+                tile.prepared.capacity() != 0,
+                member.plan.points != 0,
+            ] {
+                if present {
+                    guard.acquired(false)?;
+                }
+            }
         }
         Some((detached, retained))
     } else {
@@ -1351,10 +1458,61 @@ fn prepare(
         .expect("checked preparation owns the request");
     let sincos = if let Some(member) = request.sincos {
         let (detached, mut retained) = sincos.take().expect("checked member preflight");
-        retained.operation = Some(member.operation);
-        retained.law.install_sincos(member.law);
-        retained.mapped = member.mapped;
-        retained.dependencies = member.dependencies;
+        if let Some(tile) = member.tile {
+            let crate::loan::retained_sincos::payload::EntryTileRequest {
+                records,
+                prepared,
+                laws,
+                operations,
+                ..
+            } = *tile;
+            match (retained.records.get_mut(), prepared) {
+                (
+                    NativeRecords::Entry32(entry),
+                    crate::loan::retained_sincos::payload::EntryPreparedRows::Binary32(rows),
+                ) => {
+                    entry.records = records;
+                    entry.native.points = std::mem::take(&mut entry.records.points);
+                    entry.prepared = rows;
+                    let mut first = crate::loan::retained_law::RetainedLawAttachment::empty();
+                    first.install_sincos(member.law);
+                    entry.laws.push(first);
+                    for law in laws {
+                        let mut attachment =
+                            crate::loan::retained_law::RetainedLawAttachment::empty();
+                        attachment.install_sincos(law);
+                        entry.laws.push(attachment);
+                    }
+                    entry.operations.push(member.operation);
+                    entry.operations.extend(operations);
+                }
+                (
+                    NativeRecords::Entry64(entry),
+                    crate::loan::retained_sincos::payload::EntryPreparedRows::Binary64(rows),
+                ) => {
+                    entry.records = records;
+                    entry.native.points = std::mem::take(&mut entry.records.points);
+                    entry.prepared = rows;
+                    let mut first = crate::loan::retained_law::RetainedLawAttachment::empty();
+                    first.install_sincos(member.law);
+                    entry.laws.push(first);
+                    for law in laws {
+                        let mut attachment =
+                            crate::loan::retained_law::RetainedLawAttachment::empty();
+                        attachment.install_sincos(law);
+                        entry.laws.push(attachment);
+                    }
+                    entry.operations.push(member.operation);
+                    entry.operations.extend(operations);
+                }
+                _ => unreachable!("checked tile format agrees with its native shell"),
+            }
+        } else {
+            retained.operation = Some(member.operation);
+            retained.law.install_sincos(member.law);
+            retained.mapped = member.mapped;
+            retained.dependencies = member.dependencies;
+        }
         bundle
             .sincos
             .set(retained)
