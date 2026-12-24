@@ -514,6 +514,14 @@ Preserve the reached adapter schedules in (`sec:nrz:work-observation-cas-product
 
 Classify the remaining top-level schedules under (`sec:nrz:work-observation-cas-top-level-services`) and supply (`req:nrz:work-observation-cas-top-level-services-evidence`) before replacement. Keep central ledger helpers, existing identity probes and full-graph snapshot admission distinct. This proceeds in parallel with LC closing without adding a prerequisite.
 
+**Step (Review decision-cut remaining tariffs)** · `step:nrz:backlog-work-decision-cut-remainder-pilot`
+
+Classify the remaining direct decision-cut schedules under (`sec:nrz:work-observation-decision-cut-remainder`) and supply (`req:nrz:work-observation-decision-cut-remainder-evidence`) before replacement. Preserve the three narrow tariffs, condition counters, Cartesian admission and prepaid executions. This proceeds in parallel with LC closing without adding a prerequisite.
+
+**Step (Review CAS validation tariffs)** · `step:nrz:backlog-work-cas-validation-pilot`
+
+Retain the reached validation schedules under (`sec:nrz:work-observation-cas-validation`) and supply (`req:nrz:work-observation-cas-validation-evidence`) before replacement. Keep the separately owned root-polynomial probe and charged encoder, header and descriptor children distinct. This proceeds in parallel with LC closing without adding a prerequisite.
+
 **Step (Establish the checker memo migration envelope)** · `step:nrz:backlog-work-checker-memo-envelope`
 
 Establish one of the two envelope paths in (`dec:nrz:work-observation-checker-memo-envelope`) for the physical checker and declaration memo, and supply the evidence in (`req:nrz:work-observation-checker-memo-evidence`). Retain the four installed charges and all admission figures until a reviewed tariff replaces them. This proceeds in parallel with LC closing without adding a prerequisite.
