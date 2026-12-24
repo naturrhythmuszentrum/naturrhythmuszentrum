@@ -49,9 +49,9 @@ pub(super) fn reservation<P: Scalar>(
                 .ok_or(HeapError::ExtentOverflow)?;
         }
     }
-    // Storage and descriptor tables are scanned during preparation and commit.
+    // Reserve the complete request schedule independently of unrelated descriptors.
     work = work
-        .checked_add(count(heap.descriptors.iter().count())?)
+        .checked_add(1)
         .and_then(|value| value.checked_mul(count(schedule.len()).ok()?.saturating_add(1)))
         .and_then(|value| value.checked_mul(8))
         .ok_or(HeapError::ExtentOverflow)?;

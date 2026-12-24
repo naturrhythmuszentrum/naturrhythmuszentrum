@@ -162,10 +162,10 @@ fn unchanged(
 #[test]
 fn bounded_reading_write_resource_boundaries() -> TestResult {
     for (work, staged, precharge, succeeds) in [
-        (201, 1440, 0, true),
-        (200, 1440, 0, false),
-        (201, 1439, 0, false),
-        (201, 1440, 1, false),
+        (121, 1440, 0, true),
+        (120, 1440, 0, false),
+        (121, 1439, 0, false),
+        (121, 1440, 1, false),
     ] {
         let (mut heap, readings, handle, _) = fixture::<f64>()?;
         let before = heap.value(handle)?.stamp();
@@ -178,11 +178,43 @@ fn bounded_reading_write_resource_boundaries() -> TestResult {
         let result = heap.replace_reading_bundle(&readings[1], &[3.0], &[2.0], &[1.0], &mut budget);
         assert_eq!(result.is_ok(), succeeds, "{result:?}");
         if succeeds {
-            assert_eq!(budget.usage().work, 201);
+            assert_eq!(budget.usage().work, 121);
         } else {
             unchanged(&heap, &readings, handle, before)?;
         }
     }
+    Ok(())
+}
+
+/// Unrelated descriptor population leaves the selected bundle's Work unchanged.
+/// ´test:unit:bounded-reading-write-descriptor-independence´
+#[test]
+fn bounded_reading_write_descriptor_independence() -> TestResult {
+    let mut measured = [0; 2];
+    for (with_extra, cost) in [false, true].into_iter().zip(&mut measured) {
+        let (mut heap, readings, _, _) = fixture::<f64>()?;
+        let original_descriptors = heap.descriptors.iter().count();
+        if with_extra {
+            let symbols = nrz_bindings::BindingSymbols::declare(
+                &nrz_bindings::Descriptor::ratio(),
+                [2, 1],
+                [true, true],
+                &mut ledger()?,
+            )?;
+            heap.import_symbols(
+                &symbols,
+                &[1.0, 2.0],
+                Some(&[1.0; 2]),
+                Some(&[0.0; 2]),
+                Coverage::DeclaredBounds,
+            )?;
+            assert!(heap.descriptors.iter().count() > original_descriptors);
+        }
+        let mut budget = ledger()?;
+        heap.replace_reading_bundle(&readings[1], &[3.0], &[2.0], &[1.0], &mut budget)?;
+        *cost = budget.usage().work;
+    }
+    assert_eq!(measured, [121, 121]);
     Ok(())
 }
 
