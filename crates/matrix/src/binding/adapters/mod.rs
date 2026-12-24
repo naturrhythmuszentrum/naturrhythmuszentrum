@@ -70,6 +70,26 @@ fn reserve<T>(count: usize, budget: &mut Budget) -> Result<Vec<T>, ReadingAdapte
     Ok(values)
 }
 
+/// Checked request-derived length of one retained physical reading.
+fn reading_extent(
+    reading: &nrz_bindings::readings::PhysicalReading,
+) -> Result<u64, ReadingAdapterError> {
+    [
+        reading.entries().len(),
+        reading.family().entries().len(),
+        reading.family().original_entries().len(),
+        reading.selection().indices().len(),
+        reading.map().coefficients().len(),
+        reading.map().offsets().len(),
+    ]
+    .into_iter()
+    .try_fold(0_u64, |total, length| {
+        total
+            .checked_add(u64::try_from(length).map_err(|_| ReadingAdapterError::Extent)?)
+            .ok_or(ReadingAdapterError::Extent)
+    })
+}
+
 /// Charge complete original physical metadata before an exact reading identity comparison.
 pub(crate) fn reading_work(
     reading: &nrz_bindings::readings::PhysicalReading,
@@ -227,6 +247,186 @@ mod tests {
             )
             .is_err()
         );
+        Ok(())
+    }
+
+    /// An early duplicate pays the whole ticket inventory tariff before comparison.
+    /// ´test:unit:reading-adapter-early-duplicate-tariff´
+    #[test]
+    fn reading_adapter_early_duplicate_tariff() -> TestResult {
+        let entries = tickets(1, &[0, 0, 1]);
+        let mut exact = ledger()?;
+        assert!(matches!(
+            entry::check(&entries, 3, &mut exact),
+            Err(ReadingAdapterError::Duplicate)
+        ));
+        assert_eq!(exact.usage().work, 7);
+        let mut below = Budget::new(nrz_bindings::Limits {
+            work: 6,
+            ..nrz_bindings::Limits::default()
+        })?;
+        assert!(matches!(
+            entry::check(&entries, 3, &mut below),
+            Err(ReadingAdapterError::Resources(_))
+        ));
+        assert_eq!(below.usage().work, 3);
+        Ok(())
+    }
+
+    /// Reordering supplied relations leaves complete search Work unchanged.
+    /// ´test:unit:reading-coverage-relation-order-work´
+    #[test]
+    fn reading_coverage_relation_order_work() -> TestResult {
+        let (mut case, whole, component, relation) = pair()?;
+        let selected = case
+            .whole
+            .project_selected(&mut case.fixture.cas, &[1], &mut ledger()?)?;
+        let wrong = ReadingRelation::prove(
+            &mut case.fixture.cas,
+            selected.clone(),
+            selected,
+            &mut ledger()?,
+        )?;
+        let run = |relations| -> TestResult<u64> {
+            let mut budget = ledger()?;
+            assert!(matches!(
+                ReadingCoverage::new(
+                    tickets(1, &[0, 1]),
+                    vec![whole.clone(), component.clone()],
+                    relations,
+                    &mut budget,
+                ),
+                Err(ReadingAdapterError::Overlap)
+            ));
+            Ok(budget.usage().work)
+        };
+        let early = run(vec![relation.clone(), wrong.clone()])?;
+        let late = run(vec![wrong, relation])?;
+        assert_eq!(early, late);
+        Ok(())
+    }
+
+    /// Disjoint selected tickets skip relation search even with an unused claim.
+    /// ´test:unit:reading-coverage-empty-overlap-skips-search´
+    #[test]
+    fn reading_coverage_empty_overlap_skips_search() -> TestResult {
+        let (_, whole, component, relation) = pair()?;
+        let disjoint = ReadingAdapter::new(
+            component.representation().clone(),
+            tickets(2, &[0]),
+            &mut ledger()?,
+        )?;
+        let run = |relations| -> TestResult<u64> {
+            let mut budget = ledger()?;
+            let result = ReadingCoverage::new(
+                [tickets(1, &[0, 1]), tickets(2, &[0])].concat(),
+                vec![whole.clone(), disjoint.clone()],
+                relations,
+                &mut budget,
+            );
+            assert!(result.is_ok() || matches!(result, Err(ReadingAdapterError::Overlap)));
+            Ok(budget.usage().work)
+        };
+        let empty = run(vec![])?;
+        let unused = run(vec![relation])?;
+        assert_eq!(unused, empty + 2);
+        Ok(())
+    }
+
+    /// Exact, one-below and prefixed limits include the prepaid relation search.
+    /// ´test:unit:reading-coverage-relation-tariff-boundaries´
+    #[test]
+    fn reading_coverage_relation_tariff_boundaries() -> TestResult {
+        let (_, whole, component, relation) = pair()?;
+        let run = |limit: u64, prefix: u64| -> TestResult<(bool, u64)> {
+            let mut limits = ledger()?.limits().clone();
+            limits.work = limit;
+            let mut budget = Budget::new(limits)?;
+            budget.work(prefix, AT)?;
+            let result = ReadingCoverage::new(
+                tickets(1, &[0, 1]),
+                vec![whole.clone(), component.clone()],
+                vec![relation.clone()],
+                &mut budget,
+            );
+            Ok((result.is_ok(), budget.usage().work))
+        };
+        let (success, exact) = run(u64::MAX, 0)?;
+        assert!(success);
+        assert_eq!(run(exact, 0)?, (true, exact));
+        let (success, spent) = run(exact - 1, 0)?;
+        assert!(!success);
+        assert!(spent < exact);
+        assert_eq!(run(exact + 7, 7)?, (true, exact + 7));
+        let (success, spent) = run(exact + 6, 7)?;
+        assert!(!success);
+        assert!(spent <= exact + 6);
+        Ok(())
+    }
+
+    #[derive(Clone)]
+    struct AdapterObserver(std::sync::Arc<std::sync::atomic::AtomicU8>);
+
+    struct AdapterOperation(u8);
+
+    impl tracing::field::Visit for AdapterOperation {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            if field.name() == "operation" {
+                match format!("{value:?}").as_str() {
+                    "\"reading adapter duplicate validation\"" => self.0 |= 1,
+                    "\"reading adapter relation search\"" => self.0 |= 2,
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    impl tracing::Subscriber for AdapterObserver {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            if event.metadata().name() == "nrz.layout" {
+                let mut operation = AdapterOperation(0);
+                event.record(&mut operation);
+                self.0
+                    .fetch_or(operation.0, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    /// Diagnostic lookup events leave the caller's Work unchanged.
+    /// ´test:unit:reading-adapter-observation-equivalence´
+    #[test]
+    fn reading_adapter_observation_equivalence() -> TestResult {
+        let (_, whole, component, relation) = pair()?;
+        let run = || -> TestResult<u64> {
+            let mut budget = ledger()?;
+            drop(ReadingCoverage::new(
+                tickets(1, &[0, 1]),
+                vec![whole.clone(), component.clone()],
+                vec![relation.clone()],
+                &mut budget,
+            )?);
+            Ok(budget.usage().work)
+        };
+        let seen = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
+        let enabled =
+            crate::observer_dispatch::with_observer(AdapterObserver(seen.clone()), || {
+                tracing::callsite::rebuild_interest_cache();
+                run()
+            })?;
+        let disabled =
+            crate::observer_dispatch::with_observer(tracing::subscriber::NoSubscriber::new(), run)?;
+        assert_eq!(enabled, disabled);
+        assert_eq!(seen.load(std::sync::atomic::Ordering::Relaxed), 3);
         Ok(())
     }
 

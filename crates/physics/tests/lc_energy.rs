@@ -367,7 +367,7 @@ fn energy<P: Scalar + 'static>(
             .map_err(|_| "energy recipe must have six checked operations")?;
     if with_joint {
         let mut below_declaration = Budget::new(Limits {
-            work: 20_454,
+            work: 20_458,
             ..Limits::default()
         })?;
         let declaration_refusal = heap
@@ -378,8 +378,8 @@ fn energy<P: Scalar + 'static>(
                 &mut below_declaration,
             )
             .expect_err("one-below declaration Work must refuse");
-        assert_exhausted(&declaration_refusal, BudgetKind::Work, 20_455);
-        assert_eq!(below_declaration.usage().work, 20_454);
+        assert_exhausted(&declaration_refusal, BudgetKind::Work, 20_459);
+        assert_eq!(below_declaration.usage().work, 20_458);
         let mut below_declaration_bytes = Budget::new(Limits {
             output_bytes: 2_263,
             ..Limits::default()
@@ -403,7 +403,7 @@ fn energy<P: Scalar + 'static>(
             &operations[3].inputs()[0],
             &mut declaration_budget,
         )?;
-        assert_eq!(declaration_budget.usage().work, 20_455);
+        assert_eq!(declaration_budget.usage().work, 20_459);
         assert_eq!(projection.declaration_bytes()?, 2_264);
         let attachment_bytes = if std::mem::size_of::<P>() == 4 {
             4_304
@@ -661,14 +661,14 @@ fn energy<P: Scalar + 'static>(
     }
     if with_joint {
         let mut below = Budget::new(Limits {
-            work: 125_659,
+            work: 125_695,
             ..Limits::default()
         })?;
         let bind_refusal = plan
             .bind(&heap, &inputs, &context, &mut below)
             .expect_err("one-below combined bind Work must refuse");
-        assert_exhausted(&bind_refusal, BudgetKind::Work, 125_660);
-        assert_eq!(below.usage().work, 125_659);
+        assert_exhausted(&bind_refusal, BudgetKind::Work, 125_696);
+        assert_eq!(below.usage().work, 125_695);
     }
     let mut budget = Budget::new(Limits::default())?;
     let bound = plan.bind(&heap, &inputs, &context, &mut budget);
@@ -678,7 +678,7 @@ fn energy<P: Scalar + 'static>(
     }
     let mut bound = bound?;
     if with_joint {
-        assert_eq!(budget.usage().work, 125_660);
+        assert_eq!(budget.usage().work, 125_696);
     }
     if attempt_root {
         bound.execute(&mut heap, &context, &mut budget)?;

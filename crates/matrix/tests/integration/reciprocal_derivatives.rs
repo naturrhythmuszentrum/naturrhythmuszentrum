@@ -172,7 +172,7 @@ fn reciprocal_derivative_cumulative_pipeline_boundary() -> TestResult {
     let mut measured = Budget::new(policy())?;
     let costs = pipeline(&mut measured)?;
     let required = measured.usage().work;
-    assert_eq!((required, costs), (3_332_015, [3_071_528, 260_274, 213]));
+    assert_eq!((required, costs), (3_332_021, [3_071_534, 260_274, 213]));
     for work in [required, required - 1] {
         let mut budget = Budget::new(Limits { work, ..policy() })?;
         let result = pipeline(&mut budget);

@@ -85,9 +85,9 @@ fn forward_chain_oracle<P: Scalar + 'static>() -> TestResult {
         operations[0].inputs()[0].shape(),
         &mut projection,
     )?;
-    assert_eq!(projection.usage().work, 13_626);
+    assert_eq!(projection.usage().work, 13_630);
     let mut below_projection = Budget::new(Limits {
-        work: 13_625,
+        work: 13_629,
         ..Limits::default()
     })?;
     let refusal = heap.declare_restored_selection(
@@ -105,10 +105,10 @@ fn forward_chain_oracle<P: Scalar + 'static>() -> TestResult {
             )
         ))
             if matches!(fault.kind, FaultKind::Exhausted {
-                budget: BudgetKind::Work, needed: 13_626, ..
+                budget: BudgetKind::Work, needed: 13_630, ..
             })
     ));
-    assert_eq!(below_projection.usage().work, 13_625);
+    assert_eq!(below_projection.usage().work, 13_629);
     let mut budget = ledger()?;
     let selections = state.bindings()[1..]
         .iter()
@@ -688,16 +688,17 @@ fn lc_energy_restored_selection_exhaustion_stops_suffix() -> TestResult {
 }
 
 fn restored_selection_exhaustion<P: Scalar + 'static>() -> TestResult {
-    let (mut heap, mut chain, mut budget) = restored_selection_chain::<P>(108_963)?;
+    let (mut heap, mut chain, mut budget) = restored_selection_chain::<P>(108_971)?;
     let context = ArithmeticContext::new()?;
+    let refusal = chain.advance(&mut heap, &context, &mut budget);
     assert!(matches!(
-        chain.advance(&mut heap, &context, &mut budget),
+        refusal,
         Err(nrz_matrix::ForwardError::Coordinate(nrz_matrix::CoordinateError::Exact(fault)))
             if matches!(fault.kind, FaultKind::Exhausted {
-                budget: BudgetKind::Work, needed: 108_964, ..
+                budget: BudgetKind::Work, needed: 108_972, ..
             }) && fault.location.operation == "restored coordinate selection"
     ));
-    assert_eq!(budget.usage().work, 108_963);
+    assert_eq!(budget.usage().work, 108_971);
     assert!(chain.restored_output(0).is_some());
     assert_eq!(chain.restore_status(), nrz_matrix::ForwardStatus::Published);
     assert_eq!(
@@ -728,15 +729,15 @@ fn restored_selection_exhaustion<P: Scalar + 'static>() -> TestResult {
             nrz_matrix::ForwardProducer::Selection(1)
         ))
     );
-    let (mut exact_heap, mut exact_chain, mut exact) = restored_selection_chain::<P>(108_964)?;
+    let (mut exact_heap, mut exact_chain, mut exact) = restored_selection_chain::<P>(108_972)?;
     assert!(matches!(
         exact_chain.advance(&mut exact_heap, &context, &mut exact),
         Err(nrz_matrix::ForwardError::Coordinate(nrz_matrix::CoordinateError::Exact(fault)))
             if matches!(fault.kind, FaultKind::Exhausted {
                 budget: BudgetKind::Work, needed, ..
-            } if needed > 108_964)
+            } if needed > 108_972)
     ));
-    assert_eq!(exact.usage().work, 108_964);
+    assert_eq!(exact.usage().work, 108_972);
     assert!(exact_chain.restored_output(0).is_some());
     assert!(exact_chain.restored_output(1).is_none());
     assert_eq!(

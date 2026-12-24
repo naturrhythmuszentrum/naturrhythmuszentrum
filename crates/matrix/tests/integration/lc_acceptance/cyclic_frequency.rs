@@ -323,7 +323,7 @@ fn forward_admission<P: Scalar + 'static>(prepared: &Prepared, bytes: u64) -> Te
     let mut meter = Budget::new(Limits::default())?;
     make(&mut meter)?;
     let work = meter.usage().work;
-    assert_eq!(work, 258);
+    assert_eq!(work, 278);
     let mut short = Budget::new(Limits {
         work: work - 1,
         ..Limits::default()
@@ -331,7 +331,7 @@ fn forward_admission<P: Scalar + 'static>(prepared: &Prepared, bytes: u64) -> Te
     assert!(
         matches!(make(&mut short), Err(nrz_matrix::SpectralError::Exact(fault))
         if matches!(fault.kind, FaultKind::Exhausted {
-            budget: BudgetKind::Work, needed: 258, ..
+            budget: BudgetKind::Work, needed: 278, ..
         }))
     );
     let mut exact = Budget::new(Limits {

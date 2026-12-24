@@ -26,14 +26,27 @@ pub(super) fn check<T: Eq>(
     if entries.len() != count {
         return Err(ReadingAdapterError::Extent);
     }
+    let count = u64::try_from(entries.len()).map_err(|_| ReadingAdapterError::Extent)?;
+    budget.work(count.checked_add(1).ok_or(ReadingAdapterError::Extent)?, AT)?;
+    let mut compared = 0_usize;
     for (position, entry) in entries.iter().enumerate() {
-        budget.work(
-            u64::try_from(position).map_err(|_| ReadingAdapterError::Extent)?,
-            AT,
-        )?;
-        if entries[..position].contains(entry) {
+        let duplicate = entries[..position]
+            .iter()
+            .position(|candidate| candidate == entry);
+        compared = compared.saturating_add(duplicate.map_or(position, |index| index + 1));
+        if duplicate.is_some() {
+            tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+                family = "matrix.binding.adapters", operation = "reading adapter duplicate validation",
+                tariff_revision = 1_u64, phase = "lookup", action = "ticket-comparison",
+                count = compared, unit = "comparisons", outcome = "duplicate",
+                complete = true, loss = false);
             return Err(ReadingAdapterError::Duplicate);
         }
     }
+    tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+        family = "matrix.binding.adapters", operation = "reading adapter duplicate validation",
+        tariff_revision = 1_u64, phase = "lookup", action = "ticket-comparison",
+        count = compared, unit = "comparisons", outcome = "distinct",
+        complete = true, loss = false);
     Ok(())
 }

@@ -102,26 +102,31 @@ fn intersections<T: Eq>(
             if first.is_empty() {
                 continue;
             }
+            let coordinates =
+                u64::try_from(first.len()).map_err(|_| ReadingAdapterError::Extent)?;
+            let relations_count =
+                u64::try_from(relations.len()).map_err(|_| ReadingAdapterError::Extent)?;
+            let pair = coordinates
+                .checked_mul(2)
+                .and_then(|value| value.checked_add(super::reading_extent(left.reading()).ok()?))
+                .and_then(|value| value.checked_add(super::reading_extent(right.reading()).ok()?))
+                .ok_or(ReadingAdapterError::Extent)?;
+            let mut tariff = relations_count
+                .checked_mul(pair)
+                .ok_or(ReadingAdapterError::Extent)?;
+            for relation in relations {
+                let relation_extent = super::reading_extent(relation.left().reading())?
+                    .checked_add(super::reading_extent(relation.right().reading())?)
+                    .ok_or(ReadingAdapterError::Extent)?;
+                tariff = tariff
+                    .checked_add(relation_extent)
+                    .ok_or(ReadingAdapterError::Extent)?;
+            }
+            budget.work(tariff, AT)?;
             let mut found = false;
+            let mut compared = 0_usize;
             for (index, relation) in relations.iter().enumerate() {
-                budget.work(
-                    u64::try_from(
-                        first
-                            .len()
-                            .checked_add(second.len())
-                            .ok_or(ReadingAdapterError::Extent)?,
-                    )
-                    .map_err(|_| ReadingAdapterError::Extent)?,
-                    AT,
-                )?;
-                for reading in [
-                    left.reading(),
-                    right.reading(),
-                    relation.left().reading(),
-                    relation.right().reading(),
-                ] {
-                    super::reading_work(reading, budget)?;
-                }
+                compared += 1;
                 if used[index] {
                     continue;
                 }
@@ -135,6 +140,12 @@ fn intersections<T: Eq>(
                     break;
                 }
             }
+            tracing::event!(name: "nrz.layout", target: "nrz::work", tracing::Level::TRACE,
+                family = "matrix.binding.adapters", operation = "reading adapter relation search",
+                tariff_revision = 1_u64, phase = "lookup", action = "candidate-probe",
+                count = compared, unit = "candidates",
+                outcome = if found { "matched" } else { "missing" },
+                complete = true, loss = false);
             if !found {
                 return Err(ReadingAdapterError::Overlap);
             }

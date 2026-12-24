@@ -396,7 +396,7 @@ Implement (`sec:nrz:work-observation-matrix-loan-graph`) with the controls in (`
 
 **Step (Migrate matrix reading-adapter tariffs)** · `step:nrz:backlog-work-matrix-binding-adapters-pilot`
 
-Implement (`dec:nrz:work-observation-matrix-binding-adapters-tariffs`) with the equality and payload qualifications in (`dec:nrz:work-observation-matrix-binding-adapters-envelope`), supplying (`req:nrz:work-observation-matrix-binding-adapters-evidence`). Reconcile complete measured ledgers and their templates. This proceeds in parallel with LC closing without adding a prerequisite.
+Implemented (`dec:nrz:work-observation-matrix-binding-adapters-tariffs`) with the equality and payload qualifications in (`dec:nrz:work-observation-matrix-binding-adapters-envelope`), supplying (`req:nrz:work-observation-matrix-binding-adapters-evidence`). The measured ledgers and their templates are reconciled. This proceeds in parallel with LC closing without adding a prerequisite.
 
 **Step (Complete matrix live-binding reconciliation)** · `step:nrz:backlog-work-matrix-binding-live-pilot`
 

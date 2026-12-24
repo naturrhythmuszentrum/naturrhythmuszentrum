@@ -7,7 +7,7 @@ use nrz_bindings::readings::algebra::readings::DependencyInventory;
 use nrz_bindings::{Budget, Limits};
 
 const OWNERS: [[u64; 3]; 6] = [
-    [169, 2_952, 0],
+    [217, 2_952, 0],
     [577_855, 65_170, 13_336],
     [2_577, 616, 0],
     [33_289, 59_698, 59_906],

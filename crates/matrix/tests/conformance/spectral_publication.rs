@@ -228,7 +228,7 @@ fn lc_spectral_result_definition_boundaries() -> TestResult {
 /// ´test:integration:lc-spectral-complete-construction-work-boundaries´
 #[test]
 fn lc_spectral_complete_construction_work_boundaries() {
-    for (phase, required) in [490_197, 502_180].into_iter().enumerate() {
+    for (phase, required) in [490_197, 502_688].into_iter().enumerate() {
         for work in [required, required - 1] {
             let mut limits = [Limits::default().work; 2];
             limits[phase] = work;
@@ -309,16 +309,16 @@ fn lc_spectral_output_construction_costs() -> TestResult {
                     [54_207, 51_955]
                 ],
                 companions: [
-                    [8_558, 5_173],
-                    [8_558, 5_173],
-                    [8_590, 5_205],
-                    [8_590, 5_205],
-                    [7_592, 3_985],
-                    [7_592, 3_985],
-                    [7_624, 4_017],
-                    [7_624, 4_017]
+                    [8_560, 5_173],
+                    [8_560, 5_173],
+                    [8_592, 5_205],
+                    [8_592, 5_205],
+                    [7_594, 3_985],
+                    [7_594, 3_985],
+                    [7_626, 4_017],
+                    [7_626, 4_017]
                 ],
-                adapters: 718,
+                adapters: 1_210,
             },
             vec![2741, 2741, 2644, 2644, 2651, 2651, 2768, 2774, 2768, 2774]
         )
