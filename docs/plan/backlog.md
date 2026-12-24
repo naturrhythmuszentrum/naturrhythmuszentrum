@@ -388,7 +388,7 @@ Implemented (`sec:nrz:work-observation-prepared-expm1`) with a request-derived l
 
 **Step (Implement matrix heap-mask gather tariff)** · `step:nrz:backlog-work-matrix-mask-pilot`
 
-Implement (`sec:nrz:work-observation-matrix-mask`) with (`req:nrz:work-observation-matrix-mask-evidence`), retaining packed-word schedules and charged storage children while replacing gather search-prefix charges with the entry and atomic remainder. Reconcile admission boundaries and preserve original-cell associations. This proceeds in parallel with LC closing without adding a prerequisite.
+Implemented (`sec:nrz:work-observation-matrix-mask`) with (`req:nrz:work-observation-matrix-mask-evidence`), retaining packed-word schedules and charged storage children while prepaying gather lookup with an entry and atomic remainder. Admission boundaries and original-cell associations remain controlled. This adds no LC closing prerequisite.
 
 **Step (Implement matrix loan graph component tariffs)** · `step:nrz:backlog-work-matrix-loan-graph-pilot`
 

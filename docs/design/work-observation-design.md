@@ -1609,13 +1609,13 @@ Reconcile reached preparation figures in templates/crates/matrix/README.md.j2, t
 
 **Decision (Matrix heap-mask scope)** · `dec:nrz:work-observation-matrix-mask-scope`
 
-The ten production files in crates/matrix/src/mask contain 49 calls to charge and one shared direct Work debit, mod.rs:35, on the supplied Budget. There are no direct condition calls or fresh Budget::new calls. The two size_of expressions, memory.rs:111 and storage.rs:72, determine bytes only. The table gives file-relative call lines and functions; mod.rs owns the shared debit and types.rs has no charge. This design changes no installed Work figure.
+The ten production files in crates/matrix/src/mask originally contained 49 calls to charge and one shared direct Work debit, mod.rs:35, on the supplied Budget. Gather transport's two traversal debits are now prepaid by its atomic remainder; other schedules retain their owners. There are no direct condition calls or fresh Budget::new calls. The two size_of expressions, memory.rs:111 and storage.rs:72, determine bytes only. The table gives file-relative call lines and functions; mod.rs owns the shared debit and types.rs has no charge.
 
 |File|Charge calls: line (function)|
 |----|-----------------------------|
 |algebra.rs|114 (combine_masks), 131 (combine_masks), 134 (combine_masks), 160 (check_mask_partition), 163 (check_mask_partition), 167 (check_mask_partition), 170 (check_mask_partition), 202 (intersect_mask_demand), 209 (intersect_mask_demand), 223 (intersect_mask_demand), 226 (intersect_mask_demand), 232 (intersect_mask_demand)|
 |compaction.rs|31 (compact_mask), 64 (compact_mask), 79 (compact_mask), 105 (publish_compacted_mask), 147 (gather), 151 (gather), 178 (fill_prefix), 208 (validate_movement), 226 (validate_movement), 255 (original_map)|
-|gather_transport.rs|27 (transport_gather_mask), 53 (transport_gather_mask), 99 (source_cell)|
+|gather_transport.rs|27 (transport_gather_mask); the atomic remainder replaces the former lookup calls at 53 (transport_gather_mask) and 99 (source_cell)|
 |layout.rs|21 (create_cell_axis), 60 (replace_cell_layout), 79 (retire_cell_layout), 85 (retire_cell_layout), 106 (publish_cell_layout), 113 (publish_cell_layout), 141 (publish_cell_layout), 175 (mask_correspondence), 193 (copy_gather)|
 |memory.rs|131 (zeroed)|
 |mod.rs|No charge calls.|
@@ -1640,9 +1640,9 @@ storage::owned_bytes at storage.rs:65-66 pays a fixed unit before its storage in
 
 **Requirement (Matrix heap-mask migration evidence)** · `req:nrz:work-observation-matrix-mask-evidence`
 
-The direct call census contains only mask/tests/gather_transport.rs:35,38,43,61,66,71,81,101 outside the implementation. Preserve the independent-set, nested/stale and literal-boundary controls in that file. Its :104 Work assertion is 16, with 15 refusing: T=4 and N=2 replace seven comparisons by two units, so the analytical complete total becomes 11 and its one-below boundary 10, retaining the inventory, one-word initialization and publication children. Measure and reconcile those values with implementation rather than changing them in this design.
+The direct call census found only mask/tests/gather_transport.rs outside the implementation. Its literal boundary moved from 16/15 to 11/10: T=4 and N=2 replace seven comparisons by two units, retaining the inventory, one-word initialization and publication children (`[MATRIX-test:unit:mask-gather-transport-literal-work-boundary]`). Independent-set and nested/stale controls remain.
 
-Require exact/one-below and prior-spend controls for entry and remainder, bad handles and axis mismatch before remainder, empty/identity gathers, first/middle/last hits and misses, storage refusal and unchanged published state. Compare independent original-cell sets, nested compaction and retired roots, and observation enabled/disabled without realization pins. Search transitive consumers and owning templates again at implementation; no additional direct caller or documented complete gather total was found by the call census. The comparison tariff is stated in prose at docs/design/placement-concept.md:77, owned by templates/docs/design/placement-concept.md.j2, and in the comments at gather_transport.rs:87 and mask/tests/gather_transport.rs:87-88; correct all three with implementation. Implement through (`step:nrz:backlog-work-matrix-mask-pilot`) in parallel with LC closing without adding a prerequisite.
+Entry, remainder, prior-spend, bad-handle, axis, storage and publication boundaries are controlled in mask/tests/gather_transport.rs. Independent original-cell sets, nested compaction, retired roots and observation equivalence remain controlled without realization pins. The installed tariff is described in (`obs:nrz:placement-gather`); this pilot adds no LC closing prerequisite (`step:nrz:backlog-work-matrix-mask-pilot`).
 
 ## Matrix publication schedules and native decision tariffs · `sec:nrz:work-observation-matrix-publication`
 
