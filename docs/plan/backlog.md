@@ -426,6 +426,14 @@ Supply (`req:nrz:work-observation-matrix-forward-evidence`), preserving local ta
 
 Supply (`req:nrz:work-observation-matrix-lc-relation-evidence`), preserving receipt ownership and establishing the complete envelope before any whole-projection replacement. This proceeds in parallel with LC closing without adding a prerequisite.
 
+**Step (Verify matrix prepared-plan accounting)** · `step:nrz:backlog-work-matrix-prepared-plans-pilot`
+
+Supply (`req:nrz:work-observation-matrix-prepared-evidence`), retaining the classified local tariffs and coordinating existing child migrations without duplicating them. Establish a scoped envelope before proposing whole-lowering replacements. This proceeds in parallel with LC closing without adding a prerequisite.
+
+**Step (Establish quantity and statistics accounting envelopes)** · `step:nrz:backlog-work-matrix-quantity-statistics-pilot`
+
+Supply (`req:nrz:work-observation-matrix-quantity-evidence`), tracing gateway schedules and preserving child receipt reconciliation before any replacement. Retain installed phase charges until the complete request and effort boundary is established. This proceeds in parallel with LC closing without adding a prerequisite.
+
 **Step (Establish the checker memo migration envelope)** · `step:nrz:backlog-work-checker-memo-envelope`
 
 Establish one of the two envelope paths in (`dec:nrz:work-observation-checker-memo-envelope`) for the physical checker and declaration memo, and supply the evidence in (`req:nrz:work-observation-checker-memo-evidence`). Retain the four installed charges and all admission figures until a reviewed tariff replaces them. This proceeds in parallel with LC closing without adding a prerequisite.
