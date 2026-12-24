@@ -530,6 +530,14 @@ Classify ordinary coefficient algebra charges under (`sec:nrz:work-observation-c
 
 Classify proof and regional charges under (`sec:nrz:work-observation-cas-coefficient-proof-regional`) and supply (`req:nrz:work-observation-cas-coefficient-proof-regional-evidence`) before replacement. Keep selected premises, zero memo and active serial-order boundaries distinct. This proceeds in parallel with LC closing without adding a prerequisite.
 
+**Step (Review CAS elementary complex tariffs)** · `step:nrz:backlog-work-cas-elementary-complex-pilot`
+
+Classify the reached complex and binomial schedules under (`sec:nrz:work-observation-cas-elementary-complex`) and supply (`req:nrz:work-observation-cas-elementary-complex-evidence`) before replacement. Preserve state-sensitive completion, the required Sign memo, active arithmetic ownership and concrete byte checks. This proceeds in parallel with LC closing without adding a prerequisite.
+
+**Step (Review CAS elementary exclusion tariffs)** · `step:nrz:backlog-work-cas-elementary-exclusion-pilot`
+
+Classify the evaluation, constraints and exclusion schedules under (`sec:nrz:work-observation-cas-elementary-exclusion`) and supply (`req:nrz:work-observation-cas-elementary-exclusion-evidence`) before replacement. Preserve first-match evidence, exact children and capacity-based storage admission. This proceeds in parallel with LC closing without adding a prerequisite.
+
 **Step (Establish the checker memo migration envelope)** · `step:nrz:backlog-work-checker-memo-envelope`
 
 Establish one of the two envelope paths in (`dec:nrz:work-observation-checker-memo-envelope`) for the physical checker and declaration memo, and supply the evidence in (`req:nrz:work-observation-checker-memo-evidence`). Retain the four installed charges and all admission figures until a reviewed tariff replaces them. This proceeds in parallel with LC closing without adding a prerequisite.
