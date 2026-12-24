@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Bounded cover shapes beside the canonical typed dependency table.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the union receipt encodes this checked cover")
-)]
-
 use super::{AT, cover, faces::invalid, inventory};
 use crate::budget::{Budget, BudgetKind};
 use crate::enclosure::lc_affine_fibre::PiAffine;
@@ -374,20 +369,21 @@ pub(super) fn encode_inventory(
         .chain(candidate.selector_facts)
     {
         roots.push(crate::wire_build::Entity::Object(
-            witness.proof().logical_id(),
+            cas.checked(witness.proof(), budget)?,
         ));
     }
-    roots.push(crate::wire_build::Entity::Object(
-        candidate.expected.domain.logical_id(),
-    ));
-    roots.push(crate::wire_build::Entity::Object(
-        candidate.expected.selector.logical_id(),
-    ));
-    if let Some(rest) = candidate.expected.rest {
-        roots.push(crate::wire_build::Entity::Object(rest.logical_id()));
+    for handle in [candidate.expected.domain, candidate.expected.selector]
+        .into_iter()
+        .chain(candidate.expected.rest)
+    {
+        roots.push(crate::wire_build::Entity::Object(
+            cas.checked(handle, budget)?,
+        ));
     }
     for handle in object_roots(candidate.nodes, budget)? {
-        roots.push(crate::wire_build::Entity::Object(handle.logical_id()));
+        roots.push(crate::wire_build::Entity::Object(
+            cas.checked(&handle, budget)?,
+        ));
     }
     let (records, indices, rules, _) = crate::wire_build::indexed_roots(cas, roots, budget)?;
     let dependencies = crate::wire_build::envelope_roots(records, &indices, &rules, budget)?;

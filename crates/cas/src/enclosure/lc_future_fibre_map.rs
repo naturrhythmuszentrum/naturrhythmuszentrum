@@ -7024,6 +7024,7 @@ mod tests {
         Ok(())
     }
 
+    /// ´test:unit:lc-future-union-receipt-physical-gap´
     #[test]
     fn clipped_shared_root_authenticates_both_pending_attachments() -> TestResult {
         let sent = clipped_shared_root_inventory(None)?.ok_or("sender controls")?;
@@ -7230,6 +7231,7 @@ mod tests {
         let mut children = Vec::new();
         let mut receipts = Vec::new();
         let mut bridges = Vec::new();
+        let mut lifts = Vec::new();
         let mut leaves = Vec::new();
         let mut equalities = Vec::new();
         let mut pending_bridges = Vec::new();
@@ -7746,13 +7748,14 @@ mod tests {
                     ));
                 }
             }
-            cas.check_lc_future_fibre_map(
+            let lifting_receipt = cas.check_lc_future_fibre_map(
                 &expected,
                 direction::Direction::Lifting,
                 &[],
                 &lifting_paths,
                 &mut budget()?,
             )?;
+            lifts.push(lifting_receipt.judgment().clone());
             let changed_ordinal = guard_targets
                 .iter()
                 .position(|item| item == root_endpoint)
@@ -7830,6 +7833,7 @@ mod tests {
             &children,
             &receipts,
             &bridges,
+            &lifts,
             &sources,
             &pending_bridges,
             external,

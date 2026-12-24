@@ -58,6 +58,7 @@ pub(crate) fn clipped_shared_inventory(
     children: &[crate::enclosure::lc_future_ray::FutureRayRequest],
     receipts: &[CheckedFutureRay],
     bridges: &[Handle],
+    lifts: &[Handle],
     sources: &crate::enclosure::lc_future_ray::FutureRayRequest,
     pending: &[(
         crate::wire_build::UnionBridgeClaim,
@@ -419,6 +420,57 @@ pub(crate) fn clipped_shared_inventory(
         assert_eq!(tail.begin(), &end);
         Ok(())
     };
+    if lifts.len() != 2 {
+        return Err("two lifting bridges".into());
+    }
+    assert!(
+        super::attachment::check_leaf_bridge(
+            cas,
+            question,
+            &leaves[0],
+            &bridges[0],
+            &receipts[0],
+            branches[0],
+            crate::enclosure::lc_future_fibre_map::relation::Conclusion::Lifting,
+            &mut budget()?,
+        )
+        .is_err_and(|fault| matches!(
+            fault.kind,
+            crate::FaultKind::Invalid(crate::InvalidCode::UnsupportedCertificate)
+        ))
+    );
+    for (index, lift) in lifts.iter().enumerate() {
+        super::attachment::check_leaf_bridge(
+            cas,
+            question,
+            &leaves[index],
+            lift,
+            &receipts[index],
+            branches[index],
+            crate::enclosure::lc_future_fibre_map::relation::Conclusion::Lifting,
+            &mut budget()?,
+        )?;
+    }
+    for index in 0..2 {
+        let single = super::RayPieceInput {
+            expected: &children[index..=index],
+            children: &receipts[index..=index],
+            wraps: &wraps[index..=index],
+            start: &start,
+            end: &end,
+            cuts: &cuts,
+            max_copies: 4,
+        };
+        let alone = super::check_ray_piece(cas, &single, &pi, &mut budget()?)?;
+        assert!(
+            super::window::check_all_faces_full(&alone, &mut budget()?).is_err_and(
+                |fault| matches!(
+                    fault.kind,
+                    crate::FaultKind::Invalid(crate::InvalidCode::UnsupportedCertificate)
+                )
+            )
+        );
+    }
     let mut measured = budget()?;
     check(&mut measured)?;
     assert_eq!(measured.usage().work, 19_898_001);
@@ -564,13 +616,137 @@ pub(crate) fn clipped_shared_inventory(
         assert_eq!(imported.certificate(cas, &mut budget()?)?, foreign_wire);
         return Ok(None);
     }
-    let mut short_public_build = Budget::new(Limits {
-        work: 21_127_500,
+    let public_children: Vec<_> = receipts
+        .iter()
+        .map(|child| child.handle().clone())
+        .collect();
+    let public_paths: Vec<Vec<_>> = pending
+        .iter()
+        .map(|bridge| bridge.paths.iter().map(|id| cas.handle(*id)).collect())
+        .collect();
+    let public_bridges: Vec<_> = pending
+        .iter()
+        .zip(&public_paths)
+        .map(|(bridge, paths)| super::UnionBridgeEvidence {
+            child: bridge.child,
+            claim: bridge.claim.clone(),
+            transcript: &bridge.transcript,
+            paths,
+        })
+        .collect();
+    let public_request = super::UnionConstructionRequest {
+        expected: &expected,
+        children: &public_children,
+        root_bindings: &bindings,
+        bridges: &public_bridges,
+        cover: &nodes,
+        cover_authorities: &authorities,
+        selector_facts: &selector_facts,
+    };
+    let foreign = Cas::new(Limits::blind_cubic())?;
+    let foreign_handle = |handle: &Handle| foreign.handle(handle.logical_id());
+    let mut foreign_children = public_children.clone();
+    foreign_children[0] = foreign_handle(&public_children[0]);
+    let changed = super::UnionConstructionRequest {
+        children: &foreign_children,
+        ..public_request
+    };
+    assert!(
+        cas.construct_lc_future_union(&changed, &mut budget()?)
+            .is_err_and(|fault| matches!(
+                fault.kind,
+                crate::FaultKind::Invalid(crate::InvalidCode::ForeignHandle)
+            ))
+    );
+    let mut foreign_paths = public_paths.clone();
+    foreign_paths[0][0] = foreign_handle(&public_paths[0][0]);
+    let foreign_bridges: Vec<_> = pending
+        .iter()
+        .zip(&foreign_paths)
+        .map(|(bridge, paths)| super::UnionBridgeEvidence {
+            child: bridge.child,
+            claim: bridge.claim.clone(),
+            transcript: &bridge.transcript,
+            paths,
+        })
+        .collect();
+    let changed = super::UnionConstructionRequest {
+        bridges: &foreign_bridges,
+        ..public_request
+    };
+    assert!(
+        cas.construct_lc_future_union(&changed, &mut budget()?)
+            .is_err_and(|fault| matches!(
+                fault.kind,
+                crate::FaultKind::Invalid(crate::InvalidCode::ForeignHandle)
+            ))
+    );
+    let mut foreign_cover = nodes.clone();
+    foreign_cover[0].domain = foreign_handle(&nodes[0].domain);
+    let changed = super::UnionConstructionRequest {
+        cover: &foreign_cover,
+        ..public_request
+    };
+    assert!(
+        cas.construct_lc_future_union(&changed, &mut budget()?)
+            .is_err_and(|fault| matches!(
+                fault.kind,
+                crate::FaultKind::Invalid(crate::InvalidCode::ForeignHandle)
+            ))
+    );
+    let mut foreign_witness = authorities[0].clone();
+    foreign_witness.proof = foreign_handle(authorities[0].proof());
+    let mut witnesses: Vec<_> = authorities.to_vec();
+    witnesses[0] = &foreign_witness;
+    let changed = super::UnionConstructionRequest {
+        cover_authorities: &witnesses,
+        ..public_request
+    };
+    assert!(
+        cas.construct_lc_future_union(&changed, &mut budget()?)
+            .is_err_and(|fault| matches!(
+                fault.kind,
+                crate::FaultKind::Invalid(crate::InvalidCode::ForeignHandle)
+            ))
+    );
+    let mut changed_claims = public_bridges.clone();
+    changed_claims[0].claim.direction ^= 1;
+    let changed = super::UnionConstructionRequest {
+        bridges: &changed_claims,
+        ..public_request
+    };
+    assert!(
+        cas.construct_lc_future_union(&changed, &mut budget()?)
+            .is_err()
+    );
+    let mut changed_transcript = pending[0].transcript.clone();
+    changed_transcript[0] ^= 1;
+    let mut changed_bridges = public_bridges.clone();
+    changed_bridges[0].transcript = &changed_transcript;
+    let changed = super::UnionConstructionRequest {
+        bridges: &changed_bridges,
+        ..public_request
+    };
+    assert!(
+        cas.construct_lc_future_union(&changed, &mut budget()?)
+            .is_err()
+    );
+    let wrong_binding = [super::dependencies::RootBranchBinding::Own(&[0])];
+    let changed = super::UnionConstructionRequest {
+        root_bindings: &wrong_binding,
+        ..public_request
+    };
+    assert!(
+        cas.construct_lc_future_union(&changed, &mut budget()?)
+            .is_err()
+    );
+    let mut short_construct = Budget::new(Limits {
+        work: 21_189_636,
         ..Limits::blind_cubic()
     })?;
-    short_public_build.work(17, super::AT)?;
+    short_construct.work(17, super::AT)?;
     assert!(
-        cas.construct_lc_future_union(&proposal, &mut short_public_build)
+        cas.construct_lc_future_union(&public_request, &mut short_construct)
             .is_err_and(|fault| matches!(
                 fault.kind,
                 crate::FaultKind::Exhausted {
@@ -579,10 +755,90 @@ pub(crate) fn clipped_shared_inventory(
                 }
             ))
     );
-    let mut public_build = budget()?;
-    public_build.work(17, super::AT)?;
-    let receipt = cas.construct_lc_future_union(&proposal, &mut public_build)?;
-    assert_eq!(public_build.usage().work, 21_127_501);
+    for (kind, limits) in [
+        (
+            crate::budget::BudgetKind::StagedPayloadBytes,
+            Limits {
+                staged_payload_bytes: 1_331_830,
+                ..Limits::blind_cubic()
+            },
+        ),
+        (
+            crate::budget::BudgetKind::OutputBytes,
+            Limits {
+                output_bytes: 297_656,
+                ..Limits::blind_cubic()
+            },
+        ),
+    ] {
+        let mut short = Budget::new(limits)?;
+        short.work(17, super::AT)?;
+        let Err(fault) = cas.construct_lc_future_union(&public_request, &mut short) else {
+            return Err(format!("one-below first construction bytes {kind:?}").into());
+        };
+        assert!(matches!(fault.kind, crate::FaultKind::Exhausted { budget, .. } if budget == kind));
+    }
+    let mut exact_bytes = Budget::new(Limits {
+        work: 21_189_637,
+        staged_payload_bytes: 1_331_831,
+        output_bytes: 297_657,
+        ..Limits::blind_cubic()
+    })?;
+    exact_bytes.work(17, super::AT)?;
+    let receipt = cas.construct_lc_future_union(&public_request, &mut exact_bytes)?;
+    assert_eq!(exact_bytes.usage().work, 21_189_637);
+    let mut short_repeat = Budget::new(Limits {
+        work: 21_189_619,
+        ..Limits::blind_cubic()
+    })?;
+    short_repeat.work(17, super::AT)?;
+    assert!(
+        cas.construct_lc_future_union(&public_request, &mut short_repeat)
+            .is_err_and(|fault| matches!(
+                fault.kind,
+                crate::FaultKind::Exhausted {
+                    budget: crate::budget::BudgetKind::Work,
+                    ..
+                }
+            ))
+    );
+    for (kind, limits) in [
+        (
+            crate::budget::BudgetKind::StagedPayloadBytes,
+            Limits {
+                staged_payload_bytes: 1_487_944,
+                ..Limits::blind_cubic()
+            },
+        ),
+        (
+            crate::budget::BudgetKind::OutputBytes,
+            Limits {
+                output_bytes: 453_770,
+                ..Limits::blind_cubic()
+            },
+        ),
+    ] {
+        let mut short = Budget::new(limits)?;
+        short.work(17, super::AT)?;
+        let Err(fault) = cas.construct_lc_future_union(&public_request, &mut short) else {
+            return Err(format!("one-below repeat construction bytes {kind:?}").into());
+        };
+        assert!(matches!(fault.kind, crate::FaultKind::Exhausted { budget, .. } if budget == kind));
+    }
+    let mut repeat_budget = Budget::new(Limits {
+        work: 21_189_620,
+        staged_payload_bytes: 1_487_945,
+        output_bytes: 453_771,
+        ..Limits::blind_cubic()
+    })?;
+    repeat_budget.work(17, super::AT)?;
+    let public_receipt = cas.construct_lc_future_union(&public_request, &mut repeat_budget)?;
+    assert_eq!(repeat_budget.usage().work, 21_189_620);
+    assert_eq!(public_receipt.claim(cas, &mut budget()?)?, &expected);
+    assert_eq!(
+        cas.export_lc_future_union(&public_receipt, &mut budget()?)?,
+        encoded
+    );
     let citation = cas
         .state
         .graph
@@ -699,7 +955,7 @@ pub(crate) fn clipped_shared_inventory(
         selector_facts: &selector_facts,
         expected: paired_expected,
     };
-    let paired_receipt = cas.construct_lc_future_union(&paired, &mut budget()?)?;
+    let paired_receipt = cas.construct_lc_future_union_candidate(&paired, &mut budget()?)?;
     let paired_wire = paired_receipt.certificate(cas, &mut budget()?)?;
     assert_ne!(paired_wire, encoded);
     assert_ne!(paired_receipt.judgment(), receipt.judgment());
@@ -873,7 +1129,7 @@ pub(crate) fn clipped_shared_inventory(
         cas.check_lc_future_union(&changed_split, &split_wire, &mut budget()?)
             .is_err()
     );
-    let split_receipt = cas.construct_lc_future_union(&split_proposal, &mut budget()?)?;
+    let split_receipt = cas.construct_lc_future_union_candidate(&split_proposal, &mut budget()?)?;
     let mut split_export_budget = budget()?;
     split_export_budget.work(17, super::AT)?;
     let split_export = split_receipt.certificate(cas, &mut split_export_budget)?;
@@ -938,7 +1194,7 @@ pub(crate) fn clipped_shared_inventory(
     );
     Ok(Some(PublicUnionControls {
         wire: encoded,
-        receipt,
+        receipt: public_receipt,
         paired_wire,
         paired_receipt,
         split_wire,

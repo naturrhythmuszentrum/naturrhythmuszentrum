@@ -60,7 +60,9 @@ pub(crate) mod lc_joint;
 /// Portable checked union request and receipt surface.
 pub use lc_future_union::{
     ExpectedUnionRequest, Receipt as LcFutureUnionReceipt, UnionBridgeClaim,
-    UnionBridgeCoordinates, UnionBridgeObservation, UnionInitialRestriction, UnionQuestion,
+    UnionBridgeCoordinates, UnionBridgeEvidence, UnionBridgeObservation, UnionConstructionRequest,
+    UnionCoverEdge, UnionCoverForm, UnionCoverNode, UnionInitialRestriction, UnionProof,
+    UnionQuestion, UnionRootBranchBinding,
 };
 pub mod lc_root;
 pub mod lc_source_substitution;

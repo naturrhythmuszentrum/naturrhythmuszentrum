@@ -29,10 +29,13 @@ pub(crate) mod window;
 pub(crate) mod wire;
 
 pub use crate::enclosure::lc_joint::Question as UnionQuestion;
+pub use crate::proof_model::VerifiedWitness as UnionProof;
 pub use crate::wire_build::{
     UnionBridgeClaim, UnionBridgeCoordinates, UnionBridgeObservation, UnionInitialRestriction,
 };
-pub use service::{ExpectedUnionRequest, Receipt};
+pub use cover::{Edge as UnionCoverEdge, Form as UnionCoverForm, Node as UnionCoverNode};
+pub use dependencies::RootBranchBinding as UnionRootBranchBinding;
+pub use service::{ExpectedUnionRequest, Receipt, UnionBridgeEvidence, UnionConstructionRequest};
 
 /// Closed checked-inventory schema for a complete original future union.
 pub(crate) const SCHEMA: crate::proof::LemmaSchema = crate::proof::LemmaSchema {

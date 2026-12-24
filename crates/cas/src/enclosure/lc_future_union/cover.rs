@@ -18,20 +18,20 @@ use crate::{Cas, Fault, Handle, InvalidCode};
 
 /// A checked edge's source cell, target node and two regional inclusions.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct Edge {
+pub struct Edge {
     /// Exact guarded cell reached from the parent.
-    pub(super) cell: Handle,
+    pub cell: Handle,
     /// Later node in parent-before-child replay order.
-    pub(super) target: u32,
+    pub target: u32,
     /// Checked cell-to-parent subset authority, or identity when absent.
-    pub(super) within_parent: Option<u32>,
+    pub within_parent: Option<u32>,
     /// Checked cell-to-target subset authority, or identity when absent.
-    pub(super) into_target: Option<u32>,
+    pub into_target: Option<u32>,
 }
 
 /// Closed forms already supported by the first cover skeleton.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) enum Form {
+pub enum Form {
     /// The same mathematical region reaches one successor.
     Identity(Edge),
     /// A checked exact zero/nonzero split of one total predicate.
@@ -79,15 +79,15 @@ pub(super) enum Form {
 
 /// One mathematical domain, retaining the original binder and constraint frame.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct Node {
+pub struct Node {
     /// Exact region of this cell.
-    pub(super) domain: Handle,
+    pub domain: Handle,
     /// Original variable bindings in their declared order.
-    pub(super) binders: Vec<Handle>,
+    pub binders: Vec<Handle>,
     /// Original constraint occurrences in their declared order.
-    pub(super) constraints: Vec<Handle>,
+    pub constraints: Vec<Handle>,
     /// The checked step or scoped leaf disposition.
-    pub(super) form: Form,
+    pub form: Form,
 }
 
 /// Pending source-map obligations after a complete structural cover replay.

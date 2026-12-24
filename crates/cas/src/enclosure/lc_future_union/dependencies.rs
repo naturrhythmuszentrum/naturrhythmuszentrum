@@ -26,7 +26,8 @@ use std::mem::size_of;
 const VERSION: u8 = 1;
 
 /// One root-branch certificate source in the shared union closure.
-pub(crate) enum RootBranchBinding<'a> {
+#[derive(Debug)]
+pub enum RootBranchBinding<'a> {
     /// Reuse an already checked child branch with identical original request.
     Child {
         /// Position of the already checked child judgment.
