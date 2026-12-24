@@ -390,6 +390,10 @@ Implement (`sec:nrz:work-observation-prepared-expm1`) and its evidence requireme
 
 Implement (`sec:nrz:work-observation-matrix-mask`) with (`req:nrz:work-observation-matrix-mask-evidence`), retaining packed-word schedules and charged storage children while replacing gather search-prefix charges with the entry and atomic remainder. Reconcile admission boundaries and preserve original-cell associations. This proceeds in parallel with LC closing without adding a prerequisite.
 
+**Step (Implement matrix publication symbolic tariffs)** · `step:nrz:backlog-work-matrix-publication-pilot`
+
+Implement (`sec:nrz:work-observation-matrix-publication`) with (`req:nrz:work-observation-matrix-publication-evidence`), preserving refusal prefixes, charged children and storage admission. Complete and measure the transitive pin and prose census. This proceeds in parallel with LC closing without adding a prerequisite.
+
 **Step (Implement LC relation core symbolic Work)** · `step:nrz:backlog-work-lc-relation-core-pilot`
 
 Implement the two narrow tariffs in (`dec:nrz:work-observation-lc-relation-core-tariffs`) with the effort qualifications in (`dec:nrz:work-observation-lc-relation-core-envelopes`) and the controls in (`req:nrz:work-observation-lc-relation-core-evidence`). Retain contained and exact arithmetic children, reconcile reached caller figures, and preserve the clock-refinement and witness schedules in (`sec:nrz:work-observation-lc-relation-clock-refinement`). This proceeds in parallel with LC closing without adding a prerequisite.
