@@ -283,6 +283,37 @@ enum BranchRefs<'a> {
 }
 
 impl CheckedInventoryView<'_> {
+    /// Resolve one covered leaf from the checked traversal order.
+    pub(super) fn leaf_binding(
+        &self,
+        index: usize,
+    ) -> Result<(&Node, &CheckedFutureRay, [u32; 2]), Fault> {
+        let node_index = self.dispositions.future.get(index).ok_or_else(invalid)?;
+        let node = self.nodes.get(*node_index as usize).ok_or_else(invalid)?;
+        let Form::Future { child } = &node.form else {
+            return Err(invalid());
+        };
+        let receipt = self.receipts.get(*child as usize).ok_or_else(invalid)?;
+        let branch = match self.branches {
+            BranchRefs::Identity(maps) => {
+                let map = maps.get(index).ok_or_else(invalid)?;
+                [map.original, map.child_branch.ok_or_else(invalid)?]
+            }
+            BranchRefs::Leaf(maps) => *maps.get(index).ok_or_else(invalid)?,
+        };
+        Ok((node, receipt, branch))
+    }
+
+    /// Borrow the already authenticated endpoint pair for one child.
+    pub(super) fn child_lines(&self, child: usize) -> Result<&[EndpointLine; 2], Fault> {
+        self.lines.get(child).ok_or_else(invalid)
+    }
+
+    /// Number of contributing future leaves.
+    pub(super) const fn leaf_count(&self) -> usize {
+        self.dispositions.future.len()
+    }
+
     /// Require one authenticated child and, when requested, its covered branch.
     pub(super) fn contains_child(
         &self,
@@ -354,12 +385,22 @@ impl CheckedLeafBridgeInventory {
         &'a self,
         input: &'a LeafBridgeInventoryInput<'_>,
     ) -> CheckedInventoryView<'a> {
+        self.view_parts(input.receipts, input.nodes, input.branches)
+    }
+
+    /// Borrow replayed, already authenticated child and cover facts.
+    pub(super) fn view_parts<'a>(
+        &'a self,
+        receipts: &'a [CheckedFutureRay],
+        nodes: &'a [Node],
+        branches: &'a [[u32; 2]],
+    ) -> CheckedInventoryView<'a> {
         CheckedInventoryView {
             lines: &self.lines,
             dispositions: &self.dispositions,
-            receipts: input.receipts,
-            nodes: input.nodes,
-            branches: BranchRefs::Leaf(input.branches),
+            receipts,
+            nodes,
+            branches: BranchRefs::Leaf(branches),
         }
     }
 }
@@ -2789,6 +2830,46 @@ mod tests {
                 std::slice::from_ref(&request),
                 std::slice::from_ref(&checked),
                 &checked,
+            )
+            .is_err()
+        );
+        let FutureRaySource::Timing(source, _) = &request.branches[0].source else {
+            return Err("expected timing source".into());
+        };
+        let pi = source.pi.clone().check(&mut budget()?)?;
+        // A closed full turn satisfies the growth law, so only the branch
+        // count distinguishes the accepted and refused requests.
+        let full_turn = [
+            EndpointLine {
+                intercept: PiAffine::rational(Rational::zero()),
+                slope: Rational::zero(),
+            },
+            EndpointLine {
+                intercept: PiAffine {
+                    base: Rational::zero(),
+                    pi: Rational::from_ratio(2, 1, &mut budget()?)?,
+                },
+                slope: Rational::zero(),
+            },
+        ];
+        let mut single = request.clone();
+        single.branches.truncate(1);
+        growth::check_outer_growth_tail_from_lines(
+            &single,
+            &checked,
+            &request.safe_reference,
+            &full_turn,
+            &pi,
+            &mut budget()?,
+        )?;
+        assert!(
+            growth::check_outer_growth_tail_from_lines(
+                &request,
+                &checked,
+                &request.safe_reference,
+                &full_turn,
+                &pi,
+                &mut budget()?,
             )
             .is_err()
         );

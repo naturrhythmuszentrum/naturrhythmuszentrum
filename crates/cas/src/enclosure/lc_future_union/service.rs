@@ -96,7 +96,7 @@ impl ExpectedUnionRequest {
             .saturating_add(lc_future_ray::rational_storage(&self.start.pi))
     }
     /// Borrow the single canonical inventory decoder's expected fields.
-    fn borrowed(&self) -> wire::ExpectedInventory<'_> {
+    pub(super) fn borrowed(&self) -> wire::ExpectedInventory<'_> {
         wire::ExpectedInventory {
             question: &self.question,
             sources: &self.sources,
@@ -402,13 +402,16 @@ impl Cas {
                 cas.lc_future_union_output_bytes(publication),
                 AT,
             )?;
-            let handle = cas.retain_lc_future_union(
-                expected.clone(),
-                bytes,
-                &checked.children,
-                &checked.bridges,
-                budget,
-            )?;
+            let wire::ReplayedInventory {
+                children,
+                bridges,
+                nodes,
+                checked,
+            } = checked;
+            drop(nodes);
+            drop(checked);
+            let handle =
+                cas.retain_lc_future_union(expected.clone(), bytes, &children, &bridges, budget)?;
             Ok(Receipt {
                 judgment: handle,
                 owner: Arc::clone(&cas.memo_owner),

@@ -334,6 +334,10 @@ pub(super) struct ReplayedInventory {
     pub(super) children: Vec<crate::graph::CheckedFutureRay>,
     /// Authenticated map dependencies in leaf order.
     pub(super) bridges: Vec<Handle>,
+    /// Checked cover nodes retained for the physical composition call.
+    pub(super) nodes: Vec<cover::Node>,
+    /// One already authenticated inventory and endpoint-line view.
+    pub(super) checked: inventory::CheckedLeafBridgeInventory,
 }
 
 /// Export one canonical shared dependency table and bounded cover shape.
@@ -556,9 +560,11 @@ fn replay_inventory_inner(
         FutureRaySource::TimingClockPhase(request, _) => &request.pi,
     };
     let pi = certificate.check(budget)?;
-    inventory::check_leaf_bridge_lines(cas, &input, &start, &pi, budget)?;
+    let checked = inventory::check_leaf_bridge_lines(cas, &input, &start, &pi, budget)?;
     Ok(ReplayedInventory {
         children: receipts,
         bridges: bridge_handles,
+        nodes,
+        checked,
     })
 }

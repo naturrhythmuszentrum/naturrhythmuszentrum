@@ -29,6 +29,35 @@ pub(crate) fn check_leaf_bridge(
     required: Conclusion,
     budget: &mut Budget,
 ) -> Result<(), Fault> {
+    check_replayed_leaf_bridge(
+        cas,
+        expected_question,
+        expected_cell,
+        bridge,
+        child,
+        branch,
+        required,
+        budget,
+    )?;
+    cas.checked_future_ray(child, budget)?;
+    Ok(())
+}
+
+/// Check a branch attachment whose child was authenticated by the inventory.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the independent question, guarded cell, bridge and child remain distinct premises"
+)]
+pub(super) fn check_replayed_leaf_bridge(
+    cas: &Cas,
+    expected_question: &Question,
+    expected_cell: &Handle,
+    bridge: &Handle,
+    child: &CheckedFutureRay,
+    branch: [u32; 2],
+    required: Conclusion,
+    budget: &mut Budget,
+) -> Result<(), Fault> {
     let count = expected_question
         .handles()
         .count()
@@ -44,7 +73,6 @@ pub(crate) fn check_leaf_bridge(
     {
         return Err(Fault::invalid(InvalidCode::UnsupportedCertificate, AT));
     }
-    cas.checked_future_ray(child, budget)?;
     Ok(())
 }
 

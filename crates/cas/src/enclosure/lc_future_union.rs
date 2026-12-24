@@ -24,6 +24,7 @@ mod faces;
 pub(crate) mod fixture;
 pub(crate) mod growth;
 mod inventory;
+mod physical;
 mod service;
 pub(crate) mod window;
 pub(crate) mod wire;

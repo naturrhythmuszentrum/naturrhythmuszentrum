@@ -156,11 +156,24 @@ pub(super) fn check_window_tail_join(
     pi: &CheckedPiBounds,
     budget: &mut Budget,
 ) -> Result<(), Fault> {
+    check_join_times(&window.start, &window.end, tail, root_start, pi, budget)?;
+    if window.child.handle() != tail.child().handle() {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+/// Check the common closed-window and sufficient-tail time boundary.
+pub(super) fn check_join_times(
+    start: &PiAffine,
+    end: &PiAffine,
+    tail: &growth::PendingOuterTail,
+    root_start: &PiAffine,
+    pi: &CheckedPiBounds,
+    budget: &mut Budget,
+) -> Result<(), Fault> {
     budget.work(4, AT)?;
-    if window.start != *root_start
-        || window.end != *tail.begin()
-        || window.child.handle() != tail.child().handle()
-    {
+    if start != root_start || end != tail.begin() {
         return Err(invalid());
     }
     growth::check_tail_after_root(tail, root_start, pi, budget)?;

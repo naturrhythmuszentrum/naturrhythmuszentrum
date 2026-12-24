@@ -178,7 +178,6 @@ pub(crate) fn check_outer_growth_tail(
     budget: &mut Budget,
 ) -> Result<PendingOuterTail, Fault> {
     budget.work(1, AT)?;
-    check_one_branch(expected)?;
     let mut lines = authenticated_ray_lines(
         cas,
         std::slice::from_ref(expected),
@@ -188,7 +187,20 @@ pub(crate) fn check_outer_growth_tail(
         budget,
     )?;
     let pair = lines.pop().ok_or_else(invalid)?;
-    check_closed_growth(&pair, begin, pi, budget)?;
+    check_outer_growth_tail_from_lines(expected, child, begin, &pair, pi, budget)
+}
+
+/// Consume endpoint lines already authenticated by the union inventory.
+pub(crate) fn check_outer_growth_tail_from_lines(
+    expected: &FutureRayRequest,
+    child: &CheckedFutureRay,
+    begin: &PiAffine,
+    pair: &[EndpointLine; 2],
+    pi: &CheckedPiBounds,
+    budget: &mut Budget,
+) -> Result<PendingOuterTail, Fault> {
+    check_one_branch(expected)?;
+    check_closed_growth(pair, begin, pi, budget)?;
     Ok(PendingOuterTail {
         child: child.clone(),
         begin: begin.clone(),

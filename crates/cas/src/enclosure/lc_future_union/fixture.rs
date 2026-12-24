@@ -787,6 +787,245 @@ pub(crate) fn clipped_shared_inventory(
     exact_bytes.work(17, super::AT)?;
     let receipt = cas.construct_lc_future_union(&public_request, &mut exact_bytes)?;
     assert_eq!(exact_bytes.usage().work, 21_189_637);
+    let mut short_physical_work = Budget::new(Limits {
+        work: 38_407_490,
+        ..Limits::blind_cubic()
+    })?;
+    short_physical_work.work(17, super::AT)?;
+    assert!(
+        super::physical::check_physical_union_ray(
+            cas,
+            &receipt,
+            &expected,
+            &window,
+            &end,
+            lifts,
+            1,
+            &mut short_physical_work,
+        )
+        .is_err_and(|fault| matches!(
+            fault.kind,
+            crate::FaultKind::Exhausted {
+                budget: crate::budget::BudgetKind::Work,
+                ..
+            }
+        ))
+    );
+    assert!(short_physical_work.usage().work >= 17);
+    let mut short_physical_staged = Budget::new(Limits {
+        staged_payload_bytes: 1_557_592,
+        ..Limits::blind_cubic()
+    })?;
+    short_physical_staged.work(17, super::AT)?;
+    assert!(
+        super::physical::check_physical_union_ray(
+            cas,
+            &receipt,
+            &expected,
+            &window,
+            &end,
+            lifts,
+            1,
+            &mut short_physical_staged,
+        )
+        .is_err_and(|fault| matches!(
+            fault.kind,
+            crate::FaultKind::Exhausted {
+                budget: crate::budget::BudgetKind::StagedPayloadBytes,
+                ..
+            }
+        ))
+    );
+    assert!(short_physical_staged.usage().work >= 17);
+    let mut physical_budget = Budget::new(Limits {
+        work: 38_407_491,
+        staged_payload_bytes: 1_557_593,
+        ..Limits::blind_cubic()
+    })?;
+    physical_budget.work(17, super::AT)?;
+    assert_eq!(
+        super::physical::check_physical_union_ray(
+            cas,
+            &receipt,
+            &expected,
+            &window,
+            &end,
+            lifts,
+            1,
+            &mut physical_budget,
+        )?,
+        super::physical::CheckedPhysicalUnionRay::Full,
+    );
+    assert_eq!(physical_budget.usage().work, 38_407_491);
+    assert!(
+        super::physical::check_physical_union_ray(
+            cas,
+            &receipt,
+            &expected,
+            &window,
+            &end,
+            &lifts[..1],
+            1,
+            &mut budget()?,
+        )
+        .is_err()
+    );
+    let mut forward_only = lifts.to_vec();
+    forward_only[0] = bridges[0].clone();
+    assert!(
+        super::physical::check_physical_union_ray(
+            cas,
+            &receipt,
+            &expected,
+            &window,
+            &end,
+            &forward_only,
+            1,
+            &mut budget()?,
+        )
+        .is_err()
+    );
+    let mut wrong_kind = lifts.to_vec();
+    wrong_kind[0] = public_children[0].clone();
+    assert!(
+        super::physical::check_physical_union_ray(
+            cas,
+            &receipt,
+            &expected,
+            &window,
+            &end,
+            &wrong_kind,
+            1,
+            &mut budget()?,
+        )
+        .is_err()
+    );
+    let mut wrong_cell = lifts.to_vec();
+    wrong_cell.swap(0, 1);
+    assert!(
+        super::physical::check_physical_union_ray(
+            cas,
+            &receipt,
+            &expected,
+            &window,
+            &end,
+            &wrong_cell,
+            1,
+            &mut budget()?,
+        )
+        .is_err()
+    );
+    let mut foreign_expected = expected.clone();
+    foreign_expected.question.context = foreign_handle(&expected.question.context);
+    assert!(
+        super::physical::check_physical_union_ray(
+            cas,
+            &receipt,
+            &foreign_expected,
+            &window,
+            &end,
+            lifts,
+            1,
+            &mut budget()?,
+        )
+        .is_err_and(|fault| matches!(
+            fault.kind,
+            crate::FaultKind::Invalid(crate::InvalidCode::ForeignHandle)
+        ))
+    );
+    let mut foreign_lifts = lifts.to_vec();
+    foreign_lifts[0] = foreign_handle(&lifts[0]);
+    assert!(
+        super::physical::check_physical_union_ray(
+            cas,
+            &receipt,
+            &expected,
+            &window,
+            &end,
+            &foreign_lifts,
+            1,
+            &mut budget()?,
+        )
+        .is_err_and(|fault| matches!(
+            fault.kind,
+            crate::FaultKind::Invalid(crate::InvalidCode::ForeignHandle)
+        ))
+    );
+    let later = end.add(&PiAffine::rational(Rational::one()), &mut budget()?)?;
+    assert!(
+        super::physical::check_physical_union_ray(
+            cas,
+            &receipt,
+            &expected,
+            &window,
+            &later,
+            lifts,
+            1,
+            &mut budget()?,
+        )
+        .is_err()
+    );
+    assert!(
+        super::physical::check_physical_union_ray(
+            cas,
+            &receipt,
+            &expected,
+            &window,
+            &PiAffine::rational(Rational::zero()),
+            lifts,
+            1,
+            &mut budget()?,
+        )
+        .is_err()
+    );
+    assert!(
+        super::physical::check_physical_union_ray(
+            cas,
+            &receipt,
+            &expected,
+            &window,
+            &end,
+            lifts,
+            0,
+            &mut budget()?,
+        )
+        .is_err()
+    );
+    assert!(
+        super::physical::check_physical_union_ray(
+            cas,
+            &receipt,
+            &expected,
+            &window,
+            &end,
+            lifts,
+            2,
+            &mut budget()?,
+        )
+        .is_err()
+    );
+    let mut narrow_wraps = wraps.clone();
+    narrow_wraps[1].first = Rational::zero();
+    narrow_wraps[1].last = Rational::zero();
+    // The second child's image lies outside band zero, so its proposed
+    // wrap range is refused before any angular face is built.
+    let missing_band = super::faces::PieceWindow {
+        wraps: &narrow_wraps,
+        ..window
+    };
+    assert!(
+        super::physical::check_physical_union_ray(
+            cas,
+            &receipt,
+            &expected,
+            &missing_band,
+            &end,
+            lifts,
+            1,
+            &mut budget()?,
+        )
+        .is_err()
+    );
     let mut short_repeat = Budget::new(Limits {
         work: 21_189_619,
         ..Limits::blind_cubic()
