@@ -115,6 +115,10 @@ output = "docs/design/cas-enclosures.md"
 requires = []
 
 [[document]]
+output = "docs/design/cas-monomial-enclosures-concept.md"
+requires = []
+
+[[document]]
 output = "docs/design/cas-trig-series.md"
 requires = []
 
