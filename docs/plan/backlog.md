@@ -418,6 +418,14 @@ Implement the three in-place logical handle-copy tariffs in (`sec:nrz:work-obser
 
 Implement (`sec:nrz:work-observation-future-union-faces`) with logical rational-field and component-byte prices, retaining concrete storage admission. Establish exact reached copy counts, reconcile combined handle/face changes in the shared literal controls and documented figures, and reconcile the further union, growth-tail and bridge controls that reach only face copies. This proceeds in parallel with LC closing without adding a prerequisite.
 
+**Step (Verify matrix forward binding schedules)** · `step:nrz:backlog-work-matrix-forward-binding-pilot`
+
+Supply (`req:nrz:work-observation-matrix-forward-evidence`), preserving local tariffs and reconciling separately changed children. This proceeds in parallel with LC closing without adding a prerequisite.
+
+**Step (Verify matrix numerical relation schedules)** · `step:nrz:backlog-work-matrix-lc-relation-pilot`
+
+Supply (`req:nrz:work-observation-matrix-lc-relation-evidence`), preserving receipt ownership and establishing the complete envelope before any whole-projection replacement. This proceeds in parallel with LC closing without adding a prerequisite.
+
 **Step (Establish the checker memo migration envelope)** · `step:nrz:backlog-work-checker-memo-envelope`
 
 Establish one of the two envelope paths in (`dec:nrz:work-observation-checker-memo-envelope`) for the physical checker and declaration memo, and supply the evidence in (`req:nrz:work-observation-checker-memo-evidence`). Retain the four installed charges and all admission figures until a reviewed tariff replaces them. This proceeds in parallel with LC closing without adding a prerequisite.
