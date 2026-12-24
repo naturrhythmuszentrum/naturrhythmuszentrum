@@ -156,3 +156,110 @@ fn lc_relation_refinement_identity_refusals() -> TestResult {
     );
     Ok(())
 }
+
+/// Core inclusion prepays the complete request before either the epoch or candidates.
+/// ´test:integration:lc-relation-core-inclusion-tariff´
+#[test]
+fn lc_relation_core_inclusion_tariff() -> TestResult {
+    let mut one = pairs::inputs(false, "1/20")?;
+    one.truncate(1);
+    let original = pairs::relation(one.clone())?;
+    let refined = pairs::relation(one)?;
+    let mut measured = ledger()?;
+    measured.work(
+        17,
+        nrz_bindings::readings::algebra::Location::new("caller prefix"),
+    )?;
+    original.refinement_inputs(&refined, &mut measured)?;
+    let exact = measured.usage().work;
+    for (limit, success) in [(exact, true), (exact - 1, false), (19, false)] {
+        let limits = Limits::default().resolve(&LimitsOverride {
+            work: Some(limit),
+            ..LimitsOverride::default()
+        })?;
+        let mut budget = Budget::new(limits)?;
+        budget.work(
+            17,
+            nrz_bindings::readings::algebra::Location::new("caller prefix"),
+        )?;
+        assert_eq!(
+            original.refinement_inputs(&refined, &mut budget).is_ok(),
+            success
+        );
+        if limit == 19 {
+            assert_eq!(budget.usage().work, 17);
+        }
+    }
+    let original = pairs::relation(pairs::inputs(true, "1/20")?)?;
+    let other = LcRelation::new(
+        "other epoch".into(),
+        3,
+        pairs::inputs(true, "1/20")?,
+        &mut ledger()?,
+    )?;
+    let cover = pairs::cover(true, "1/20")?;
+    let pi = cover.pi_bounds().contract();
+    let mut invalid = ledger()?;
+    invalid.work(
+        17,
+        nrz_bindings::readings::algebra::Location::new("caller prefix"),
+    )?;
+    assert!(
+        original
+            .impossible_pair([0, 0], [integer(0)?, integer(0)?], pi, &mut invalid)
+            .is_err()
+    );
+    assert_eq!(invalid.usage().work, 18);
+    for (limit, spent) in [(34, 34), (33, 17)] {
+        let limits = Limits::default().resolve(&LimitsOverride {
+            work: Some(limit),
+            ..LimitsOverride::default()
+        })?;
+        let mut budget = Budget::new(limits)?;
+        budget.work(
+            17,
+            nrz_bindings::readings::algebra::Location::new("caller prefix"),
+        )?;
+        assert!(original.refinement_inputs(&other, &mut budget).is_err());
+        assert_eq!(budget.usage().work, spent);
+    }
+    Ok(())
+}
+
+/// Each reached impossible-pair lookup pays for the complete inventory once.
+/// `test:integration:lc-relation-impossible-lookup-stops`
+#[test]
+fn lc_relation_impossible_lookup_stops() -> TestResult {
+    use nrz_bindings::LcQuantity as Q;
+    const FIRST: usize = 0;
+    const ADDED: usize = 3;
+    let cover = pairs::cover(true, "1/20")?;
+    let pi = cover.pi_bounds().contract();
+    let complete = support::impossible_inputs()?.inputs().to_vec();
+    let spend = |inputs: Vec<_>, accepted: bool| -> TestResult<u64> {
+        let relation = LcRelation::new("recovery epoch".into(), 4, inputs, &mut ledger()?)?;
+        let mut budget = ledger()?;
+        let result =
+            relation.impossible_pair([FIRST, ADDED], [integer(0)?, integer(0)?], pi, &mut budget);
+        assert_eq!(result.is_ok(), accepted);
+        Ok(budget.usage().work)
+    };
+    for (missing, lookups) in [
+        (Some(Q::Time(FIRST)), 1),
+        (Some(Q::Time(ADDED)), 2),
+        (Some(Q::Phase(FIRST)), 3),
+        (Some(Q::Phase(ADDED)), 4),
+        (None, 4),
+    ] {
+        let mut inputs = complete.clone();
+        inputs.retain(|input| Some(input.quantity()) != missing);
+        let mut extended = inputs.clone();
+        extended.push(complete[0].clone());
+        let accepted = missing.is_none();
+        assert_eq!(
+            spend(extended, accepted)? - spend(inputs, accepted)?,
+            lookups
+        );
+    }
+    Ok(())
+}

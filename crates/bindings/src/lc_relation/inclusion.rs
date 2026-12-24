@@ -39,7 +39,11 @@ impl LcRelation {
         budget: &mut Budget,
     ) -> Result<LcInputRefinement, LcRelationError> {
         let before = budget.usage();
-        budget.work(1, AT)?;
+        let tariff = storage::size(self.inputs().len())?
+            .checked_add(storage::size(refined.inputs().len())?)
+            .and_then(|count| count.checked_add(1))
+            .ok_or(LcRelationError::Capacity)?;
+        budget.work(tariff, AT)?;
         if self.epoch() != refined.epoch() || self.observations() > refined.observations() {
             return Err(LcRelationError::Containment);
         }
@@ -56,7 +60,21 @@ impl LcRelation {
         for previous in self.inputs() {
             let mut found = None;
             for (index, next) in refined.inputs().iter().enumerate() {
-                budget.work(1, AT)?;
+                tracing::event!(
+                    name: "nrz.layout",
+                    target: "nrz::work",
+                    tracing::Level::TRACE,
+                    family = "bindings.lc_relation",
+                    operation = "lc relation input refinement",
+                    tariff_revision = 1_u64,
+                    phase = "lookup",
+                    action = "candidate-comparison",
+                    count = 1_u64,
+                    unit = "comparisons",
+                    outcome = "visited",
+                    complete = true,
+                    loss = false
+                );
                 if contained(previous, next, budget)? {
                     found = Some(index);
                     break;

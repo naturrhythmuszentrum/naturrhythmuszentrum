@@ -154,8 +154,26 @@ fn input(
     quantity: LcQuantity,
     budget: &mut Budget,
 ) -> Result<LcInterval, LcRelationError> {
+    let tariff = storage::size(relation.inputs().len())?
+        .checked_add(1)
+        .ok_or(LcRelationError::Capacity)?;
+    budget.work(tariff, AT)?;
     for input in relation.inputs() {
-        budget.work(1, AT)?;
+        tracing::event!(
+            name: "nrz.layout",
+            target: "nrz::work",
+            tracing::Level::TRACE,
+            family = "bindings.lc_relation",
+            operation = "lc relation input lookup",
+            tariff_revision = 1_u64,
+            phase = "lookup",
+            action = "quantity-comparison",
+            count = 1_u64,
+            unit = "comparisons",
+            outcome = "visited",
+            complete = true,
+            loss = false
+        );
         if input.quantity() == quantity {
             return Ok(input.interval().clone());
         }
@@ -221,4 +239,141 @@ fn lift(
             .cloned()
             .ok_or(LcRelationError::Projection)?,
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AT, LcRelation, input};
+    use crate::{Budget, LcInput, LcInterval, LcQuantity, Limits, LimitsOverride};
+
+    const FIRST: usize = 0;
+    const SECOND: usize = 1;
+
+    /// A one-input lookup prepays two units and an earlier refusal reaches no lookup.
+    /// ´test:unit:lc-relation-input-lookup-tariff´
+    #[test]
+    fn input_lookup_tariff() -> Result<(), Box<dyn std::error::Error>> {
+        let mut construction = Budget::new(Limits::default())?;
+        let quantity = LcQuantity::Time(FIRST);
+        let entry = LcInput::new(
+            quantity,
+            &quantity.descriptor()?,
+            LcInterval::unbounded(),
+            &mut construction,
+        )?;
+        let relation = LcRelation::new("lookup epoch".into(), 1, vec![entry], &mut construction)?;
+        for (limit, success) in [(18, false), (19, true)] {
+            let limits = Limits::default().resolve(&LimitsOverride {
+                work: Some(limit),
+                ..LimitsOverride::default()
+            })?;
+            let mut budget = Budget::new(limits)?;
+            budget.work(17, AT)?;
+            let result = input(&relation, quantity, &mut budget);
+            assert_eq!(result.is_ok(), success);
+            assert_eq!(budget.usage().work, if success { 19 } else { 17 });
+        }
+        let mut construction = Budget::new(Limits::default())?;
+        let entries = [
+            LcQuantity::Rate,
+            LcQuantity::Time(FIRST),
+            LcQuantity::Phase(FIRST),
+        ]
+        .into_iter()
+        .map(|kind| {
+            LcInput::new(
+                kind,
+                &kind.descriptor()?,
+                LcInterval::unbounded(),
+                &mut construction,
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+        let relation = LcRelation::new("lookup epoch".into(), 2, entries, &mut construction)?;
+        for (kind, found) in [
+            (LcQuantity::Rate, true),
+            (LcQuantity::Phase(FIRST), true),
+            (LcQuantity::Time(SECOND), false),
+        ] {
+            let mut budget = Budget::new(Limits::default())?;
+            assert_eq!(input(&relation, kind, &mut budget).is_ok(), found);
+            assert_eq!(budget.usage().work, 4);
+        }
+        Ok(())
+    }
+
+    #[derive(Clone, Default)]
+    struct Observer(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+    struct Operation(Option<String>);
+
+    impl tracing::field::Visit for Operation {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            if field.name() == "operation" {
+                self.0 = Some(format!("{value:?}"));
+            }
+        }
+    }
+
+    impl tracing::Subscriber for Observer {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            if event.metadata().name() == "nrz.layout" {
+                let mut operation = Operation(None);
+                event.record(&mut operation);
+                if let (Some(operation), Ok(mut seen)) = (operation.0, self.0.lock()) {
+                    seen.push(operation);
+                }
+            }
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    /// Layout observation changes neither the caller ledger nor retained evidence bytes.
+    /// ´test:unit:lc-relation-core-observation-equivalence´
+    #[test]
+    fn core_observation_equivalence() -> Result<(), Box<dyn std::error::Error>> {
+        let mut construction = Budget::new(Limits::default())?;
+        let quantity = LcQuantity::Time(FIRST);
+        let entry = LcInput::new(
+            quantity,
+            &quantity.descriptor()?,
+            LcInterval::unbounded(),
+            &mut construction,
+        )?;
+        let relation = LcRelation::new("lookup epoch".into(), 1, vec![entry], &mut construction)?;
+        let run = || -> Result<_, Box<dyn std::error::Error>> {
+            let mut budget = Budget::new(Limits::default())?;
+            let proof = relation.refinement_inputs(&relation, &mut budget)?;
+            input(&relation, quantity, &mut budget)?;
+            Ok((budget.usage(), proof.retained_payload_bytes()))
+        };
+        let observer = Observer::default();
+        let enabled = tracing::subscriber::with_default(observer.clone(), || {
+            tracing::callsite::rebuild_interest_cache();
+            run()
+        })?;
+        let disabled =
+            tracing::subscriber::with_default(tracing::subscriber::NoSubscriber::new(), run)?;
+        assert_eq!(enabled, disabled);
+        let seen = observer.0.lock().map_err(|_| "observer lock")?;
+        assert!(
+            seen.iter()
+                .any(|name| name == "\"lc relation input refinement\"")
+        );
+        assert!(
+            seen.iter()
+                .any(|name| name == "\"lc relation input lookup\"")
+        );
+        drop(seen);
+        Ok(())
+    }
 }
