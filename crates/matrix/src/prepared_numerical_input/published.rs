@@ -1047,6 +1047,11 @@ impl<P: Scalar + 'static> PreparedPublishedNumericalInput<P> {
 
 #[cfg(test)]
 mod entry_tests {
+    //! # Test index
+    //!
+    //! | Test | Area | Claim |
+    //! |------|------|-------|
+    //! | [`empty_entry_dependency_preflight`] | tile | Empty capacity needs no dependencies or readiness bits. |
     use std::rc::Rc;
 
     use nrz_bindings::{
@@ -1059,6 +1064,7 @@ mod entry_tests {
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
     /// Empty capacity has no source loads and no readiness bits in either format.
+    /// ´test:unit:sincos-empty-entry-dependency-preflight´
     #[test]
     fn empty_entry_dependency_preflight() -> TestResult {
         let limits = nrz_bindings::readings::algebra::limits::Limits::default();

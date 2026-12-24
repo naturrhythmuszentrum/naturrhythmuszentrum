@@ -254,8 +254,14 @@ fn mul(left: u64, right: u64) -> Result<u64, LoanError> {
 
 #[cfg(test)]
 mod entry_tests {
+    //! # Test index
+    //!
+    //! | Test | Area | Claim |
+    //! |------|------|-------|
+    //! | [`tile_counts_and_maximum_prepaid_paths`] | tile | The stage plan prepays maximum row paths. |
     use super::{EntryRowStage, plan, plan_entries};
 
+    /// ´test:unit:sincos-tile-counts-and-maximum-prepaid-paths´
     #[test]
     fn tile_counts_and_maximum_prepaid_paths() -> Result<(), crate::loan::LoanError> {
         let rows = [
