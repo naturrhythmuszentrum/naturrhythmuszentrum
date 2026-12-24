@@ -590,6 +590,14 @@ Classify the core enclosure debits under (`sec:nrz:work-observation-cas-enclosur
 
 Classify analytic and prepared function debits under (`sec:nrz:work-observation-cas-enclosure-functions`) and supply (`req:nrz:work-observation-cas-enclosure-functions-evidence`) before replacement. Preserve exact arithmetic, concrete storage admission and selected proof identity. This proceeds in parallel with LC closing without adding a prerequisite.
 
+**Step (Review CAS enclosure LC support charges)** · `step:nrz:backlog-work-cas-enclosure-lc-support-pilot`
+
+Classify the separately charged affine support children under (`sec:nrz:work-observation-cas-enclosure-lc-support`) and supply (`req:nrz:work-observation-cas-enclosure-lc-support-evidence`) before replacement. Preserve receipt owners, exact children, refusal order and finite source and incidence scans. This proceeds in parallel with LC closing without adding a prerequisite.
+
+**Step (Review CAS enclosure affine geometry charges)** · `step:nrz:backlog-work-cas-enclosure-affine-geometry-pilot`
+
+Classify fixed and variable-dimension geometric children under (`sec:nrz:work-observation-cas-enclosure-affine-geometry`) and supply (`req:nrz:work-observation-cas-enclosure-affine-geometry-evidence`) before replacement. Preserve concrete storage, determinant arithmetic and the admitted combination envelope. This proceeds in parallel with LC closing without adding a prerequisite.
+
 **Step (Establish the checker memo migration envelope)** · `step:nrz:backlog-work-checker-memo-envelope`
 
 Establish one of the two envelope paths in (`dec:nrz:work-observation-checker-memo-envelope`) for the physical checker and declaration memo, and supply the evidence in (`req:nrz:work-observation-checker-memo-evidence`). Retain the four installed charges and all admission figures until a reviewed tariff replaces them. This proceeds in parallel with LC closing without adding a prerequisite.
