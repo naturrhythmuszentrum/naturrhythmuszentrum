@@ -410,6 +410,14 @@ Implement (`sec:nrz:work-observation-matrix-publication`) with (`req:nrz:work-ob
 
 Implement the two narrow tariffs in (`dec:nrz:work-observation-lc-relation-core-tariffs`) with the effort qualifications in (`dec:nrz:work-observation-lc-relation-core-envelopes`) and the controls in (`req:nrz:work-observation-lc-relation-core-evidence`). Retain contained and exact arithmetic children, reconcile reached caller figures, and preserve the clock-refinement and witness schedules in (`sec:nrz:work-observation-lc-relation-clock-refinement`). This proceeds in parallel with LC closing without adding a prerequisite.
 
+**Step (Migrate future-union handle-copy tariffs)** · `step:nrz:backlog-work-future-union-handles-pilot`
+
+Implement the three in-place logical handle-copy tariffs in (`sec:nrz:work-observation-future-union-handles`), retaining concrete storage checks, authentication children and refusal order. Reconcile the four literal boundaries and their documented figures with measured implementation evidence. Preserve independent selector and dependency-wire controls. This proceeds in parallel with LC closing without adding a prerequisite.
+
+**Step (Migrate future-union face-copy tariffs)** · `step:nrz:backlog-work-future-union-faces-pilot`
+
+Implement (`sec:nrz:work-observation-future-union-faces`) with logical rational-field and component-byte prices, retaining concrete storage admission. Establish exact reached copy counts, reconcile combined handle/face changes in the shared literal controls and documented figures, and reconcile the further union, growth-tail and bridge controls that reach only face copies. This proceeds in parallel with LC closing without adding a prerequisite.
+
 **Step (Establish the checker memo migration envelope)** · `step:nrz:backlog-work-checker-memo-envelope`
 
 Establish one of the two envelope paths in (`dec:nrz:work-observation-checker-memo-envelope`) for the physical checker and declaration memo, and supply the evidence in (`req:nrz:work-observation-checker-memo-evidence`). Retain the four installed charges and all admission figures until a reviewed tariff replaces them. This proceeds in parallel with LC closing without adding a prerequisite.
