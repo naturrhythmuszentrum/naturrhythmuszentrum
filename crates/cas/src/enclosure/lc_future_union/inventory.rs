@@ -104,6 +104,127 @@ struct IdentityInventoryInput<'a> {
     excluded_maps: &'a [SourceCellMap],
 }
 
+/// Independent root and exact bridge association for each reached future leaf.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the portable union receipt calls this entry")
+)]
+#[derive(Clone, Copy)]
+pub(super) struct LeafBridgeInventoryInput<'a> {
+    /// Full mathematical root, independent of the cover producer.
+    pub original: cover::Original<'a>,
+    /// Complete independently supplied original source inventory.
+    pub sources: &'a FutureRayRequest,
+    /// Beginning of the independently requested original time scope.
+    pub start: &'a PiAffine,
+    /// Finite cover transcript and its checked authorities.
+    pub nodes: &'a [Node],
+    /// Proofs cited by the cover transcript.
+    pub cover_authorities: &'a [&'a VerifiedWitness],
+    /// Original Integer selector shared by the leaf partition.
+    pub selector: &'a Handle,
+    /// Selector values in future-leaf traversal order.
+    pub selector_values: &'a [Rational],
+    /// Checked leaf selector facts in the same order.
+    pub selector_facts: &'a [&'a VerifiedWitness],
+    /// Complete independently expected child requests.
+    pub expected_children: &'a [FutureRayRequest],
+    /// Checked children corresponding to those requests.
+    pub receipts: &'a [CheckedFutureRay],
+    /// One checked Forward bridge in future-leaf traversal order.
+    pub bridges: &'a [Handle],
+    /// Original and child branch positions in the same order.
+    pub branches: &'a [[u32; 2]],
+}
+
+/// Check every future leaf against its independent child and whole-cell bridge.
+///
+/// # Errors
+/// Refuses a missing leaf, mismatched child or selector, or non-Forward bridge.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the portable union receipt calls this entry")
+)]
+pub(super) fn check_leaf_bridge_inventory(
+    cas: &Cas,
+    input: &LeafBridgeInventoryInput<'_>,
+    budget: &mut Budget,
+) -> Result<cover::Pending, Fault> {
+    budget.work(1, AT)?;
+    let pending = cover::check_original(
+        cas,
+        &input.original,
+        input.nodes,
+        input.cover_authorities,
+        budget,
+    )?;
+    let count = pending.future.len();
+    if input.expected_children.len() != input.receipts.len()
+        || input.expected_children.len() != input.original.child_count
+        || input.bridges.len() != count
+        || input.branches.len() != count
+        || input.selector_values.len() != count
+        || input.selector_facts.len() != count
+    {
+        return Err(invalid());
+    }
+    let mut covered = Vec::new();
+    covered
+        .try_reserve_exact(input.sources.branches.len())
+        .map_err(|_| Fault::allocation(AT))?;
+    covered.resize(input.sources.branches.len(), false);
+    for pair in input.branches {
+        let index = usize::try_from(pair[0]).map_err(|_| invalid())?;
+        *covered.get_mut(index).ok_or_else(invalid)? = true;
+    }
+    if covered.iter().any(|seen| !seen) {
+        return Err(invalid());
+    }
+    for (index, node_index) in pending.future.iter().enumerate() {
+        budget.work(3, AT)?;
+        let node = input.nodes.get(*node_index as usize).ok_or_else(invalid)?;
+        let Form::Future { child } = &node.form else {
+            return Err(invalid());
+        };
+        let expected_child = input
+            .expected_children
+            .get(*child as usize)
+            .ok_or_else(invalid)?;
+        let receipt = input.receipts.get(*child as usize).ok_or_else(invalid)?;
+        let (context, request, _, _) = cas.checked_future_ray(receipt, budget)?;
+        if context != &input.original.question.context || request != expected_child {
+            return Err(invalid());
+        }
+        check_source_selector(
+            cas,
+            &input.original,
+            node,
+            input.selector,
+            &input.selector_values[index],
+            input.selector_facts[index],
+            budget,
+        )?;
+        attachment::check_leaf_bridge(
+            cas,
+            input.original.question,
+            &node.domain,
+            &input.bridges[index],
+            receipt,
+            input.branches[index],
+            Conclusion::Forward,
+            budget,
+        )?;
+    }
+    check_complete_branches(
+        input.expected_children,
+        input.nodes,
+        &pending,
+        |index| input.branches.get(index).map(|pair| pair[1]),
+        budget,
+    )?;
+    Ok(pending)
+}
+
 /// Checked finite identity inventory, with every original disposition kept.
 /// This remains a private result until the distinct receipt authenticates its
 /// requested time and angular proof.
@@ -131,6 +252,142 @@ struct CheckedIdentityInventory {
     residual_denominators: Vec<Handle>,
     /// Ordered selector queries reconstructed by each leaf's checked fact.
     recovered_queries: Vec<Handle>,
+}
+
+impl CheckedIdentityInventory {
+    /// Borrow the common checked facts after identity source admission.
+    fn view<'a>(&'a self, input: &'a IdentityInventoryInput<'_>) -> CheckedInventoryView<'a> {
+        CheckedInventoryView {
+            lines: &self.lines,
+            dispositions: &self.dispositions,
+            receipts: input.receipts,
+            nodes: input.nodes,
+            branches: BranchRefs::Identity(&self.maps),
+        }
+    }
+}
+
+/// Common authenticated inventory facts consumed by finite faces and tails.
+pub(super) struct CheckedInventoryView<'a> {
+    /// Checked child lines in independent request order.
+    lines: &'a [[EndpointLine; 2]],
+    /// Complete original cover dispositions.
+    dispositions: &'a cover::Pending,
+    /// Authenticated child receipts.
+    receipts: &'a [CheckedFutureRay],
+    /// Cover nodes retaining the child position of each future leaf.
+    nodes: &'a [Node],
+    /// Checked original-to-child branch references in traversal order.
+    branches: BranchRefs<'a>,
+}
+
+/// Two admission forms with the same checked branch meaning.
+#[derive(Clone, Copy)]
+enum BranchRefs<'a> {
+    /// Identity source maps checked by the product admission.
+    Identity(&'a [SourceCellMap]),
+    /// Leaf bridge maps checked against the shared original question.
+    Leaf(&'a [[u32; 2]]),
+}
+
+impl CheckedInventoryView<'_> {
+    /// Require one authenticated child and, when requested, its covered branch.
+    pub(super) fn contains_child(
+        &self,
+        child: &CheckedFutureRay,
+        branch: Option<u32>,
+        budget: &mut Budget,
+    ) -> Result<bool, Fault> {
+        budget.work(self.receipts.len() as u64, AT)?;
+        for (index, node_index) in self.dispositions.future.iter().enumerate() {
+            let node = self.nodes.get(*node_index as usize).ok_or_else(invalid)?;
+            let Form::Future { child: position } = &node.form else {
+                return Err(invalid());
+            };
+            let receipt = self.receipts.get(*position as usize).ok_or_else(invalid)?;
+            let covered = match self.branches {
+                BranchRefs::Identity(maps) => maps.get(index).and_then(|map| map.child_branch),
+                BranchRefs::Leaf(maps) => maps.get(index).map(|pair| pair[1]),
+            };
+            if receipt.handle() == child.handle()
+                && branch.is_none_or(|value| covered == Some(value))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+/// Checked leaf admission and its independently authenticated child lines.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the portable union receipt uses this inventory")
+)]
+pub(super) struct CheckedLeafBridgeInventory {
+    /// Complete original cover disposition.
+    dispositions: cover::Pending,
+    /// Child lines authenticated from the independently expected requests.
+    lines: Vec<[EndpointLine; 2]>,
+}
+
+/// Build the same private inventory view from a checked leaf bridge route.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the portable union receipt uses this inventory")
+)]
+pub(super) fn check_leaf_bridge_lines(
+    cas: &Cas,
+    input: &LeafBridgeInventoryInput<'_>,
+    start: &PiAffine,
+    pi: &CheckedPiBounds,
+    budget: &mut Budget,
+) -> Result<CheckedLeafBridgeInventory, Fault> {
+    if PiAffine::rational(input.sources.reference.clone()).compare(start, pi, budget)?
+        == Ordering::Greater
+        || input.start != start
+    {
+        return Err(invalid());
+    }
+    let dispositions = check_leaf_bridge_inventory(cas, input, budget)?;
+    let lines = authenticated_ray_lines(
+        cas,
+        input.expected_children,
+        input.receipts,
+        start,
+        pi,
+        budget,
+    )?;
+    Ok(CheckedLeafBridgeInventory {
+        dispositions,
+        lines,
+    })
+}
+
+impl CheckedLeafBridgeInventory {
+    /// Borrow the common checked facts without re-authenticating child rays.
+    pub(super) fn view<'a>(
+        &'a self,
+        input: &'a LeafBridgeInventoryInput<'_>,
+    ) -> CheckedInventoryView<'a> {
+        CheckedInventoryView {
+            lines: &self.lines,
+            dispositions: &self.dispositions,
+            receipts: input.receipts,
+            nodes: input.nodes,
+            branches: BranchRefs::Leaf(input.branches),
+        }
+    }
+}
+
+/// Replay finite faces from either checked admission's authenticated lines.
+pub(super) fn checked_inventory_faces(
+    inventory: &CheckedInventoryView<'_>,
+    window: &PieceWindow<'_>,
+    pi: &CheckedPiBounds,
+    budget: &mut Budget,
+) -> Result<PieceFaces, Fault> {
+    checked_lines_piece(inventory.lines, window, pi, budget)
 }
 
 /// A checked identity inventory and its original-time angular strata.
@@ -352,7 +609,13 @@ fn check_identity_inventory(
     )?;
     check_source_maps(cas, input, &pending, pi, budget)?;
     check_complete_original_sources(input, budget)?;
-    check_complete_child_branches(input, &pending, budget)?;
+    check_complete_branches(
+        input.expected_children,
+        input.nodes,
+        &pending,
+        |index| input.maps.get(index).and_then(|map| map.child_branch),
+        budget,
+    )?;
     let maps = copy_source_maps(input.maps, budget)?;
     let rest_maps = copy_source_maps(input.rest_maps, budget)?;
     let excluded_maps = copy_source_maps(input.excluded_maps, budget)?;
@@ -609,34 +872,33 @@ fn check_complete_original_sources(
 /// Every branch of a cited child must come from an original source cell.
 /// A checked ray for a larger child is valid on its own but is not the
 /// requested original inventory.
-fn check_complete_child_branches(
-    input: &IdentityInventoryInput<'_>,
+fn check_complete_branches(
+    expected_children: &[FutureRayRequest],
+    nodes: &[Node],
     pending: &cover::Pending,
+    branch_at: impl Fn(usize) -> Option<u32>,
     budget: &mut Budget,
 ) -> Result<(), Fault> {
-    let branches = input
-        .expected_children
-        .iter()
-        .try_fold(0_u64, |total, child| {
-            total
-                .checked_add(child.branches.len() as u64)
-                .ok_or_else(|| Fault::capacity(BudgetKind::StagedEdges, AT))
-        })?;
+    let branches = expected_children.iter().try_fold(0_u64, |total, child| {
+        total
+            .checked_add(child.branches.len() as u64)
+            .ok_or_else(|| Fault::capacity(BudgetKind::StagedEdges, AT))
+    })?;
     budget.check(BudgetKind::StagedEdges, branches, AT)?;
     let comparisons = branches
-        .checked_mul(input.maps.len() as u64)
+        .checked_mul(pending.future.len() as u64)
         .and_then(|value| value.checked_add(branches))
         .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
     budget.work(comparisons, AT)?;
-    for (child_index, child) in input.expected_children.iter().enumerate() {
+    for (child_index, child) in expected_children.iter().enumerate() {
         for branch_index in 0..child.branches.len() {
             let branch_index = u32::try_from(branch_index).map_err(|_| invalid())?;
-            let attached = pending.future.iter().zip(input.maps).any(|(node, map)| {
-                input.nodes.get(*node as usize).is_some_and(|entry| {
+            let attached = pending.future.iter().enumerate().any(|(index, node)| {
+                nodes.get(*node as usize).is_some_and(|entry| {
                     matches!(
                         &entry.form,
                         cover::Form::Future { child } if *child as usize == child_index
-                    ) && map.child_branch == Some(branch_index)
+                    ) && branch_at(index) == Some(branch_index)
                 })
             });
             if !attached {
@@ -667,7 +929,8 @@ fn check_inventory_piece(
         return Err(invalid());
     }
     let inventory = check_identity_inventory(cas, input, pi, budget)?;
-    let piece = checked_lines_piece(&inventory.lines, window, pi, budget)?;
+    let view = inventory.view(input);
+    let piece = checked_inventory_faces(&view, window, pi, budget)?;
     let gap_count = piece
         .singleton_gaps
         .len()
@@ -788,12 +1051,8 @@ fn check_pending_outer_inventory_ray(
     }
     let piece = check_inventory_piece(cas, input, finite, pi, budget)?;
     window::check_all_faces_full(&piece.piece, budget)?;
-    budget.work(input.receipts.len() as u64, AT)?;
-    if !input
-        .receipts
-        .iter()
-        .any(|child| child.handle() == tail.child().handle())
-    {
+    let view = piece.inventory.view(input);
+    if !view.contains_child(tail.child(), None, budget)? {
         return Err(invalid());
     }
     growth::check_tail_after_root(&tail, input.root.start, pi, budget)?;
@@ -941,11 +1200,11 @@ fn check_outer_original_boundary(
     growth::check_tail_after_root(&tail, input.root.start, pi, budget)?;
     let piece = check_inventory_piece(cas, input, finite, pi, budget)?;
     check_boundary_scope(&piece, budget)?;
-    budget.work(input.receipts.len() as u64 + 1, AT)?;
-    if !input
-        .receipts
-        .iter()
-        .any(|child| child.handle() == tail.child().handle())
+    budget.work(1, AT)?;
+    if !piece
+        .inventory
+        .view(input)
+        .contains_child(tail.child(), None, budget)?
     {
         return Err(invalid());
     }
@@ -1206,6 +1465,13 @@ fn check_physical_full_original_ray(
         lifted_leaf,
         budget,
     )?;
+    // One branch-local Lift cannot establish a physical conclusion for a
+    // child whose other branches also contribute to the covered image.
+    check_whole_child_lift(
+        input.expected_children,
+        input.receipts,
+        outer.pending.tail.child(),
+    )?;
     attachment::check_leaf_bridge(
         cas,
         input.root.original.question,
@@ -1222,6 +1488,23 @@ fn check_physical_full_original_ray(
         leaf: lifted_leaf,
         lifted_window,
     })
+}
+
+/// A single Lift can promote a child only when that child has one branch.
+fn check_whole_child_lift(
+    requests: &[FutureRayRequest],
+    receipts: &[CheckedFutureRay],
+    child: &CheckedFutureRay,
+) -> Result<(), Fault> {
+    if receipts
+        .iter()
+        .position(|receipt| receipt.handle() == child.handle())
+        .and_then(|index| requests.get(index))
+        .is_none_or(|request| request.branches.len() != 1)
+    {
+        return Err(invalid());
+    }
+    Ok(())
 }
 
 /// Select a reached original leaf whose whole child image supplies the tail.
@@ -2055,17 +2338,16 @@ pub(super) fn check_source_selector(
     if region != leaf.domain {
         return Err(invalid());
     }
-    let Vertex::Condition(equality) = cas.state.node(cas.checked(&predicate, budget)?, budget)?
-    else {
-        return Err(invalid());
-    };
-    if equality.kind != PredicateKind::Equal
-        || equality.arguments.len() != 2
-        || equality.arguments[0] != selector.logical_id()
-    {
+    let equality = crate::region_check::selector_predicate_arguments(
+        cas,
+        cas.checked(&predicate, budget)?,
+        &PredicateKind::Equal,
+        budget,
+    )?;
+    if equality.len() != 2 || equality[0] != selector.logical_id() {
         return Err(invalid());
     }
-    let literal = cas.handle(equality.arguments[1]);
+    let literal = cas.handle(equality[1]);
     if crate::integer::literal(cas, &literal, budget)?.as_ref() != Some(value) {
         return Err(invalid());
     }
@@ -2248,11 +2530,19 @@ fn check_selector_predicate(
     budget: &mut Budget,
 ) -> Result<(), Fault> {
     let node = cas.state.node(cas.checked(predicate, budget)?, budget)?;
-    let Vertex::Condition(condition) = node else {
-        return Err(invalid());
+    let arguments = match node {
+        Vertex::Condition(condition) => condition.arguments.as_slice(),
+        Vertex::Expression(expression)
+            if expression.sort == Sort::Value(AtomicSort::Boolean)
+                && matches!(&expression.operator, Operator::Predicate(_)) =>
+        {
+            authenticate_original_expression(cas, question, predicate, budget)?;
+            expression.operands.as_slice()
+        }
+        _ => return Err(invalid()),
     };
-    budget.work(condition.arguments.len() as u64 + 1, AT)?;
-    for argument in &condition.arguments {
+    budget.work(arguments.len() as u64 + 1, AT)?;
+    for argument in arguments {
         let argument = cas.handle(*argument);
         authenticate_original_expression(cas, question, &argument, budget)?;
         if source_graph_scope {
@@ -2420,6 +2710,153 @@ mod tests {
             start,
             end,
         })
+    }
+
+    #[test]
+    /// ´test:unit:lc-future-union-single-root-decoder-compatibility´
+    fn single_root_inspect_keeps_its_portable_bytes_and_work() -> TestResult {
+        let fixture = source_fixture()?;
+        let bytes = fixture.selector.bytes;
+        let mut receiving = Cas::new(Limits::blind_cubic())?;
+        let mut replay_budget = budget()?;
+        let decoded = crate::wire_decode::inspect(&mut receiving, &bytes, &mut replay_budget)?;
+        assert_eq!(decoded.bytes, bytes);
+        assert_eq!(bytes.len(), 628);
+        assert_eq!(replay_budget.usage().work, 90_074);
+        Ok(())
+    }
+
+    #[test]
+    /// ´test:unit:lc-future-union-physical-branch-completeness´
+    #[expect(
+        clippy::too_many_lines,
+        reason = "two checked source branches exercise full inventory attachment"
+    )]
+    fn one_branch_lift_does_not_promote_two_branch_child() -> TestResult {
+        let mut fixture = source_fixture()?;
+        let mut request = future_ray_test_request(&fixture.base.cas)?;
+        let reference = Rational::from_ratio(33, 10, &mut budget()?)?;
+        request.reference = reference.clone();
+        request.safe_reference = PiAffine::rational(reference);
+        let FutureRaySource::Timing(source, certificate) = &mut request.branches[0].source else {
+            return Err("expected timing source".into());
+        };
+        let initial = [
+            Rational::from_ratio(-4, 1, &mut budget()?)?,
+            Rational::from_ratio(17, 2, &mut budget()?)?,
+        ];
+        let time = [Rational::one(), Rational::one()];
+        let phase = [
+            Rational::from_ratio(-2, 1, &mut budget()?)?,
+            Rational::from_ratio(2, 1, &mut budget()?)?,
+        ];
+        source.nominal = vec![Rational::one()];
+        source.initial = initial.clone();
+        source.initial_declarations = vec![initial];
+        source.observations[0].time = time.clone();
+        source.observations[0].time_declarations = vec![time];
+        source.observations[0].phase = phase.clone();
+        source.observations[0].phase_declarations = vec![phase];
+        source.observations[0].lift_domain = [0, 1];
+        let first_sum = Rational::from_ratio(74, 375, &mut budget()?)?.add(
+            &Rational::from_ratio(1, 15_625, &mut budget()?)?,
+            &mut budget()?,
+        )?;
+        let second_sum = Rational::from_ratio(1, 239, &mut budget()?)?.sub(
+            &Rational::from_ratio(1, 40_955_757, &mut budget()?)?,
+            &mut budget()?,
+        )?;
+        source.pi = crate::pi_bounds::PiBoundCertificate {
+            version: 1,
+            terms: [3, 2],
+            sums: [first_sum, second_sum],
+            lower: Rational::from_ratio(3141, 1000, &mut budget()?)?,
+            upper: Rational::from_ratio(3142, 1000, &mut budget()?)?,
+        };
+        *certificate = fixture
+            .base
+            .cas
+            .construct_lc_affine_timing(source, &mut budget()?)?
+            .certificate(&fixture.base.cas, &mut budget()?)?;
+        let mut second = request.branches[0].clone();
+        second.id = 1;
+        second.shift = 1;
+        let FutureRaySource::Timing(source, certificate) = &mut second.source else {
+            return Err("expected timing source".into());
+        };
+        source.observations[0].lift = 1;
+        *certificate = fixture
+            .base
+            .cas
+            .construct_lc_affine_timing(source, &mut budget()?)?
+            .certificate(&fixture.base.cas, &mut budget()?)?;
+        request.branches.push(second);
+        let ray = fixture
+            .base
+            .cas
+            .construct_lc_future_ray(&request, &mut budget()?)?;
+        let checked = fixture.base.cas.retain_checked_future_ray(
+            ray,
+            &fixture.base.context,
+            &mut budget()?,
+        )?;
+        assert!(
+            check_whole_child_lift(
+                std::slice::from_ref(&request),
+                std::slice::from_ref(&checked),
+                &checked,
+            )
+            .is_err()
+        );
+        fixture.with_input(|fixture, input| {
+            let mut nodes = fixture.base.nodes.clone();
+            nodes[2].form = Form::Future { child: 0 };
+            let cells = [
+                ExpectedSourceCell {
+                    label: fixture.base.minus_one.clone(),
+                    branch: request.branches[0].clone(),
+                },
+                ExpectedSourceCell {
+                    label: Rational::zero(),
+                    branch: request.branches[1].clone(),
+                },
+            ];
+            let maps = [
+                fixture.maps[0].clone(),
+                SourceCellMap {
+                    child_branch: Some(1),
+                    ..fixture.maps[1].clone()
+                },
+            ];
+            let start = PiAffine::rational(Rational::from_ratio(33, 10, &mut budget()?)?);
+            let end = PiAffine::rational(Rational::from_ratio(18, 5, &mut budget()?)?);
+            let root = ExpectedIdentityRoot {
+                original: cover::Original {
+                    child_count: 1,
+                    ..input.root.original
+                },
+                sources: &request,
+                cells: &cells,
+                start: &start,
+                scope: OriginalTimeScope::Finite { end: &end },
+                ..*input.root
+            };
+            let expected_children = [request.clone()];
+            let receipts = [checked.clone()];
+            let revised = IdentityInventoryInput {
+                root: &root,
+                expected_children: &expected_children,
+                receipts: &receipts,
+                nodes: &nodes,
+                maps: &maps,
+                ..*input
+            };
+            let inventory =
+                check_identity_inventory(&fixture.base.cas, &revised, &fixture.pi, &mut budget()?)?;
+            assert_eq!(inventory.dispositions.future, [1, 2]);
+            Ok(())
+        })?;
+        Ok(())
     }
 
     impl SourceFixture {
@@ -2981,14 +3418,19 @@ mod tests {
                 missing_branch.kind,
                 crate::FaultKind::Invalid(crate::InvalidCode::UnsupportedCertificate)
             );
-            check_complete_child_branches(input, &checked.dispositions, &mut budget()?)?;
-            let wider_children = [fixture.source_root.clone(), fixture.children[1].clone()];
-            let unattached = check_complete_child_branches(
-                &IdentityInventoryInput {
-                    expected_children: &wider_children,
-                    ..*input
-                },
+            check_complete_branches(
+                input.expected_children,
+                input.nodes,
                 &checked.dispositions,
+                |index| input.maps.get(index).and_then(|map| map.child_branch),
+                &mut budget()?,
+            )?;
+            let wider_children = [fixture.source_root.clone(), fixture.children[1].clone()];
+            let unattached = check_complete_branches(
+                &wider_children,
+                input.nodes,
+                &checked.dispositions,
+                |index| input.maps.get(index).and_then(|map| map.child_branch),
                 &mut budget()?,
             )
             .expect_err("every child branch needs an attached original source cell");

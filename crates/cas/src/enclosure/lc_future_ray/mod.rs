@@ -10,6 +10,16 @@ mod tests;
 pub(crate) use tests::request as future_ray_test_request;
 mod wire;
 
+pub(crate) use wire::OriginalRayScope;
+
+/// Decode the shared original root scope before binding fibre certificates.
+pub(crate) fn decode_original_scope(
+    bytes: &[u8],
+    budget: &mut crate::budget::Budget,
+) -> Result<OriginalRayScope, crate::Fault> {
+    wire::decode_original_scope(bytes, budget)
+}
+
 /// Canonical graph claim identity of one already checked ray.
 pub(crate) fn claim_key(
     cas: &crate::Cas,
@@ -27,6 +37,24 @@ pub(crate) fn request_scope(
     budget: &mut crate::budget::Budget,
 ) -> Result<Vec<u8>, crate::Fault> {
     wire::request_scope(request, budget)
+}
+
+/// Canonical source-certificate scope for a complete ray request.
+pub(crate) fn certificate_scope(
+    request: &FutureRayRequest,
+    budget: &mut crate::budget::Budget,
+) -> Result<Vec<u8>, crate::Fault> {
+    wire::scope(request, budget)
+}
+
+/// Decode paired canonical original and fibre-certificate scopes for replay.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn decode_request_scopes(
+    original: &[u8],
+    certificates: &[u8],
+    budget: &mut crate::budget::Budget,
+) -> Result<FutureRayRequest, crate::Fault> {
+    wire::decode_request(original, certificates, budget)
 }
 
 use crate::enclosure::lc_affine_fibre::{
@@ -106,6 +134,8 @@ pub struct FutureRayRequest {
     /// Complete ordered branch inventory; the first is the representative.
     pub branches: Vec<FutureRayBranch>,
 }
+
+pub(crate) use service::{rational_storage, request_heap_storage};
 
 /// One exact projected source vertex, retaining its original lifted preimage.
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -17,6 +17,14 @@ pub(super) fn scope_key(
     wire::scope(request, budget)
 }
 
+/// Decode a complete original common-clock scope under the shared reader limits.
+pub(super) fn decode_scope(
+    bytes: &[u8],
+    budget: &mut crate::budget::Budget,
+) -> Result<ClockPhaseRequest, crate::Fault> {
+    wire::decode_scope(bytes, budget)
+}
+
 /// Dynamic storage of the cloned original request.
 pub(super) fn clock_phase_request_storage(request: &ClockPhaseRequest) -> u64 {
     service::request_storage_bytes(request)

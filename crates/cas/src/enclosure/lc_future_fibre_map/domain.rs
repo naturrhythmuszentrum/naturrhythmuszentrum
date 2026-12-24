@@ -188,6 +188,10 @@ pub(super) struct GuardInclusion {
 
 /// Prove whole-domain inclusion into the rebuilt original source strips by
 /// tracing the root guard chain and matching every ordered source predicate.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the guarded domain and ordered source ranges are independent checked inputs"
+)]
 pub(super) fn forward_inclusion(
     cas: &mut Cas,
     extended: &Handle,
@@ -195,8 +199,13 @@ pub(super) fn forward_inclusion(
     rate: &Handle,
     positive: &Handle,
     occurrences: &[super::Occurrence],
+    range_targets: &[Handle],
+    derived: &[u32],
     budget: &mut Budget,
 ) -> Result<GuardInclusion, Fault> {
+    if !range_targets.is_empty() && range_targets.len() != occurrences.len() {
+        return Err(invalid());
+    }
     let target_count = occurrences
         .len()
         .checked_mul(2)
@@ -216,8 +225,18 @@ pub(super) fn forward_inclusion(
         .try_reserve_exact(target_count)
         .map_err(|_| Fault::allocation(AT))?;
     targets.push(positive.clone());
-    for item in occurrences {
-        targets.extend([item.lower.clone(), item.upper.clone()]);
+    for (index, item) in occurrences.iter().enumerate() {
+        let lower = index
+            .checked_mul(2)
+            .and_then(|n| n.checked_add(1))
+            .ok_or_else(invalid)?;
+        let upper = lower.checked_add(1).ok_or_else(invalid)?;
+        if !derived.contains(&u32::try_from(lower).map_err(|_| invalid())?) {
+            targets.push(item.lower.clone());
+        }
+        if !derived.contains(&u32::try_from(upper).map_err(|_| invalid())?) {
+            targets.push(range_targets.get(index).unwrap_or(&item.upper).clone());
+        }
     }
     targets.push(graph_term(
         cas,

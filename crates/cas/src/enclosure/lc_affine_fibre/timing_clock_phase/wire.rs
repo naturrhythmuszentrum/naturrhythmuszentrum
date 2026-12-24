@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Canonical originals and portable variable-dimensional proposal.
 
-use super::super::PiAffine;
+use super::super::{
+    PiAffine,
+    wire::{read_pair, read_pi, read_ranges, read_signed},
+};
 use super::claim::invalid;
 use super::{
-    AT, TimingClockPhaseEdge as Edge, TimingClockPhaseRequest as Request,
-    TimingClockPhaseSourceKind as Kind, TimingClockPhaseTopology as Topology,
+    AT, TimingClockPhaseEdge as Edge, TimingClockPhaseObservation as Observation,
+    TimingClockPhaseRequest as Request, TimingClockPhaseSourceKind as Kind,
+    TimingClockPhaseSourceSlot as Slot, TimingClockPhaseTopology as Topology,
     TimingClockPhaseVertex as Vertex,
 };
 use crate::budget::{Budget, BudgetKind};
@@ -22,6 +26,96 @@ fn pair(value: &[Rational; 2], out: &mut Encoder<'_>) -> Result<(), Fault> {
 fn affine(value: &PiAffine, out: &mut Encoder<'_>) -> Result<(), Fault> {
     out.number(&value.base)?;
     out.number(&value.pi)
+}
+
+/// Reconstruct the complete bounded original timing and clock request.
+pub(super) fn decode_scope(bytes: &[u8], b: &mut Budget) -> Result<Request, Fault> {
+    let mut reader = Reader::new(bytes, b)?;
+    if reader.take(8)? != b"NRZLTP01" {
+        return Err(invalid());
+    }
+    let revision = reader.small()?;
+    let rate = read_pair(&mut reader)?;
+    let initial = read_pair(&mut reader)?;
+    let clock = read_pair(&mut reader)?;
+    let offset = read_pair(&mut reader)?;
+    let rate_declarations = read_ranges(&mut reader)?;
+    let initial_declarations = read_ranges(&mut reader)?;
+    let clock_declarations = read_ranges(&mut reader)?;
+    let offset_declarations = read_ranges(&mut reader)?;
+    let count = reader.count(
+        BudgetKind::MatrixEntries,
+        1,
+        size_of::<Observation>() as u64,
+    )?;
+    let mut observations = Vec::new();
+    observations
+        .try_reserve_exact(count)
+        .map_err(|_| Fault::allocation(AT))?;
+    for _ in 0..count {
+        observations.push(Observation {
+            reported: reader.rational()?,
+            error: read_pair(&mut reader)?,
+            error_declarations: read_ranges(&mut reader)?,
+            time_declarations: read_ranges(&mut reader)?,
+            measured_declarations: read_ranges(&mut reader)?,
+            physical_declarations: read_ranges(&mut reader)?,
+            lift: read_signed(&mut reader)?,
+            lift_domain: [read_signed(&mut reader)?, read_signed(&mut reader)?],
+        });
+    }
+    let epoch = reader.name()?;
+    let count = reader.count(
+        BudgetKind::MatrixEntries,
+        1,
+        (size_of::<Slot>() + size_of::<u64>()) as u64,
+    )?;
+    let mut source_order = Vec::new();
+    let mut source_versions = Vec::new();
+    source_order
+        .try_reserve_exact(count)
+        .map_err(|_| Fault::allocation(AT))?;
+    source_versions
+        .try_reserve_exact(count)
+        .map_err(|_| Fault::allocation(AT))?;
+    for _ in 0..count {
+        let tag = reader.byte()?;
+        let index = reader.index()? as usize;
+        let kind = match (tag, index) {
+            (0, 0) => Kind::Rate,
+            (1, 0) => Kind::Initial,
+            (2, 0) => Kind::Clock,
+            (3, 0) => Kind::Offset,
+            (4, index) => Kind::Error(index),
+            (5, index) => Kind::Time(index),
+            (6, index) => Kind::Measured(index),
+            (7, index) => Kind::Physical(index),
+            _ => return Err(invalid()),
+        };
+        source_order.push(Slot {
+            kind,
+            declaration: reader.index()? as usize,
+        });
+        source_versions.push(reader.unsigned()?);
+    }
+    let pi = read_pi(&mut reader)?;
+    reader.finished()?;
+    Ok(Request {
+        rate,
+        rate_declarations,
+        initial,
+        initial_declarations,
+        clock,
+        clock_declarations,
+        offset,
+        offset_declarations,
+        observations,
+        epoch,
+        source_order,
+        source_versions,
+        pi,
+        revision,
+    })
 }
 /// Encode the complete authenticated source scope.
 pub(super) fn scope(request: &Request, b: &mut Budget) -> Result<Vec<u8>, Fault> {

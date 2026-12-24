@@ -10,7 +10,6 @@ use crate::Rational;
 use crate::budget::{Budget, BudgetKind};
 use crate::domain_model::RegionExpr;
 use crate::enclosure::lc_joint::{Question, authenticate_original_question};
-use crate::graph::Vertex;
 use crate::model::{AtomicSort, PredicateKind, Sort};
 use crate::proof_model::{Certificate, Statement, VerifiedWitness};
 use crate::rule::Primitive;
@@ -462,21 +461,18 @@ fn integer_cells(
     if region != node.domain {
         return Err(invalid());
     }
-    let Vertex::Condition(range) = replay
-        .cas
-        .state
-        .node(replay.cas.checked(&predicate, budget)?, budget)?
-    else {
-        return Err(invalid());
-    };
-    let valid_range = range.kind == PredicateKind::IntegerRange
-        && range.arguments.len() == 3
-        && range.arguments[0] == binder.logical_id();
+    let range = crate::region_check::selector_predicate_arguments(
+        replay.cas,
+        replay.cas.checked(&predicate, budget)?,
+        &PredicateKind::IntegerRange,
+        budget,
+    )?;
+    let valid_range = range.len() == 3 && range[0] == binder.logical_id();
     if !valid_range {
         return Err(invalid());
     }
-    let lower_handle = replay.cas.handle(range.arguments[1]);
-    let upper_handle = replay.cas.handle(range.arguments[2]);
+    let lower_handle = replay.cas.handle(range[1]);
+    let upper_handle = replay.cas.handle(range[2]);
     let found_lower = crate::integer::literal(replay.cas, &lower_handle, budget)?;
     let found_upper = crate::integer::literal(replay.cas, &upper_handle, budget)?;
     if found_lower.as_ref() != Some(lower)
@@ -521,16 +517,16 @@ fn integer_cells(
         {
             return Err(invalid());
         }
-        let Vertex::Condition(equality) = replay.cas.state.node(*predicate, budget)? else {
-            return Err(invalid());
-        };
-        if equality.kind != PredicateKind::Equal
-            || equality.arguments.len() != 2
-            || equality.arguments[0] != binder.logical_id()
-        {
+        let equality = crate::region_check::selector_predicate_arguments(
+            replay.cas,
+            *predicate,
+            &PredicateKind::Equal,
+            budget,
+        )?;
+        if equality.len() != 2 || equality[0] != binder.logical_id() {
             return Err(invalid());
         }
-        let literal = replay.cas.handle(equality.arguments[1]);
+        let literal = replay.cas.handle(equality[1]);
         if crate::integer::literal(replay.cas, &literal, budget)?.as_ref() != Some(&value) {
             return Err(invalid());
         }

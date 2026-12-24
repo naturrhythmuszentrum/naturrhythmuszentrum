@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Canonical original inventory and portable clock-phase proposal.
 
-use super::super::PiAffine;
+use super::super::{
+    PiAffine,
+    wire::{read_pair, read_pi, read_ranges, read_signed},
+};
 use super::claim::invalid;
 use super::{
-    AT, ClockPhaseEdge, ClockPhaseRequest, ClockPhaseSourceKind, ClockPhaseTopology,
-    ClockPhaseVertex,
+    AT, ClockPhaseEdge, ClockPhaseObservation, ClockPhaseRequest, ClockPhaseSourceKind,
+    ClockPhaseSourceSlot, ClockPhaseTopology, ClockPhaseVertex,
 };
 use crate::budget::{Budget, BudgetKind};
 use crate::encoding::Encoder;
@@ -22,6 +25,93 @@ fn pair(value: &[Rational; 2], out: &mut Encoder<'_>) -> Result<(), Fault> {
 fn affine(value: &PiAffine, out: &mut Encoder<'_>) -> Result<(), Fault> {
     out.number(&value.base)?;
     out.number(&value.pi)
+}
+
+/// Reconstruct the complete bounded original common-clock request.
+pub(super) fn decode_scope(bytes: &[u8], b: &mut Budget) -> Result<ClockPhaseRequest, Fault> {
+    let mut reader = Reader::new(bytes, b)?;
+    if reader.take(8)? != b"NRZLCP01" {
+        return Err(invalid());
+    }
+    let revision = reader.small()?;
+    let rate = read_pair(&mut reader)?;
+    let initial = read_pair(&mut reader)?;
+    let clock = read_pair(&mut reader)?;
+    let offset = read_pair(&mut reader)?;
+    let rate_declarations = read_ranges(&mut reader)?;
+    let initial_declarations = read_ranges(&mut reader)?;
+    let clock_declarations = read_ranges(&mut reader)?;
+    let offset_declarations = read_ranges(&mut reader)?;
+    let count = reader.count(
+        BudgetKind::MatrixEntries,
+        1,
+        size_of::<ClockPhaseObservation>() as u64,
+    )?;
+    let mut observations = Vec::new();
+    observations
+        .try_reserve_exact(count)
+        .map_err(|_| Fault::allocation(AT))?;
+    for _ in 0..count {
+        observations.push(ClockPhaseObservation {
+            reported: reader.rational()?,
+            time_declarations: read_ranges(&mut reader)?,
+            measured_declarations: read_ranges(&mut reader)?,
+            physical_declarations: read_ranges(&mut reader)?,
+            lift: read_signed(&mut reader)?,
+            lift_domain: [read_signed(&mut reader)?, read_signed(&mut reader)?],
+        });
+    }
+    let epoch = reader.name()?;
+    let count = reader.count(
+        BudgetKind::MatrixEntries,
+        1,
+        (size_of::<ClockPhaseSourceSlot>() + size_of::<u64>()) as u64,
+    )?;
+    let mut source_order = Vec::new();
+    let mut source_versions = Vec::new();
+    source_order
+        .try_reserve_exact(count)
+        .map_err(|_| Fault::allocation(AT))?;
+    source_versions
+        .try_reserve_exact(count)
+        .map_err(|_| Fault::allocation(AT))?;
+    for _ in 0..count {
+        let tag = reader.byte()?;
+        let index = reader.index()? as usize;
+        let kind = match (tag, index) {
+            (0, 0) => ClockPhaseSourceKind::Rate,
+            (1, 0) => ClockPhaseSourceKind::Initial,
+            (2, 0) => ClockPhaseSourceKind::Clock,
+            (3, 0) => ClockPhaseSourceKind::Offset,
+            (4, index) => ClockPhaseSourceKind::Time(index),
+            (5, index) => ClockPhaseSourceKind::Measured(index),
+            (6, index) => ClockPhaseSourceKind::Physical(index),
+            _ => return Err(invalid()),
+        };
+        source_order.push(ClockPhaseSourceSlot {
+            kind,
+            declaration: reader.index()? as usize,
+        });
+        source_versions.push(reader.unsigned()?);
+    }
+    let pi = read_pi(&mut reader)?;
+    reader.finished()?;
+    Ok(ClockPhaseRequest {
+        rate,
+        rate_declarations,
+        initial,
+        initial_declarations,
+        clock,
+        clock_declarations,
+        offset,
+        offset_declarations,
+        observations,
+        epoch,
+        source_order,
+        source_versions,
+        pi,
+        revision,
+    })
 }
 
 /// Encode the complete canonical original request.

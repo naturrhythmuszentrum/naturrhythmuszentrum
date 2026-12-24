@@ -2,9 +2,13 @@
 //! Portable exact timing claim and untrusted topology fields.
 
 use super::claim::invalid;
-use super::{AT, Dimension, Edge, PiAffine, TimingRequest, TimingSourceKind, Topology, Vertex};
+use super::{
+    AT, Dimension, Edge, PiAffine, TimingObservation, TimingRequest, TimingSourceKind,
+    TimingSourceSlot, Topology, Vertex,
+};
 use crate::budget::{Budget, BudgetKind};
 use crate::encoding::Encoder;
+use crate::pi_bounds::PiBoundCertificate;
 use crate::wire_read::Reader;
 use crate::{Fault, Rational};
 
@@ -31,6 +35,130 @@ fn signed(value: i64, out: &mut Encoder<'_>) -> Result<(), Fault> {
 fn pair(range: &[Rational; 2], out: &mut Encoder<'_>) -> Result<(), Fault> {
     out.number(&range[0])?;
     out.number(&range[1])
+}
+
+/// Decode one original closed support without normalizing its endpoints.
+pub(super) fn read_pair(reader: &mut Reader<'_, '_>) -> Result<[Rational; 2], Fault> {
+    Ok([reader.rational()?, reader.rational()?])
+}
+
+/// Decode a bounded ordered list of original supports.
+pub(super) fn read_ranges(reader: &mut Reader<'_, '_>) -> Result<Vec<[Rational; 2]>, Fault> {
+    let count = reader.count(
+        BudgetKind::MatrixEntries,
+        2,
+        size_of::<[Rational; 2]>() as u64,
+    )?;
+    let mut ranges = Vec::new();
+    ranges
+        .try_reserve_exact(count)
+        .map_err(|_| Fault::allocation(AT))?;
+    for _ in 0..count {
+        ranges.push(read_pair(reader)?);
+    }
+    Ok(ranges)
+}
+
+/// Decode a signed turn exactly as encoded by each affine scope.
+pub(super) fn read_signed(reader: &mut Reader<'_, '_>) -> Result<i64, Fault> {
+    let bytes: [u8; 8] = reader.take(8)?.try_into().map_err(|_| invalid())?;
+    Ok(i64::from_le_bytes(bytes))
+}
+
+/// Decode the complete exact pi authority shared by affine request scopes.
+pub(super) fn read_pi(reader: &mut Reader<'_, '_>) -> Result<PiBoundCertificate, Fault> {
+    Ok(PiBoundCertificate {
+        version: reader.small()?,
+        terms: [reader.small()?, reader.small()?],
+        sums: [reader.rational()?, reader.rational()?],
+        lower: reader.rational()?,
+        upper: reader.rational()?,
+    })
+}
+
+/// Reconstruct a complete timing request from its canonical bounded scope.
+pub(super) fn decode_scope(bytes: &[u8], b: &mut Budget) -> Result<TimingRequest, Fault> {
+    let mut reader = Reader::new(bytes, b)?;
+    if reader.take(8)? != b"NRZLAF01" {
+        return Err(invalid());
+    }
+    let revision = reader.small()?;
+    let rate = read_pair(&mut reader)?;
+    let initial = read_pair(&mut reader)?;
+    let rate_declarations = read_ranges(&mut reader)?;
+    let initial_declarations = read_ranges(&mut reader)?;
+    let count = reader.count(
+        BudgetKind::MatrixEntries,
+        2,
+        size_of::<TimingObservation>() as u64,
+    )?;
+    let mut observations = Vec::new();
+    observations
+        .try_reserve_exact(count)
+        .map_err(|_| Fault::allocation(AT))?;
+    for _ in 0..count {
+        observations.push(TimingObservation {
+            time: read_pair(&mut reader)?,
+            phase: read_pair(&mut reader)?,
+            time_declarations: read_ranges(&mut reader)?,
+            phase_declarations: read_ranges(&mut reader)?,
+            lift: read_signed(&mut reader)?,
+            lift_domain: [read_signed(&mut reader)?, read_signed(&mut reader)?],
+        });
+    }
+    let epoch = reader.name()?;
+    let count = reader.count(BudgetKind::MatrixEntries, 1, size_of::<Rational>() as u64)?;
+    let mut nominal = Vec::new();
+    nominal
+        .try_reserve_exact(count)
+        .map_err(|_| Fault::allocation(AT))?;
+    for _ in 0..count {
+        nominal.push(reader.rational()?);
+    }
+    let count = reader.count(
+        BudgetKind::MatrixEntries,
+        1,
+        (size_of::<TimingSourceSlot>() + size_of::<u64>()) as u64,
+    )?;
+    let mut source_order = Vec::new();
+    let mut source_versions = Vec::new();
+    source_order
+        .try_reserve_exact(count)
+        .map_err(|_| Fault::allocation(AT))?;
+    source_versions
+        .try_reserve_exact(count)
+        .map_err(|_| Fault::allocation(AT))?;
+    for _ in 0..count {
+        let tag = reader.byte()?;
+        let index = reader.index()? as usize;
+        let kind = match (tag, index) {
+            (0, 0) => TimingSourceKind::Rate,
+            (1, 0) => TimingSourceKind::Initial,
+            (2, index) => TimingSourceKind::Time(index),
+            (3, index) => TimingSourceKind::Phase(index),
+            _ => return Err(invalid()),
+        };
+        source_order.push(TimingSourceSlot {
+            kind,
+            declaration: reader.index()? as usize,
+        });
+        source_versions.push(reader.unsigned()?);
+    }
+    let pi = read_pi(&mut reader)?;
+    reader.finished()?;
+    Ok(TimingRequest {
+        rate,
+        initial,
+        rate_declarations,
+        initial_declarations,
+        observations,
+        epoch,
+        nominal,
+        source_order,
+        source_versions,
+        pi,
+        revision,
+    })
 }
 
 /// Canonical complete original inventory, including all versions and pi theorem data.

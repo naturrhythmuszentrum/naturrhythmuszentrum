@@ -134,6 +134,13 @@ fn visit_proofs(
                         }
                     }
                 },
+                steps::Step::LinearOrder { premises, .. } => {
+                    for premise in premises {
+                        if let Some((_, positive)) = premise.scaled {
+                            visit(positive);
+                        }
+                    }
+                }
             }
         }
     }

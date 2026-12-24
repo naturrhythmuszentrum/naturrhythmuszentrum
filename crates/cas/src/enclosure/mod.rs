@@ -235,7 +235,7 @@ pub use model::{
 pub use power::{PowerEvidence, PowerRoute};
 
 /// Closed formal register; no unimplemented analytic schema grants authority.
-pub const ENCLOSURE_SCHEMAS: [crate::emptiness::LemmaSchema; 19] = [
+pub const ENCLOSURE_SCHEMAS: [crate::emptiness::LemmaSchema; 20] = [
     crate::emptiness::LemmaSchema {
         name: "enclosure.rational-inclusion",
         label: "thm:cas:enclosure-rational-inclusion",
@@ -314,6 +314,7 @@ pub const ENCLOSURE_SCHEMAS: [crate::emptiness::LemmaSchema; 19] = [
     lc_affine_fibre::TIMING_CLOCK_PHASE_SCHEMA,
     lc_future_ray::SCHEMA,
     lc_future_fibre_map::SCHEMA,
+    lc_future_union::SCHEMA,
     lc_root::SCHEMA,
     lc_source_substitution::SCHEMA,
     crate::trig::taylor::SCHEMA,

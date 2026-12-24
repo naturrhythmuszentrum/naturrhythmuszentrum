@@ -422,6 +422,8 @@ fn describe_entity(
         | Entity::LocalPredicate(_)
         | Entity::LocalGuard(_)
         | Entity::LocalConclusion(_) => Err(invalid()),
+        Entity::UnionRoot(value) => describe_union_root(value, record, out),
+        Entity::UnionBridge(value) => describe_union_bridge(value, record, out),
         Entity::Object(id) => describe_object(cas, *id, record, out),
         Entity::Guard(value) => {
             record.tag = 9;
@@ -479,6 +481,133 @@ fn describe_entity(
             Ok(())
         }
     }
+}
+
+/// Keep the complete ordered question in the same typed record as its source table.
+fn describe_union_root(
+    value: &crate::wire_build::UnionRootClosure,
+    record: &mut Record,
+    out: &mut Encoder<'_>,
+) -> Result<(), Fault> {
+    record.tag = 43;
+    record.layer = Layer::Logic;
+    object(
+        out,
+        &mut record.references,
+        value.question.context.logical_id(),
+    )?;
+    for values in [
+        &value.question.variables,
+        &value.question.constraints,
+        &value.question.predicates,
+        &value.question.denominators,
+        &value.question.queries,
+    ] {
+        out.count(values.len())?;
+        for handle in values {
+            object(out, &mut record.references, handle.logical_id())?;
+        }
+    }
+    for optional in [&value.question.solve_problem, &value.question.solve_domain] {
+        out.byte(u8::from(optional.is_some()))?;
+        if let Some(handle) = optional {
+            object(out, &mut record.references, handle.logical_id())?;
+        }
+    }
+    out.count(value.scope.len())?;
+    out.raw(&value.scope)?;
+    out.count(value.bindings.len())?;
+    out.raw(&value.bindings)?;
+    out.count(value.children.len())?;
+    for child in &value.children {
+        object(out, &mut record.references, *child)?;
+    }
+    Ok(())
+}
+
+/// Keep path objects as typed edges of the pending bridge record.
+fn describe_union_bridge(
+    value: &crate::wire_build::UnionBridgeClosure,
+    record: &mut Record,
+    out: &mut Encoder<'_>,
+) -> Result<(), Fault> {
+    record.tag = 44;
+    record.layer = Layer::Logic;
+    reference(
+        out,
+        &mut record.references,
+        Entity::UnionRoot(std::sync::Arc::clone(&value.root)),
+    )?;
+    out.count(value.child as usize)?;
+    describe_union_bridge_claim(&value.claim, record, out)?;
+    out.count(value.transcript.len())?;
+    out.raw(&value.transcript)?;
+    out.count(value.paths.len())?;
+    for path in &value.paths {
+        object(out, &mut record.references, *path)?;
+    }
+    Ok(())
+}
+
+/// Emit typed graph references for every attachment role and ordered association.
+fn describe_union_bridge_claim(
+    claim: &crate::wire_build::UnionBridgeClaim,
+    record: &mut Record,
+    out: &mut Encoder<'_>,
+) -> Result<(), Fault> {
+    for handle in [
+        &claim.cell,
+        &claim.future_time,
+        &claim.coordinates.rate,
+        &claim.coordinates.initial,
+    ] {
+        object(out, &mut record.references, handle.logical_id())?;
+    }
+    for optional in [&claim.coordinates.clock, &claim.coordinates.offset] {
+        out.byte(u8::from(optional.is_some()))?;
+        if let Some(handle) = optional {
+            object(out, &mut record.references, handle.logical_id())?;
+        }
+    }
+    out.count(claim.coordinates.observations.len())?;
+    for observation in &claim.coordinates.observations {
+        for optional in [&observation.time, &observation.error] {
+            out.byte(u8::from(optional.is_some()))?;
+            if let Some(handle) = optional {
+                object(out, &mut record.references, handle.logical_id())?;
+            }
+        }
+        object(out, &mut record.references, observation.turn.logical_id())?;
+    }
+    out.count(claim.roles.len())?;
+    for role in &claim.roles {
+        out.count(*role as usize)?;
+    }
+    out.count(claim.occurrences.len())?;
+    for pair in &claim.occurrences {
+        out.count(pair[0] as usize)?;
+        out.count(pair[1] as usize)?;
+    }
+    out.count(claim.leaf_guards.len())?;
+    for pair in &claim.leaf_guards {
+        out.count(pair[0] as usize)?;
+        out.count(pair[1] as usize)?;
+    }
+    out.count(claim.restrictions.len())?;
+    for restriction in &claim.restrictions {
+        out.count(restriction.source_position as usize)?;
+        out.unsigned(restriction.source_version)?;
+        out.count(restriction.initial_role as usize)?;
+        out.count(restriction.declaration as usize)?;
+        out.count(restriction.root[0] as usize)?;
+        out.count(restriction.root[1] as usize)?;
+        out.count(restriction.child_occurrence as usize)?;
+    }
+    out.count(claim.branch[0] as usize)?;
+    out.count(claim.branch[1] as usize)?;
+    out.number(&claim.start.base)?;
+    out.number(&claim.start.pi)?;
+    out.byte(claim.direction)
 }
 
 /// Selection references share the cover statement but confer no cover proof authority.
@@ -551,6 +680,9 @@ fn describe_object(
     record: &mut Record,
     out: &mut Encoder<'_>,
 ) -> Result<(), Fault> {
+    if matches!(cas.state.node(id, out.budget())?, Vertex::AnonymousLemma(_)) {
+        return describe_checked_ray(cas, id, record, out);
+    }
     match cas.state.node(id, out.budget())? {
         Vertex::Header(value) => describe_header(value, record, out)?,
 
@@ -595,6 +727,29 @@ fn describe_object(
             record.sets.push((start..record.references.len()).collect());
         }
         _ => return describe_remaining(cas, id, record, out),
+    }
+    Ok(())
+}
+
+/// Carry a checked future ray as a typed record with its exact original inputs.
+fn describe_checked_ray(
+    cas: &Cas,
+    id: LogicalId,
+    record: &mut Record,
+    out: &mut Encoder<'_>,
+) -> Result<(), Fault> {
+    let handle = cas.handle(id);
+    let (context, request, _, _) = cas.checked_future_ray_handle(&handle, out.budget())?;
+    let original = crate::enclosure::lc_future_ray::request_scope(request, out.budget())?;
+    let sources = crate::enclosure::lc_future_ray::certificate_scope(request, out.budget())?;
+    let certificate = cas.checked_future_ray_certificate_handle(&handle, out.budget())?;
+    let proposal = certificate.to_bytes(out.budget())?;
+    record.tag = 42;
+    record.layer = Layer::Logic;
+    object(out, &mut record.references, context.logical_id())?;
+    for bytes in [&original, &sources, &proposal] {
+        out.count(bytes.len())?;
+        out.raw(bytes)?;
     }
     Ok(())
 }

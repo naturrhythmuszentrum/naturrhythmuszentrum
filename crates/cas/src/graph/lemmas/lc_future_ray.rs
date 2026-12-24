@@ -46,6 +46,36 @@ impl CheckedFutureRay {
 }
 
 impl Cas {
+    /// Recover a store-qualified child reference only after its graph edges check.
+    pub(crate) fn checked_future_ray_from_handle(
+        &self,
+        handle: &Handle,
+        budget: &mut Budget,
+    ) -> Result<CheckedFutureRay, Fault> {
+        self.checked_future_ray_handle(handle, budget)?;
+        Ok(CheckedFutureRay {
+            handle: handle.clone(),
+            owner: Arc::clone(&self.memo_owner),
+        })
+    }
+
+    /// Export the retained child artifact through an authenticated graph handle.
+    pub(crate) fn checked_future_ray_certificate_handle(
+        &self,
+        handle: &Handle,
+        budget: &mut Budget,
+    ) -> Result<lc_future_ray::FutureRayCertificate, Fault> {
+        self.checked_future_ray_handle(handle, budget)?;
+        let id = self.checked(handle, budget)?;
+        let Vertex::AnonymousLemma(node) = self.state.node(id, budget)? else {
+            return Err(invalid());
+        };
+        let AnonymousLemma::LcFutureRay(node) = node.as_ref() else {
+            return Err(invalid());
+        };
+        node.receipt.certificate(self, budget)
+    }
+
     /// Export the retained child artifact for independent receiving-store replay.
     #[cfg_attr(
         not(test),
@@ -131,13 +161,6 @@ impl Cas {
     /// Move an already checked ray into the graph with one independently cited context.
     /// # Errors
     /// Refuses foreign or stale inputs and preserves bounded Work and bytes on every outcome.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the bridge cites but never constructs a checked child"
-        )
-    )]
     #[expect(
         clippy::too_many_lines,
         reason = "one graph preflight and append preserve the owner boundary"

@@ -19,13 +19,29 @@ use std::cmp::Ordering;
 
 pub(crate) mod attachment;
 mod cover;
-mod dependencies;
+pub(crate) mod dependencies;
 mod faces;
 #[cfg(test)]
-mod fixture;
+pub(crate) mod fixture;
 pub(crate) mod growth;
 mod inventory;
+mod service;
 pub(crate) mod window;
+pub(crate) mod wire;
+
+pub(crate) use service::ExpectedUnionRequest;
+#[cfg(test)]
+pub(crate) use service::Receipt;
+
+/// Closed checked-inventory schema for a complete original future union.
+pub(crate) const SCHEMA: crate::proof::LemmaSchema = crate::proof::LemmaSchema {
+    name: "lc-future-union",
+    label: "thm:cas:lc-future-union",
+    version: 1,
+    standing: crate::proof::Standing::Lemma(crate::proof::LemmaProvenance::CasChecked),
+    statement: "The complete original root is covered by its ordered checked future children through authenticated forward maps. Physical lifting and finite or whole-ray conclusions require their separate checked premises.",
+    premises: "Original question and source scope, complete ordered cover, independently checked child future rays, typed original-to-child maps and selector facts; stronger conclusions require exact lifting, finite-face, gap or tail evidence.",
+};
 
 #[cfg(test)]
 pub(crate) use inventory::check_single_leaf_full_ray;
@@ -200,6 +216,30 @@ pub(super) fn check_source_identity(
     pi: &CheckedPiBounds,
     budget: &mut Budget,
 ) -> Result<(), Fault> {
+    check_source_metadata(root, expected_child, map, start, pi, budget)?;
+    let original = root
+        .branches
+        .get(map.original as usize)
+        .ok_or_else(invalid)?;
+    let child = expected_child
+        .branches
+        .get(map.child as usize)
+        .ok_or_else(invalid)?;
+    if !original.source.same_charged(&child.source, budget)? {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+/// Authenticate shared request and branch metadata before either source policy.
+pub(super) fn check_source_metadata(
+    root: &FutureRayRequest,
+    expected_child: &FutureRayRequest,
+    map: IdentitySourceMap,
+    start: &PiAffine,
+    pi: &CheckedPiBounds,
+    budget: &mut Budget,
+) -> Result<(), Fault> {
     budget.work(1, AT)?;
     let original = root
         .branches
@@ -258,9 +298,6 @@ pub(super) fn check_source_identity(
         if lower.compare(start, pi, budget)? == Ordering::Greater {
             return Err(invalid());
         }
-    }
-    if !original.source.same_charged(&child.source, budget)? {
-        return Err(invalid());
     }
     Ok(())
 }

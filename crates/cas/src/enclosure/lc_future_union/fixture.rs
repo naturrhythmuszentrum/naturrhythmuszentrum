@@ -4,14 +4,1201 @@
 use super::cover::{Edge, Form, Node};
 use crate::budget::{Budget, Limits};
 use crate::domain_model::{AmbientDomain, ContextDraft, HeaderDraft, RegionDraft, RegionExpr};
-use crate::graph::{Draft, Reference};
+use crate::enclosure::lc_joint::Question;
+use crate::graph::{CheckedFutureRay, Draft, Reference};
 use crate::model::{AtomicSort, Declaration, Environment, Operator, PredicateKind, Sort};
 use crate::proof_model::{ApplicationDraft, Certificate, Statement, VerifiedWitness};
 use crate::rule::Primitive;
+use crate::solving::{
+    CertificateTotalPredicateSplit, PredicateSplitMode, SolveCertificate, SolveSchema,
+};
 use crate::syntax::ExpressionDraft;
 use crate::testing::common::TestResult;
 use crate::testing::native::{admit, predicate};
 use crate::{Cas, Handle, Rational};
+
+pub(crate) struct PublicUnionControls {
+    pub(crate) wire: Vec<u8>,
+    pub(crate) receipt: super::Receipt,
+    pub(crate) paired_wire: Vec<u8>,
+    pub(crate) paired_receipt: super::Receipt,
+    pub(crate) split_wire: Vec<u8>,
+    pub(crate) split_receipt: super::Receipt,
+}
+
+/// Optional foreign clipped and split certificates for first-publication replay.
+pub(crate) type ExternalUnion<'a> = Option<(
+    &'a [u8],
+    &'a super::Receipt,
+    &'a [u8],
+    &'a super::Receipt,
+    bool,
+)>;
+
+/// Exercise the private checked inventory against two separately clipped
+/// one-branch receipts and their independently checked Forward bridges.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the root frame, child receipts and bridge handles are independent test authorities"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one exact selector cover is shared by the inventory, window and tail controls"
+)]
+pub(crate) fn clipped_shared_inventory(
+    cas: &mut Cas,
+    question: &Question,
+    header: &Handle,
+    ambient: &Handle,
+    domain: &Handle,
+    selector: &Handle,
+    range: &Handle,
+    leaves: &[Handle],
+    equalities: &[Handle],
+    children: &[crate::enclosure::lc_future_ray::FutureRayRequest],
+    receipts: &[CheckedFutureRay],
+    bridges: &[Handle],
+    sources: &crate::enclosure::lc_future_ray::FutureRayRequest,
+    pending: &[(
+        crate::wire_build::UnionBridgeClaim,
+        Vec<u8>,
+        Vec<crate::graph::LogicalId>,
+    )],
+    external: ExternalUnion<'_>,
+) -> TestResult<Option<PublicUnionControls>> {
+    use crate::enclosure::lc_affine_fibre::PiAffine;
+    if leaves.len() != 2 || equalities.len() != 2 || children.len() != 2 || receipts.len() != 2 {
+        return Err("two clipped children".into());
+    }
+    let partition = crate::region_check::SelectorPartition {
+        context: question.context.clone(),
+        base: ambient.clone(),
+        domain: domain.clone(),
+        selector: selector.clone(),
+        lower: Rational::zero(),
+        upper: Rational::one(),
+        cells: leaves.to_vec(),
+    };
+    let proof = |cas: &mut Cas, conclusion: Statement| -> TestResult<VerifiedWitness> {
+        Ok(cas.check_proof(
+            &question.context,
+            &[ApplicationDraft {
+                rule: Primitive::RegionDecide,
+                context: question.context.clone(),
+                conclusion,
+                premises: Vec::new(),
+                substitutions: Vec::new(),
+                certificate: Certificate::SelectorPartition(Box::new(partition.clone())),
+            }],
+            &mut budget()?,
+        )?)
+    };
+    let bounds = proof(
+        cas,
+        Statement::PredicateFact {
+            region: domain.clone(),
+            predicate: range.clone(),
+        },
+    )?;
+    let cover = proof(
+        cas,
+        Statement::Cover {
+            domain: domain.clone(),
+            members: leaves.to_vec(),
+        },
+    )?;
+    let mut subsets = Vec::new();
+    let mut selectors = Vec::new();
+    for (cell, equality) in leaves.iter().zip(equalities) {
+        subsets.push(cas.check_proof(
+            &question.context,
+            &[ApplicationDraft {
+                rule: Primitive::RegionConstruct,
+                context: question.context.clone(),
+                conclusion: Statement::Subset {
+                    subset: cell.clone(),
+                    superset: domain.clone(),
+                },
+                premises: Vec::new(),
+                substitutions: Vec::new(),
+                certificate: Certificate::None,
+            }],
+            &mut budget()?,
+        )?);
+        selectors.push(proof(
+            cas,
+            Statement::PredicateFact {
+                region: cell.clone(),
+                predicate: equality.clone(),
+            },
+        )?);
+    }
+    let nodes = vec![
+        Node {
+            domain: domain.clone(),
+            binders: question.variables.clone(),
+            constraints: question.constraints.clone(),
+            form: Form::IntegerCells {
+                binder: selector.clone(),
+                lower: Rational::zero(),
+                upper: Rational::one(),
+                bounds: 0,
+                cover: 1,
+                edges: vec![
+                    Edge {
+                        cell: leaves[0].clone(),
+                        target: 1,
+                        within_parent: Some(2),
+                        into_target: None,
+                    },
+                    Edge {
+                        cell: leaves[1].clone(),
+                        target: 2,
+                        within_parent: Some(3),
+                        into_target: None,
+                    },
+                ],
+            },
+        },
+        Node {
+            domain: leaves[0].clone(),
+            binders: question.variables.clone(),
+            constraints: question.constraints.clone(),
+            form: Form::Future { child: 0 },
+        },
+        Node {
+            domain: leaves[1].clone(),
+            binders: question.variables.clone(),
+            constraints: question.constraints.clone(),
+            form: Form::Future { child: 1 },
+        },
+    ];
+    let cover_roots = super::wire::object_roots(&nodes, &mut budget()?)?;
+    let cover_wire = super::wire::encode_cover(&nodes, &mut budget()?)?;
+    assert_eq!(
+        super::wire::decode_cover(&cover_wire, &cover_roots, &mut budget()?)?,
+        nodes
+    );
+    let authorities = [&bounds, &cover, &subsets[0], &subsets[1]];
+    let selector_facts = [&selectors[0], &selectors[1]];
+    let values = [Rational::zero(), Rational::one()];
+    let branches = [[0, 0], [1, 0]];
+    let start = PiAffine::rational(Rational::from_ratio(33, 10, &mut budget()?)?);
+    let certificates: Vec<_> = sources
+        .branches
+        .iter()
+        .map(|branch| match &branch.source {
+            crate::enclosure::lc_future_ray::FutureRaySource::Timing(_, certificate) => {
+                certificate.to_bytes(&mut budget()?).map_err(Into::into)
+            }
+            _ => Err("timing root source".into()),
+        })
+        .collect::<TestResult<_>>()?;
+    let bindings: Vec<_> = certificates
+        .iter()
+        .map(|bytes| super::dependencies::RootBranchBinding::Own(bytes))
+        .collect();
+    let root = std::sync::Arc::new(crate::wire_build::UnionRootClosure {
+        question: question.clone(),
+        scope: crate::enclosure::lc_future_ray::request_scope(sources, &mut budget()?)?,
+        bindings: super::dependencies::encode_root_bindings(&bindings, &mut budget()?)?,
+        children: receipts
+            .iter()
+            .map(|child| child.handle().logical_id())
+            .collect(),
+    });
+    let pending: Vec<_> = pending
+        .iter()
+        .enumerate()
+        .map(|(index, (claim, transcript, paths))| {
+            Ok(crate::wire_build::UnionBridgeClosure {
+                root: std::sync::Arc::clone(&root),
+                child: u32::try_from(index)?,
+                claim: claim.clone(),
+                transcript: transcript.clone(),
+                paths: paths.clone(),
+            })
+        })
+        .collect::<TestResult<_>>()?;
+    let claims: Vec<_> = pending.iter().map(|bridge| bridge.claim.clone()).collect();
+    let expected = super::wire::ExpectedInventory {
+        question,
+        sources,
+        domain,
+        rest: None,
+        selector,
+        children,
+        bridges: &claims,
+        values: &values,
+        branches: &branches,
+        start: &start,
+    };
+    let proposal = super::wire::CandidateInventory {
+        root: (*root).clone(),
+        bridges: &pending,
+        nodes: &nodes,
+        cover_authorities: &authorities,
+        selector_facts: &selector_facts,
+        expected,
+    };
+    let mut later_bridges = pending.clone();
+    later_bridges[0].claim.start = PiAffine::rational(Rational::from_ratio(4, 1, &mut budget()?)?);
+    let later_claims: Vec<_> = later_bridges
+        .iter()
+        .map(|bridge| bridge.claim.clone())
+        .collect();
+    let later = super::wire::CandidateInventory {
+        root: proposal.root.clone(),
+        bridges: &later_bridges,
+        nodes: proposal.nodes,
+        cover_authorities: proposal.cover_authorities,
+        selector_facts: proposal.selector_facts,
+        expected: super::wire::ExpectedInventory {
+            bridges: &later_claims,
+            ..proposal.expected
+        },
+    };
+    assert!(super::wire::encode_inventory(cas, &later, &mut budget()?).is_err());
+    let mut encode_budget = budget()?;
+    let encoded = super::wire::encode_inventory(cas, &proposal, &mut encode_budget)?;
+    let mut replay_budget = budget()?;
+    super::wire::replay_inventory(cas, &proposal.expected, &encoded, &mut replay_budget)?;
+    assert_eq!(encoded.len(), 70_160);
+    assert_eq!(encode_budget.usage().work, 2_465_654);
+    assert_eq!(replay_budget.usage().work, 18_435_274);
+    if external.is_none() {
+        assert_canonical_dependencies(&encoded)?;
+    }
+    let mut short_wire = Budget::new(Limits {
+        witness_bytes: 70_159,
+        ..Limits::blind_cubic()
+    })?;
+    assert!(
+        super::wire::encode_inventory(cas, &proposal, &mut short_wire).is_err_and(
+            |fault| matches!(
+                fault.kind,
+                crate::FaultKind::Exhausted {
+                    budget: crate::budget::BudgetKind::WitnessBytes,
+                    ..
+                }
+            )
+        )
+    );
+    let mut short_encode = Budget::new(Limits {
+        work: 2_465_653,
+        ..Limits::blind_cubic()
+    })?;
+    assert!(
+        super::wire::encode_inventory(cas, &proposal, &mut short_encode).is_err_and(
+            |fault| matches!(
+                fault.kind,
+                crate::FaultKind::Exhausted {
+                    budget: crate::budget::BudgetKind::Work,
+                    ..
+                }
+            )
+        )
+    );
+    let mut short_replay_wire = Budget::new(Limits {
+        witness_bytes: 70_159,
+        ..Limits::blind_cubic()
+    })?;
+    assert!(
+        super::wire::replay_inventory(cas, &proposal.expected, &encoded, &mut short_replay_wire,)
+            .is_err_and(|fault| matches!(
+                fault.kind,
+                crate::FaultKind::Exhausted {
+                    budget: crate::budget::BudgetKind::WitnessBytes,
+                    ..
+                }
+            ))
+    );
+    let mut short_replay = Budget::new(Limits {
+        work: 18_435_273,
+        ..Limits::blind_cubic()
+    })?;
+    assert!(
+        super::wire::replay_inventory(cas, &proposal.expected, &encoded, &mut short_replay)
+            .is_err_and(|fault| matches!(
+                fault.kind,
+                crate::FaultKind::Exhausted {
+                    budget: crate::budget::BudgetKind::Work,
+                    ..
+                }
+            ))
+    );
+    let mut unknown = encoded.clone();
+    unknown[7] = b'2';
+    assert!(
+        super::wire::replay_inventory(cas, &proposal.expected, &unknown, &mut budget()?)
+            .is_err_and(|fault| matches!(
+                fault.kind,
+                crate::FaultKind::Invalid(crate::InvalidCode::UnsupportedVersion)
+            ))
+    );
+    let mut trailing = encoded.clone();
+    trailing.push(0);
+    assert!(
+        super::wire::replay_inventory(cas, &proposal.expected, &trailing, &mut budget()?).is_err()
+    );
+    let original = super::cover::Original {
+        question,
+        domain,
+        rest: None,
+        child_count: 2,
+    };
+    let input = super::inventory::LeafBridgeInventoryInput {
+        original,
+        sources,
+        start: &start,
+        nodes: &nodes,
+        cover_authorities: &authorities,
+        selector,
+        selector_values: &values,
+        selector_facts: &selector_facts,
+        expected_children: children,
+        receipts,
+        bridges,
+        branches: &branches,
+    };
+    let mut unused_source = sources.clone();
+    unused_source.branches.push(sources.branches[0].clone());
+    assert!(
+        super::inventory::check_leaf_bridge_inventory(
+            cas,
+            &super::inventory::LeafBridgeInventoryInput {
+                sources: &unused_source,
+                ..input
+            },
+            &mut budget()?,
+        )
+        .is_err()
+    );
+    let crate::enclosure::lc_future_ray::FutureRaySource::Timing(source, _) =
+        &children[0].branches[0].source
+    else {
+        return Err("timing source".into());
+    };
+    let pi = source.pi.check(&mut budget()?)?;
+    let end = PiAffine::rational(Rational::from_ratio(18, 5, &mut budget()?)?);
+    let cut = PiAffine {
+        base: Rational::from_ratio(-9, 1, &mut budget()?)?,
+        pi: Rational::from_ratio(4, 1, &mut budget()?)?,
+    };
+    let wraps = [
+        super::WrapRange {
+            first: Rational::zero(),
+            last: Rational::one(),
+        },
+        super::WrapRange {
+            first: Rational::one(),
+            last: Rational::from_ratio(2, 1, &mut budget()?)?,
+        },
+    ];
+    let cuts = [start.clone(), cut, end.clone()];
+    let window = super::faces::PieceWindow {
+        wraps: &wraps,
+        start: &start,
+        end: &end,
+        cuts: &cuts,
+        max_copies: 4,
+    };
+    let check = |budget: &mut Budget| -> Result<(), crate::Fault> {
+        let checked = super::inventory::check_leaf_bridge_lines(cas, &input, &start, &pi, budget)?;
+        let faces =
+            super::inventory::checked_inventory_faces(&checked.view(&input), &window, &pi, budget)?;
+        super::window::check_all_faces_full(&faces, budget)?;
+        let tail = super::growth::check_outer_growth_tail(
+            cas,
+            &children[1],
+            &receipts[1],
+            &end,
+            &pi,
+            budget,
+        )?;
+        assert_eq!(tail.begin(), &end);
+        Ok(())
+    };
+    let mut measured = budget()?;
+    check(&mut measured)?;
+    assert_eq!(measured.usage().work, 19_898_001);
+    let mut short = Budget::new(Limits {
+        work: 19_898_000,
+        ..Limits::blind_cubic()
+    })?;
+    assert!(check(&mut short).is_err_and(|fault| matches!(
+        fault.kind,
+        crate::FaultKind::Exhausted {
+            budget: crate::budget::BudgetKind::Work,
+            ..
+        }
+    )));
+    let expected = super::ExpectedUnionRequest::from(proposal.expected);
+    assert_eq!(
+        Cas::lc_future_union_publication_bytes(
+            &expected,
+            encoded.len(),
+            receipts.len(),
+            bridges.len(),
+        ),
+        156_114
+    );
+    let mut unmatched_values = expected.clone();
+    unmatched_values.values.reverse();
+    assert!(
+        cas.check_lc_future_union(&unmatched_values, &encoded, &mut budget()?)
+            .is_err()
+    );
+    let mut reject_changed = |changed: super::ExpectedUnionRequest| -> TestResult {
+        assert!(
+            cas.check_lc_future_union(&changed, &encoded, &mut budget()?)
+                .is_err()
+        );
+        Ok(())
+    };
+    let mut changed = expected.clone();
+    changed.branches.reverse();
+    reject_changed(changed)?;
+    let mut changed = expected.clone();
+    changed.start = PiAffine::rational(Rational::zero());
+    reject_changed(changed)?;
+    let mut changed = expected.clone();
+    changed.question.constraints.reverse();
+    reject_changed(changed)?;
+    let mut changed = expected.clone();
+    changed.sources.reference = Rational::zero();
+    reject_changed(changed)?;
+    let mut changed = expected.clone();
+    changed.domain = selector.clone();
+    reject_changed(changed)?;
+    let mut changed = expected.clone();
+    changed.rest = Some(domain.clone());
+    reject_changed(changed)?;
+    let mut changed = expected.clone();
+    changed.selector = domain.clone();
+    reject_changed(changed)?;
+    let mut changed = expected.clone();
+    changed.children.reverse();
+    reject_changed(changed)?;
+    let mut changed = expected.clone();
+    changed.bridges.reverse();
+    reject_changed(changed)?;
+    if let Some((wire, receipt, split_wire, split_receipt, first_split)) = external {
+        let (foreign_wire, foreign_receipt) = if first_split {
+            (split_wire, split_receipt)
+        } else {
+            assert_eq!(wire, encoded);
+            (wire, receipt)
+        };
+        assert!(foreign_receipt.claim(cas, &mut budget()?).is_err());
+        let replay_work = if first_split { 19_375_536 } else { 18_661_847 };
+        let publication = Cas::lc_future_union_publication_bytes(
+            &expected,
+            foreign_wire.len(),
+            receipts.len(),
+            bridges.len(),
+        );
+        assert_eq!(publication, if first_split { 157_278 } else { 156_114 });
+        let output_total = if first_split { 298_821 } else { 297_657 };
+        let mut short_output = Budget::new(Limits {
+            output_bytes: output_total - 1,
+            ..Limits::blind_cubic()
+        })?;
+        short_output.work(17, super::AT)?;
+        assert!(
+            cas.check_lc_future_union(&expected, foreign_wire, &mut short_output)
+                .is_err_and(|fault| matches!(fault.kind, crate::FaultKind::Exhausted {
+                budget: crate::budget::BudgetKind::OutputBytes,
+                needed,
+                ..
+            } if needed == output_total))
+        );
+        let mut short_work = Budget::new(Limits {
+            work: replay_work - 1,
+            ..Limits::blind_cubic()
+        })?;
+        short_work.work(17, super::AT)?;
+        assert!(
+            cas.check_lc_future_union(&expected, foreign_wire, &mut short_work)
+                .is_err_and(|fault| matches!(
+                    fault.kind,
+                    crate::FaultKind::Exhausted {
+                        budget: crate::budget::BudgetKind::Work,
+                        ..
+                    }
+                ))
+        );
+        let staged_total = if first_split { 1_341_431 } else { 1_331_831 };
+        let mut short_staged = Budget::new(Limits {
+            work: replay_work,
+            staged_payload_bytes: staged_total - 1,
+            witness_bytes: foreign_wire.len() as u64,
+            output_bytes: output_total,
+            ..Limits::blind_cubic()
+        })?;
+        short_staged.work(17, super::AT)?;
+        assert!(
+            cas.check_lc_future_union(&expected, foreign_wire, &mut short_staged)
+                .is_err_and(|fault| matches!(
+                    fault.kind,
+                    crate::FaultKind::Exhausted {
+                        budget: crate::budget::BudgetKind::StagedPayloadBytes,
+                        ..
+                    }
+                ))
+        );
+        let mut exact = Budget::new(Limits {
+            work: replay_work,
+            staged_payload_bytes: staged_total,
+            witness_bytes: foreign_wire.len() as u64,
+            output_bytes: output_total,
+            ..Limits::blind_cubic()
+        })?;
+        exact.work(17, super::AT)?;
+        let imported = cas.check_lc_future_union(&expected, foreign_wire, &mut exact)?;
+        assert_eq!(exact.usage().work, replay_work);
+        assert_eq!(imported.claim(cas, &mut budget()?)?, &expected);
+        assert_eq!(imported.certificate(cas, &mut budget()?)?, foreign_wire);
+        return Ok(None);
+    }
+    let mut short_public_build = Budget::new(Limits {
+        work: 21_127_500,
+        ..Limits::blind_cubic()
+    })?;
+    short_public_build.work(17, super::AT)?;
+    assert!(
+        cas.construct_lc_future_union(&proposal, &mut short_public_build)
+            .is_err_and(|fault| matches!(
+                fault.kind,
+                crate::FaultKind::Exhausted {
+                    budget: crate::budget::BudgetKind::Work,
+                    ..
+                }
+            ))
+    );
+    let mut public_build = budget()?;
+    public_build.work(17, super::AT)?;
+    let receipt = cas.construct_lc_future_union(&proposal, &mut public_build)?;
+    assert_eq!(public_build.usage().work, 21_127_501);
+    let citation = cas
+        .state
+        .graph
+        .edge_indices()
+        .next_back()
+        .ok_or("union citation")?;
+    assert!(matches!(
+        cas.state.graph.edge_weight(citation),
+        Some(crate::graph::Edge::CheckedEvidence)
+    ));
+    *cas.state
+        .graph
+        .edge_weight_mut(citation)
+        .ok_or("union citation")? = crate::graph::Edge::Input(0);
+    assert!(receipt.claim(cas, &mut budget()?).is_err());
+    *cas.state
+        .graph
+        .edge_weight_mut(citation)
+        .ok_or("union citation")? = crate::graph::Edge::CheckedEvidence;
+    assert_eq!(
+        cas.lc_future_union_claim(receipt.judgment(), &mut budget()?)?,
+        &expected
+    );
+    assert_eq!(receipt.claim(cas, &mut budget()?)?, &expected);
+    let mut public_export = budget()?;
+    public_export.work(17, super::AT)?;
+    assert_eq!(receipt.certificate(cas, &mut public_export)?, encoded);
+    assert_eq!(public_export.usage().work, 70_178);
+    let mut short_public_export = Budget::new(Limits {
+        work: 70_177,
+        ..Limits::blind_cubic()
+    })?;
+    short_public_export.work(17, super::AT)?;
+    assert!(
+        receipt
+            .certificate(cas, &mut short_public_export)
+            .is_err_and(|fault| matches!(
+                fault.kind,
+                crate::FaultKind::Exhausted {
+                    budget: crate::budget::BudgetKind::Work,
+                    ..
+                }
+            ))
+    );
+    for (kind, limits) in [
+        (
+            crate::budget::BudgetKind::StagedPayloadBytes,
+            Limits {
+                staged_payload_bytes: 70_159,
+                ..Limits::blind_cubic()
+            },
+        ),
+        (
+            crate::budget::BudgetKind::OutputBytes,
+            Limits {
+                output_bytes: 70_159,
+                ..Limits::blind_cubic()
+            },
+        ),
+    ] {
+        let mut short = Budget::new(limits)?;
+        short.work(17, super::AT)?;
+        assert!(
+            receipt
+                .certificate(cas, &mut short)
+                .is_err_and(|fault| matches!(
+                    fault.kind,
+                    crate::FaultKind::Exhausted { budget, .. } if budget == kind
+                ))
+        );
+    }
+    let mut exact_bytes = Budget::new(Limits {
+        staged_payload_bytes: 70_160,
+        output_bytes: 70_160,
+        ..Limits::blind_cubic()
+    })?;
+    exact_bytes.work(17, super::AT)?;
+    assert_eq!(receipt.certificate(cas, &mut exact_bytes)?, encoded);
+    let foreign = Cas::new(Limits::blind_cubic())?;
+    assert!(receipt.claim(&foreign, &mut budget()?).is_err());
+    let mut paired_nodes = nodes.clone();
+    for (node, child) in paired_nodes.iter_mut().skip(1).zip([1, 0]) {
+        let Form::Future { child: position } = &mut node.form else {
+            return Err("paired future leaf".into());
+        };
+        *position = child;
+    }
+    let mut paired_children = children.to_vec();
+    paired_children.reverse();
+    let mut paired_root = proposal.root.clone();
+    paired_root.children.reverse();
+    let mut paired_bridges = proposal.bridges.to_vec();
+    for bridge in &mut paired_bridges {
+        bridge.root = std::sync::Arc::new(paired_root.clone());
+        bridge.child = 1 - bridge.child;
+    }
+    let paired_expected = super::wire::ExpectedInventory {
+        question,
+        sources,
+        domain,
+        rest: None,
+        selector,
+        children: &paired_children,
+        bridges: &claims,
+        values: &values,
+        branches: &branches,
+        start: &start,
+    };
+    let paired = super::wire::CandidateInventory {
+        root: paired_root,
+        bridges: &paired_bridges,
+        nodes: &paired_nodes,
+        cover_authorities: &authorities,
+        selector_facts: &selector_facts,
+        expected: paired_expected,
+    };
+    let paired_receipt = cas.construct_lc_future_union(&paired, &mut budget()?)?;
+    let paired_wire = paired_receipt.certificate(cas, &mut budget()?)?;
+    assert_ne!(paired_wire, encoded);
+    assert_ne!(paired_receipt.judgment(), receipt.judgment());
+    let split_expression = question.variables[0].clone();
+    let zero = admit(
+        cas,
+        Draft::Expression(ExpressionDraft {
+            space: None,
+            header: Reference::Existing(header.clone()),
+            scope: Vec::new(),
+            sort: Sort::Value(AtomicSort::Scalar(crate::model::Field::Real)),
+            operator: Operator::Rational(Rational::zero()),
+            binding: None,
+            operands: Vec::new(),
+        }),
+    )?;
+    let equality = predicate(
+        cas,
+        header,
+        PredicateKind::Equal,
+        &[split_expression.clone(), zero],
+    )?;
+    let mut split_cells = Vec::new();
+    for positive in [true, false] {
+        split_cells.push(admit(
+            cas,
+            Draft::Region(RegionDraft {
+                header: Reference::Existing(header.clone()),
+                scope: Vec::new(),
+                ambient: AmbientDomain::Assignments,
+                expression: if positive {
+                    RegionExpr::GuardTrue {
+                        base: Reference::Existing(domain.clone()),
+                        predicate: Reference::Existing(equality.clone()),
+                    }
+                } else {
+                    RegionExpr::GuardFalse {
+                        base: Reference::Existing(domain.clone()),
+                        predicate: Reference::Existing(equality.clone()),
+                    }
+                },
+            }),
+        )?);
+    }
+    let split_cover = cas.check_proof(
+        &question.context,
+        &[ApplicationDraft {
+            rule: Primitive::Solve(SolveSchema::TotalPredicateSplit),
+            context: question.context.clone(),
+            conclusion: Statement::Cover {
+                domain: domain.clone(),
+                members: split_cells.clone(),
+            },
+            premises: Vec::new(),
+            substitutions: Vec::new(),
+            certificate: Certificate::Solve(Box::new(SolveCertificate::TotalPredicateSplit(
+                CertificateTotalPredicateSplit {
+                    mode: PredicateSplitMode::ZeroNonzero,
+                    expression: split_expression,
+                    region: domain.clone(),
+                    children: split_cells.clone(),
+                    branches: Vec::new(),
+                    cover: None,
+                },
+            ))),
+        }],
+        &mut budget()?,
+    )?;
+    let mut split_subsets = Vec::new();
+    for cell in &split_cells {
+        split_subsets.push(cas.check_proof(
+            &question.context,
+            &[ApplicationDraft {
+                rule: Primitive::RegionConstruct,
+                context: question.context.clone(),
+                conclusion: Statement::Subset {
+                    subset: cell.clone(),
+                    superset: domain.clone(),
+                },
+                premises: Vec::new(),
+                substitutions: Vec::new(),
+                certificate: Certificate::None,
+            }],
+            &mut budget()?,
+        )?);
+    }
+    let mut inner = nodes[0].clone();
+    let Form::IntegerCells { edges, .. } = &mut inner.form else {
+        return Err("integer cover".into());
+    };
+    for edge in edges {
+        edge.target += 3;
+    }
+    let split_nodes = vec![
+        Node {
+            domain: domain.clone(),
+            binders: question.variables.clone(),
+            constraints: question.constraints.clone(),
+            form: Form::Split {
+                authority: 4,
+                disjoint: None,
+                edges: [
+                    Edge {
+                        cell: split_cells[0].clone(),
+                        target: 1,
+                        within_parent: Some(5),
+                        into_target: None,
+                    },
+                    Edge {
+                        cell: split_cells[1].clone(),
+                        target: 2,
+                        within_parent: Some(6),
+                        into_target: None,
+                    },
+                ],
+            },
+        },
+        Node {
+            domain: split_cells[0].clone(),
+            binders: question.variables.clone(),
+            constraints: question.constraints.clone(),
+            form: Form::Identity(Edge {
+                cell: split_cells[0].clone(),
+                target: 3,
+                within_parent: None,
+                into_target: Some(5),
+            }),
+        },
+        Node {
+            domain: split_cells[1].clone(),
+            binders: question.variables.clone(),
+            constraints: question.constraints.clone(),
+            form: Form::Identity(Edge {
+                cell: split_cells[1].clone(),
+                target: 3,
+                within_parent: None,
+                into_target: Some(6),
+            }),
+        },
+        inner,
+        nodes[1].clone(),
+        nodes[2].clone(),
+    ];
+    let split_authorities = [
+        &bounds,
+        &cover,
+        &subsets[0],
+        &subsets[1],
+        &split_cover,
+        &split_subsets[0],
+        &split_subsets[1],
+    ];
+    let split_proposal = super::wire::CandidateInventory {
+        root: proposal.root.clone(),
+        bridges: proposal.bridges,
+        nodes: &split_nodes,
+        cover_authorities: &split_authorities,
+        selector_facts: &selector_facts,
+        expected: proposal.expected,
+    };
+    let mut changed_split = expected.clone();
+    changed_split.values.reverse();
+    let mut split_encode_budget = budget()?;
+    let split_wire = super::wire::encode_inventory(cas, &split_proposal, &mut split_encode_budget)?;
+    assert_eq!(split_wire.len(), 70_742);
+    assert_eq!(split_encode_budget.usage().work, 2_539_113);
+    if external.is_none() {
+        assert_canonical_dependencies(&split_wire)?;
+    }
+    assert!(
+        cas.check_lc_future_union(&changed_split, &split_wire, &mut budget()?)
+            .is_err()
+    );
+    let split_receipt = cas.construct_lc_future_union(&split_proposal, &mut budget()?)?;
+    let mut split_export_budget = budget()?;
+    split_export_budget.work(17, super::AT)?;
+    let split_export = split_receipt.certificate(cas, &mut split_export_budget)?;
+    assert_eq!(split_export_budget.usage().work, 70_760);
+    assert_eq!(split_export, split_wire);
+    assert_eq!(split_receipt.certificate(cas, &mut budget()?)?, split_wire);
+    assert_ne!(split_wire, encoded);
+    assert_ne!(split_wire, paired_wire);
+    let mut short_split_export = Budget::new(Limits {
+        work: 70_759,
+        ..Limits::blind_cubic()
+    })?;
+    short_split_export.work(17, super::AT)?;
+    assert!(
+        split_receipt
+            .certificate(cas, &mut short_split_export)
+            .is_err_and(|fault| matches!(
+                fault.kind,
+                crate::FaultKind::Exhausted {
+                    budget: crate::budget::BudgetKind::Work,
+                    ..
+                }
+            ))
+    );
+    for (kind, limits) in [
+        (
+            crate::budget::BudgetKind::StagedPayloadBytes,
+            Limits {
+                staged_payload_bytes: 70_741,
+                ..Limits::blind_cubic()
+            },
+        ),
+        (
+            crate::budget::BudgetKind::OutputBytes,
+            Limits {
+                output_bytes: 70_741,
+                ..Limits::blind_cubic()
+            },
+        ),
+    ] {
+        let mut short = Budget::new(limits)?;
+        short.work(17, super::AT)?;
+        assert!(
+            split_receipt
+                .certificate(cas, &mut short)
+                .is_err_and(|fault| matches!(
+                    fault.kind,
+                    crate::FaultKind::Exhausted { budget, .. } if budget == kind
+                ))
+        );
+    }
+    let mut exact_split_bytes = Budget::new(Limits {
+        work: 70_760,
+        staged_payload_bytes: 70_742,
+        output_bytes: 70_742,
+        ..Limits::blind_cubic()
+    })?;
+    exact_split_bytes.work(17, super::AT)?;
+    assert_eq!(
+        split_receipt.certificate(cas, &mut exact_split_bytes)?,
+        split_wire
+    );
+    Ok(Some(PublicUnionControls {
+        wire: encoded,
+        receipt,
+        paired_wire,
+        paired_receipt,
+        split_wire,
+        split_receipt,
+    }))
+}
+
+fn assert_canonical_dependencies(encoded: &[u8]) -> TestResult {
+    let mut inspect_store = Cas::new(Limits::blind_cubic())?;
+    let mut inspect_budget = budget()?;
+    let mut reader = crate::wire_read::Reader::new(encoded, &mut inspect_budget)?;
+    assert_eq!(reader.take(8)?, b"NRZLFU01");
+    let dependency_len = reader.count(crate::budget::BudgetKind::WitnessBytes, 1, 0)?;
+    let dependencies = reader.take(dependency_len)?;
+    let shared = crate::wire_decode::inspect_union_dependencies(
+        &mut inspect_store,
+        dependencies,
+        reader.budget,
+    )?;
+    assert_eq!(shared.root.closure.children.len(), 2);
+    assert_eq!(shared.bridges.len(), 2);
+    assert!(shared.bridges.iter().all(|bridge| {
+        bridge.root.closure.question == shared.root.closure.question
+            && bridge.root.closure.scope == shared.root.closure.scope
+            && bridge.root.closure.bindings == shared.root.closure.bindings
+            && bridge.root.closure.children == shared.root.closure.children
+    }));
+    Ok(())
+}
+
+/// Two checked lift projections with the requested gap-filling time cut.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the fixture constructs two checked source fibres and their exact circular window"
+)]
+fn two_lift_gap_filling_window() -> TestResult {
+    use crate::enclosure::lc_affine_fibre::PiAffine;
+    use crate::enclosure::lc_future_ray::{FutureRaySource, future_ray_test_request};
+    let frame = fixture()?;
+    let mut cas = frame.cas;
+    let mut first = future_ray_test_request(&cas)?;
+    let reference = Rational::from_ratio(33, 10, &mut budget()?)?;
+    first.reference = reference.clone();
+    first.safe_reference = PiAffine::rational(reference.clone());
+    let FutureRaySource::Timing(source, certificate) = &mut first.branches[0].source else {
+        return Err("timing source".into());
+    };
+    let rate = [Rational::one(), Rational::from_ratio(2, 1, &mut budget()?)?];
+    let initial = [
+        Rational::zero(),
+        Rational::from_ratio(6, 1, &mut budget()?)?,
+    ];
+    let time = [Rational::one(), Rational::one()];
+    let phase = [
+        Rational::from_ratio(-2, 1, &mut budget()?)?,
+        Rational::from_ratio(2, 1, &mut budget()?)?,
+    ];
+    source.nominal = vec![Rational::one()];
+    source.rate = rate.clone();
+    source.initial = initial.clone();
+    source.rate_declarations = vec![rate];
+    source.initial_declarations = vec![initial];
+    source.observations[0].time = time.clone();
+    source.observations[0].time_declarations = vec![time];
+    source.observations[0].phase = phase.clone();
+    source.observations[0].phase_declarations = vec![phase];
+    let first_sum = Rational::from_ratio(74, 375, &mut budget()?)?.add(
+        &Rational::from_ratio(1, 15_625, &mut budget()?)?,
+        &mut budget()?,
+    )?;
+    let second_sum = Rational::from_ratio(1, 239, &mut budget()?)?.sub(
+        &Rational::from_ratio(1, 40_955_757, &mut budget()?)?,
+        &mut budget()?,
+    )?;
+    source.pi = crate::pi_bounds::PiBoundCertificate {
+        version: 1,
+        terms: [3, 2],
+        sums: [first_sum, second_sum],
+        lower: Rational::from_ratio(3141, 1000, &mut budget()?)?,
+        upper: Rational::from_ratio(3142, 1000, &mut budget()?)?,
+    };
+    source.initial = [Rational::zero(), Rational::one()];
+    source.initial_declarations = vec![source.initial.clone()];
+    source.observations[0].lift_domain = [0, 0];
+    *certificate = cas
+        .construct_lc_affine_timing(source, &mut budget()?)?
+        .certificate(&cas, &mut budget()?)?;
+    let mut second = first.clone();
+    second.branches[0].id = 1;
+    let FutureRaySource::Timing(source, certificate) = &mut second.branches[0].source else {
+        return Err("timing source".into());
+    };
+    source.observations[0].lift = 1;
+    source.initial = [
+        Rational::from_ratio(2, 1, &mut budget()?)?,
+        Rational::from_ratio(6, 1, &mut budget()?)?,
+    ];
+    source.initial_declarations = vec![source.initial.clone()];
+    source.observations[0].lift_domain = [1, 1];
+    *certificate = cas
+        .construct_lc_affine_timing(source, &mut budget()?)?
+        .certificate(&cas, &mut budget()?)?;
+    let first_receipt = cas.construct_lc_future_ray(&first, &mut budget()?)?;
+    let second_receipt = cas.construct_lc_future_ray(&second, &mut budget()?)?;
+    let checked_first =
+        cas.retain_checked_future_ray(first_receipt, &frame.context, &mut budget()?)?;
+    let checked_second =
+        cas.retain_checked_future_ray(second_receipt, &frame.context, &mut budget()?)?;
+    let pi = match &first.branches[0].source {
+        FutureRaySource::Timing(source, _) => source.pi.clone().check(&mut budget()?)?,
+        _ => return Err("timing source".into()),
+    };
+    let start = PiAffine::rational(reference);
+    let end = PiAffine::rational(Rational::from_ratio(18, 5, &mut budget()?)?);
+    let cut = PiAffine {
+        base: Rational::from_ratio(-9, 1, &mut budget()?)?,
+        pi: Rational::from_ratio(4, 1, &mut budget()?)?,
+    };
+    let children = [first, second];
+    let receipts = [checked_first, checked_second];
+    let first_bytes = cas
+        .checked_future_ray_certificate(&receipts[0], &mut budget()?)?
+        .to_bytes(&mut budget()?)?;
+    let second_bytes = cas
+        .checked_future_ray_certificate(&receipts[1], &mut budget()?)?
+        .to_bytes(&mut budget()?)?;
+    assert_eq!((first_bytes.len(), second_bytes.len()), (1_175, 1_388));
+    for (bytes, one_below) in [(&first_bytes, 1_174), (&second_bytes, 1_387)] {
+        let mut limits = Limits::blind_cubic();
+        limits.witness_bytes = one_below;
+        assert!(
+            crate::enclosure::lc_future_ray::FutureRayCertificate::from_bytes(
+                bytes,
+                &mut Budget::new(limits)?,
+            )
+            .is_err_and(|fault| matches!(
+                fault.kind,
+                crate::FaultKind::Exhausted {
+                    budget: crate::budget::BudgetKind::WitnessBytes,
+                    ..
+                }
+            ))
+        );
+    }
+    let wraps = [
+        super::WrapRange {
+            first: Rational::zero(),
+            last: Rational::one(),
+        },
+        super::WrapRange {
+            first: Rational::one(),
+            last: Rational::from_ratio(2, 1, &mut budget()?)?,
+        },
+    ];
+    let mut piece_budget = budget()?;
+    let cuts = [start.clone(), cut, end.clone()];
+    let input = super::RayPieceInput {
+        expected: &children,
+        children: &receipts,
+        wraps: &wraps,
+        start: &start,
+        end: &end,
+        cuts: &cuts,
+        max_copies: 4,
+    };
+    let faces = super::check_ray_piece(&cas, &input, &pi, &mut piece_budget)?;
+    assert_eq!(faces.strata.len(), 5);
+    assert_eq!(faces.singleton_gaps.as_slice(), &[]);
+    assert_eq!(faces.open_gaps.as_slice(), &[]);
+    super::window::check_all_faces_full(&faces, &mut piece_budget)?;
+    assert_eq!(piece_budget.usage().work, 19_874_256);
+    let mut short = Limits::blind_cubic();
+    short.work = 19_874_255;
+    let mut short = Budget::new(short)?;
+    let result = super::check_ray_piece(&cas, &input, &pi, &mut short)
+        .and_then(|faces| super::window::check_all_faces_full(&faces, &mut short));
+    assert!(result.is_err_and(|fault| matches!(
+        fault.kind,
+        crate::FaultKind::Exhausted {
+            budget: crate::budget::BudgetKind::Work,
+            limit: 19_874_255,
+            needed: 19_874_256,
+            ..
+        }
+    )));
+    let missing_cut = [start.clone(), end.clone()];
+    assert!(
+        super::check_ray_piece(
+            &cas,
+            &super::RayPieceInput {
+                cuts: &missing_cut,
+                ..input
+            },
+            &pi,
+            &mut budget()?,
+        )
+        .is_err()
+    );
+    let tail = super::growth::check_outer_growth_tail(
+        &cas,
+        &children[1],
+        &receipts[1],
+        &end,
+        &pi,
+        &mut budget()?,
+    )?;
+    assert_eq!(tail.begin(), &end);
+    assert!(
+        super::growth::check_outer_growth_tail(
+            &cas,
+            &children[1],
+            &receipts[1],
+            &start,
+            &pi,
+            &mut budget()?,
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn selector_predicate_reader_preserves_both_graph_forms() -> TestResult {
+    let mut frame = fixture()?;
+    let condition = frame.cas.checked(&frame.range, &mut budget()?)?;
+    let crate::graph::Vertex::Condition(range) = frame.cas.state.node(condition, &mut budget()?)?
+    else {
+        return Err("range condition".into());
+    };
+    let operands: Vec<_> = range
+        .arguments
+        .iter()
+        .map(|id| frame.cas.handle(*id))
+        .collect();
+    let range_expression = admit(
+        &mut frame.cas,
+        Draft::Expression(ExpressionDraft {
+            space: None,
+            header: Reference::Existing(frame.header.clone()),
+            scope: Vec::new(),
+            sort: Sort::Value(AtomicSort::Boolean),
+            operator: Operator::Predicate(PredicateKind::IntegerRange),
+            binding: None,
+            operands: operands.into_iter().map(Reference::Existing).collect(),
+        }),
+    )?;
+    for (predicate, kind, expected) in [
+        (&frame.range, PredicateKind::IntegerRange, 3),
+        (&range_expression, PredicateKind::IntegerRange, 3),
+        (&frame.zero_equality, PredicateKind::Equal, 2),
+        (&frame.zero_expression, PredicateKind::Equal, 2),
+    ] {
+        let arguments = crate::region_check::selector_predicate_arguments(
+            &frame.cas,
+            predicate.logical_id(),
+            &kind,
+            &mut budget()?,
+        )?;
+        assert_eq!(arguments.len(), expected);
+    }
+    Ok(())
+}
 
 fn budget() -> TestResult<Budget> {
     Ok(Budget::new(Limits::blind_cubic())?)
@@ -952,6 +2139,8 @@ fn integer_cell_bridge_frame_is_checked() -> TestResult {
         coordinates: &coordinates,
         roles: &roles,
         occurrences: &occurrences,
+        leaf_guards: &[],
+        initial_restrictions: &[],
         branch: [0, 0],
         future_time: &future,
         child: &child,
@@ -1214,6 +2403,81 @@ fn integer_cell_bridge_frame_is_checked() -> TestResult {
         first_lift.judgment().clone(),
         second_lift.judgment().clone(),
     ];
+    let mut bridge_nodes = frame.nodes.clone();
+    for node in &mut bridge_nodes {
+        node.binders.clone_from(&question.variables);
+        node.constraints.clone_from(&question.constraints);
+    }
+    let bridge_authorities = [
+        &frame.bounds,
+        &frame.cover,
+        &frame.wide_bounds,
+        &frame.subsets[0],
+        &frame.subsets[1],
+    ];
+    let selector_facts = [&selectors[0], &selectors[1]];
+    let selector_values = [frame.minus_one.clone(), Rational::zero()];
+    let branches = [[0, 0], [1, 0]];
+    let bridge_input = super::inventory::LeafBridgeInventoryInput {
+        original,
+        sources: &source_root,
+        start: &horizon_start,
+        nodes: &bridge_nodes,
+        cover_authorities: &bridge_authorities,
+        selector: &frame.k,
+        selector_values: &selector_values,
+        selector_facts: &selector_facts,
+        expected_children: &children,
+        receipts: &receipts,
+        bridges: &forwards,
+        branches: &branches,
+    };
+    let checked_lines = super::inventory::check_leaf_bridge_lines(
+        &frame.cas,
+        &bridge_input,
+        &horizon_start,
+        &pi,
+        &mut budget()?,
+    )?;
+    let checked_view = checked_lines.view(&bridge_input);
+    for (child, branch) in receipts.iter().zip([0_u32, 0]) {
+        assert!(checked_view.contains_child(child, Some(branch), &mut budget()?)?);
+    }
+    let wraps = [
+        super::faces::WrapRange {
+            first: Rational::one(),
+            last: Rational::from_ratio(3, 1, &mut budget()?)?,
+        },
+        super::faces::WrapRange {
+            first: Rational::one(),
+            last: Rational::from_ratio(3, 1, &mut budget()?)?,
+        },
+    ];
+    let cuts = [horizon_start.clone(), horizon_end.clone()];
+    let faces = super::inventory::checked_inventory_faces(
+        &checked_view,
+        &super::faces::PieceWindow {
+            wraps: &wraps,
+            start: &horizon_start,
+            end: &horizon_end,
+            cuts: &cuts,
+            max_copies: 6,
+        },
+        &pi,
+        &mut budget()?,
+    )?;
+    super::window::check_all_faces_full(&faces, &mut budget()?)?;
+    assert!(
+        super::inventory::check_leaf_bridge_inventory(
+            &frame.cas,
+            &super::inventory::LeafBridgeInventoryInput {
+                bridges: &forwards[..1],
+                ..bridge_input
+            },
+            &mut budget()?,
+        )
+        .is_err()
+    );
     let mut composed_budget = budget()?;
     super::inventory::check_two_leaf_full_ray(
         &frame.cas,

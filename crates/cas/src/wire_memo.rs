@@ -144,7 +144,11 @@ pub(crate) fn key_bytes(key: &Key) -> Result<u64, Fault> {
         | Key::LocalPredicate(_, _)
         | Key::LocalGuard(..)
         | Key::LocalConclusion(_) => Ok(16),
-        Key::Guard(bytes) | Key::Statement(bytes) | Key::Conclusion(bytes) => size(bytes.len(), AT),
+        Key::Guard(bytes)
+        | Key::Statement(bytes)
+        | Key::Conclusion(bytes)
+        | Key::UnionRoot(bytes)
+        | Key::UnionBridge(bytes) => size(bytes.len(), AT),
     }
 }
 

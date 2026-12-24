@@ -77,6 +77,19 @@ pub(super) enum Step<'a> {
         /// Checked exact-domain fact or true-face guard path.
         authority: FixedIntegerAuthority<'a>,
     },
+    /// Exact nonnegative combination of independently authenticated guards.
+    LinearOrder {
+        /// Physical rate allowed in one rate-coordinate product.
+        rate: &'a Handle,
+        /// Complete original frame admitted to the bounded expansion.
+        coordinates: &'a [Handle],
+        /// Optional exact true-face Integer turn substitution.
+        turn: Option<&'a super::linear_order::Turn<'a>>,
+        /// Guard premises, their exact ordinals and nonnegative multipliers.
+        premises: &'a [super::linear_order::Premise<'a>],
+        /// Optional checked mathematical pi bounds for the residual.
+        pi: Option<&'a crate::pi_bounds::PiBoundCertificate>,
+    },
 }
 
 /// Two closed ways to authenticate an Integer equality on the implication domain.
@@ -594,16 +607,16 @@ pub(super) fn check(
                     (*equality).clone()
                 }
             };
-            let Vertex::Condition(equal) =
-                cas.state.node(cas.checked(&predicate, budget)?, budget)?
-            else {
+            let equal = crate::region_check::selector_predicate_arguments(
+                cas,
+                cas.checked(&predicate, budget)?,
+                &PredicateKind::Equal,
+                budget,
+            )?;
+            let [variable, constant] = equal else {
                 return Err(invalid());
             };
-            let [variable, constant] = equal.arguments.as_slice() else {
-                return Err(invalid());
-            };
-            if equal.kind != PredicateKind::Equal
-                || *variable != coordinate.logical_id()
+            if *variable != coordinate.logical_id()
                 || crate::integer::literal(cas, &cas.handle(*constant), budget)?.as_ref()
                     != Some(value)
             {
@@ -637,6 +650,32 @@ pub(super) fn check(
             if substituted != implication.target {
                 return Err(invalid());
             }
+        }
+        Step::LinearOrder {
+            rate,
+            coordinates,
+            turn,
+            premises,
+            pi,
+        } => {
+            if source
+                != premises
+                    .first()
+                    .map_or(target, |item| item.predicate.logical_id())
+            {
+                return Err(invalid());
+            }
+            super::linear_order::check_combination(
+                cas,
+                &implication.domain,
+                &implication.target,
+                rate,
+                coordinates,
+                turn,
+                premises,
+                pi,
+                budget,
+            )?;
         }
     }
     Ok(())

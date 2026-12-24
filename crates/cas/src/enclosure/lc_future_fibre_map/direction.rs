@@ -71,6 +71,7 @@ pub(super) fn check_root_reverse(
     root: &Handle,
     child_domain: &Handle,
     paths: &[OccurrencePath<'_>],
+    leaf_equalities: &[Handle],
     budget: &mut Budget,
 ) -> Result<ReverseRootGuards, Fault> {
     let domain = child_domain.clone();
@@ -81,6 +82,8 @@ pub(super) fn check_root_reverse(
         rate,
         &fibre.rate_positive,
         &fibre.occurrences,
+        &[],
+        &[],
         budget,
     )?;
     let mut source = predicates(&fibre.rate_positive, &fibre.occurrences, budget)?;
@@ -101,6 +104,11 @@ pub(super) fn check_root_reverse(
         std::slice::from_ref(rate),
         budget,
     )?);
+    for equality in leaf_equalities {
+        if !source.contains(equality) {
+            return Err(invalid());
+        }
+    }
     let targets = domain::true_guard_targets(cas, header, root, budget)?;
     let fixed = fixed_integer_bindings(cas, fixed_coordinates, &targets, budget)?;
     let fixed_inclusion = check_fixed_inclusion(cas, header, root, &fixed, budget)?;
@@ -116,6 +124,7 @@ pub(super) fn check_root_reverse(
             &map.lifting,
             paths,
             &[],
+            leaf_equalities,
             budget,
         )?;
     } else {
@@ -147,7 +156,17 @@ pub(super) fn check_root_reverse(
             bodies.push(value.clone());
         }
         check_predicates(
-            cas, &domain, rate, &source, &targets, &variables, &bodies, paths, &fixed, budget,
+            cas,
+            &domain,
+            rate,
+            &source,
+            &targets,
+            &variables,
+            &bodies,
+            paths,
+            &fixed,
+            leaf_equalities,
+            budget,
         )?;
     }
     Ok(ReverseRootGuards {
@@ -443,6 +462,7 @@ pub(super) fn check(
         bodies,
         paths,
         &[],
+        &[],
         budget,
     )?;
     Ok(source_domain)
@@ -493,6 +513,7 @@ fn check_predicates(
     bodies: &[Handle],
     paths: &[OccurrencePath<'_>],
     fixed: &[(Handle, Handle, Handle)],
+    leaf_equalities: &[Handle],
     budget: &mut Budget,
 ) -> Result<(), Fault> {
     let count = target.len();
@@ -539,6 +560,18 @@ fn check_predicates(
             continue;
         }
         if fixed_selector_range(cas, predicate, fixed, budget)? {
+            if path.source != 0 || !path.links.is_empty() {
+                return Err(invalid());
+            }
+            continue;
+        }
+        let mut leaf_range = false;
+        for equality in leaf_equalities {
+            if super::membership::applies(cas, equality, predicate, budget)? {
+                leaf_range = true;
+            }
+        }
+        if leaf_range {
             if path.source != 0 || !path.links.is_empty() {
                 return Err(invalid());
             }
@@ -633,6 +666,7 @@ mod tests {
             root,
             &child_domain,
             paths,
+            &[],
             budget,
         )
     }
@@ -689,6 +723,7 @@ mod tests {
             &fibre.coordinates,
             &paths,
             &[],
+            &[],
             &mut budget,
         )?;
         let frame = ExtendedFrame {
@@ -741,6 +776,7 @@ mod tests {
                 &fibre.coordinates,
                 &fibre.coordinates,
                 &paths[..paths.len() - 1],
+                &[],
                 &[],
                 &mut budget
             )

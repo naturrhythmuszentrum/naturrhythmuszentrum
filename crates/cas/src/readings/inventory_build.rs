@@ -90,7 +90,10 @@ impl Assembly<'_> {
                 Key::Statement(_) | Key::SeriesStatement(_) => {
                     self.premise(*node, DependencyPremiseKind::Statement, budget)?;
                 }
-                Key::Conclusion(_) | Key::SeriesCertificate(_) => {}
+                Key::Conclusion(_)
+                | Key::UnionRoot(_)
+                | Key::UnionBridge(_)
+                | Key::SeriesCertificate(_) => {}
                 Key::Local(_)
                 | Key::LocalStatement(_)
                 | Key::LocalPredicate(_, _)

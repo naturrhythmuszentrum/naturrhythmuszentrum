@@ -46,6 +46,10 @@ pub(crate) enum Key {
     Statement(Vec<u8>),
     /// A theorem with its reconstructed conditions.
     Conclusion(Vec<u8>),
+    /// One union root scope and its ordered child certificate bindings.
+    UnionRoot(Vec<u8>),
+    /// One pending bridge tied to a shared union root and ordered graph paths.
+    UnionBridge(Vec<u8>),
 }
 
 /// Reachable graph objects and synthetic theorem records.
@@ -73,6 +77,106 @@ pub(crate) enum Entity {
     Statement(Box<Judgment>),
     /// A theorem with its reconstructed conditions.
     Conclusion(Box<Conclusion>),
+    /// Shared source scope and checked child references for a union root.
+    UnionRoot(std::sync::Arc<UnionRootClosure>),
+    /// A union-owned bridge whose graph paths require receiving-store replay.
+    UnionBridge(Box<UnionBridgeClosure>),
+}
+
+/// Canonical inputs of one shared union root record.
+#[derive(Clone, Debug)]
+pub(crate) struct UnionRootClosure {
+    /// Complete independently expected graph question shared by every bridge.
+    pub(crate) question: crate::enclosure::lc_joint::Question,
+    /// Original source request scope encoded once.
+    pub(crate) scope: Vec<u8>,
+    /// Ordered two-variant root certificate binding table.
+    pub(crate) bindings: Vec<u8>,
+    /// Already checked child judgments in their expected order.
+    pub(crate) children: Vec<LogicalId>,
+}
+
+/// A pending bridge with typed dependency edges, not an accepted judgment.
+#[derive(Clone, Debug)]
+pub(crate) struct UnionBridgeClosure {
+    /// The common root record, deduplicated by canonical dependency ordering.
+    pub(crate) root: std::sync::Arc<UnionRootClosure>,
+    /// Checked child position within that root's ordered child list.
+    pub(crate) child: u32,
+    /// Complete independently comparable attachment statement.
+    pub(crate) claim: UnionBridgeClaim,
+    /// Existing direction transcript; its version and path shape remain intact.
+    pub(crate) transcript: Vec<u8>,
+    /// Exact graph objects and proof roots in transcript key order.
+    pub(crate) paths: Vec<LogicalId>,
+}
+
+/// Attachment fields whose values must match the caller's independent claim.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct UnionBridgeClaim {
+    /// Exact original leaf domain.
+    pub(crate) cell: crate::Handle,
+    /// Original future time coordinate.
+    pub(crate) future_time: crate::Handle,
+    /// Physical and observation coordinates in declared roles.
+    pub(crate) coordinates: UnionBridgeCoordinates,
+    /// Original role positions.
+    pub(crate) roles: Vec<u32>,
+    /// Original constraint occurrence positions.
+    pub(crate) occurrences: Vec<[u32; 2]>,
+    /// Leaf-bound turn occurrence and guard ordinal pairs.
+    pub(crate) leaf_guards: Vec<[u32; 2]>,
+    /// Checked initial restriction associations.
+    pub(crate) restrictions: Vec<UnionInitialRestriction>,
+    /// Root and checked child branch positions.
+    pub(crate) branch: [u32; 2],
+    /// First requested original time.
+    pub(crate) start: crate::enclosure::lc_affine_fibre::PiAffine,
+    /// Direction tag, zero for Forward and one for Lifting.
+    pub(crate) direction: u8,
+}
+
+/// Complete original coordinate role association.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct UnionBridgeCoordinates {
+    /// Physical rate.
+    pub(crate) rate: crate::Handle,
+    /// Initial phase.
+    pub(crate) initial: crate::Handle,
+    /// Optional common clock offset.
+    pub(crate) clock: Option<crate::Handle>,
+    /// Optional common phase offset.
+    pub(crate) offset: Option<crate::Handle>,
+    /// Ordered observation coordinates.
+    pub(crate) observations: Vec<UnionBridgeObservation>,
+}
+
+/// One observation's time, error and turn roles.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct UnionBridgeObservation {
+    /// Optional independent timestamp.
+    pub(crate) time: Option<crate::Handle>,
+    /// Optional independent timestamp error.
+    pub(crate) error: Option<crate::Handle>,
+    /// Original Integer turn coordinate.
+    pub(crate) turn: crate::Handle,
+}
+
+/// One exact ordered initial restriction association.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct UnionInitialRestriction {
+    /// Original source occurrence position.
+    pub(crate) source_position: u32,
+    /// Original source version.
+    pub(crate) source_version: u64,
+    /// Initial coordinate role.
+    pub(crate) initial_role: u32,
+    /// Declaration position within that role.
+    pub(crate) declaration: u32,
+    /// Ordered original bound occurrence positions.
+    pub(crate) root: [u32; 2],
+    /// Rebuilt child occurrence position.
+    pub(crate) child_occurrence: u32,
 }
 
 /// Large synthetic theorem fields are retained only by actual conclusion entities.
@@ -354,7 +458,72 @@ impl PendingRecord {
     }
 }
 
+/// Bind every field of a bridge attachment into its table-local key.
+fn bridge_claim_key(
+    cas: &Cas,
+    claim: &UnionBridgeClaim,
+    out: &mut Encoder<'_>,
+) -> Result<(), Fault> {
+    for handle in [
+        &claim.cell,
+        &claim.future_time,
+        &claim.coordinates.rate,
+        &claim.coordinates.initial,
+    ] {
+        crate::graph::encode_id(cas.checked(handle, out.budget())?, out)?;
+    }
+    for optional in [&claim.coordinates.clock, &claim.coordinates.offset] {
+        out.byte(u8::from(optional.is_some()))?;
+        if let Some(handle) = optional {
+            crate::graph::encode_id(cas.checked(handle, out.budget())?, out)?;
+        }
+    }
+    out.count(claim.coordinates.observations.len())?;
+    for observation in &claim.coordinates.observations {
+        for optional in [&observation.time, &observation.error] {
+            out.byte(u8::from(optional.is_some()))?;
+            if let Some(handle) = optional {
+                crate::graph::encode_id(cas.checked(handle, out.budget())?, out)?;
+            }
+        }
+        crate::graph::encode_id(cas.checked(&observation.turn, out.budget())?, out)?;
+    }
+    out.count(claim.roles.len())?;
+    for role in &claim.roles {
+        out.count(*role as usize)?;
+    }
+    out.count(claim.occurrences.len())?;
+    for pair in &claim.occurrences {
+        out.count(pair[0] as usize)?;
+        out.count(pair[1] as usize)?;
+    }
+    out.count(claim.leaf_guards.len())?;
+    for pair in &claim.leaf_guards {
+        out.count(pair[0] as usize)?;
+        out.count(pair[1] as usize)?;
+    }
+    out.count(claim.restrictions.len())?;
+    for restriction in &claim.restrictions {
+        out.count(restriction.source_position as usize)?;
+        out.unsigned(restriction.source_version)?;
+        out.count(restriction.initial_role as usize)?;
+        out.count(restriction.declaration as usize)?;
+        out.count(restriction.root[0] as usize)?;
+        out.count(restriction.root[1] as usize)?;
+        out.count(restriction.child_occurrence as usize)?;
+    }
+    out.count(claim.branch[0] as usize)?;
+    out.count(claim.branch[1] as usize)?;
+    out.number(&claim.start.base)?;
+    out.number(&claim.start.pi)?;
+    out.byte(claim.direction)
+}
+
 /// Construct bounded local lookup keys without using them as canonical order keys.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the typed key dispatch keeps every entity in one canonical order"
+)]
 fn key_with_charge(
     cas: &Cas,
     value: &Entity,
@@ -423,20 +592,74 @@ fn key_with_charge(
             }
             Key::Conclusion(out.finish())
         }
+        Entity::UnionRoot(value) => {
+            out.raw(b"NRZURK01")?;
+            crate::enclosure::lc_joint::authenticate_original_question(
+                cas,
+                &value.question,
+                out.budget(),
+            )?;
+            for count in [
+                value.question.variables.len(),
+                value.question.constraints.len(),
+                value.question.predicates.len(),
+                value.question.denominators.len(),
+                value.question.queries.len(),
+            ] {
+                out.count(count)?;
+            }
+            out.byte(u8::from(value.question.solve_problem.is_some()))?;
+            out.byte(u8::from(value.question.solve_domain.is_some()))?;
+            for handle in value.question.handles() {
+                crate::graph::encode_id(cas.checked(handle, out.budget())?, &mut out)?;
+            }
+            out.count(value.scope.len())?;
+            out.raw(&value.scope)?;
+            out.count(value.bindings.len())?;
+            out.raw(&value.bindings)?;
+            out.count(value.children.len())?;
+            for child in &value.children {
+                crate::graph::encode_id(*child, &mut out)?;
+            }
+            Key::UnionRoot(out.finish())
+        }
+        Entity::UnionBridge(value) => {
+            out.raw(b"NRZUBK01")?;
+            let root = key_with_charge(
+                cas,
+                &Entity::UnionRoot(std::sync::Arc::clone(&value.root)),
+                out.budget(),
+                charge_work,
+            )?;
+            let Key::UnionRoot(root) = root else {
+                return Err(invalid());
+            };
+            out.count(root.len())?;
+            out.raw(&root)?;
+            out.count(value.child as usize)?;
+            bridge_claim_key(cas, &value.claim, &mut out)?;
+            out.count(value.transcript.len())?;
+            out.raw(&value.transcript)?;
+            out.count(value.paths.len())?;
+            for path in &value.paths {
+                crate::graph::encode_id(*path, &mut out)?;
+            }
+            Key::UnionBridge(out.finish())
+        }
     })
 }
 
 /// Discover dependencies with an explicit bounded worklist.
 fn gather(
     cas: &Cas,
-    root: Entity,
+    roots: Vec<Entity>,
     budget: &mut Budget,
     charge_work: bool,
     visits: &mut SyntaxVisits,
 ) -> Result<BTreeMap<Key, PendingRecord>, Fault> {
     crate::wire_memo::prepare(cas, budget);
     let mut records = BTreeMap::new();
-    let mut pending = vec![root];
+    let mut pending = roots;
     let mut retained = 0_u64;
     while let Some(entity) = pending.pop() {
         let id = key_with_charge(cas, &entity, budget, charge_work)?;
@@ -744,6 +967,9 @@ pub(crate) type Assignments = BTreeMap<Key, (u32, Vec<u8>)>;
 /// One canonical table together with its already computed local-to-portable index map.
 pub(crate) type IndexedTable = (Vec<Vec<u8>>, u32, BTreeSet<Primitive>, Assignments);
 
+/// A shared table and ordered portable indices for every requested root.
+pub(crate) type IndexedRoots = (Vec<Vec<u8>>, Vec<u32>, BTreeSet<Primitive>, Assignments);
+
 /// Preserve the ordinary export cost while exposing indices to inventory callers.
 fn table(cas: &Cas, root: Entity, budget: &mut Budget) -> Result<CanonicalTable, Fault> {
     let (records, root, rules, _) = indexed_table_with_charge(cas, root, budget, true)?;
@@ -783,8 +1009,62 @@ fn indexed_table_with_visits(
     charge_work: bool,
     visits: &mut SyntaxVisits,
 ) -> Result<IndexedTable, Fault> {
-    let root_key = key_with_charge(cas, &root, budget, charge_work)?;
-    let mut records = gather(cas, root, budget, charge_work, visits)?;
+    let (records, mut roots, rules, assigned) =
+        indexed_roots_with_visits(cas, vec![root], budget, charge_work, visits)?;
+    Ok((records, roots.pop().ok_or_else(invalid)?, rules, assigned))
+}
+
+/// Index one shared dependency closure for ordered independent roots.
+/// Equal roots and dependencies receive the same canonical record index.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the portable union receipt consumes shared roots")
+)]
+pub(crate) fn indexed_roots(
+    cas: &Cas,
+    roots: Vec<Entity>,
+    budget: &mut Budget,
+) -> Result<IndexedRoots, Fault> {
+    indexed_roots_with_visits(cas, roots, budget, true, &mut SyntaxVisits::default())
+}
+
+/// Preserve the ordinary canonical order while retaining every requested root index.
+fn indexed_roots_with_visits(
+    cas: &Cas,
+    roots: Vec<Entity>,
+    budget: &mut Budget,
+    charge_work: bool,
+    visits: &mut SyntaxVisits,
+) -> Result<IndexedRoots, Fault> {
+    if roots.is_empty() {
+        return Err(invalid());
+    }
+    if roots.len() > 1 {
+        budget.check(BudgetKind::StagedVertices, roots.len() as u64, AT)?;
+        budget.check(
+            BudgetKind::StagedPayloadBytes,
+            (roots.len() as u64)
+                .checked_mul(std::mem::size_of::<Entity>() as u64)
+                .ok_or_else(invalid)?,
+            AT,
+        )?;
+        budget.work(roots.len() as u64, AT)?;
+    }
+    let mut keys = Vec::new();
+    keys.try_reserve_exact(roots.len())
+        .map_err(|_| Fault::allocation(AT))?;
+    let mut held = 0_u64;
+    for root in &roots {
+        let key = key_with_charge(cas, root, budget, charge_work)?;
+        if roots.len() > 1 {
+            held = held
+                .checked_add(crate::wire_memo::key_bytes(&key)?)
+                .ok_or_else(invalid)?;
+            budget.check(BudgetKind::StagedPayloadBytes, held, AT)?;
+        }
+        keys.push(key);
+    }
+    let mut records = gather(cas, roots, budget, charge_work, visits)?;
     let rules: BTreeSet<_> = records
         .values()
         .filter_map(|record| record.source.rule)
@@ -802,8 +1082,11 @@ fn indexed_table_with_visits(
         }
     }
     let (bytes, assigned) = order_with_charge(cas, records, budget, charge_work)?;
-    let root = assigned.get(&root_key).ok_or_else(invalid)?.0;
-    Ok((bytes, root, rules, assigned))
+    let root_indices = keys
+        .iter()
+        .map(|key| assigned.get(key).map(|value| value.0).ok_or_else(invalid))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((bytes, root_indices, rules, assigned))
 }
 
 /// Reuse complete ready descriptors and collect every key tied for the minimum.
@@ -1014,25 +1297,61 @@ where
     I::IntoIter: ExactSizeIterator,
     I::Item: AsRef<[u8]>,
 {
-    let records = records.into_iter();
-    let mut manifest: Vec<_> = rules.iter().map(|rule| rule.specification()).collect();
-    manifest.sort_by_key(|rule| rule.key);
     let mut out = Encoder::witness(budget, AT);
     if !charge_work {
         out = out.for_discovery();
     }
+    table_prefix(records, rules, magic, &mut out)?;
+    crate::wire::index(root, &mut out)?;
+    Ok(out.finish())
+}
+
+/// Frame one canonical dependency table with its ordered object roots.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the portable union receipt uses shared roots")
+)]
+pub(crate) fn envelope_roots(
+    records: Vec<Vec<u8>>,
+    roots: &[u32],
+    rules: &BTreeSet<Primitive>,
+    budget: &mut Budget,
+) -> Result<Vec<u8>, Fault> {
+    let mut out = Encoder::witness(budget, AT);
+    table_prefix(records, rules, b"NRZDEP05", &mut out)?;
+    out.count(roots.len())?;
+    for root in roots {
+        crate::wire::index(*root, &mut out)?;
+    }
+    Ok(out.finish())
+}
+
+/// Write the common manifest and record body without selecting a root.
+fn table_prefix<I>(
+    records: I,
+    rules: &BTreeSet<Primitive>,
+    magic: &[u8],
+    out: &mut Encoder<'_>,
+) -> Result<(), Fault>
+where
+    I: IntoIterator,
+    I::IntoIter: ExactSizeIterator,
+    I::Item: AsRef<[u8]>,
+{
+    let records = records.into_iter();
+    let mut manifest: Vec<_> = rules.iter().map(|rule| rule.specification()).collect();
+    manifest.sort_by_key(|rule| rule.key);
     out.raw(magic)?;
     out.count(manifest.len())?;
     for rule in &manifest {
         out.name(rule.key)?;
-        crate::wire::index(rule.version, &mut out)?;
+        crate::wire::index(rule.version, out)?;
     }
     out.count(records.len())?;
     for record in records {
         out.raw(record.as_ref())?;
     }
-    crate::wire::index(root, &mut out)?;
-    Ok(out.finish())
+    Ok(())
 }
 
 /// Keep exact cell rows aligned with the portable structural order of cover members.
@@ -1132,6 +1451,135 @@ mod tests {
     use crate::graph::{Cas, LogicalId, VertexKind};
     use std::collections::BTreeMap;
     use std::sync::Arc;
+
+    /// Two roots share one canonical dependency table and retain their input order.
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the shared table controls cover distinct malformed encodings"
+    )]
+    fn indexed_roots_share_ordered_dependencies() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::domain_model::HeaderDraft;
+        use crate::graph::{Draft, Reference};
+        use crate::model::{AtomicSort, Environment, Operator, Sort};
+        use crate::syntax::ExpressionDraft;
+        use crate::testing::native::admit;
+        let mut cas = Cas::new(Limits::blind_cubic())?;
+        let header = admit(
+            &mut cas,
+            Draft::Header(HeaderDraft::Core(Environment::default())),
+        )?;
+        let mut roots = Vec::new();
+        for value in [crate::Rational::zero(), crate::Rational::one()] {
+            let expression = admit(
+                &mut cas,
+                Draft::Expression(ExpressionDraft {
+                    space: None,
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    sort: Sort::Value(AtomicSort::Scalar(crate::model::Field::Real)),
+                    operator: Operator::Rational(value),
+                    binding: None,
+                    operands: Vec::new(),
+                }),
+            )?;
+            roots.push(Entity::Object(expression.logical_id()));
+        }
+        let (records, indices, rules, _) = super::indexed_roots(
+            &cas,
+            vec![roots[0].clone(), roots[1].clone(), roots[0].clone()],
+            &mut Budget::new(Limits::blind_cubic())?,
+        )?;
+        assert_eq!(indices.len(), 3);
+        assert_eq!(indices[0], indices[2]);
+        assert_ne!(indices[0], indices[1]);
+        assert_eq!(records.len(), 5);
+        let mut legacy_budget = Budget::new(Limits::blind_cubic())?;
+        let legacy = super::indexed_table(&cas, roots[0].clone(), &mut legacy_budget)?;
+        let mut shared_budget = Budget::new(Limits::blind_cubic())?;
+        let shared = super::indexed_roots(&cas, vec![roots[0].clone()], &mut shared_budget)?;
+        assert_eq!(legacy.0, shared.0);
+        assert_eq!(legacy.1, shared.1[0]);
+        assert_eq!(legacy_budget.usage().work, shared_budget.usage().work);
+        let bytes = super::envelope_roots(
+            records.clone(),
+            &indices,
+            &rules,
+            &mut Budget::new(Limits::blind_cubic())?,
+        )?;
+        let mut receiver = Cas::new(Limits::blind_cubic())?;
+        let decoded = crate::wire_decode::inspect_roots(
+            &mut receiver,
+            &bytes,
+            &mut Budget::new(Limits::blind_cubic())?,
+        )?;
+        assert_eq!(decoded.len(), 3);
+        assert_eq!(decoded[0], decoded[2]);
+        assert_ne!(decoded[0], decoded[1]);
+        let mut trailing = bytes.clone();
+        trailing.push(0);
+        assert!(
+            crate::wire_decode::inspect_roots(
+                &mut Cas::new(Limits::blind_cubic())?,
+                &trailing,
+                &mut Budget::new(Limits::blind_cubic())?
+            )
+            .is_err()
+        );
+        let duplicate = super::envelope_roots(
+            vec![records[0].clone(), records[0].clone()],
+            &[1],
+            &rules,
+            &mut Budget::new(Limits::blind_cubic())?,
+        )?;
+        assert!(
+            crate::wire_decode::inspect_roots(
+                &mut Cas::new(Limits::blind_cubic())?,
+                &duplicate,
+                &mut Budget::new(Limits::blind_cubic())?
+            )
+            .is_err()
+        );
+        let mut cyclic_records = records.clone();
+        let (position, expression) = cyclic_records
+            .iter_mut()
+            .enumerate()
+            .find(|(_, record)| record.first() == Some(&3))
+            .ok_or("expression record")?;
+        expression
+            .get_mut(11..15)
+            .ok_or("expression header reference")?
+            .copy_from_slice(&u32::try_from(position)?.to_le_bytes());
+        let cyclic = super::envelope_roots(
+            cyclic_records,
+            &indices,
+            &rules,
+            &mut Budget::new(Limits::blind_cubic())?,
+        )?;
+        assert!(
+            crate::wire_decode::inspect_roots(
+                &mut Cas::new(Limits::blind_cubic())?,
+                &cyclic,
+                &mut Budget::new(Limits::blind_cubic())?
+            )
+            .is_err()
+        );
+        let reversed = super::envelope_roots(
+            records.into_iter().rev().collect(),
+            &indices,
+            &rules,
+            &mut Budget::new(Limits::blind_cubic())?,
+        )?;
+        assert!(
+            crate::wire_decode::inspect_roots(
+                &mut Cas::new(Limits::blind_cubic())?,
+                &reversed,
+                &mut Budget::new(Limits::blind_cubic())?
+            )
+            .is_err()
+        );
+        Ok(())
+    }
 
     /// Large synthetic judgments never inflate the ordinary dependency-slot representation.
     /// ´claim:cas:wire-entity-reference-storage´

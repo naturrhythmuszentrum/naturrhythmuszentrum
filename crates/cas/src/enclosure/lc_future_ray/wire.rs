@@ -1,17 +1,240 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Canonical complete-source scope and portable projected-ray proposal.
 
+#![expect(
+    clippy::redundant_pub_crate,
+    reason = "the union dependency closure consumes the decoded original scope"
+)]
+
 use super::{
-    AT, FutureRayForm, FutureRayProposal, FutureRayRequest, FutureRaySource, FutureRayVertex, claim,
+    AT, FutureRayBranch, FutureRayForm, FutureRayProposal, FutureRayRequest, FutureRaySource,
+    FutureRayVertex, claim,
 };
 use crate::Cas;
 use crate::Fault;
-use crate::budget::Budget;
+use crate::budget::{Budget, BudgetKind};
 use crate::enclosure::lc_affine_fibre;
 use crate::enclosure::lc_affine_fibre::PiAffine;
 use crate::encoding::Encoder;
 use crate::graph::Handle;
 use crate::wire_read::Reader;
+
+/// Decode a signed branch shift in its original bit pattern.
+fn read_signed(reader: &mut Reader<'_, '_>) -> Result<i64, Fault> {
+    let bytes: [u8; 8] = reader.take(8)?.try_into().map_err(|_| claim::invalid())?;
+    Ok(i64::from_le_bytes(bytes))
+}
+
+/// Read the common original request fields in either ray scope representation.
+fn read_header(
+    reader: &mut Reader<'_, '_>,
+    magic: [u8; 8],
+) -> Result<(FutureRayForm, crate::Rational, PiAffine, bool, String), Fault> {
+    if reader.take(8)? != magic {
+        return Err(claim::invalid());
+    }
+    let form = match reader.byte()? {
+        0 => FutureRayForm::Plain,
+        1 => FutureRayForm::Narrow,
+        _ => return Err(claim::invalid()),
+    };
+    Ok((
+        form,
+        reader.rational()?,
+        read_affine(reader)?,
+        reader.boolean()?,
+        reader.name()?,
+    ))
+}
+
+/// Reconstruct the complete request from paired original and certificate scopes.
+/// Both streams are bounded and their common fields must agree exactly.
+pub(super) fn decode_request(
+    original: &[u8],
+    certificates: &[u8],
+    budget: &mut Budget,
+) -> Result<FutureRayRequest, Fault> {
+    let OriginalRayScope {
+        form,
+        reference,
+        safe_reference,
+        narrowed,
+        epoch,
+        branches: originals,
+    } = decode_original_scope(original, budget)?;
+    let count = originals.len();
+    let mut certificate_reader = Reader::new(certificates, budget)?;
+    let (cert_form, cert_reference, cert_safe_reference, cert_narrowed, cert_epoch) =
+        read_header(&mut certificate_reader, *b"NRZLFRS1")?;
+    if (
+        cert_form,
+        cert_reference,
+        cert_safe_reference,
+        cert_narrowed,
+        cert_epoch,
+    ) != (
+        form,
+        reference.clone(),
+        safe_reference.clone(),
+        narrowed,
+        epoch.clone(),
+    ) {
+        return Err(claim::invalid());
+    }
+    let cert_count = certificate_reader.count(
+        BudgetKind::MatrixEntries,
+        1,
+        size_of::<FutureRayBranch>() as u64,
+    )?;
+    if cert_count != originals.len() {
+        return Err(claim::invalid());
+    }
+    let mut branches = Vec::new();
+    branches
+        .try_reserve_exact(count)
+        .map_err(|_| Fault::allocation(AT))?;
+    for (id, shift, source) in originals {
+        if certificate_reader.unsigned()? != id || read_signed(&mut certificate_reader)? != shift {
+            return Err(claim::invalid());
+        }
+        let tag = certificate_reader.byte()?;
+        let length = certificate_reader.count(BudgetKind::WitnessBytes, 1, 1)?;
+        let bytes = certificate_reader.take(length)?;
+        let source = source.with_certificate(tag, bytes, certificate_reader.budget)?;
+        branches.push(FutureRayBranch { id, shift, source });
+    }
+    certificate_reader.finished()?;
+    Ok(FutureRayRequest {
+        form,
+        reference,
+        safe_reference,
+        narrowed,
+        epoch,
+        branches,
+    })
+}
+
+/// Original branch fields reconstructed before choosing a certificate authority.
+pub(crate) struct OriginalRayScope {
+    /// Future coordinate and reference fields shared by all branches.
+    pub(crate) form: FutureRayForm,
+    /// Rational start of the requested future ray.
+    pub(crate) reference: crate::Rational,
+    /// Exact safe start, possibly containing pi.
+    pub(crate) safe_reference: PiAffine,
+    /// Whether the rational request narrows the safe ray.
+    pub(crate) narrowed: bool,
+    /// Original epoch identity shared by every branch.
+    pub(crate) epoch: String,
+    /// Complete ordered original branches without certificates.
+    pub(crate) branches: Vec<(u64, i64, OriginalSource)>,
+}
+
+/// Decode the shared root source once, without granting fibre authority.
+pub(crate) fn decode_original_scope(
+    original: &[u8],
+    budget: &mut Budget,
+) -> Result<OriginalRayScope, Fault> {
+    let mut original_reader = Reader::new(original, budget)?;
+    let (form, reference, safe_reference, narrowed, epoch) =
+        read_header(&mut original_reader, *b"NRZLFRQ1")?;
+    let count = original_reader.count(
+        BudgetKind::MatrixEntries,
+        1,
+        size_of::<FutureRayBranch>() as u64,
+    )?;
+    let mut originals = Vec::new();
+    originals
+        .try_reserve_exact(count)
+        .map_err(|_| Fault::allocation(AT))?;
+    for _ in 0..count {
+        let id = original_reader.unsigned()?;
+        let shift = read_signed(&mut original_reader)?;
+        let tag = original_reader.byte()?;
+        let length = original_reader.count(BudgetKind::WitnessBytes, 1, 1)?;
+        let source = original_reader.take(length)?;
+        let source = match tag {
+            0 => OriginalSource::Timing(lc_affine_fibre::decode_timing_scope(
+                source,
+                original_reader.budget,
+            )?),
+            1 => OriginalSource::Clock(lc_affine_fibre::decode_clock_scope(
+                source,
+                original_reader.budget,
+            )?),
+            2 => OriginalSource::TimingClock(lc_affine_fibre::decode_timing_clock_scope(
+                source,
+                original_reader.budget,
+            )?),
+            _ => return Err(claim::invalid()),
+        };
+        originals.push((id, shift, source));
+    }
+    original_reader.finished()?;
+    Ok(OriginalRayScope {
+        form,
+        reference,
+        safe_reference,
+        narrowed,
+        epoch,
+        branches: originals,
+    })
+}
+
+/// A decoded original scope awaiting its matching checked fibre certificate.
+pub(crate) enum OriginalSource {
+    /// Independent timing original.
+    Timing(super::TimingRequest),
+    /// Common-clock original.
+    Clock(super::ClockPhaseRequest),
+    /// Timing and common-clock original.
+    TimingClock(super::TimingClockPhaseRequest),
+}
+
+impl OriginalSource {
+    /// Source variant tag in the canonical future-ray scope.
+    pub(crate) const fn tag(&self) -> u8 {
+        match self {
+            Self::Timing(_) => 0,
+            Self::Clock(_) => 1,
+            Self::TimingClock(_) => 2,
+        }
+    }
+
+    /// Compare only complete original source requests, not certificate bytes.
+    pub(crate) fn same_request(&self, source: &FutureRaySource) -> bool {
+        match (self, source) {
+            (Self::Timing(left), FutureRaySource::Timing(right, _)) => left == right,
+            (Self::Clock(left), FutureRaySource::ClockPhase(right, _)) => left == right,
+            (Self::TimingClock(left), FutureRaySource::TimingClockPhase(right, _)) => left == right,
+            _ => false,
+        }
+    }
+
+    /// Authenticate a certificate type against this decoded original variant.
+    pub(crate) fn with_certificate(
+        self,
+        tag: u8,
+        bytes: &[u8],
+        budget: &mut Budget,
+    ) -> Result<FutureRaySource, Fault> {
+        match (tag, self) {
+            (0, Self::Timing(request)) => Ok(FutureRaySource::Timing(
+                request,
+                super::TimingCertificate::from_bytes(bytes, budget)?,
+            )),
+            (1, Self::Clock(request)) => Ok(FutureRaySource::ClockPhase(
+                request,
+                super::ClockPhaseCertificate::from_bytes(bytes, budget)?,
+            )),
+            (2, Self::TimingClock(request)) => Ok(FutureRaySource::TimingClockPhase(
+                request,
+                super::TimingClockPhaseCertificate::from_bytes(bytes, budget)?,
+            )),
+            _ => Err(claim::invalid()),
+        }
+    }
+}
 
 /// Encode one exact rational-plus-pi coordinate.
 fn affine(value: &PiAffine, out: &mut Encoder<'_>) -> Result<(), Fault> {
@@ -141,6 +364,7 @@ pub(super) fn scope(request: &FutureRayRequest, b: &mut Budget) -> Result<Vec<u8
     }
     Ok(out.finish())
 }
+
 /// Encode a finite exact proposal after its complete-source scope.
 pub(super) fn encode(
     scope: &[u8],
@@ -234,4 +458,85 @@ pub(super) fn decode(
         high,
         comparisons,
     })
+}
+
+#[cfg(test)]
+mod request_decode_tests {
+    use super::*;
+    use crate::budget::Limits;
+    use crate::domain_model::{AmbientDomain, ContextDraft, HeaderDraft, RegionDraft, RegionExpr};
+    use crate::graph::{Draft, Reference};
+    use crate::model::Environment;
+
+    #[test]
+    fn canonical_request_scopes_round_trip_and_refuse_changed_pairs()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let cas = Cas::new(Limits::blind_cubic())?;
+        let request = crate::enclosure::lc_future_ray::tests::request(&cas)?;
+        let mut budget = Budget::new(Limits::blind_cubic())?;
+        let original = request_scope(&request, &mut budget)?;
+        let certificates = scope(&request, &mut budget)?;
+        let decoded = super::super::decode_request_scopes(&original, &certificates, &mut budget)?;
+        assert_eq!(decoded, request);
+        let mut trailing = original.clone();
+        trailing.push(0);
+        assert!(
+            super::super::decode_request_scopes(&trailing, &certificates, &mut budget).is_err()
+        );
+        let mut changed = certificates.clone();
+        changed[8] ^= 1;
+        assert!(super::super::decode_request_scopes(&original, &changed, &mut budget).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn checked_ray_record_replays_from_portable_roots() -> Result<(), Box<dyn std::error::Error>> {
+        let mut producer = Cas::new(Limits::blind_cubic())?;
+        let original = crate::enclosure::lc_future_ray::tests::request(&producer)?;
+        let mut budget = Budget::new(Limits::blind_cubic())?;
+        let handles = producer.admit(
+            &[
+                Draft::Header(HeaderDraft::Core(Environment::default())),
+                Draft::Region(RegionDraft {
+                    header: Reference::Local(0),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression: RegionExpr::Ambient,
+                }),
+                Draft::Context(ContextDraft::Root {
+                    header: Reference::Local(0),
+                    admissible: Reference::Local(1),
+                    assumptions: Vec::new(),
+                }),
+            ],
+            &mut budget,
+        )?;
+        let receipt = producer.construct_lc_future_ray(&original, &mut budget)?;
+        let child = producer.retain_checked_future_ray(receipt, &handles[2], &mut budget)?;
+        let (records, indices, rules, _) = crate::wire_build::indexed_roots(
+            &producer,
+            vec![crate::wire_build::Entity::Object(
+                child.handle().logical_id(),
+            )],
+            &mut budget,
+        )?;
+        let bytes = crate::wire_build::envelope_roots(records, &indices, &rules, &mut budget)?;
+        let mut receiver = Cas::new(Limits::blind_cubic())?;
+        let roots = crate::wire_decode::inspect_roots(&mut receiver, &bytes, &mut budget)?;
+        assert_eq!(roots.len(), 1);
+        let (_, replayed_request, _, _) =
+            receiver.checked_future_ray_handle(&roots[0], &mut budget)?;
+        assert_eq!(replayed_request, &original);
+        let mut typed_receiver = Cas::new(Limits::blind_cubic())?;
+        let typed = crate::wire_decode::inspect_checked_future_ray_roots(
+            &mut typed_receiver,
+            &bytes,
+            &mut budget,
+        )?;
+        assert_eq!(typed.len(), 1);
+        let (_, replayed_request, _, _) =
+            typed_receiver.checked_future_ray(&typed[0], &mut budget)?;
+        assert_eq!(replayed_request, &original);
+        Ok(())
+    }
 }

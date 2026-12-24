@@ -69,9 +69,11 @@ pub(super) fn table_meter(
     for (key, (_, descriptor)) in assigned {
         let key_bytes = match key {
             Key::Object(_) | Key::SeriesStatement(_) | Key::SeriesCertificate(_) => 32,
-            Key::Guard(bytes) | Key::Statement(bytes) | Key::Conclusion(bytes) => {
-                size(bytes.len(), AT)?
-            }
+            Key::Guard(bytes)
+            | Key::Statement(bytes)
+            | Key::Conclusion(bytes)
+            | Key::UnionRoot(bytes)
+            | Key::UnionBridge(bytes) => size(bytes.len(), AT)?,
             Key::Local(_)
             | Key::LocalStatement(_)
             | Key::LocalPredicate(_, _)

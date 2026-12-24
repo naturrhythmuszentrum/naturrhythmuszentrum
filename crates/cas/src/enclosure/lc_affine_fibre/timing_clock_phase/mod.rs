@@ -21,6 +21,14 @@ pub(super) fn scope_key(
     wire::scope(request, budget)
 }
 
+/// Decode a complete original timing and clock scope under shared reader limits.
+pub(super) fn decode_scope(
+    bytes: &[u8],
+    budget: &mut crate::budget::Budget,
+) -> Result<TimingClockPhaseRequest, crate::Fault> {
+    wire::decode_scope(bytes, budget)
+}
+
 use super::{PiAffine, QuotientTimestamp, SignPredicate};
 use crate::{Location, Rational, pi_bounds::PiBoundCertificate};
 /// Dynamic storage of the cloned original request.

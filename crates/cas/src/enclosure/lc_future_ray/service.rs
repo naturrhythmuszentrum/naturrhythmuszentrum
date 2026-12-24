@@ -99,12 +99,56 @@ fn copy_points<'a>(
 }
 
 /// Logical component bytes for both exact rational numerators and denominators.
-fn rational_storage(value: &Rational) -> u64 {
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "the parent re-exports this helper to sibling enclosures"
+)]
+pub(crate) fn rational_storage(value: &Rational) -> u64 {
     let (numerator, denominator) = value.component_bits();
     numerator
         .div_ceil(8)
         .max(1)
         .saturating_add(denominator.div_ceil(8).max(1))
+}
+
+/// Dynamic storage of one cloned source request, including exact limbs.
+fn source_storage(request: &FutureRayRequest) -> u64 {
+    request
+        .branches
+        .iter()
+        .fold(0_u64, |sum, branch| {
+            sum.saturating_add(match &branch.source {
+                FutureRaySource::Timing(original, certificate) => {
+                    lc_affine_fibre::timing_request_storage(original)
+                        .saturating_add(certificate.storage_len())
+                }
+                FutureRaySource::ClockPhase(original, certificate) => {
+                    lc_affine_fibre::clock_phase_request_storage(original)
+                        .saturating_add(certificate.storage_len())
+                }
+                FutureRaySource::TimingClockPhase(original, certificate) => {
+                    lc_affine_fibre::timing_clock_phase_request_storage(original)
+                        .saturating_add(certificate.storage_len())
+                }
+            })
+        })
+        .saturating_add(rational_storage(&request.reference))
+        .saturating_add(rational_storage(&request.safe_reference.base))
+        .saturating_add(rational_storage(&request.safe_reference.pi))
+}
+
+/// Dynamic heap storage of a cloned complete future-ray request.
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "the parent re-exports this helper to sibling enclosures"
+)]
+pub(crate) fn request_heap_storage(request: &FutureRayRequest) -> u64 {
+    source_storage(request)
+        .saturating_add(request.epoch.len() as u64)
+        .saturating_add(
+            (request.branches.len() as u64)
+                .saturating_mul(std::mem::size_of::<super::FutureRayBranch>() as u64),
+        )
 }
 
 /// Checked future-ray theorem and complete original source inventory.
@@ -234,27 +278,7 @@ pub(super) fn storage_inventory(
     StorageInventory {
         shell: std::mem::size_of::<FutureRayReceipt>() as u64,
         wire: wire_len as u64,
-        original: request
-            .branches
-            .iter()
-            .map(|branch| match &branch.source {
-                FutureRaySource::Timing(original, certificate) => {
-                    lc_affine_fibre::timing_request_storage(original)
-                        .saturating_add(certificate.storage_len())
-                }
-                FutureRaySource::ClockPhase(original, certificate) => {
-                    lc_affine_fibre::clock_phase_request_storage(original)
-                        .saturating_add(certificate.storage_len())
-                }
-                FutureRaySource::TimingClockPhase(original, certificate) => {
-                    lc_affine_fibre::timing_clock_phase_request_storage(original)
-                        .saturating_add(certificate.storage_len())
-                }
-            })
-            .sum::<u64>()
-            .saturating_add(rational_storage(&request.reference))
-            .saturating_add(rational_storage(&request.safe_reference.base))
-            .saturating_add(rational_storage(&request.safe_reference.pi)),
+        original: source_storage(request),
         epoch: request.epoch.len() as u64,
         source_receipts: std::mem::size_of_val(receipts) as u64,
         point_vectors: (std::mem::size_of_val(points)

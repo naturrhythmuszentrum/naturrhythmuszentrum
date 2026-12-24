@@ -5,7 +5,7 @@ use crate::budget::{Budget, BudgetKind};
 use crate::domain_model::{AmbientDomain, RegionExpr};
 use crate::error::{Fault, InvalidCode, Location};
 use crate::graph::{Cas, Handle, LogicalId, Vertex, size};
-use crate::model::{Operator, PredicateKind};
+use crate::model::{AtomicSort, Operator, PredicateKind, Sort};
 use crate::proof_model::{
     ApplicationDraft, Certificate, CheckedApplication, ConstructorLaw, ScopedConditions, Statement,
 };
@@ -17,6 +17,25 @@ const AT: Location = Location::new("region theorem");
 /// A certificate or conclusion did not match its registered schema.
 const fn invalid() -> Fault {
     Fault::invalid(InvalidCode::Rule, AT)
+}
+
+/// Read a supplied predicate occurrence without replacing its graph identity.
+pub(crate) fn selector_predicate_arguments<'a>(
+    cas: &'a Cas,
+    predicate: LogicalId,
+    kind: &PredicateKind,
+    budget: &mut Budget,
+) -> Result<&'a [LogicalId], Fault> {
+    match cas.state.node(predicate, budget)? {
+        Vertex::Condition(value) if &value.kind == kind => Ok(&value.arguments),
+        Vertex::Expression(value)
+            if value.sort == Sort::Value(AtomicSort::Boolean)
+                && value.operator == Operator::Predicate(kind.clone()) =>
+        {
+            Ok(&value.operands)
+        }
+        _ => Err(invalid()),
+    }
 }
 
 /// A relative finite split retaining the checked base and ordered cell identities.
@@ -110,17 +129,12 @@ pub(crate) fn selector_partition(
     if guarded_base != base_id {
         return Err(invalid());
     }
-    let Vertex::Condition(range) = cas.state.node(range_id, budget)? else {
-        return Err(invalid());
-    };
-    if range.kind != PredicateKind::IntegerRange
-        || range.arguments.len() != 3
-        || range.arguments[0] != selector_id
-    {
+    let range = selector_predicate_arguments(cas, range_id, &PredicateKind::IntegerRange, budget)?;
+    if range.len() != 3 || range[0] != selector_id {
         return Err(invalid());
     }
-    let lower_id = cas.handle(range.arguments[1]);
-    let upper_id = cas.handle(range.arguments[2]);
+    let lower_id = cas.handle(range[1]);
+    let upper_id = cas.handle(range[2]);
     if crate::integer::literal(cas, &lower_id, budget)?.as_ref() != Some(&value.lower)
         || crate::integer::literal(cas, &upper_id, budget)?.as_ref()
             != Some(&value.upper.add(&crate::number::Rational::one(), budget)?)
@@ -178,16 +192,11 @@ pub(crate) fn selector_partition(
         if parent != domain_id {
             return Err(invalid());
         }
-        let Vertex::Condition(equality) = cas.state.node(predicate, budget)? else {
-            return Err(invalid());
-        };
-        if equality.kind != PredicateKind::Equal
-            || equality.arguments.len() != 2
-            || equality.arguments[0] != selector_id
-        {
+        let equality = selector_predicate_arguments(cas, predicate, &PredicateKind::Equal, budget)?;
+        if equality.len() != 2 || equality[0] != selector_id {
             return Err(invalid());
         }
-        let literal = cas.handle(equality.arguments[1]);
+        let literal = cas.handle(equality[1]);
         if crate::integer::literal(cas, &literal, budget)?.as_ref() != Some(&expected) {
             return Err(invalid());
         }

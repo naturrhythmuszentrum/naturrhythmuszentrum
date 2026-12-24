@@ -13,11 +13,154 @@
 mod child;
 pub(super) mod direction;
 pub(super) mod domain;
+mod linear_order;
 mod map;
+mod membership;
+mod portable_paths;
 pub(crate) mod relation;
+mod restrictions;
 mod service;
 mod steps;
 mod wire;
+
+/// Replay a union-owned bridge only against an independently supplied complete attachment.
+/// The pending record's child and path references convey no direction by themselves.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the public union receipt calls pending bridge replay"
+    )
+)]
+pub(crate) fn replay_union_bridge(
+    cas: &mut Cas,
+    expected: &ExpectedAttachment<'_>,
+    direction: direction::Direction,
+    pending: &crate::wire_decode::DecodedUnionBridge,
+    budget: &mut Budget,
+) -> Result<service::Receipt, Fault> {
+    budget.work(1, AT)?;
+    let child = pending
+        .root
+        .closure
+        .children
+        .get(pending.child as usize)
+        .ok_or_else(invalid)?;
+    if pending.root.closure.question != *expected.question
+        || pending.root.sources != *expected.sources
+        || *child != expected.checked.handle().logical_id()
+        || pending.claim != wire::claim(expected, direction, budget)?
+    {
+        return Err(invalid());
+    }
+    let (_, request, _, _) = cas.checked_future_ray(expected.checked, budget)?;
+    if request != expected.child {
+        return Err(invalid());
+    }
+    portable_paths::replay(
+        cas,
+        expected,
+        direction,
+        &pending.transcript,
+        &pending.paths,
+        budget,
+    )
+}
+
+/// Reconstruct one bridge's checked statement from its typed union record.
+/// The enclosing union must still compare its full decoded claim with the
+/// independently requested union statement before publishing a conclusion.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the union receipt calls typed bridge replay")
+)]
+pub(crate) fn replay_decoded_union_bridge(
+    cas: &mut Cas,
+    pending: &crate::wire_decode::DecodedUnionBridge,
+    budget: &mut Budget,
+) -> Result<service::Receipt, Fault> {
+    let child_id = *pending
+        .root
+        .closure
+        .children
+        .get(pending.child as usize)
+        .ok_or_else(invalid)?;
+    let checked = cas.checked_future_ray_from_handle(&cas.handle(child_id), budget)?;
+    let (_, request, _, _) = cas.checked_future_ray(&checked, budget)?;
+    let request = request.clone();
+    let claim = &pending.claim;
+    let coordinates = Coordinates {
+        rate: claim.coordinates.rate.clone(),
+        initial: claim.coordinates.initial.clone(),
+        clock: claim.coordinates.clock.clone(),
+        offset: claim.coordinates.offset.clone(),
+        observations: claim
+            .coordinates
+            .observations
+            .iter()
+            .map(|observation| ObservationCoordinates {
+                time: observation.time.clone(),
+                error: observation.error.clone(),
+                turn: observation.turn.clone(),
+            })
+            .collect(),
+    };
+    let leaf_guards: Vec<_> = claim
+        .leaf_guards
+        .iter()
+        .map(|pair| LeafGuardRef {
+            occurrence: pair[0],
+            ordinal: pair[1],
+        })
+        .collect();
+    let restrictions: Vec<_> = claim
+        .restrictions
+        .iter()
+        .map(|item| InitialRestriction {
+            source_position: item.source_position,
+            source_version: item.source_version,
+            initial_role: item.initial_role,
+            declaration: item.declaration,
+            root: item.root,
+            child_occurrence: item.child_occurrence,
+        })
+        .collect();
+    budget.check(
+        BudgetKind::StagedVertices,
+        coordinates.observations.len() as u64
+            + leaf_guards.len() as u64
+            + restrictions.len() as u64,
+        AT,
+    )?;
+    let expected = ExpectedAttachment {
+        question: &pending.root.closure.question,
+        cell: &claim.cell,
+        sources: &pending.root.sources,
+        coordinates: &coordinates,
+        roles: &claim.roles,
+        occurrences: &claim.occurrences,
+        leaf_guards: &leaf_guards,
+        initial_restrictions: &restrictions,
+        branch: claim.branch,
+        future_time: &claim.future_time,
+        child: &request,
+        checked: &checked,
+        start: &claim.start,
+    };
+    let direction = match claim.direction {
+        0 => direction::Direction::Forward,
+        1 => direction::Direction::Lifting,
+        _ => return Err(invalid()),
+    };
+    portable_paths::replay(
+        cas,
+        &expected,
+        direction,
+        &pending.transcript,
+        &pending.paths,
+        budget,
+    )
+}
 
 use crate::budget::{Budget, BudgetKind};
 use crate::domain_model::{
@@ -81,6 +224,23 @@ pub(super) struct Coordinates {
     pub observations: Vec<ObservationCoordinates>,
 }
 
+/// One independently expected initial declaration narrowed in a child.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct InitialRestriction {
+    /// Ordered source declaration occurrence in the rebuilt original fibre.
+    pub source_position: u32,
+    /// Authenticated source version at that original occurrence.
+    pub source_version: u64,
+    /// Original variable position carrying the initial-phase role.
+    pub initial_role: u32,
+    /// Declaration position within the initial source role.
+    pub declaration: u32,
+    /// Ordered original lower and upper constraint occurrences.
+    pub root: [u32; 2],
+    /// Ordered occurrence in the checker-rebuilt child fibre.
+    pub child_occurrence: u32,
+}
+
 /// A separate ordered declaration occurrence, even if its graph predicates
 /// are shared with an earlier declaration.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -123,6 +283,15 @@ pub(super) struct BoundFibre {
     pub occurrences: Vec<[u32; 2]>,
     /// Original constraints outside the exact source occurrence list.
     pub residual_constraints: Vec<u32>,
+}
+
+/// A selected turn equality on the exact true guard chain of one leaf.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct LeafGuardRef {
+    /// Position of the turn occurrence in the checker-rebuilt fibre.
+    pub occurrence: u32,
+    /// Face position counted from the leaf cell toward Ambient.
+    pub ordinal: u32,
 }
 
 /// Fresh child coordinates in the extended graph header. Shared rate, offset
@@ -211,6 +380,10 @@ pub(crate) struct ExpectedAttachment<'a> {
     pub(super) roles: &'a [u32],
     /// Original constraint positions for every source declaration.
     pub(super) occurrences: &'a [[u32; 2]],
+    /// Selected turn equalities whose occurrence is on the leaf guard chain.
+    pub(super) leaf_guards: &'a [LeafGuardRef],
+    /// Independently expected initial-phase restrictions, in source order.
+    pub(super) initial_restrictions: &'a [InitialRestriction],
     /// Original and child branch positions, not selector labels.
     pub(super) branch: [u32; 2],
     /// Exact future coordinate in the independent root frame.
@@ -221,6 +394,13 @@ pub(crate) struct ExpectedAttachment<'a> {
     pub(super) checked: &'a crate::graph::CheckedFutureRay,
     /// First time in the union's requested domain.
     pub(super) start: &'a PiAffine,
+}
+
+impl ExpectedAttachment<'_> {
+    /// Either independently expected association selects the second wire form.
+    const fn extended_associations(&self) -> bool {
+        !self.leaf_guards.is_empty() || !self.initial_restrictions.is_empty()
+    }
 }
 
 /// A checked source attachment with no original-to-child map direction yet.
@@ -266,6 +446,7 @@ pub(super) struct LocalDirection<'a> {
 /// result does not authenticate the root cell or grant original strength.
 fn check_local_direction<'a>(
     cas: &mut Cas,
+    expected: &ExpectedAttachment<'_>,
     attachment: &'a PendingAttachment,
     direction: direction::Direction,
     paths: &[direction::OccurrencePath<'_>],
@@ -307,11 +488,19 @@ fn check_local_direction<'a>(
     )?;
     let no_affine =
         attachment.frame.is_none() && attachment.algebra.is_none() && attachment.phases.is_none();
-    let same_fibre = child.original == attachment.fibre
-        && child.variables == attachment.fibre.coordinates
-        && child.occurrences == attachment.fibre.occurrences
-        && child.rate_positive == attachment.fibre.rate_positive
-        && child.future_phase == attachment.fibre.future_phase;
+    let same_fibre = if expected.initial_restrictions.is_empty() {
+        child.original == attachment.fibre
+            && child.variables == attachment.fibre.coordinates
+            && child.occurrences == attachment.fibre.occurrences
+            && child.rate_positive == attachment.fibre.rate_positive
+            && child.future_phase == attachment.fibre.future_phase
+    } else {
+        restrictions::check_fibres(expected, &attachment.fibre, &child.original, budget)?;
+        child.variables == attachment.fibre.coordinates
+            && child.occurrences == child.original.occurrences
+            && child.rate_positive == child.original.rate_positive
+            && child.future_phase == child.original.future_phase
+    };
     let identity_map = map.forward == attachment.fibre.coordinates
         && map.lifting == attachment.fibre.coordinates
         && map.denominators.is_empty();
@@ -327,8 +516,14 @@ fn check_local_direction<'a>(
 
 /// Verify that the checker-created affine header preserves the independent
 /// original coordinate frame. This association grants no domain implication.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the original and child frames and their two independently checked exception lists are distinct"
+)]
 fn check_frame_extension(
     cas: &Cas,
+    initial_restrictions: &[InitialRestriction],
+    leaf_guards: &[LeafGuardRef],
     parent: &Handle,
     future_time: &Handle,
     original: &Fibre,
@@ -392,13 +587,27 @@ fn check_frame_extension(
         &lifted.future_phase,
         budget,
     )?;
-    for (old, new) in original.occurrences.iter().zip(&lifted.occurrences) {
+    for (index, (old, new)) in original
+        .occurrences
+        .iter()
+        .zip(&lifted.occurrences)
+        .enumerate()
+    {
         budget.work(2, AT)?;
         if old.source_position != new.source_position || old.version != new.version {
             return Err(invalid());
         }
-        for (old, new) in [(&old.lower, &new.lower), (&old.upper, &new.upper)] {
-            same_extended_expression(cas, parent, &frame.header, old, new, budget)?;
+        let changed_initial = initial_restrictions
+            .iter()
+            .any(|item| item.source_position as usize == index);
+        let changed_turn = leaf_guards
+            .iter()
+            .any(|item| item.occurrence as usize == index);
+        if !changed_initial {
+            same_extended_expression(cas, parent, &frame.header, &old.lower, &new.lower, budget)?;
+        }
+        if !changed_initial && !changed_turn {
+            same_extended_expression(cas, parent, &frame.header, &old.upper, &new.upper, budget)?;
         }
     }
     for (old, new) in original
@@ -691,6 +900,18 @@ pub(super) fn check_root_direction_from_attachment(
     budget: &mut Budget,
 ) -> Result<RootDirection, Fault> {
     budget.work(1, AT)?;
+    if expected.extended_associations() {
+        if local_paths
+            .iter()
+            .flat_map(|path| &path.links)
+            .any(|link| matches!(link.step, steps::Step::LinearOrder { .. }))
+        {
+            return Err(invalid());
+        }
+        if direction == direction::Direction::Lifting {
+            check_lifting_restrictions(cas, expected, &attachment, root_paths, budget)?;
+        }
+    }
     let source = &expected
         .sources
         .branches
@@ -755,7 +976,12 @@ fn check_direction_wire(
 ) -> Result<(), Fault> {
     budget.check(BudgetKind::WitnessBytes, certificate.len() as u64, AT)?;
     budget.work((certificate.len() as u64).saturating_add(1), AT)?;
-    if !certificate.starts_with(b"NRZLFBM1") {
+    let version = if expected.extended_associations() {
+        b"NRZLFBM2"
+    } else {
+        b"NRZLFBM1"
+    };
+    if !certificate.starts_with(version) {
         return Err(Fault::invalid(InvalidCode::UnsupportedVersion, AT));
     }
     let canonical = wire::encode(cas, expected, direction, local_paths, root_paths, budget)?;
@@ -796,6 +1022,7 @@ fn authenticate_affine_root_forward(
     expected: &ExpectedAttachment<'_>,
     attachment: &PendingAttachment,
     local: &LocalDirection<'_>,
+    root_paths: &[direction::OccurrencePath<'_>],
     budget: &mut Budget,
 ) -> Result<domain::GuardInclusion, Fault> {
     let frame = attachment.frame.as_ref().ok_or_else(invalid)?;
@@ -834,6 +1061,17 @@ fn authenticate_affine_root_forward(
         return Err(invalid());
     }
     let root = attachment.extended_root.as_ref().ok_or_else(invalid)?;
+    let range_targets = forward_range_targets(cas, expected, attachment, budget)?;
+    let derived = check_forward_restrictions(
+        cas,
+        expected,
+        attachment,
+        root,
+        &frame.original.rate,
+        &child.original.coordinates,
+        root_paths,
+        budget,
+    )?;
     domain::forward_inclusion(
         cas,
         &frame.header,
@@ -841,6 +1079,8 @@ fn authenticate_affine_root_forward(
         &frame.original.rate,
         &child.original.rate_positive,
         &child.original.occurrences,
+        &range_targets,
+        &derived,
         budget,
     )
 }
@@ -856,22 +1096,18 @@ fn check_affine_root(
     root_paths: &[direction::OccurrencePath<'_>],
     budget: &mut Budget,
 ) -> Result<RootAffineDirection, Fault> {
-    let local = check_local_direction(cas, &attachment, direction, local_paths, budget)?;
+    let local = check_local_direction(cas, expected, &attachment, direction, local_paths, budget)?;
     check_affine_root_scope(cas, expected, &attachment, &local, budget)?;
     let fixed_coordinates = fixed_root_coordinates(expected, &attachment, budget)?;
     let root_scope = match direction {
-        direction::Direction::Forward => {
-            if !root_paths.is_empty() {
-                return Err(invalid());
-            }
-            RootScope::Forward(authenticate_affine_root_forward(
-                cas,
-                expected,
-                &attachment,
-                &local,
-                budget,
-            )?)
-        }
+        direction::Direction::Forward => RootScope::Forward(authenticate_affine_root_forward(
+            cas,
+            expected,
+            &attachment,
+            &local,
+            root_paths,
+            budget,
+        )?),
         direction::Direction::Lifting => {
             let frame = attachment.frame.as_ref().ok_or_else(invalid)?;
             let mut lifted_fixed = Vec::new();
@@ -884,6 +1120,7 @@ fn check_affine_root(
             let child = attachment.child.as_ref().ok_or_else(invalid)?;
             let map = attachment.map.as_ref().ok_or_else(invalid)?;
             let root = attachment.extended_root.as_ref().ok_or_else(invalid)?;
+            let leaf_equalities = lifted_leaf_equalities(cas, expected, &attachment, budget)?;
             RootScope::Lifting(direction::check_root_reverse(
                 cas,
                 &frame.header,
@@ -895,6 +1132,7 @@ fn check_affine_root(
                 root,
                 attachment.child_domain.as_ref().ok_or_else(invalid)?,
                 root_paths,
+                &leaf_equalities,
                 budget,
             )?)
         }
@@ -1011,6 +1249,292 @@ fn fixed_root_coordinates(
     Ok(fixed)
 }
 
+/// Replace only a leaf-bound turn's rebuilt child range by its retained root
+/// range when locating the Forward source guards. The equality remains due.
+fn forward_range_targets(
+    cas: &mut Cas,
+    expected: &ExpectedAttachment<'_>,
+    attachment: &PendingAttachment,
+    budget: &mut Budget,
+) -> Result<Vec<Handle>, Fault> {
+    if expected.leaf_guards.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut targets = Vec::new();
+    targets
+        .try_reserve_exact(attachment.fibre.occurrences.len())
+        .map_err(|_| Fault::allocation(AT))?;
+    let source = attachment
+        .child
+        .as_ref()
+        .map_or(&attachment.fibre.occurrences, |child| {
+            &child.original.occurrences
+        });
+    if source.len() != attachment.bound.occurrences.len() {
+        return Err(invalid());
+    }
+    for (index, occurrence) in source.iter().enumerate() {
+        if expected
+            .leaf_guards
+            .iter()
+            .any(|reference| reference.occurrence as usize == index)
+        {
+            let position = attachment.bound.occurrences[index][1] as usize;
+            let range = expected
+                .question
+                .constraints
+                .get(position)
+                .ok_or_else(invalid)?;
+            let range = if let Some(frame) = &attachment.frame {
+                let context = cas
+                    .state
+                    .context(cas.checked(&expected.question.context, budget)?, budget)?;
+                let parent = cas.handle(context.header_id);
+                lift_original_predicate(cas, &parent, &frame.header, range, budget)?
+            } else {
+                range.clone()
+            };
+            targets.push(range);
+        } else {
+            targets.push(occurrence.upper.clone());
+        }
+    }
+    Ok(targets)
+}
+
+/// Admit the order step in Lifting only as one-premise containment for each
+/// associated, changed initial endpoint at its original root occurrence.
+fn check_lifting_restrictions(
+    cas: &Cas,
+    expected: &ExpectedAttachment<'_>,
+    attachment: &PendingAttachment,
+    paths: &[direction::OccurrencePath<'_>],
+    budget: &mut Budget,
+) -> Result<(), Fault> {
+    let child = attachment.child.as_ref().ok_or_else(invalid)?;
+    let (header, root, rate) = if let Some(frame) = &attachment.frame {
+        (
+            frame.header.clone(),
+            attachment.extended_root.as_ref().ok_or_else(invalid)?,
+            &frame.original.rate,
+        )
+    } else {
+        let context = cas
+            .state
+            .context(cas.checked(&expected.question.context, budget)?, budget)?;
+        (
+            cas.handle(context.header_id),
+            &attachment.root_domain,
+            &attachment.fibre.coordinates[0],
+        )
+    };
+    let targets = domain::true_guard_targets(cas, &header, root, budget)?;
+    if targets.len() != paths.len() {
+        return Err(invalid());
+    }
+    let context = cas
+        .state
+        .context(cas.checked(&expected.question.context, budget)?, budget)?;
+    let suffix = context
+        .assumptions
+        .len()
+        .checked_add(expected.question.denominators.len())
+        .ok_or_else(invalid)?;
+    let mut required = 0_usize;
+    for association in expected.initial_restrictions {
+        let changed = restrictions::changed_endpoints(expected, association, budget)?;
+        let occurrence = child
+            .occurrences
+            .get(association.child_occurrence as usize)
+            .ok_or_else(invalid)?;
+        for (endpoint, changed) in changed.into_iter().enumerate() {
+            if !changed {
+                continue;
+            }
+            let root_position = association.root[endpoint] as usize;
+            let ordinal = suffix
+                .checked_add(expected.question.constraints.len())
+                .and_then(|length| length.checked_sub(root_position + 1))
+                .ok_or_else(invalid)?;
+            let path = paths.get(ordinal).ok_or_else(invalid)?;
+            let [link] = path.links.as_slice() else {
+                return Err(invalid());
+            };
+            let steps::Step::LinearOrder {
+                rate: asserted_rate,
+                coordinates,
+                turn: None,
+                premises,
+                pi: None,
+            } = link.step
+            else {
+                return Err(invalid());
+            };
+            let [premise] = premises else {
+                return Err(invalid());
+            };
+            let child_position = (association.child_occurrence as usize)
+                .checked_mul(2)
+                .and_then(|position| position.checked_add(endpoint + 1))
+                .ok_or_else(invalid)?;
+            let child_predicate = if endpoint == 0 {
+                &occurrence.lower
+            } else {
+                &occurrence.upper
+            };
+            if path.source != u32::try_from(child_position).map_err(|_| invalid())?
+                || asserted_rate != rate
+                || coordinates != child.original.coordinates
+                || premise.predicate != child_predicate
+                || premise.multiplier != &Rational::one()
+                || premise.scaled.is_some()
+                || link.implication.target != targets[ordinal]
+            {
+                return Err(invalid());
+            }
+            required = required.checked_add(1).ok_or_else(invalid)?;
+        }
+    }
+    let actual = paths
+        .iter()
+        .flat_map(|path| &path.links)
+        .filter(|link| matches!(link.step, steps::Step::LinearOrder { .. }))
+        .count();
+    if actual != required {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+/// Discharge each changed child initial endpoint in source and endpoint order.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the authenticated root, child frame and submitted derivations have distinct owners"
+)]
+fn check_forward_restrictions(
+    cas: &mut Cas,
+    expected: &ExpectedAttachment<'_>,
+    attachment: &PendingAttachment,
+    root: &Handle,
+    rate: &Handle,
+    coordinates: &[Handle],
+    paths: &[direction::OccurrencePath<'_>],
+    budget: &mut Budget,
+) -> Result<Vec<u32>, Fault> {
+    if expected.initial_restrictions.is_empty() {
+        if !paths.is_empty() {
+            return Err(invalid());
+        }
+        return Ok(Vec::new());
+    }
+    let child = attachment.child.as_ref().ok_or_else(invalid)?;
+    let equalities = lifted_leaf_equalities(cas, expected, attachment, budget)?;
+    let mut skipped = Vec::new();
+    budget.check(
+        BudgetKind::StagedPayloadBytes,
+        (expected.initial_restrictions.len() as u64)
+            .checked_mul(2)
+            .and_then(|count| count.checked_mul(size_of::<u32>() as u64))
+            .ok_or_else(invalid)?,
+        AT,
+    )?;
+    budget.work(expected.initial_restrictions.len() as u64, AT)?;
+    skipped
+        .try_reserve_exact(expected.initial_restrictions.len().saturating_mul(2))
+        .map_err(|_| Fault::allocation(AT))?;
+    let mut submitted = paths.iter();
+    for association in expected.initial_restrictions {
+        let occurrence = child
+            .original
+            .occurrences
+            .get(association.child_occurrence as usize)
+            .ok_or_else(invalid)?;
+        let changed = restrictions::changed_endpoints(expected, association, budget)?;
+        for (endpoint, changed) in changed.into_iter().enumerate() {
+            if !changed {
+                continue;
+            }
+            let index = (association.child_occurrence as usize)
+                .checked_mul(2)
+                .and_then(|n| n.checked_add(endpoint + 1))
+                .ok_or_else(invalid)?;
+            let position = u32::try_from(index).map_err(|_| invalid())?;
+            let path = submitted.next().ok_or_else(invalid)?;
+            let [link] = path.links.as_slice() else {
+                return Err(invalid());
+            };
+            let steps::Step::LinearOrder {
+                rate: asserted_rate,
+                coordinates: asserted_coordinates,
+                turn,
+                ..
+            } = link.step
+            else {
+                return Err(invalid());
+            };
+            let target = if endpoint == 0 {
+                &occurrence.lower
+            } else {
+                &occurrence.upper
+            };
+            if path.source != position
+                || link.implication.target != *target
+                || link.implication.domain != *root
+                || asserted_rate != rate
+                || asserted_coordinates != coordinates
+            {
+                return Err(invalid());
+            }
+            if let Some(selected) = turn
+                && !expected
+                    .leaf_guards
+                    .iter()
+                    .zip(&equalities)
+                    .any(|(_, equality)| equality == selected.equality)
+            {
+                return Err(invalid());
+            }
+            steps::check(cas, &link.implication, link.step, budget)?;
+            skipped.push(position);
+        }
+    }
+    if submitted.next().is_some() {
+        return Err(invalid());
+    }
+    Ok(skipped)
+}
+
+/// Copy selected leaf equalities into the reverse checker header when needed.
+fn lifted_leaf_equalities(
+    cas: &mut Cas,
+    expected: &ExpectedAttachment<'_>,
+    attachment: &PendingAttachment,
+    budget: &mut Budget,
+) -> Result<Vec<Handle>, Fault> {
+    let mut equalities = Vec::new();
+    equalities
+        .try_reserve_exact(expected.leaf_guards.len())
+        .map_err(|_| Fault::allocation(AT))?;
+    for reference in expected.leaf_guards {
+        let equality = &attachment
+            .fibre
+            .occurrences
+            .get(reference.occurrence as usize)
+            .ok_or_else(invalid)?
+            .lower;
+        equalities.push(if let Some(frame) = &attachment.frame {
+            let context = cas
+                .state
+                .context(cas.checked(&expected.question.context, budget)?, budget)?;
+            let parent = cas.handle(context.header_id);
+            lift_original_predicate(cas, &parent, &frame.header, equality, budget)?
+        } else {
+            equality.clone()
+        });
+    }
+    Ok(equalities)
+}
+
 /// Bind the timing graph identity to an independent root only when its whole
 /// guarded region and ordered phase query equal the rebuilt source fibre.
 fn check_timing_root(
@@ -1021,7 +1545,7 @@ fn check_timing_root(
     root_paths: &[direction::OccurrencePath<'_>],
     budget: &mut Budget,
 ) -> Result<RootTimingDirection, Fault> {
-    let local = check_local_direction(cas, &attachment, direction, &[], budget)?;
+    let local = check_local_direction(cas, expected, &attachment, direction, &[], budget)?;
     budget.work(
         (expected.question.variables.len() as u64)
             .checked_add(expected.question.queries.len() as u64)
@@ -1051,32 +1575,47 @@ fn check_timing_root(
     let fixed_coordinates = fixed_root_coordinates(expected, &attachment, budget)?;
     let root_scope = match direction {
         direction::Direction::Forward => {
-            if !root_paths.is_empty() {
-                return Err(invalid());
-            }
+            let range_targets = forward_range_targets(cas, expected, &attachment, budget)?;
+            let child = attachment.child.as_ref().ok_or_else(invalid)?;
+            let derived = check_forward_restrictions(
+                cas,
+                expected,
+                &attachment,
+                &attachment.root_domain,
+                &attachment.fibre.coordinates[0],
+                &child.original.coordinates,
+                root_paths,
+                budget,
+            )?;
             RootScope::Forward(domain::forward_inclusion(
                 cas,
                 &header,
                 &attachment.root_domain,
                 &attachment.fibre.coordinates[0],
-                &attachment.fibre.rate_positive,
-                &attachment.fibre.occurrences,
+                &child.original.rate_positive,
+                &child.original.occurrences,
+                &range_targets,
+                &derived,
                 budget,
             )?)
         }
-        direction::Direction::Lifting => RootScope::Lifting(direction::check_root_reverse(
-            cas,
-            &header,
-            &attachment.fibre.coordinates[0],
-            &attachment.fibre.coordinates,
-            &fixed_coordinates,
-            attachment.child.as_ref().ok_or_else(invalid)?,
-            attachment.map.as_ref().ok_or_else(invalid)?,
-            &attachment.root_domain,
-            &local.domain,
-            root_paths,
-            budget,
-        )?),
+        direction::Direction::Lifting => {
+            let leaf_equalities = lifted_leaf_equalities(cas, expected, &attachment, budget)?;
+            RootScope::Lifting(direction::check_root_reverse(
+                cas,
+                &header,
+                &attachment.fibre.coordinates[0],
+                &attachment.fibre.coordinates,
+                &fixed_coordinates,
+                attachment.child.as_ref().ok_or_else(invalid)?,
+                attachment.map.as_ref().ok_or_else(invalid)?,
+                &attachment.root_domain,
+                &local.domain,
+                root_paths,
+                &leaf_equalities,
+                budget,
+            )?)
+        }
     };
     let domain = match direction {
         direction::Direction::Forward => attachment.root_domain.clone(),
@@ -1103,7 +1642,7 @@ pub(super) fn check_pending_attachment(
 ) -> Result<PendingAttachment, Fault> {
     budget.work(1, AT)?;
     authenticate_original_question(cas, expected.question, budget)?;
-    let (child_context, _, child_proposal, child_key) =
+    let (child_context, checked_request, child_proposal, child_key) =
         cas.checked_future_ray(expected.checked, budget)?;
     if child_context != &expected.question.context {
         return Err(invalid());
@@ -1129,17 +1668,43 @@ pub(super) fn check_pending_attachment(
         FutureRaySource::ClockPhase(request, _) => request.pi.check(budget)?,
         FutureRaySource::TimingClockPhase(request, _) => request.pi.check(budget)?,
     };
-    super::lc_future_union::check_source_identity(
-        expected.sources,
-        expected.child,
-        super::lc_future_union::IdentitySourceMap {
-            original: expected.branch[0],
-            child: expected.branch[1],
-        },
-        expected.start,
-        &pi,
-        budget,
-    )?;
+    let restricted_source = if expected.initial_restrictions.is_empty() {
+        super::lc_future_union::check_source_identity(
+            expected.sources,
+            expected.child,
+            super::lc_future_union::IdentitySourceMap {
+                original: expected.branch[0],
+                child: expected.branch[1],
+            },
+            expected.start,
+            &pi,
+            budget,
+        )?;
+        None
+    } else {
+        if checked_request != expected.child {
+            return Err(invalid());
+        }
+        let child_source = &expected
+            .child
+            .branches
+            .get(expected.branch[1] as usize)
+            .ok_or_else(invalid)?
+            .source;
+        super::lc_future_union::check_source_metadata(
+            expected.sources,
+            expected.child,
+            super::lc_future_union::IdentitySourceMap {
+                original: expected.branch[0],
+                child: expected.branch[1],
+            },
+            expected.start,
+            &pi,
+            budget,
+        )?;
+        restrictions::check(expected, source, child_source, budget)?;
+        Some(child_source)
+    };
     let context = cas
         .state
         .context(cas.checked(&expected.question.context, budget)?, budget)?;
@@ -1153,20 +1718,38 @@ pub(super) fn check_pending_attachment(
         expected.future_time,
         budget,
     )?;
-    let bound = bind_original(
+    let bound = bind_original_with_leaf(
         cas,
         expected.question,
+        expected.cell,
         &fibre,
+        expected.coordinates.observations.len(),
         expected.roles,
         expected.occurrences,
+        expected.leaf_guards,
         budget,
     )?;
+    let restricted_fibre = if let Some(child_source) = restricted_source {
+        let child_fibre = elaborate(
+            cas,
+            &header,
+            child_source,
+            expected.child.form,
+            expected.coordinates,
+            expected.future_time,
+            budget,
+        )?;
+        restrictions::check_fibres(expected, &fibre, &child_fibre, budget)?;
+        Some(child_fibre)
+    } else {
+        None
+    };
     let root_domain = domain::complete(cas, expected.question, expected.cell, budget)?;
     let root_chain =
         domain::root_chain(cas, expected.question, expected.cell, &root_domain, budget)?;
     let (frame, map, algebra, child, child_domain, phases, extended_root) =
         if matches!(source, FutureRaySource::Timing(..)) {
-            let timing = child::identity(&fibre, budget)?;
+            let timing = child::identity(restricted_fibre.as_ref().unwrap_or(&fibre), budget)?;
             let timing_domain =
                 child::identity_domain(cas, &header, &expected.coordinates.rate, &timing, budget)?;
             let identity = map::identity(&fibre.coordinates, budget)?;
@@ -1196,9 +1779,18 @@ pub(super) fn check_pending_attachment(
                 &frame.child,
                 budget,
             )?;
-            let child = child::rebuild(cas, &frame, source, expected.sources.form, &map, budget)?;
+            let child = child::rebuild(
+                cas,
+                &frame,
+                restricted_source.unwrap_or(source),
+                expected.sources.form,
+                &map,
+                budget,
+            )?;
             check_frame_extension(
                 cas,
+                expected.initial_restrictions,
+                expected.leaf_guards,
                 &header,
                 expected.future_time,
                 &fibre,
@@ -2110,6 +2702,36 @@ pub(super) fn bind_original(
     occurrences: &[[u32; 2]],
     budget: &mut Budget,
 ) -> Result<BoundFibre, Fault> {
+    bind_original_with_leaf(
+        cas,
+        question,
+        &question.context,
+        fibre,
+        0,
+        roles,
+        occurrences,
+        &[],
+        budget,
+    )
+}
+
+/// Bind root constraints and selected turn equalities on the exact leaf chain.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "the independent question and its positional associations are checked together"
+)]
+fn bind_original_with_leaf(
+    cas: &Cas,
+    question: &Question,
+    cell: &Handle,
+    fibre: &Fibre,
+    turn_count: usize,
+    roles: &[u32],
+    occurrences: &[[u32; 2]],
+    leaf_guards: &[LeafGuardRef],
+    budget: &mut Budget,
+) -> Result<BoundFibre, Fault> {
     // The production caller authenticates the complete question once before
     // passing it to this private positional binder.
     let variable_count = question.variables.len();
@@ -2169,14 +2791,59 @@ pub(super) fn bind_original(
             }
         }
     }
+    if turn_count > expected_occurrences || leaf_guards.len() > turn_count {
+        return Err(invalid());
+    }
+    if !leaf_guards.is_empty() {
+        let comparisons = expected_occurrences
+            .checked_mul(leaf_guards.len())
+            .and_then(|n| n.checked_add(leaf_guards.len().checked_mul(leaf_guards.len())?))
+            .ok_or_else(invalid)?;
+        budget.work(u64::try_from(comparisons).map_err(|_| invalid())?, AT)?;
+    }
+    let mut previous_root_end = None;
     for (index, pair) in occurrences.iter().enumerate() {
         let source = &fibre.occurrences[index];
         let lower = pair[0] as usize;
         let upper = pair[1] as usize;
-        let ordered = lower < upper && (index == 0 || occurrences[index - 1][1] < pair[0]);
-        if !ordered
-            || question.constraints.get(lower) != Some(&source.lower)
-            || question.constraints.get(upper) != Some(&source.upper)
+        let leaf = leaf_guards
+            .iter()
+            .find(|reference| reference.occurrence as usize == index);
+        let anchor = if let Some(reference) = leaf {
+            if index < expected_occurrences - turn_count || pair[0] != u32::MAX {
+                return Err(invalid());
+            }
+            check_leaf_guard(
+                cas,
+                question,
+                cell,
+                &source.lower,
+                reference.ordinal,
+                budget,
+            )?;
+            upper
+        } else {
+            if lower >= upper || question.constraints.get(lower) != Some(&source.lower) {
+                return Err(invalid());
+            }
+            lower
+        };
+        if previous_root_end.is_some_and(|previous| previous >= anchor) {
+            return Err(invalid());
+        }
+        let root_range = question.constraints.get(upper).ok_or_else(invalid)?;
+        if leaf.is_some() {
+            membership::check(cas, &source.lower, &source.upper, root_range, budget)?;
+        } else if root_range != &source.upper {
+            return Err(invalid());
+        }
+        previous_root_end = Some(upper);
+    }
+    for (position, reference) in leaf_guards.iter().enumerate() {
+        if reference.occurrence as usize >= expected_occurrences
+            || leaf_guards[..position]
+                .iter()
+                .any(|prior| prior.occurrence == reference.occurrence)
         {
             return Err(invalid());
         }
@@ -2207,6 +2874,61 @@ pub(super) fn bind_original(
         occurrences: copied_occurrences,
         residual_constraints,
     })
+}
+
+/// Authenticate the complete original leaf chain and its first matching true face.
+fn check_leaf_guard(
+    cas: &Cas,
+    question: &Question,
+    cell: &Handle,
+    equality: &Handle,
+    ordinal: u32,
+    budget: &mut Budget,
+) -> Result<(), Fault> {
+    let context = cas
+        .state
+        .context(cas.checked(&question.context, budget)?, budget)?;
+    let mut current = cas.checked(cell, budget)?;
+    let equality = cas.checked(equality, budget)?;
+    let mut position = 0_u32;
+    let mut found = false;
+    loop {
+        budget.work(2, AT)?;
+        budget.check(BudgetKind::ProofNodes, u64::from(position) + 1, AT)?;
+        let region = cas.state.region(current, budget)?;
+        if region.header != context.header_id
+            || !region.scope.is_empty()
+            || region.ambient != AmbientDomain::Assignments
+        {
+            return Err(invalid());
+        }
+        match &region.expression {
+            RegionExpr::Ambient => break,
+            RegionExpr::GuardTrue { base, predicate } => {
+                if *predicate == equality && !found {
+                    if position != ordinal {
+                        return Err(invalid());
+                    }
+                    found = true;
+                } else if position == ordinal {
+                    return Err(invalid());
+                }
+                current = *base;
+            }
+            RegionExpr::GuardFalse { base, .. } => {
+                if position == ordinal {
+                    return Err(invalid());
+                }
+                current = *base;
+            }
+            _ => return Err(invalid()),
+        }
+        position = position.checked_add(1).ok_or_else(invalid)?;
+    }
+    if !found {
+        return Err(invalid());
+    }
+    Ok(())
 }
 
 /// Refuse a source grammar or coordinate association outside the closed class.
@@ -3027,6 +3749,822 @@ mod tests {
         timing_bridge_case_with_child(None)
     }
 
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the bounded order kernel needs exact positive and negative graph controls"
+    )]
+    fn restricted_endpoint_order_kernel_checks_exact_residual() -> TestResult {
+        let (mut cas, header, coordinates, _, source) = fixture()?;
+        let two = Rational::from_ratio(2, 1, &mut budget()?)?;
+        let three = Rational::from_ratio(3, 1, &mut budget()?)?;
+        let root_bound = interval(
+            &mut cas,
+            &header,
+            &coordinates.initial,
+            &[Rational::zero(), two],
+            0,
+            1,
+            &mut budget()?,
+        )?;
+        let weaker = interval(
+            &mut cas,
+            &header,
+            &coordinates.initial,
+            &[Rational::zero(), three.clone()],
+            0,
+            1,
+            &mut budget()?,
+        )?;
+        let stronger = interval(
+            &mut cas,
+            &header,
+            &coordinates.initial,
+            &[Rational::zero(), Rational::one()],
+            0,
+            1,
+            &mut budget()?,
+        )?;
+        let ambient = cas
+            .admit(
+                &[Draft::Region(RegionDraft {
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression: RegionExpr::Ambient,
+                })],
+                &mut budget()?,
+            )?
+            .pop()
+            .ok_or("ambient")?;
+        let domain = cas
+            .admit(
+                &[Draft::Region(RegionDraft {
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression: RegionExpr::GuardTrue {
+                        base: Reference::Existing(ambient),
+                        predicate: Reference::Existing(root_bound.upper.clone()),
+                    },
+                })],
+                &mut budget()?,
+            )?
+            .pop()
+            .ok_or("domain")?;
+        let one = Rational::one();
+        let premise = linear_order::Premise {
+            predicate: &root_bound.upper,
+            ordinal: 0,
+            multiplier: &one,
+            scaled: None,
+        };
+        let frame = [coordinates.rate.clone(), coordinates.initial.clone()];
+        linear_order::check_combination(
+            &mut cas,
+            &domain,
+            &weaker.upper,
+            &coordinates.rate,
+            &frame,
+            None,
+            &[premise],
+            None,
+            &mut budget()?,
+        )?;
+        let wrong_ordinal = linear_order::Premise {
+            predicate: &root_bound.upper,
+            ordinal: 1,
+            multiplier: &one,
+            scaled: None,
+        };
+        assert!(
+            linear_order::check_combination(
+                &mut cas,
+                &domain,
+                &weaker.upper,
+                &coordinates.rate,
+                &frame,
+                None,
+                &[wrong_ordinal],
+                None,
+                &mut budget()?,
+            )
+            .is_err()
+        );
+        let false_domain = cas
+            .admit(
+                &[Draft::Region(RegionDraft {
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression: RegionExpr::GuardFalse {
+                        base: Reference::Existing(domain.clone()),
+                        predicate: Reference::Existing(root_bound.upper.clone()),
+                    },
+                })],
+                &mut budget()?,
+            )?
+            .pop()
+            .ok_or("false domain")?;
+        let false_face = linear_order::Premise {
+            predicate: &root_bound.upper,
+            ordinal: 0,
+            multiplier: &one,
+            scaled: None,
+        };
+        assert!(
+            linear_order::check_combination(
+                &mut cas,
+                &false_domain,
+                &weaker.upper,
+                &coordinates.rate,
+                &frame,
+                None,
+                &[false_face],
+                None,
+                &mut budget()?,
+            )
+            .is_err()
+        );
+        let step_premise = [linear_order::Premise {
+            predicate: &root_bound.upper,
+            ordinal: 0,
+            multiplier: &one,
+            scaled: None,
+        }];
+        steps::check(
+            &mut cas,
+            &steps::Implication {
+                source: root_bound.upper.clone(),
+                target: weaker.upper.clone(),
+                domain: domain.clone(),
+            },
+            steps::Step::LinearOrder {
+                rate: &coordinates.rate,
+                coordinates: &frame,
+                turn: None,
+                premises: &step_premise,
+                pi: None,
+            },
+            &mut budget()?,
+        )?;
+        let premise = linear_order::Premise {
+            predicate: &root_bound.upper,
+            ordinal: 0,
+            multiplier: &one,
+            scaled: None,
+        };
+        assert!(
+            linear_order::check_combination(
+                &mut cas,
+                &domain,
+                &stronger.upper,
+                &coordinates.rate,
+                &frame,
+                None,
+                &[premise],
+                None,
+                &mut budget()?,
+            )
+            .is_err()
+        );
+        let negative = Rational::one().negated(&mut budget()?)?;
+        let premise = linear_order::Premise {
+            predicate: &root_bound.upper,
+            ordinal: 0,
+            multiplier: &negative,
+            scaled: None,
+        };
+        assert!(
+            linear_order::check_combination(
+                &mut cas,
+                &domain,
+                &weaker.upper,
+                &coordinates.rate,
+                &frame,
+                None,
+                &[premise],
+                None,
+                &mut budget()?,
+            )
+            .is_err()
+        );
+        let pi = graph_term(
+            &mut cas,
+            &header,
+            Operator::Constant(Constant::Pi),
+            real(),
+            &[],
+            &mut budget()?,
+        )?;
+        let three = scalar(&mut cas, &header, &three, &mut budget()?)?;
+        let difference = binary(
+            &mut cas,
+            &header,
+            Operator::Sub,
+            &pi,
+            &three,
+            &mut budget()?,
+        )?;
+        let pi_target = predicate(
+            &mut cas,
+            &header,
+            PredicateKind::NonNegative,
+            &difference,
+            &mut budget()?,
+        )?;
+        let FutureRaySource::Timing(request, _) = source else {
+            return Err("timing source".into());
+        };
+        linear_order::check_combination(
+            &mut cas,
+            &domain,
+            &pi_target,
+            &coordinates.rate,
+            &frame,
+            None,
+            &[],
+            Some(&request.pi),
+            &mut budget()?,
+        )?;
+        let turn = turn_occurrence(
+            &mut cas,
+            &header,
+            &coordinates.observations[0].turn,
+            1,
+            [0, 1],
+            4,
+            &mut budget()?,
+        )?;
+        let turn_domain = cas
+            .admit(
+                &[Draft::Region(RegionDraft {
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression: RegionExpr::GuardTrue {
+                        base: Reference::Existing(domain),
+                        predicate: Reference::Existing(turn.lower.clone()),
+                    },
+                })],
+                &mut budget()?,
+            )?
+            .pop()
+            .ok_or("turn domain")?;
+        let embedded = graph_term(
+            &mut cas,
+            &header,
+            Operator::IntegerEmbed,
+            real(),
+            std::slice::from_ref(&coordinates.observations[0].turn),
+            &mut budget()?,
+        )?;
+        let two = scalar(
+            &mut cas,
+            &header,
+            &Rational::from_ratio(2, 1, &mut budget()?)?,
+            &mut budget()?,
+        )?;
+        let tau = binary(&mut cas, &header, Operator::Mul, &two, &pi, &mut budget()?)?;
+        let shifted = binary(
+            &mut cas,
+            &header,
+            Operator::Mul,
+            &tau,
+            &embedded,
+            &mut budget()?,
+        )?;
+        let six = scalar(
+            &mut cas,
+            &header,
+            &Rational::from_ratio(6, 1, &mut budget()?)?,
+            &mut budget()?,
+        )?;
+        let difference = binary(
+            &mut cas,
+            &header,
+            Operator::Sub,
+            &shifted,
+            &six,
+            &mut budget()?,
+        )?;
+        let target = predicate(
+            &mut cas,
+            &header,
+            PredicateKind::NonNegative,
+            &difference,
+            &mut budget()?,
+        )?;
+        let selected = linear_order::Turn {
+            coordinate: &coordinates.observations[0].turn,
+            literal: &one,
+            equality: &turn.lower,
+            ordinal: 0,
+        };
+        linear_order::check_combination(
+            &mut cas,
+            &turn_domain,
+            &target,
+            &coordinates.rate,
+            &frame,
+            Some(&selected),
+            &[],
+            Some(&request.pi),
+            &mut budget()?,
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the same authenticated restriction record faces each source substitution"
+    )]
+    fn initial_restriction_association_checks_source_role_and_version() -> TestResult {
+        let mut case = timing_bridge_case()?;
+        let mut narrowed = case.child.clone();
+        let FutureRaySource::Timing(child_source, _) = &mut narrowed.branches[0].source else {
+            return Err("timing source".into());
+        };
+        child_source.initial = [Rational::zero(), Rational::zero()];
+        child_source.initial_declarations = vec![child_source.initial.clone()];
+        let original = &case.child.branches[0].source;
+        let child = &narrowed.branches[0].source;
+        let source_position = 1;
+        let association = InitialRestriction {
+            source_position,
+            source_version: 1,
+            initial_role: case.roles[1],
+            declaration: 0,
+            root: case.occurrences[source_position as usize],
+            child_occurrence: source_position,
+        };
+        let associations = [association];
+        let expected = ExpectedAttachment {
+            question: &case.question,
+            cell: &case.cell,
+            sources: &case.child,
+            coordinates: &case.coordinates,
+            roles: &case.roles,
+            occurrences: &case.occurrences,
+            leaf_guards: &[],
+            initial_restrictions: &associations,
+            branch: [0, 0],
+            future_time: &case.future,
+            child: &narrowed,
+            checked: &case.checked,
+            start: &case.start,
+        };
+        restrictions::check(&expected, original, child, &mut budget()?)?;
+        let FutureRaySource::Timing(original_timing, _) = original else {
+            return Err("timing source".into());
+        };
+        let pi = original_timing.pi.check(&mut budget()?)?;
+        crate::enclosure::lc_future_union::check_source_metadata(
+            &case.child,
+            &narrowed,
+            crate::enclosure::lc_future_union::IdentitySourceMap {
+                original: 0,
+                child: 0,
+            },
+            &case.start,
+            &pi,
+            &mut budget()?,
+        )?;
+        let mut wrong_metadata = narrowed.clone();
+        wrong_metadata.epoch.push('!');
+        assert!(
+            crate::enclosure::lc_future_union::check_source_metadata(
+                &case.child,
+                &wrong_metadata,
+                crate::enclosure::lc_future_union::IdentitySourceMap {
+                    original: 0,
+                    child: 0,
+                },
+                &case.start,
+                &pi,
+                &mut budget()?,
+            )
+            .is_err()
+        );
+        let context = case.cas.state.context(
+            case.cas.checked(&case.question.context, &mut budget()?)?,
+            &mut budget()?,
+        )?;
+        let header = case.cas.handle(context.header_id);
+        let root_fibre = elaborate(
+            &mut case.cas,
+            &header,
+            original,
+            case.child.form,
+            &case.coordinates,
+            &case.future,
+            &mut budget()?,
+        )?;
+        let child_fibre = elaborate(
+            &mut case.cas,
+            &header,
+            child,
+            narrowed.form,
+            &case.coordinates,
+            &case.future,
+            &mut budget()?,
+        )?;
+        restrictions::check_fibres(&expected, &root_fibre, &child_fibre, &mut budget()?)?;
+        let mut unlisted = child_fibre.clone();
+        unlisted.occurrences[0].lower = child_fibre.occurrences[1].lower.clone();
+        assert!(
+            restrictions::check_fibres(&expected, &root_fibre, &unlisted, &mut budget()?,).is_err()
+        );
+        let mut wire_budget = budget()?;
+        let wire = wire::encode(
+            &case.cas,
+            &expected,
+            direction::Direction::Forward,
+            &[],
+            &[],
+            &mut wire_budget,
+        )?;
+        assert!(wire.starts_with(b"NRZLFBM2"));
+        assert_eq!(wire.len(), 17_179);
+        assert_eq!(wire_budget.usage().work, 383_966);
+        let mut short_work = Budget::new(Limits {
+            work: 383_965,
+            ..Limits::blind_cubic()
+        })?;
+        assert!(
+            wire::encode(
+                &case.cas,
+                &expected,
+                direction::Direction::Forward,
+                &[],
+                &[],
+                &mut short_work,
+            )
+            .is_err_and(|fault| matches!(
+                fault.kind,
+                crate::FaultKind::Exhausted {
+                    budget: BudgetKind::Work,
+                    ..
+                }
+            ))
+        );
+        let mut short_bytes = Budget::new(Limits {
+            witness_bytes: 17_178,
+            ..Limits::blind_cubic()
+        })?;
+        assert!(
+            wire::encode(
+                &case.cas,
+                &expected,
+                direction::Direction::Forward,
+                &[],
+                &[],
+                &mut short_bytes,
+            )
+            .is_err_and(|fault| matches!(
+                fault.kind,
+                crate::FaultKind::Exhausted {
+                    budget: BudgetKind::WitnessBytes,
+                    ..
+                }
+            ))
+        );
+        let multiplier = Rational::one();
+        let premise = [linear_order::Premise {
+            predicate: &case.question.constraints[4],
+            ordinal: 0,
+            multiplier: &multiplier,
+            scaled: None,
+        }];
+        let frame = [
+            case.coordinates.rate.clone(),
+            case.coordinates.initial.clone(),
+        ];
+        let link = steps::Link {
+            implication: steps::Implication {
+                source: case.question.constraints[4].clone(),
+                target: case.question.constraints[4].clone(),
+                domain: case.cell.clone(),
+            },
+            step: steps::Step::LinearOrder {
+                rate: &case.coordinates.rate,
+                coordinates: &frame,
+                turn: None,
+                premises: &premise,
+                pi: None,
+            },
+        };
+        let order_path = [direction::OccurrencePath {
+            source: 4,
+            links: vec![link],
+        }];
+        let mut order_budget = budget()?;
+        let order_wire = wire::encode(
+            &case.cas,
+            &expected,
+            direction::Direction::Forward,
+            &[],
+            &order_path,
+            &mut order_budget,
+        )?;
+        assert_eq!(
+            (order_wire.len(), order_budget.usage().work),
+            (19_933, 443_883)
+        );
+        let mut short_order_work = Budget::new(Limits {
+            work: 443_882,
+            ..Limits::blind_cubic()
+        })?;
+        assert!(
+            wire::encode(
+                &case.cas,
+                &expected,
+                direction::Direction::Forward,
+                &[],
+                &order_path,
+                &mut short_order_work,
+            )
+            .is_err_and(|fault| matches!(
+                fault.kind,
+                crate::FaultKind::Exhausted {
+                    budget: BudgetKind::Work,
+                    ..
+                }
+            ))
+        );
+        let mut short_order_bytes = Budget::new(Limits {
+            witness_bytes: 19_932,
+            ..Limits::blind_cubic()
+        })?;
+        assert!(
+            wire::encode(
+                &case.cas,
+                &expected,
+                direction::Direction::Forward,
+                &[],
+                &order_path,
+                &mut short_order_bytes,
+            )
+            .is_err_and(|fault| matches!(
+                fault.kind,
+                crate::FaultKind::Exhausted {
+                    budget: BudgetKind::WitnessBytes,
+                    ..
+                }
+            ))
+        );
+        assert!(
+            wire::encode(
+                &case.cas,
+                &ExpectedAttachment {
+                    initial_restrictions: &[],
+                    ..expected
+                },
+                direction::Direction::Forward,
+                &[],
+                &order_path,
+                &mut budget()?,
+            )
+            .is_err()
+        );
+        let mut wrong = association;
+        wrong.source_version += 1;
+        assert!(
+            restrictions::check(
+                &ExpectedAttachment {
+                    initial_restrictions: &[wrong],
+                    ..expected
+                },
+                original,
+                child,
+                &mut budget()?,
+            )
+            .is_err()
+        );
+        wrong = association;
+        wrong.initial_role = 0;
+        assert!(
+            restrictions::check(
+                &ExpectedAttachment {
+                    initial_restrictions: &[wrong],
+                    ..expected
+                },
+                original,
+                child,
+                &mut budget()?,
+            )
+            .is_err()
+        );
+        assert!(
+            restrictions::check(
+                &ExpectedAttachment {
+                    initial_restrictions: &[],
+                    ..expected
+                },
+                original,
+                child,
+                &mut budget()?,
+            )
+            .is_err()
+        );
+        assert!(restrictions::check(&expected, original, original, &mut budget()?).is_err());
+        let mut widened = narrowed.clone();
+        let FutureRaySource::Timing(widened_source, _) = &mut widened.branches[0].source else {
+            return Err("timing source".into());
+        };
+        widened_source.initial = [
+            Rational::zero(),
+            Rational::from_ratio(2, 1, &mut budget()?)?,
+        ];
+        widened_source.initial_declarations = vec![widened_source.initial.clone()];
+        assert!(
+            restrictions::check(
+                &expected,
+                original,
+                &widened.branches[0].source,
+                &mut budget()?,
+            )
+            .is_err()
+        );
+        let mut changed_turn = narrowed.clone();
+        let FutureRaySource::Timing(changed_source, _) = &mut changed_turn.branches[0].source
+        else {
+            return Err("timing source".into());
+        };
+        changed_source.observations[0].lift += 1;
+        assert!(
+            restrictions::check(
+                &expected,
+                original,
+                &changed_turn.branches[0].source,
+                &mut budget()?,
+            )
+            .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn initial_restrictions_follow_source_order_with_repeated_declarations() -> TestResult {
+        let case = timing_bridge_case()?;
+        let mut original = case.child.branches[0].source.clone();
+        let FutureRaySource::Timing(root, _) = &mut original else {
+            return Err("timing source".into());
+        };
+        root.initial_declarations.push(root.initial.clone());
+        root.source_order.insert(
+            1,
+            crate::enclosure::lc_affine_fibre::TimingSourceSlot {
+                kind: crate::enclosure::lc_affine_fibre::TimingSourceKind::Initial,
+                declaration: 1,
+            },
+        );
+        root.source_versions.insert(1, 1);
+        let mut child = original.clone();
+        let FutureRaySource::Timing(narrowed, _) = &mut child else {
+            return Err("timing source".into());
+        };
+        narrowed.initial = [Rational::zero(), Rational::zero()];
+        narrowed.initial_declarations[0] = narrowed.initial.clone();
+        let mut positions = case.occurrences.clone();
+        positions.insert(1, case.occurrences[1]);
+        let association = InitialRestriction {
+            source_position: 2,
+            source_version: 1,
+            initial_role: case.roles[1],
+            declaration: 0,
+            root: positions[2],
+            child_occurrence: 2,
+        };
+        let associations = [association];
+        let expected = ExpectedAttachment {
+            question: &case.question,
+            cell: &case.cell,
+            sources: &case.child,
+            coordinates: &case.coordinates,
+            roles: &case.roles,
+            occurrences: &positions,
+            leaf_guards: &[],
+            initial_restrictions: &associations,
+            branch: [0, 0],
+            future_time: &case.future,
+            child: &case.child,
+            checked: &case.checked,
+            start: &case.start,
+        };
+        restrictions::check(&expected, &original, &child, &mut budget()?)?;
+        let wrong = [InitialRestriction {
+            source_position: 1,
+            root: positions[1],
+            child_occurrence: 1,
+            ..association
+        }];
+        assert!(
+            restrictions::check(
+                &ExpectedAttachment {
+                    initial_restrictions: &wrong,
+                    ..expected
+                },
+                &original,
+                &child,
+                &mut budget()?,
+            )
+            .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn initial_restriction_policy_checks_both_affine_sources() -> TestResult {
+        let case = timing_bridge_case()?;
+        let association = InitialRestriction {
+            source_position: 1,
+            source_version: 1,
+            initial_role: case.roles[1],
+            declaration: 0,
+            root: case.occurrences[1],
+            child_occurrence: 1,
+        };
+        let associations = [association];
+        let expected = ExpectedAttachment {
+            question: &case.question,
+            cell: &case.cell,
+            sources: &case.child,
+            coordinates: &case.coordinates,
+            roles: &case.roles,
+            occurrences: &case.occurrences,
+            leaf_guards: &[],
+            initial_restrictions: &associations,
+            branch: [0, 0],
+            future_time: &case.future,
+            child: &case.child,
+            checked: &case.checked,
+            start: &case.start,
+        };
+        for root in [
+            clock_source(&case.child.branches[0].source)?,
+            timing_clock_source(&case.child.branches[0].source)?,
+        ] {
+            let mut child = root.clone();
+            let initial = [Rational::zero(), Rational::zero()];
+            match &mut child {
+                FutureRaySource::ClockPhase(request, _) => {
+                    request.initial = initial.clone();
+                    request.initial_declarations = vec![initial];
+                }
+                FutureRaySource::TimingClockPhase(request, _) => {
+                    request.initial = initial.clone();
+                    request.initial_declarations = vec![initial];
+                }
+                FutureRaySource::Timing(..) => return Err("affine source".into()),
+            }
+            restrictions::check(&expected, &root, &child, &mut budget()?)?;
+            assert!(restrictions::check(&expected, &root, &root, &mut budget()?).is_err());
+            assert!(
+                restrictions::check(
+                    &ExpectedAttachment {
+                        initial_restrictions: &[],
+                        ..expected
+                    },
+                    &root,
+                    &child,
+                    &mut budget()?,
+                )
+                .is_err()
+            );
+            let mut wrong_role = association;
+            wrong_role.initial_role = 0;
+            assert!(
+                restrictions::check(
+                    &ExpectedAttachment {
+                        initial_restrictions: &[wrong_role],
+                        ..expected
+                    },
+                    &root,
+                    &child,
+                    &mut budget()?,
+                )
+                .is_err()
+            );
+            let mut wrong_version = association;
+            wrong_version.source_version += 1;
+            assert!(
+                restrictions::check(
+                    &ExpectedAttachment {
+                        initial_restrictions: &[wrong_version],
+                        ..expected
+                    },
+                    &root,
+                    &child,
+                    &mut budget()?,
+                )
+                .is_err()
+            );
+        }
+        Ok(())
+    }
+
     fn timing_bridge_case_with_child(
         child_certificate: Option<&crate::enclosure::lc_future_ray::FutureRayCertificate>,
     ) -> TestResult<TimingBridgeCase> {
@@ -3147,6 +4685,8 @@ mod tests {
             coordinates: &coordinates,
             roles: &roles,
             occurrences: &occurrences,
+            leaf_guards: &[],
+            initial_restrictions: &[],
             branch: [0, 0],
             future_time: &future,
             child: &child,
@@ -3186,6 +4726,8 @@ mod tests {
             coordinates: &coordinates,
             roles: &roles,
             occurrences: &occurrences,
+            leaf_guards: &[],
+            initial_restrictions: &[],
             branch: [0, 0],
             future_time: &future,
             child: &altered,
@@ -3223,6 +4765,8 @@ mod tests {
             coordinates: &coordinates,
             roles: &roles,
             occurrences: &occurrences,
+            leaf_guards: &[],
+            initial_restrictions: &[],
             branch: [0, 0],
             future_time: &future,
             child: &child,
@@ -3287,6 +4831,8 @@ mod tests {
             coordinates: &coordinates,
             roles: &roles,
             occurrences: &occurrences,
+            leaf_guards: &[],
+            initial_restrictions: &[],
             branch: [0, 0],
             future_time: &future,
             child: &child,
@@ -3541,6 +5087,8 @@ mod tests {
             coordinates: &coordinates,
             roles: &roles,
             occurrences: &occurrences,
+            leaf_guards: &[],
+            initial_restrictions: &[],
             branch: [0, 0],
             future_time: &future,
             child: &child,
@@ -3596,6 +5144,8 @@ mod tests {
             coordinates: &coordinates,
             roles: &roles,
             occurrences: &occurrences,
+            leaf_guards: &[],
+            initial_restrictions: &[],
             branch: [0, 0],
             future_time: &future,
             child: &child,
@@ -3635,6 +5185,8 @@ mod tests {
             coordinates: &coordinates,
             roles: &roles,
             occurrences: &occurrences,
+            leaf_guards: &[],
+            initial_restrictions: &[],
             branch: [0, 0],
             future_time: &future,
             child: &child,
@@ -3686,6 +5238,8 @@ mod tests {
             coordinates: &coordinates,
             roles: &roles,
             occurrences: &occurrences,
+            leaf_guards: &[],
+            initial_restrictions: &[],
             branch: [0, 0],
             future_time: &future,
             child: &child,
@@ -3749,6 +5303,8 @@ mod tests {
             coordinates: &coordinates,
             roles: &roles,
             occurrences: &occurrences,
+            leaf_guards: &[],
+            initial_restrictions: &[],
             branch: [0, 0],
             future_time: &future,
             child: &child,
@@ -3803,6 +5359,8 @@ mod tests {
             coordinates: &coordinates,
             roles: &roles,
             occurrences: &occurrences,
+            leaf_guards: &[],
+            initial_restrictions: &[],
             branch: [0, 0],
             future_time: &future,
             child: &child,
@@ -3818,6 +5376,10 @@ mod tests {
             &mut budget()?,
         )?;
         let bytes = checked.certificate(&cas, &mut budget()?)?;
+        assert_eq!(
+            wire::typed_references(&expected, &[], &[], &mut budget()?)?.len(),
+            2
+        );
         let TimingBridgeCase {
             mut cas,
             coordinates,
@@ -3837,12 +5399,32 @@ mod tests {
             coordinates: &coordinates,
             roles: &roles,
             occurrences: &occurrences,
+            leaf_guards: &[],
+            initial_restrictions: &[],
             branch: [0, 0],
             future_time: &future,
             child: &child,
             checked: &checked,
             start: &start,
         };
+        let paths = wire::check_typed_references(
+            &cas,
+            &expected,
+            &bytes,
+            &[cell.clone(), future.clone()],
+            &mut budget()?,
+        )?;
+        assert!(paths.local.is_empty() && paths.root.is_empty());
+        assert!(
+            wire::check_typed_references(
+                &cas,
+                &expected,
+                &bytes,
+                &[future.clone(), cell.clone()],
+                &mut budget()?,
+            )
+            .is_err()
+        );
         let mut wrong_direction_bytes = bytes.clone();
         wrong_direction_bytes[8] = 1;
         assert_eq!(
@@ -3976,6 +5558,77 @@ mod tests {
             imported.claim(&cas, &mut budget()?)?.1.direction(),
             relation::Conclusion::Forward
         );
+        let scope = lc_future_ray::request_scope(&child, &mut budget()?)?;
+        let bindings = crate::enclosure::lc_future_union::dependencies::encode_root_bindings(
+            &[
+                crate::enclosure::lc_future_union::dependencies::RootBranchBinding::Child {
+                    child: 0,
+                    branch: 0,
+                },
+            ],
+            &mut budget()?,
+        )?;
+        let references = wire::typed_references(&expected, &[], &[], &mut budget()?)?;
+        let closure = crate::wire_build::UnionBridgeClosure {
+            root: std::sync::Arc::new(crate::wire_build::UnionRootClosure {
+                question: question.clone(),
+                scope,
+                bindings,
+                children: vec![checked.handle().logical_id()],
+            }),
+            child: 0,
+            claim: wire::claim(&expected, direction::Direction::Forward, &mut budget()?)?,
+            transcript: bytes.clone(),
+            paths: references.iter().map(Handle::logical_id).collect(),
+        };
+        let (records, roots, rules, _) = crate::wire_build::indexed_roots(
+            &cas,
+            vec![crate::wire_build::Entity::UnionBridge(Box::new(closure))],
+            &mut budget()?,
+        )?;
+        let envelope = crate::wire_build::envelope_roots(records, &roots, &rules, &mut budget()?)?;
+        let pending =
+            crate::wire_decode::inspect_union_bridge(&mut cas, &envelope, &mut budget()?)?;
+        let from_pending = replay_union_bridge(
+            &mut cas,
+            &expected,
+            direction::Direction::Forward,
+            &pending,
+            &mut budget()?,
+        )?;
+        assert_eq!(
+            from_pending.claim(&cas, &mut budget()?)?.1.direction(),
+            relation::Conclusion::Forward
+        );
+        let from_decoded = replay_decoded_union_bridge(&mut cas, &pending, &mut budget()?)?;
+        assert_eq!(
+            from_decoded.claim(&cas, &mut budget()?)?.1.direction(),
+            relation::Conclusion::Forward
+        );
+        let mut wrong_claim = pending.clone();
+        wrong_claim.claim.roles.push(u32::MAX);
+        assert!(
+            replay_union_bridge(
+                &mut cas,
+                &expected,
+                direction::Direction::Forward,
+                &wrong_claim,
+                &mut budget()?,
+            )
+            .is_err()
+        );
+        let replayed = portable_paths::replay(
+            &mut cas,
+            &expected,
+            direction::Direction::Forward,
+            &bytes,
+            &[cell.clone(), future.clone()],
+            &mut budget()?,
+        )?;
+        assert_eq!(
+            replayed.claim(&cas, &mut budget()?)?.1.direction(),
+            relation::Conclusion::Forward
+        );
         let TimingBridgeCase {
             mut cas,
             coordinates,
@@ -3995,6 +5648,8 @@ mod tests {
             coordinates: &coordinates,
             roles: &roles,
             occurrences: &occurrences,
+            leaf_guards: &[],
+            initial_restrictions: &[],
             branch: [0, 0],
             future_time: &future,
             child: &child,
@@ -4165,6 +5820,8 @@ mod tests {
             coordinates: &coords,
             roles: &roles,
             occurrences: &occurrences,
+            leaf_guards: &[],
+            initial_restrictions: &[],
             branch: [0, 0],
             future_time: &future,
             child: &child,
@@ -4209,6 +5866,7 @@ mod tests {
             &expected,
             &attachment,
             &local,
+            &[],
             &mut budget()?,
         )?;
         assert_eq!(
@@ -4236,7 +5894,14 @@ mod tests {
             ..expected
         };
         let narrowed = check_pending_attachment(&mut cas, &changed, &mut budget()?)?;
-        authenticate_affine_root_forward(&mut cas, &changed, &narrowed, &local, &mut budget()?)?;
+        authenticate_affine_root_forward(
+            &mut cas,
+            &changed,
+            &narrowed,
+            &local,
+            &[],
+            &mut budget()?,
+        )?;
         assert!(
             check_affine_root_scope(&mut cas, &changed, &attachment, &local, &mut budget()?)
                 .is_err_and(|fault| fault.kind
@@ -4252,13 +5917,22 @@ mod tests {
         let changed = ExpectedAttachment {
             question: &no_positive,
             occurrences: &shifted,
+            leaf_guards: &[],
+            initial_restrictions: &[],
             ..expected
         };
         let missing = check_pending_attachment(&mut cas, &changed, &mut budget()?)?;
         assert!(
-            authenticate_affine_root_forward(&mut cas, &changed, &missing, &local, &mut budget()?)
-                .is_err_and(|fault| fault.kind
-                    == crate::FaultKind::Invalid(InvalidCode::UnsupportedCertificate))
+            authenticate_affine_root_forward(
+                &mut cas,
+                &changed,
+                &missing,
+                &local,
+                &[],
+                &mut budget()?
+            )
+            .is_err_and(|fault| fault.kind
+                == crate::FaultKind::Invalid(InvalidCode::UnsupportedCertificate))
         );
         let map = attachment.map.as_ref().ok_or("map")?;
         let source: Vec<_> = std::iter::once(child_fibre.original.rate_positive.clone())
@@ -5090,6 +6764,1082 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the fixture rebuilds both selected turns from one independent original root"
+    )]
+    fn shared_turn_root_binds_two_distinct_leaf_equalities() -> TestResult {
+        let (mut cas, header, mut coords, future, mut source) = fixture()?;
+        coords.clock = None;
+        coords.offset = None;
+        coords.observations[0].error = None;
+        let FutureRaySource::Timing(original, _) = &mut source else {
+            return Err("timing source".into());
+        };
+        original.observations[0].lift_domain = [0, 1];
+        let first = elaborate(
+            &mut cas,
+            &header,
+            &source,
+            FutureRayForm::Plain,
+            &coords,
+            &future,
+            &mut budget()?,
+        )?;
+        let FutureRaySource::Timing(original, _) = &mut source else {
+            return Err("timing source".into());
+        };
+        original.observations[0].lift = 1;
+        original.observations[0].lift_domain = [1, 1];
+        let second = elaborate(
+            &mut cas,
+            &header,
+            &source,
+            FutureRayForm::Plain,
+            &coords,
+            &future,
+            &mut budget()?,
+        )?;
+        let FutureRaySource::Timing(original, _) = &mut source else {
+            return Err("timing source".into());
+        };
+        original.observations[0].lift = 0;
+        original.observations[0].lift_domain = [0, 0];
+        let excluded = elaborate(
+            &mut cas,
+            &header,
+            &source,
+            FutureRayForm::Plain,
+            &coords,
+            &future,
+            &mut budget()?,
+        )?;
+        let domain = cas
+            .admit(
+                &[Draft::Region(RegionDraft {
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression: RegionExpr::Ambient,
+                })],
+                &mut budget()?,
+            )?
+            .pop()
+            .ok_or("domain")?;
+        let context = cas
+            .admit(
+                &[Draft::Context(ContextDraft::Root {
+                    header: Reference::Existing(header.clone()),
+                    admissible: Reference::Existing(domain.clone()),
+                    assumptions: Vec::new(),
+                })],
+                &mut budget()?,
+            )?
+            .pop()
+            .ok_or("context")?;
+        let turn = first.occurrences.len() - 1;
+        assert!(
+            membership::check(
+                &cas,
+                &second.occurrences[turn].lower,
+                &excluded.occurrences[turn].upper,
+                &first.occurrences[turn].upper,
+                &mut budget()?,
+            )
+            .is_err()
+        );
+        assert!(
+            membership::check(
+                &cas,
+                &second.occurrences[turn].lower,
+                &second.occurrences[turn].upper,
+                &excluded.occurrences[turn].upper,
+                &mut budget()?,
+            )
+            .is_err()
+        );
+        assert_ne!(
+            first.occurrences[turn].upper,
+            second.occurrences[turn].upper
+        );
+        assert_ne!(
+            first.occurrences[turn].lower,
+            second.occurrences[turn].lower
+        );
+        let mut constraints: Vec<_> = std::iter::once(first.rate_positive.clone())
+            .chain(
+                first
+                    .occurrences
+                    .iter()
+                    .flat_map(|item| [item.lower.clone(), item.upper.clone()]),
+            )
+            .collect();
+        constraints.remove(turn * 2 + 1);
+        let question = Question {
+            context,
+            variables: first.coordinates.clone(),
+            constraints: constraints.clone(),
+            predicates: constraints,
+            denominators: vec![coords.rate.clone()],
+            queries: vec![first.future_phase.clone()],
+            solve_problem: None,
+            solve_domain: None,
+        };
+        let roles: Vec<_> = (0..first.coordinates.len())
+            .map(u32::try_from)
+            .collect::<Result<_, _>>()?;
+        let mut positions: Vec<_> = (0..first.occurrences.len())
+            .map(|index| Ok([u32::try_from(index * 2 + 1)?, u32::try_from(index * 2 + 2)?]))
+            .collect::<Result<_, std::num::TryFromIntError>>()?;
+        positions[turn] = [u32::MAX, positions[turn][1] - 1];
+        let reference = [LeafGuardRef {
+            occurrence: u32::try_from(turn)?,
+            ordinal: 0,
+        }];
+        for fibre in [&first, &second] {
+            let base = if fibre == &second {
+                cas.admit(
+                    &[Draft::Region(RegionDraft {
+                        header: Reference::Existing(header.clone()),
+                        scope: Vec::new(),
+                        ambient: AmbientDomain::Assignments,
+                        expression: RegionExpr::GuardTrue {
+                            base: Reference::Existing(domain.clone()),
+                            predicate: Reference::Existing(
+                                question.constraints[positions[turn][1] as usize].clone(),
+                            ),
+                        },
+                    })],
+                    &mut budget()?,
+                )?
+                .pop()
+                .ok_or("selector range cell")?
+            } else {
+                domain.clone()
+            };
+            let leaf = cas
+                .admit(
+                    &[Draft::Region(RegionDraft {
+                        header: Reference::Existing(header.clone()),
+                        scope: Vec::new(),
+                        ambient: AmbientDomain::Assignments,
+                        expression: RegionExpr::GuardTrue {
+                            base: Reference::Existing(base),
+                            predicate: Reference::Existing(fibre.occurrences[turn].lower.clone()),
+                        },
+                    })],
+                    &mut budget()?,
+                )?
+                .pop()
+                .ok_or("leaf")?;
+            bind_original_with_leaf(
+                &cas,
+                &question,
+                &leaf,
+                fibre,
+                coords.observations.len(),
+                &roles,
+                &positions,
+                &reference,
+                &mut budget()?,
+            )?;
+            if fibre == &second {
+                let root = domain::complete(&mut cas, &question, &leaf, &mut budget()?)?;
+                let mut range_targets: Vec<_> = fibre
+                    .occurrences
+                    .iter()
+                    .map(|occurrence| occurrence.upper.clone())
+                    .collect();
+                range_targets[turn] = question.constraints[positions[turn][1] as usize].clone();
+                domain::forward_inclusion(
+                    &mut cas,
+                    &header,
+                    &root,
+                    &coords.rate,
+                    &fibre.rate_positive,
+                    &fibre.occurrences,
+                    &range_targets,
+                    &[],
+                    &mut budget()?,
+                )?;
+                let child = child::identity(fibre, &mut budget()?)?;
+                let child_domain = child::identity_domain(
+                    &mut cas,
+                    &header,
+                    &coords.rate,
+                    &child,
+                    &mut budget()?,
+                )?;
+                let map = map::identity(&fibre.coordinates, &mut budget()?)?;
+                let nonzero = graph_term(
+                    &mut cas,
+                    &header,
+                    Operator::Predicate(PredicateKind::NonZero),
+                    Sort::Value(AtomicSort::Boolean),
+                    std::slice::from_ref(&coords.rate),
+                    &mut budget()?,
+                )?;
+                let source: Vec<_> = std::iter::once(fibre.rate_positive.clone())
+                    .chain(
+                        fibre
+                            .occurrences
+                            .iter()
+                            .flat_map(|item| [item.lower.clone(), item.upper.clone()]),
+                    )
+                    .chain(std::iter::once(nonzero))
+                    .collect();
+                let targets = domain::true_guard_targets(&cas, &header, &root, &mut budget()?)?;
+                let root_range = &question.constraints[positions[turn][1] as usize];
+                let paths: Vec<_> = targets
+                    .iter()
+                    .map(|target| {
+                        let source_position = if target == root_range {
+                            0
+                        } else {
+                            u32::try_from(
+                                source
+                                    .iter()
+                                    .position(|item| item == target)
+                                    .ok_or("root target must occur in the child source")?,
+                            )?
+                        };
+                        Ok(direction::OccurrencePath::identity_for_test(
+                            source_position,
+                        ))
+                    })
+                    .collect::<TestResult<_>>()?;
+                direction::check_root_reverse(
+                    &mut cas,
+                    &header,
+                    &coords.rate,
+                    &fibre.coordinates,
+                    &[],
+                    &child,
+                    &map,
+                    &root,
+                    &child_domain,
+                    &paths,
+                    std::slice::from_ref(&fibre.occurrences[turn].lower),
+                    &mut budget()?,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn clipped_shared_root_authenticates_both_pending_attachments() -> TestResult {
+        let sent = clipped_shared_root_inventory(None)?.ok_or("sender controls")?;
+        clipped_shared_root_inventory(Some((
+            &sent.wire,
+            &sent.receipt,
+            &sent.split_wire,
+            &sent.split_receipt,
+            false,
+        )))?;
+        clipped_shared_root_inventory(Some((
+            &sent.wire,
+            &sent.receipt,
+            &sent.split_wire,
+            &sent.split_receipt,
+            true,
+        )))?;
+        assert_ne!(sent.paired_wire, sent.wire);
+        assert_ne!(sent.paired_receipt.judgment(), sent.receipt.judgment());
+        assert_ne!(sent.split_receipt.judgment(), sent.receipt.judgment());
+        Ok(())
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "two clipped checked children share one independently rebuilt source root"
+    )]
+    fn clipped_shared_root_inventory(
+        external: crate::enclosure::lc_future_union::fixture::ExternalUnion<'_>,
+    ) -> TestResult<Option<crate::enclosure::lc_future_union::fixture::PublicUnionControls>> {
+        let (mut cas, header, mut coords, future, _) = fixture()?;
+        coords.clock = None;
+        coords.offset = None;
+        coords.observations[0].error = None;
+        let mut root_request = future_ray_test_request(&cas)?;
+        let reference = Rational::from_ratio(33, 10, &mut budget()?)?;
+        root_request.reference = reference.clone();
+        root_request.safe_reference = PiAffine::rational(reference.clone());
+        let FutureRaySource::Timing(root_source, _) = &mut root_request.branches[0].source else {
+            return Err("timing source".into());
+        };
+        let rate = [Rational::one(), Rational::from_ratio(2, 1, &mut budget()?)?];
+        let original_initial = [
+            Rational::zero(),
+            Rational::from_ratio(6, 1, &mut budget()?)?,
+        ];
+        let time = [Rational::one(), Rational::one()];
+        let phase = [
+            Rational::from_ratio(-2, 1, &mut budget()?)?,
+            Rational::from_ratio(2, 1, &mut budget()?)?,
+        ];
+        root_source.nominal = vec![Rational::one()];
+        root_source.rate = rate.clone();
+        root_source.rate_declarations = vec![rate];
+        root_source.initial = original_initial.clone();
+        root_source.initial_declarations = vec![original_initial];
+        root_source.observations[0].time = time.clone();
+        root_source.observations[0].time_declarations = vec![time];
+        root_source.observations[0].phase = phase.clone();
+        root_source.observations[0].phase_declarations = vec![phase];
+        let first_sum = Rational::from_ratio(74, 375, &mut budget()?)?.add(
+            &Rational::from_ratio(1, 15_625, &mut budget()?)?,
+            &mut budget()?,
+        )?;
+        let second_sum = Rational::from_ratio(1, 239, &mut budget()?)?.sub(
+            &Rational::from_ratio(1, 40_955_757, &mut budget()?)?,
+            &mut budget()?,
+        )?;
+        root_source.pi = crate::pi_bounds::PiBoundCertificate {
+            version: 1,
+            terms: [3, 2],
+            sums: [first_sum, second_sum],
+            lower: Rational::from_ratio(3141, 1000, &mut budget()?)?,
+            upper: Rational::from_ratio(3142, 1000, &mut budget()?)?,
+        };
+        root_source.observations[0].lift_domain = [0, 1];
+        let first_root = root_request.branches[0].source.clone();
+        let mut second_root = first_root.clone();
+        let FutureRaySource::Timing(second_source, _) = &mut second_root else {
+            return Err("timing source".into());
+        };
+        second_source.observations[0].lift = 1;
+        second_source.observations[0].lift_domain = [0, 1];
+        let first_fibre = elaborate(
+            &mut cas,
+            &header,
+            &first_root,
+            root_request.form,
+            &coords,
+            &future,
+            &mut budget()?,
+        )?;
+        let second_fibre = elaborate(
+            &mut cas,
+            &header,
+            &second_root,
+            root_request.form,
+            &coords,
+            &future,
+            &mut budget()?,
+        )?;
+        let turn = first_fibre.occurrences.len() - 1;
+        let wide_turn = turn_occurrence(
+            &mut cas,
+            &header,
+            &coords.observations[0].turn,
+            0,
+            [0, 1],
+            turn,
+            &mut budget()?,
+        )?;
+        let ambient = cas
+            .admit(
+                &[Draft::Region(RegionDraft {
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression: RegionExpr::Ambient,
+                })],
+                &mut budget()?,
+            )?
+            .pop()
+            .ok_or("ambient")?;
+        let domain = cas
+            .admit(
+                &[Draft::Region(RegionDraft {
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression: RegionExpr::GuardTrue {
+                        base: Reference::Existing(ambient.clone()),
+                        predicate: Reference::Existing(wide_turn.upper.clone()),
+                    },
+                })],
+                &mut budget()?,
+            )?
+            .pop()
+            .ok_or("domain")?;
+        let context = cas
+            .admit(
+                &[Draft::Context(ContextDraft::Root {
+                    header: Reference::Existing(header.clone()),
+                    admissible: Reference::Existing(domain.clone()),
+                    assumptions: Vec::new(),
+                })],
+                &mut budget()?,
+            )?
+            .pop()
+            .ok_or("context")?;
+        let mut constraints: Vec<_> = std::iter::once(first_fibre.rate_positive.clone())
+            .chain(
+                first_fibre
+                    .occurrences
+                    .iter()
+                    .take(turn)
+                    .flat_map(|item| [item.lower.clone(), item.upper.clone()]),
+            )
+            .collect();
+        constraints.push(wide_turn.upper);
+        let question = Question {
+            context: context.clone(),
+            variables: first_fibre.coordinates.clone(),
+            constraints: constraints.clone(),
+            predicates: constraints,
+            denominators: vec![coords.rate.clone()],
+            queries: vec![first_fibre.future_phase.clone()],
+            solve_problem: None,
+            solve_domain: None,
+        };
+        let roles: Vec<_> = (0..first_fibre.coordinates.len())
+            .map(u32::try_from)
+            .collect::<Result<_, _>>()?;
+        let mut positions: Vec<_> = (0..first_fibre.occurrences.len())
+            .map(|index| Ok([u32::try_from(index * 2 + 1)?, u32::try_from(index * 2 + 2)?]))
+            .collect::<Result<_, std::num::TryFromIntError>>()?;
+        positions[turn] = [u32::MAX, u32::try_from(turn * 2 + 1)?];
+        let leaf_guards = [LeafGuardRef {
+            occurrence: u32::try_from(turn)?,
+            ordinal: 0,
+        }];
+        let restriction = [InitialRestriction {
+            source_position: 1,
+            source_version: 1,
+            initial_role: roles[1],
+            declaration: 0,
+            root: positions[1],
+            child_occurrence: 1,
+        }];
+        let mut sources = root_request.clone();
+        sources.branches[0].source = first_root;
+        let mut second_branch = sources.branches[0].clone();
+        second_branch.id = 1;
+        second_branch.source = second_root;
+        sources.branches.push(second_branch);
+        for branch in &mut sources.branches {
+            let FutureRaySource::Timing(source, certificate) = &mut branch.source else {
+                return Err("timing root source".into());
+            };
+            *certificate = cas
+                .construct_lc_affine_timing(source, &mut budget()?)?
+                .certificate(&cas, &mut budget()?)?;
+        }
+        let start = PiAffine::rational(reference);
+        let mut children = Vec::new();
+        let mut receipts = Vec::new();
+        let mut bridges = Vec::new();
+        let mut leaves = Vec::new();
+        let mut equalities = Vec::new();
+        let mut pending_bridges = Vec::new();
+        for (index, fibre) in [first_fibre, second_fibre].into_iter().enumerate() {
+            let mut child = root_request.clone();
+            child.branches[0].id = u64::try_from(index)?;
+            let FutureRaySource::Timing(source, certificate) = &mut child.branches[0].source else {
+                return Err("timing source".into());
+            };
+            source.observations[0].lift = i64::try_from(index)?;
+            source.observations[0].lift_domain = [i64::try_from(index)?; 2];
+            source.initial = if index == 0 {
+                [Rational::zero(), Rational::one()]
+            } else {
+                [
+                    Rational::from_ratio(2, 1, &mut budget()?)?,
+                    Rational::from_ratio(6, 1, &mut budget()?)?,
+                ]
+            };
+            source.initial_declarations = vec![source.initial.clone()];
+            *certificate = cas
+                .construct_lc_affine_timing(source, &mut budget()?)?
+                .certificate(&cas, &mut budget()?)?;
+            let receipt = cas.construct_lc_future_ray(&child, &mut budget()?)?;
+            let checked = cas.retain_checked_future_ray(receipt, &context, &mut budget()?)?;
+            let leaf = cas
+                .admit(
+                    &[Draft::Region(RegionDraft {
+                        header: Reference::Existing(header.clone()),
+                        scope: Vec::new(),
+                        ambient: AmbientDomain::Assignments,
+                        expression: RegionExpr::GuardTrue {
+                            base: Reference::Existing(domain.clone()),
+                            predicate: Reference::Existing(fibre.occurrences[turn].lower.clone()),
+                        },
+                    })],
+                    &mut budget()?,
+                )?
+                .pop()
+                .ok_or("leaf")?;
+            let expected = ExpectedAttachment {
+                question: &question,
+                cell: &leaf,
+                sources: &sources,
+                coordinates: &coords,
+                roles: &roles,
+                occurrences: &positions,
+                leaf_guards: &leaf_guards,
+                initial_restrictions: &restriction,
+                branch: [u32::try_from(index)?, 0],
+                future_time: &future,
+                child: &child,
+                checked: &checked,
+                start: &start,
+            };
+            let mut wrong_restriction = restriction[0];
+            wrong_restriction.source_version += 1;
+            assert!(
+                check_pending_attachment(
+                    &mut cas,
+                    &ExpectedAttachment {
+                        initial_restrictions: &[wrong_restriction],
+                        ..expected
+                    },
+                    &mut budget()?,
+                )
+                .is_err()
+            );
+            wrong_restriction = restriction[0];
+            wrong_restriction.initial_role = 0;
+            assert!(
+                check_pending_attachment(
+                    &mut cas,
+                    &ExpectedAttachment {
+                        initial_restrictions: &[wrong_restriction],
+                        ..expected
+                    },
+                    &mut budget()?,
+                )
+                .is_err()
+            );
+            let attachment = check_pending_attachment(&mut cas, &expected, &mut budget()?)?;
+            let root = &attachment.root_domain;
+            let guard_targets = domain::true_guard_targets(&cas, &header, root, &mut budget()?)?;
+            let ordinal = |predicate: &Handle| -> TestResult<u32> {
+                Ok(u32::try_from(
+                    guard_targets
+                        .iter()
+                        .position(|item| item == predicate)
+                        .ok_or("guard occurrence")?,
+                )?)
+            };
+            let positive =
+                domain::positive_chain(&mut cas, &header, root, &coords.rate, &mut budget()?)?;
+            let proof_context = cas
+                .admit(
+                    &[Draft::Context(ContextDraft::Root {
+                        header: Reference::Existing(header.clone()),
+                        admissible: Reference::Existing(root.clone()),
+                        assumptions: Vec::new(),
+                    })],
+                    &mut budget()?,
+                )?
+                .pop()
+                .ok_or("proof context")?;
+            let rate_proof = cas.check_proof(
+                &proof_context,
+                &[ApplicationDraft {
+                    rule: Primitive::RegionConstruct,
+                    context: proof_context.clone(),
+                    conclusion: Statement::Constructor {
+                        region: positive.positive_region,
+                        law: crate::proof_model::ConstructorLaw::Membership,
+                    },
+                    premises: Vec::new(),
+                    substitutions: Vec::new(),
+                    certificate: Certificate::None,
+                }],
+                &mut budget()?,
+            )?;
+            let phase = if index == 0 {
+                &fibre.occurrences[3].upper
+            } else {
+                &fibre.occurrences[3].lower
+            };
+            let time_bound = if index == 0 {
+                &fibre.occurrences[2].lower
+            } else {
+                &fibre.occurrences[2].upper
+            };
+            let rate_bound = if index == 0 {
+                &fibre.occurrences[0].lower
+            } else {
+                &fibre.occurrences[0].upper
+            };
+            let (kind, left, right, _) = steps::comparison(&cas, time_bound, &mut budget()?)?;
+            let left = cas.handle(left);
+            let right = cas.handle(right);
+            let scaled_left = binary(
+                &mut cas,
+                &header,
+                Operator::Mul,
+                &coords.rate,
+                &left,
+                &mut budget()?,
+            )?;
+            let scaled_right = binary(
+                &mut cas,
+                &header,
+                Operator::Mul,
+                &coords.rate,
+                &right,
+                &mut budget()?,
+            )?;
+            let scaled_difference = binary(
+                &mut cas,
+                &header,
+                Operator::Sub,
+                &scaled_left,
+                &scaled_right,
+                &mut budget()?,
+            )?;
+            let scaled_time =
+                predicate(&mut cas, &header, kind, &scaled_difference, &mut budget()?)?;
+            let one = Rational::one();
+            let premises = [
+                linear_order::Premise {
+                    predicate: phase,
+                    ordinal: ordinal(phase)?,
+                    multiplier: &one,
+                    scaled: None,
+                },
+                linear_order::Premise {
+                    predicate: time_bound,
+                    ordinal: ordinal(time_bound)?,
+                    multiplier: &one,
+                    scaled: Some((&scaled_time, &rate_proof)),
+                },
+                linear_order::Premise {
+                    predicate: rate_bound,
+                    ordinal: ordinal(rate_bound)?,
+                    multiplier: &one,
+                    scaled: None,
+                },
+            ];
+            let literal = Rational::from_ratio(i64::try_from(index)?, 1, &mut budget()?)?;
+            let selected = linear_order::Turn {
+                coordinate: &coords.observations[0].turn,
+                literal: &literal,
+                equality: &fibre.occurrences[turn].lower,
+                ordinal: ordinal(&fibre.occurrences[turn].lower)?,
+            };
+            let exchanged_literal =
+                Rational::from_ratio(i64::try_from(1 - index)?, 1, &mut budget()?)?;
+            let exchanged_turn = linear_order::Turn {
+                coordinate: &coords.observations[0].turn,
+                literal: &exchanged_literal,
+                equality: &fibre.occurrences[turn].lower,
+                ordinal: ordinal(&fibre.occurrences[turn].lower)?,
+            };
+            let child_fibre = attachment.child.as_ref().ok_or("child fibre")?;
+            let child_endpoint = if index == 0 {
+                &child_fibre.original.occurrences[1].upper
+            } else {
+                &child_fibre.original.occurrences[1].lower
+            };
+            let FutureRaySource::Timing(child_source, _) = &child.branches[0].source else {
+                return Err("timing source".into());
+            };
+            assert!(
+                linear_order::check_combination(
+                    &mut cas,
+                    root,
+                    child_endpoint,
+                    &coords.rate,
+                    &child_fibre.original.coordinates,
+                    Some(&exchanged_turn),
+                    &premises,
+                    Some(&child_source.pi),
+                    &mut budget()?,
+                )
+                .is_err()
+            );
+            let source_position = if index == 0 { 4 } else { 3 };
+            let mut root_paths = [direction::OccurrencePath {
+                source: source_position,
+                links: vec![steps::Link {
+                    implication: steps::Implication {
+                        source: phase.clone(),
+                        target: child_endpoint.clone(),
+                        domain: root.clone(),
+                    },
+                    step: steps::Step::LinearOrder {
+                        rate: &coords.rate,
+                        coordinates: &child_fibre.original.coordinates,
+                        turn: Some(&selected),
+                        premises: &premises,
+                        pi: Some(match &child.branches[0].source {
+                            FutureRaySource::Timing(source, _) => &source.pi,
+                            _ => return Err("timing source".into()),
+                        }),
+                    },
+                }],
+            }];
+            check_forward_restrictions(
+                &mut cas,
+                &expected,
+                &attachment,
+                root,
+                &coords.rate,
+                &child_fibre.original.coordinates,
+                &root_paths,
+                &mut budget()?,
+            )?;
+            let checked_step = root_paths[0].links[0].step;
+            root_paths[0].links[0].step = steps::Step::LinearOrder {
+                rate: &coords.rate,
+                coordinates: &child_fibre.original.coordinates,
+                turn: Some(&selected),
+                premises: &premises[..2],
+                pi: Some(match &child.branches[0].source {
+                    FutureRaySource::Timing(source, _) => &source.pi,
+                    _ => return Err("timing source".into()),
+                }),
+            };
+            assert!(
+                cas.check_lc_future_fibre_map(
+                    &expected,
+                    direction::Direction::Forward,
+                    &[],
+                    &root_paths,
+                    &mut budget()?,
+                )
+                .is_err()
+            );
+            root_paths[0].links[0].step = checked_step;
+            assert!(
+                linear_order::check_combination(
+                    &mut cas,
+                    root,
+                    child_endpoint,
+                    &coords.rate,
+                    &child_fibre.original.coordinates,
+                    Some(&selected),
+                    &premises[..2],
+                    Some(match &child.branches[0].source {
+                        FutureRaySource::Timing(source, _) => &source.pi,
+                        _ => return Err("timing source".into()),
+                    }),
+                    &mut budget()?,
+                )
+                .is_err()
+            );
+            let unscaled = [
+                linear_order::Premise {
+                    predicate: phase,
+                    ordinal: ordinal(phase)?,
+                    multiplier: &one,
+                    scaled: None,
+                },
+                linear_order::Premise {
+                    predicate: time_bound,
+                    ordinal: ordinal(time_bound)?,
+                    multiplier: &one,
+                    scaled: None,
+                },
+                linear_order::Premise {
+                    predicate: rate_bound,
+                    ordinal: ordinal(rate_bound)?,
+                    multiplier: &one,
+                    scaled: None,
+                },
+            ];
+            assert!(
+                linear_order::check_combination(
+                    &mut cas,
+                    root,
+                    child_endpoint,
+                    &coords.rate,
+                    &child_fibre.original.coordinates,
+                    Some(&selected),
+                    &unscaled,
+                    Some(match &child.branches[0].source {
+                        FutureRaySource::Timing(source, _) => &source.pi,
+                        _ => return Err("timing source".into()),
+                    }),
+                    &mut budget()?,
+                )
+                .is_err()
+            );
+            if index == 1 {
+                assert!(
+                    linear_order::check_combination(
+                        &mut cas,
+                        root,
+                        child_endpoint,
+                        &coords.rate,
+                        &child_fibre.original.coordinates,
+                        Some(&selected),
+                        &premises,
+                        None,
+                        &mut budget()?,
+                    )
+                    .is_err()
+                );
+            }
+            let saved_target = std::mem::replace(
+                &mut root_paths[0].links[0].implication.target,
+                fibre.occurrences[1].upper.clone(),
+            );
+            assert!(
+                cas.check_lc_future_fibre_map(
+                    &expected,
+                    direction::Direction::Forward,
+                    &[],
+                    &root_paths,
+                    &mut budget()?,
+                )
+                .is_err()
+            );
+            root_paths[0].links[0].implication.target = saved_target;
+            let mut wire_budget = budget()?;
+            let wire = wire::encode(
+                &cas,
+                &expected,
+                direction::Direction::Forward,
+                &[],
+                &root_paths,
+                &mut wire_budget,
+            )?;
+            let (exact_bytes, exact_work) = if index == 0 {
+                (28_537, 690_421)
+            } else {
+                (28_921, 696_819)
+            };
+            assert_eq!(
+                (wire.len(), wire_budget.usage().work),
+                (exact_bytes, exact_work)
+            );
+            let mut short_work = Budget::new(Limits {
+                work: exact_work - 1,
+                ..Limits::blind_cubic()
+            })?;
+            assert!(
+                wire::encode(
+                    &cas,
+                    &expected,
+                    direction::Direction::Forward,
+                    &[],
+                    &root_paths,
+                    &mut short_work,
+                )
+                .is_err_and(|fault| matches!(
+                    fault.kind,
+                    crate::FaultKind::Exhausted {
+                        budget: BudgetKind::Work,
+                        ..
+                    }
+                ))
+            );
+            let mut short_bytes = Budget::new(Limits {
+                witness_bytes: (exact_bytes - 1) as u64,
+                ..Limits::blind_cubic()
+            })?;
+            assert!(
+                wire::encode(
+                    &cas,
+                    &expected,
+                    direction::Direction::Forward,
+                    &[],
+                    &root_paths,
+                    &mut short_bytes,
+                )
+                .is_err_and(|fault| matches!(
+                    fault.kind,
+                    crate::FaultKind::Exhausted {
+                        budget: BudgetKind::WitnessBytes,
+                        ..
+                    }
+                ))
+            );
+            let forward = cas.check_lc_future_fibre_map(
+                &expected,
+                direction::Direction::Forward,
+                &[],
+                &root_paths,
+                &mut budget()?,
+            )?;
+            let typed = wire::typed_references(&expected, &[], &root_paths, &mut budget()?)?;
+            pending_bridges.push((
+                wire::claim(&expected, direction::Direction::Forward, &mut budget()?)?,
+                wire.clone(),
+                typed.iter().map(Handle::logical_id).collect::<Vec<_>>(),
+            ));
+            let replayed = portable_paths::replay(
+                &mut cas,
+                &expected,
+                direction::Direction::Forward,
+                &wire,
+                &typed,
+                &mut budget()?,
+            )?;
+            assert_eq!(
+                replayed.claim(&cas, &mut budget()?)?.1.direction(),
+                relation::Conclusion::Forward
+            );
+            let child_domain = attachment.child_domain.as_ref().ok_or("child domain")?;
+            let child_targets =
+                domain::true_guard_targets(&cas, &header, child_domain, &mut budget()?)?;
+            let containment_ordinal = u32::try_from(
+                child_targets
+                    .iter()
+                    .position(|item| item == child_endpoint)
+                    .ok_or("child endpoint guard")?,
+            )?;
+            let containment_premises = [linear_order::Premise {
+                predicate: child_endpoint,
+                ordinal: containment_ordinal,
+                multiplier: &one,
+                scaled: None,
+            }];
+            let root_endpoint = if index == 0 {
+                &fibre.occurrences[1].upper
+            } else {
+                &fibre.occurrences[1].lower
+            };
+            let nonzero = graph_term(
+                &mut cas,
+                &header,
+                Operator::Predicate(PredicateKind::NonZero),
+                Sort::Value(AtomicSort::Boolean),
+                std::slice::from_ref(&coords.rate),
+                &mut budget()?,
+            )?;
+            let source: Vec<_> = std::iter::once(child_fibre.rate_positive.clone())
+                .chain(
+                    child_fibre
+                        .occurrences
+                        .iter()
+                        .flat_map(|item| [item.lower.clone(), item.upper.clone()]),
+                )
+                .chain(std::iter::once(nonzero))
+                .collect();
+            let mut lifting_paths = Vec::new();
+            for target in &guard_targets {
+                if target == root_endpoint {
+                    lifting_paths.push(direction::OccurrencePath {
+                        source: source_position,
+                        links: vec![steps::Link {
+                            implication: steps::Implication {
+                                source: child_endpoint.clone(),
+                                target: target.clone(),
+                                domain: child_domain.clone(),
+                            },
+                            step: steps::Step::LinearOrder {
+                                rate: &coords.rate,
+                                coordinates: &child_fibre.original.coordinates,
+                                turn: None,
+                                premises: &containment_premises,
+                                pi: None,
+                            },
+                        }],
+                    });
+                } else if target == &question.constraints[positions[turn][1] as usize] {
+                    lifting_paths.push(direction::OccurrencePath::identity_for_test(0));
+                } else {
+                    lifting_paths.push(direction::OccurrencePath::identity_for_test(
+                        u32::try_from(
+                            source
+                                .iter()
+                                .position(|item| item == target)
+                                .ok_or("root target in child source")?,
+                        )?,
+                    ));
+                }
+            }
+            cas.check_lc_future_fibre_map(
+                &expected,
+                direction::Direction::Lifting,
+                &[],
+                &lifting_paths,
+                &mut budget()?,
+            )?;
+            let changed_ordinal = guard_targets
+                .iter()
+                .position(|item| item == root_endpoint)
+                .ok_or("changed root endpoint")?;
+            let zero = Rational::zero();
+            let extra_premises = [
+                linear_order::Premise {
+                    predicate: child_endpoint,
+                    ordinal: containment_ordinal,
+                    multiplier: &one,
+                    scaled: None,
+                },
+                linear_order::Premise {
+                    predicate: &child_fibre.occurrences[0].lower,
+                    ordinal: u32::try_from(
+                        child_targets
+                            .iter()
+                            .position(|item| item == &child_fibre.occurrences[0].lower)
+                            .ok_or("rate lower guard")?,
+                    )?,
+                    multiplier: &zero,
+                    scaled: None,
+                },
+            ];
+            let checked_step = lifting_paths[changed_ordinal].links[0].step;
+            lifting_paths[changed_ordinal].links[0].step = steps::Step::LinearOrder {
+                rate: &coords.rate,
+                coordinates: &child_fibre.original.coordinates,
+                turn: None,
+                premises: &extra_premises,
+                pi: None,
+            };
+            assert!(
+                cas.check_lc_future_fibre_map(
+                    &expected,
+                    direction::Direction::Lifting,
+                    &[],
+                    &lifting_paths,
+                    &mut budget()?,
+                )
+                .is_err()
+            );
+            lifting_paths[changed_ordinal].links[0].step = checked_step;
+            let changed_path = std::mem::replace(
+                &mut lifting_paths[changed_ordinal],
+                direction::OccurrencePath::identity_for_test(source_position),
+            );
+            assert!(
+                cas.check_lc_future_fibre_map(
+                    &expected,
+                    direction::Direction::Lifting,
+                    &[],
+                    &lifting_paths,
+                    &mut budget()?,
+                )
+                .is_err()
+            );
+            lifting_paths[changed_ordinal] = changed_path;
+            children.push(child);
+            receipts.push(checked);
+            bridges.push(forward.judgment().clone());
+            leaves.push(leaf);
+            equalities.push(fibre.occurrences[turn].lower.clone());
+        }
+        crate::enclosure::lc_future_union::fixture::clipped_shared_inventory(
+            &mut cas,
+            &question,
+            &header,
+            &ambient,
+            &domain,
+            &coords.observations[0].turn,
+            &question.constraints[positions[turn][1] as usize],
+            &leaves,
+            &equalities,
+            &children,
+            &receipts,
+            &bridges,
+            &sources,
+            &pending_bridges,
+            external,
+        )
+    }
+
     /// ´test:unit:lc-future-bridge-bind-independent-original-occurrences´
     #[test]
     #[expect(
@@ -5159,10 +7909,290 @@ mod tests {
         };
         let bound = bind_original(&cas, &question, &fibre, &roles, &positions, &mut budget()?)?;
         assert_eq!(bound.residual_constraints, [0]);
+        let turn_index = fibre.occurrences.len() - 1;
+        let equality = fibre.occurrences[turn_index].lower.clone();
+        let leaf = cas
+            .admit(
+                &[Draft::Region(RegionDraft {
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression: RegionExpr::GuardTrue {
+                        base: Reference::Existing(domain.clone()),
+                        predicate: Reference::Existing(equality),
+                    },
+                })],
+                &mut budget()?,
+            )?
+            .pop()
+            .ok_or("leaf")?;
+        let mut leaf_question = question.clone();
+        leaf_question
+            .constraints
+            .remove(positions[turn_index][0] as usize);
+        leaf_question.predicates = leaf_question.constraints.clone();
+        let mut leaf_positions = positions.clone();
+        leaf_positions[turn_index] = [u32::MAX, positions[turn_index][1] - 1];
+        let leaf_ref = [LeafGuardRef {
+            occurrence: u32::try_from(turn_index)?,
+            ordinal: 0,
+        }];
+        bind_original_with_leaf(
+            &cas,
+            &leaf_question,
+            &leaf,
+            &fibre,
+            coords.observations.len(),
+            &roles,
+            &leaf_positions,
+            &leaf_ref,
+            &mut budget()?,
+        )?;
+        assert!(
+            bind_original_with_leaf(
+                &cas,
+                &leaf_question,
+                &domain,
+                &fibre,
+                coords.observations.len(),
+                &roles,
+                &leaf_positions,
+                &leaf_ref,
+                &mut budget()?,
+            )
+            .is_err()
+        );
+        let false_face = cas
+            .admit(
+                &[Draft::Region(RegionDraft {
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression: RegionExpr::GuardFalse {
+                        base: Reference::Existing(domain.clone()),
+                        predicate: Reference::Existing(fibre.occurrences[turn_index].lower.clone()),
+                    },
+                })],
+                &mut budget()?,
+            )?
+            .pop()
+            .ok_or("false face")?;
+        assert!(
+            bind_original_with_leaf(
+                &cas,
+                &leaf_question,
+                &false_face,
+                &fibre,
+                coords.observations.len(),
+                &roles,
+                &leaf_positions,
+                &leaf_ref,
+                &mut budget()?,
+            )
+            .is_err()
+        );
+        let sibling = cas
+            .admit(
+                &[Draft::Region(RegionDraft {
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression: RegionExpr::GuardTrue {
+                        base: Reference::Existing(domain.clone()),
+                        predicate: Reference::Existing(fibre.occurrences[0].lower.clone()),
+                    },
+                })],
+                &mut budget()?,
+            )?
+            .pop()
+            .ok_or("sibling")?;
+        assert!(
+            bind_original_with_leaf(
+                &cas,
+                &leaf_question,
+                &sibling,
+                &fibre,
+                coords.observations.len(),
+                &roles,
+                &leaf_positions,
+                &leaf_ref,
+                &mut budget()?,
+            )
+            .is_err()
+        );
+        let mut non_turn_positions = leaf_positions.clone();
+        non_turn_positions[0][0] = u32::MAX;
+        non_turn_positions[turn_index] = positions[turn_index];
+        let non_turn = [LeafGuardRef {
+            occurrence: 0,
+            ordinal: 0,
+        }];
+        assert!(
+            bind_original_with_leaf(
+                &cas,
+                &question,
+                &leaf,
+                &fibre,
+                coords.observations.len(),
+                &roles,
+                &non_turn_positions,
+                &non_turn,
+                &mut budget()?,
+            )
+            .is_err()
+        );
+        let repeated = cas
+            .admit(
+                &[Draft::Region(RegionDraft {
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression: RegionExpr::GuardTrue {
+                        base: Reference::Existing(leaf.clone()),
+                        predicate: Reference::Existing(fibre.occurrences[turn_index].lower.clone()),
+                    },
+                })],
+                &mut budget()?,
+            )?
+            .pop()
+            .ok_or("repeated leaf")?;
+        let late_ref = [LeafGuardRef {
+            occurrence: u32::try_from(turn_index)?,
+            ordinal: 1,
+        }];
+        assert!(
+            bind_original_with_leaf(
+                &cas,
+                &leaf_question,
+                &repeated,
+                &fibre,
+                coords.observations.len(),
+                &roles,
+                &leaf_positions,
+                &late_ref,
+                &mut budget()?,
+            )
+            .is_err()
+        );
         let child = future_ray_test_request(&cas)?;
         let receipt = cas.construct_lc_future_ray(&child, &mut budget()?)?;
         let checked = cas.retain_checked_future_ray(receipt, &question.context, &mut budget()?)?;
         let start = PiAffine::rational(child.reference.clone());
+        let leaf_expected = ExpectedAttachment {
+            question: &leaf_question,
+            cell: &leaf,
+            sources: &child,
+            coordinates: &coords,
+            roles: &roles,
+            occurrences: &leaf_positions,
+            leaf_guards: &leaf_ref,
+            initial_restrictions: &[],
+            branch: [0, 0],
+            future_time: &future,
+            child: &child,
+            checked: &checked,
+            start: &start,
+        };
+        let mut leaf_wire_budget = budget()?;
+        let leaf_bytes = wire::encode(
+            &cas,
+            &leaf_expected,
+            direction::Direction::Forward,
+            &[],
+            &[],
+            &mut leaf_wire_budget,
+        )?;
+        assert!(leaf_bytes.starts_with(b"NRZLFBM2"));
+        let leaf_work = leaf_wire_budget.usage().work;
+        assert_eq!(leaf_bytes.len(), 16_478);
+        assert_eq!(leaf_work, 369_973);
+        let mut short_work = Budget::new(Limits {
+            work: 369_972,
+            ..Limits::blind_cubic()
+        })?;
+        assert!(
+            wire::encode(
+                &cas,
+                &leaf_expected,
+                direction::Direction::Forward,
+                &[],
+                &[],
+                &mut short_work,
+            )
+            .is_err_and(|fault| matches!(
+                fault.kind,
+                crate::FaultKind::Exhausted {
+                    budget: BudgetKind::Work,
+                    limit: 369_972,
+                    needed: 369_973,
+                    ..
+                }
+            ))
+        );
+        let mut short_bytes = Budget::new(Limits {
+            witness_bytes: 16_477,
+            ..Limits::blind_cubic()
+        })?;
+        assert!(
+            wire::encode(
+                &cas,
+                &leaf_expected,
+                direction::Direction::Forward,
+                &[],
+                &[],
+                &mut short_bytes,
+            )
+            .is_err_and(|fault| matches!(
+                fault.kind,
+                crate::FaultKind::Exhausted {
+                    budget: BudgetKind::WitnessBytes,
+                    limit: 16_477,
+                    needed: 16_478,
+                    ..
+                }
+            ))
+        );
+        let root_expected = ExpectedAttachment {
+            question: &question,
+            cell: &domain,
+            occurrences: &positions,
+            leaf_guards: &[],
+            initial_restrictions: &[],
+            ..leaf_expected
+        };
+        let root_bytes = wire::encode(
+            &cas,
+            &root_expected,
+            direction::Direction::Forward,
+            &[],
+            &[],
+            &mut budget()?,
+        )?;
+        assert!(root_bytes.starts_with(b"NRZLFBM1"));
+        assert!(wire::invertible(&root_bytes, &leaf_bytes, &mut budget()?).is_err());
+        let lifting_bytes = wire::encode(
+            &cas,
+            &leaf_expected,
+            direction::Direction::Lifting,
+            &[],
+            &[],
+            &mut budget()?,
+        )?;
+        assert!(wire::invertible(&leaf_bytes, &lifting_bytes, &mut budget()?).is_ok());
+        let mut wrong_version = root_bytes;
+        wrong_version[..8].copy_from_slice(b"NRZLFBM2");
+        assert!(
+            check_direction_wire(
+                &cas,
+                &root_expected,
+                direction::Direction::Forward,
+                &[],
+                &[],
+                &wrong_version,
+                &mut budget()?,
+            )
+            .is_err()
+        );
         let attachment = check_pending_attachment(
             &mut cas,
             &ExpectedAttachment {
@@ -5172,6 +8202,8 @@ mod tests {
                 coordinates: &coords,
                 roles: &roles,
                 occurrences: &positions,
+                leaf_guards: &[],
+                initial_restrictions: &[],
                 branch: [0, 0],
                 future_time: &future,
                 child: &child,
@@ -5214,6 +8246,8 @@ mod tests {
             coordinates: &coords,
             roles: &roles,
             occurrences: &positions,
+            leaf_guards: &[],
+            initial_restrictions: &[],
             branch: [0, 0],
             future_time: &future,
             child: &child,
@@ -5273,6 +8307,8 @@ mod tests {
             coordinates: &coords,
             roles: &roles,
             occurrences: &positions,
+            leaf_guards: &[],
+            initial_restrictions: &[],
             branch: [0, 0],
             future_time: &future,
             child: &child,
@@ -5696,6 +8732,7 @@ mod tests {
         );
         let forward = check_local_direction(
             &mut cas,
+            &expected,
             &attachment,
             direction::Direction::Forward,
             &[],
@@ -5703,6 +8740,7 @@ mod tests {
         )?;
         let lifting = check_local_direction(
             &mut cas,
+            &expected,
             &attachment,
             direction::Direction::Lifting,
             &[],
@@ -5719,6 +8757,7 @@ mod tests {
         assert!(
             check_local_direction(
                 &mut cas,
+                &expected,
                 &attachment,
                 direction::Direction::Forward,
                 &extra,
@@ -5743,6 +8782,8 @@ mod tests {
                     coordinates: &coords,
                     roles: &roles,
                     occurrences: &positions,
+                    leaf_guards: &[],
+                    initial_restrictions: &[],
                     branch: [0, 0],
                     future_time: &future,
                     child: &changed_version,
@@ -5940,6 +8981,8 @@ mod tests {
         assert_ne!(child_fibre.future_phase, rebuilt.future_phase);
         check_frame_extension(
             &cas,
+            &[],
+            &[],
             &header,
             &future,
             &parent_fibre,
@@ -5952,6 +8995,8 @@ mod tests {
         assert!(
             check_frame_extension(
                 &cas,
+                &[],
+                &[],
                 &header,
                 &future,
                 &parent_fibre,
@@ -5968,6 +9013,8 @@ mod tests {
         assert!(
             check_frame_extension(
                 &cas,
+                &[],
+                &[],
                 &header,
                 &future,
                 &parent_fibre,

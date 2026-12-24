@@ -18,6 +18,30 @@ pub(crate) fn timing_scope_key(
     wire::scope(request, budget)
 }
 
+/// Decode a bounded complete original timing scope for receiving-store replay.
+pub(crate) fn decode_timing_scope(
+    bytes: &[u8],
+    budget: &mut crate::budget::Budget,
+) -> Result<TimingRequest, crate::Fault> {
+    wire::decode_scope(bytes, budget)
+}
+
+/// Decode a bounded complete original common-clock scope for replay.
+pub(crate) fn decode_clock_scope(
+    bytes: &[u8],
+    budget: &mut crate::budget::Budget,
+) -> Result<ClockPhaseRequest, crate::Fault> {
+    clock_phase::decode_scope(bytes, budget)
+}
+
+/// Decode a bounded complete original timing and clock scope for replay.
+pub(crate) fn decode_timing_clock_scope(
+    bytes: &[u8],
+    budget: &mut crate::budget::Budget,
+) -> Result<TimingClockPhaseRequest, crate::Fault> {
+    timing_clock_phase::decode_scope(bytes, budget)
+}
+
 /// Canonical original common-clock scope without a proof certificate.
 pub(crate) fn clock_scope_key(
     request: &ClockPhaseRequest,
