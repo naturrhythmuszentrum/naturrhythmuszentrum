@@ -3,16 +3,16 @@
 //!
 //! # Generated derivatives and Jacobians
 //!
-//! Differentiation uses an explicit postorder stack and memoizes by expression, context and ordered variable key. It proposes constant, variable, negation, sum, difference, product, quotient and fixed-integer-power formulas. Simplification requires checked rational identities and derivative transport. Composite denominators retain factored syntax when coefficient expansion would introduce additional unknown guards. Zero and negative powers retain nonzero conditions; exponent one avoids a new zero power. Unknown functions and other unimplemented grammar produce an unresolved blocker naming the pending logical expression. No whole Jacobian is emitted until all ordered partials check. Shared expressions reuse proof work while the requested row and variable order remain explicit.
+//! Differentiation uses an explicit postorder stack and memoizes by expression, context and ordered variable key. It proposes constant, variable, negation, sum, difference, product, quotient, fixed-integer-power and strict-real half-power formulas. Formulas in the finite coefficient fragment use checked simplification and derivative transport; any formula containing a root stays raw and retains its guards. Composite denominators retain factored syntax when coefficient expansion would introduce additional unknown guards. Zero and negative powers retain nonzero conditions; exponent one avoids a new zero power. Unknown functions and other unimplemented grammar produce an unresolved blocker naming the pending logical expression. No whole Jacobian is emitted until all ordered partials check. Shared expressions reuse proof work while the requested row and variable order remain explicit.
 //!
 //! The three-output pendulum fixture checks a three-by-eight Jacobian, the shared final two columns and exact nominal coefficients. Its simultaneous operating-point substitutions are also applied to original domain judgments with the equality-instantiation schema. Independent hand formulas give the nonzero cells pi², -(621/625)pi² and -(1242/625)pi². Neither those symbolic derivatives nor their substitutions infer a covariance model or physical validity.
 
 use std::collections::BTreeMap;
 
 use crate::budget::{Budget, BudgetKind};
-use crate::error::{Fault, InvalidCode, Location};
+use crate::error::{Fault, FaultKind, InvalidCode, Location};
 use crate::graph::{Cas, LogicalId, size};
-use crate::model::{AtomicSort, Extent, Field, Operator, Sort};
+use crate::model::{AtomicSort, Branch, Extent, Field, Operator, Sort};
 use crate::producer::{Plan, integer, step, term};
 use crate::rule::Primitive;
 use crate::scalar_model::Relation;
@@ -93,14 +93,29 @@ impl Deriver {
                 derivatives.push(value);
                 premises.push(proof);
             }
-            let raw = formula(cas, id, variable, &derivatives, budget)?;
+            let raw = formula(cas, id, variable, &derivatives, budget).map_err(|mut fault| {
+                if fault.kind == FaultKind::Invalid(InvalidCode::UnsupportedFragment) {
+                    fault.location.logical_id = Some(id.serial);
+                }
+                fault
+            })?;
             let relation = Relation::Derivative {
                 variable: variable.to_owned(),
             };
             let proposal = step(cas, primitive, relation.clone(), id, raw, premises);
             let proof = self.plan.push(proposal, budget)?;
-            let result = crate::polynomial::normalize_derivative(cas, raw, budget)?;
-            let proof = self.transport(cas, result, relation, proof, budget)?;
+            let (result, proof) = match crate::polynomial::normalize_derivative(cas, raw, budget) {
+                Ok(result) => (
+                    result,
+                    self.transport(cas, result, relation, proof, budget)?,
+                ),
+                // A root lies outside the coefficient fragment; its checked raw formula stays.
+                Err(Fault {
+                    kind: FaultKind::Invalid(InvalidCode::UnsupportedFragment),
+                    ..
+                }) => (raw, proof),
+                Err(fault) => return Err(fault),
+            };
             self.memo.insert(key, (result, proof));
         }
         self.charge(variable, budget)?;
@@ -240,6 +255,7 @@ const fn primitive(operator: &Operator) -> Result<Primitive, Fault> {
         Operator::Mul => Ok(Primitive::DifferentiateProduct),
         Operator::Div => Ok(Primitive::DifferentiateQuotient),
         Operator::IntegerPower(_) => Ok(Primitive::DifferentiatePower),
+        Operator::GeneralPower(Branch::StrictReal) => Ok(Primitive::DifferentiateSquareRoot),
         _ => Err(pending_derivative()),
     }
 }
@@ -304,6 +320,23 @@ fn formula(
         }
         Operator::IntegerPower(exponent) => {
             power(cas, input, exponent, operand(0)?, derivative(0)?, budget)
+        }
+        Operator::GeneralPower(Branch::StrictReal) => {
+            let exponent = cas.state.expression(operand(1)?, budget)?;
+            if !matches!(&exponent.operator, Operator::Rational(value) if value.is_half()) {
+                return Err(pending_derivative());
+            }
+            let one = integer(cas, input, 1, budget)?;
+            let two = integer(cas, input, 2, budget)?;
+            let twice = term(cas, input, Operator::Mul, &[two, input], budget)?;
+            let partial = term(cas, input, Operator::Div, &[one, twice], budget)?;
+            term(
+                cas,
+                input,
+                Operator::Mul,
+                &[partial, derivative(0)?],
+                budget,
+            )
         }
         _ => Err(pending_derivative()),
     }
