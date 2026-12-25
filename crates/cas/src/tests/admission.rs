@@ -7,10 +7,10 @@ use crate::testing::admission::Fixture;
 use crate::testing::common::{TestResult, default_budget};
 use crate::{FaultKind, InvalidCode};
 
-/// Visiting all reachable records keeps the old conservative payload floor.
-/// ´test:crate:walk-locality-and-full-coverage-floor´
+/// Visiting requested records ignores unrelated retained storage.
+/// ´test:crate:walk-locality-and-selected-record-price´
 #[test]
-fn walk_locality_and_full_coverage_floor() -> TestResult {
+fn walk_locality_and_selected_record_price() -> TestResult {
     let small = Fixture::new(0)?;
     let large = Fixture::new(100_000)?;
     let mut baseline = default_budget()?;
@@ -18,8 +18,92 @@ fn walk_locality_and_full_coverage_floor() -> TestResult {
     small.cas.walk_original(&small.root, &mut baseline)?;
     large.cas.walk_original(&large.root, &mut padded)?;
     assert_eq!(baseline.usage().work, padded.usage().work);
-    assert!(baseline.usage().work >= 2 * small.cas.counts().payload_bytes);
     assert!(large.cas.counts().payload_bytes > small.cas.counts().payload_bytes + 300_000);
+    Ok(())
+}
+
+/// A retained checked judgment does not enter an original occurrence walk.
+/// ´test:crate:walk-ignores-retained-evidence´
+#[test]
+fn walk_ignores_retained_evidence() -> TestResult {
+    use crate::domain_model::{AmbientDomain, ContextDraft, RegionDraft, RegionExpr};
+    use crate::graph::{Edge, Reference};
+    use crate::traversal::WalkEvent;
+
+    let mut fixture = Fixture::new(0)?;
+    let mut before = default_budget()?;
+    let original = fixture.cas.walk_original(&fixture.root, &mut before)?;
+    let Some(WalkEvent::Visit(visit)) = original.events.last() else {
+        return Err("walked literal".into());
+    };
+    let literal = visit.expression.clone();
+    let header = fixture
+        .cas
+        .expression_header(&literal, &mut default_budget()?)?;
+    let context = fixture
+        .cas
+        .admit(
+            &[
+                Draft::Region(RegionDraft {
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression: RegionExpr::Ambient,
+                }),
+                Draft::Context(ContextDraft::Root {
+                    header: Reference::Existing(header),
+                    admissible: Reference::Local(0),
+                    assumptions: Vec::new(),
+                }),
+            ],
+            &mut default_budget()?,
+        )?
+        .pop()
+        .ok_or("evidence context")?;
+    fixture
+        .cas
+        .prepare_constant(&context, &literal, &mut default_budget()?)?;
+    let index = fixture
+        .cas
+        .state
+        .index(literal.logical_id(), &mut default_budget()?)?;
+    assert!(
+        fixture
+            .cas
+            .state
+            .graph
+            .edges(index)
+            .any(|edge| matches!(edge.weight(), Edge::CheckedEvidence))
+    );
+    let mut after = default_budget()?;
+    let retained = fixture.cas.walk_original(&fixture.root, &mut after)?;
+    assert_eq!(before.usage().work, after.usage().work);
+    assert_eq!(original.events.len(), retained.events.len());
+    let amount = before.usage().work;
+    let mut exact = Budget::new(Limits {
+        work: amount + 7,
+        ..Limits::default()
+    })?;
+    exact.work(7, crate::error::Location::new("prior walk spend"))?;
+    fixture.cas.walk_original(&fixture.root, &mut exact)?;
+    assert_eq!(exact.usage().work, amount + 7);
+    let mut short = Budget::new(Limits {
+        work: amount + 6,
+        ..Limits::default()
+    })?;
+    short.work(7, crate::error::Location::new("prior walk spend"))?;
+    let refused = fixture
+        .cas
+        .walk_original(&fixture.root, &mut short)
+        .err()
+        .ok_or("accepted one-below walk")?;
+    assert!(matches!(
+        refused.fault.kind,
+        FaultKind::Exhausted {
+            budget: BudgetKind::Work,
+            ..
+        }
+    ));
     Ok(())
 }
 

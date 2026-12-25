@@ -10,7 +10,7 @@ use petgraph::visit::EdgeRef;
 use crate::budget::{Budget, BudgetKind};
 use crate::encoding::{self, Encoder};
 use crate::error::{Fault, InvalidCode, Location};
-use crate::graph::{Cas, Edge, Handle, LogicalId, Vertex, size, vertex_key, vertex_payload};
+use crate::graph::{Cas, Edge, Handle, LogicalId, Vertex, size, vertex_key};
 use crate::model::{AtomicSort, Scope, Span};
 
 /// An original source identity and optional checked byte range.
@@ -208,7 +208,7 @@ impl Workspace {
             self.records.insert(index);
             self.charge(cas, index, frontier_bytes(pending.len(), 0)?, budget)?;
             for edge in cas.state.graph.edges(index) {
-                if matches!(edge.weight(), Edge::Child(_)) {
+                if matches!(edge.weight(), Edge::Child(_) | Edge::CheckedEvidence) {
                     continue;
                 }
                 self.check(frontier_bytes(pending.len(), 32)?, budget)?;
@@ -219,7 +219,7 @@ impl Workspace {
         Ok(())
     }
 
-    /// A whole-store coverage pays at least twice its logical payload, without a store scan.
+    /// Price one reached record by its canonical key and edges other than retained evidence.
     fn charge(
         &self,
         cas: &Cas,
@@ -240,21 +240,24 @@ impl Workspace {
                 .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, at))?,
             budget,
         )?;
-        let payload = vertex_payload(
-            vertex,
-            key.len(),
-            cas.state.graph.edges(index).count(),
-            budget,
-        )?;
-        budget.work_lazy(
-            || {
-                payload
-                    .checked_mul(2)
-                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, at))
-            },
-            at,
-        )
+        let dependencies = cas
+            .state
+            .graph
+            .edges(index)
+            .filter(|edge| !matches!(edge.weight(), Edge::CheckedEvidence))
+            .count();
+        budget.work_lazy(|| record_work(key.len(), dependencies, at), at)
     }
+}
+
+/// Symbolic record price from canonical key length and structural edges.
+fn record_work(key_len: usize, dependencies: usize, at: Location) -> Result<u64, Fault> {
+    size(key_len, at)?
+        .checked_mul(3)
+        .and_then(|n| n.checked_add(256))
+        .and_then(|n| size(dependencies, at).ok()?.checked_mul(32)?.checked_add(n))
+        .and_then(|n| n.checked_mul(2))
+        .ok_or_else(|| Fault::capacity(BudgetKind::Work, at))
 }
 
 /// Conservative bytes of a pending dependency index vector plus one prospective allocation.
@@ -547,4 +550,25 @@ fn schedule(
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod record_work_tests {
+    use super::{Location, record_work};
+
+    #[test]
+    fn spare_key_capacity_does_not_change_work() {
+        let tight = vec![1_u8, 2, 3];
+        let mut spare = Vec::with_capacity(4096);
+        spare.extend_from_slice(&tight);
+        assert_eq!(tight.len(), spare.len());
+        assert!(spare.capacity() > tight.capacity());
+        let at = Location::new("scalar lemma key");
+        assert_eq!(record_work(tight.len(), 2, at), Ok(658));
+        assert_eq!(record_work(spare.len(), 2, at), Ok(658));
+        assert_eq!(
+            record_work(usize::MAX, 2, at),
+            Err(crate::Fault::capacity(crate::budget::BudgetKind::Work, at))
+        );
+    }
 }
