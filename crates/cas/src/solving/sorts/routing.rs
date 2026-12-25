@@ -162,7 +162,9 @@ impl<'a> Scan<'a> {
                 super::routing_shapes::solve(cas, value, budget)?;
             }
             for edge in cas.state.graph.edges(index) {
-                if matches!(node, Vertex::Header(_)) && !matches!(edge.weight(), Edge::ParentHeader)
+                if matches!(edge.weight(), Edge::CheckedEvidence)
+                    || (matches!(node, Vertex::Header(_))
+                        && !matches!(edge.weight(), Edge::ParentHeader))
                 {
                     continue;
                 }
@@ -273,4 +275,298 @@ pub(crate) fn preflight(
     roots.push(request.context.clone());
     roots.extend(request.inputs.iter().map(|input| input.root.clone()));
     cas.sort_routing(&specification.problem, &roots, budget)
+}
+
+#[cfg(test)]
+mod evidence_tests {
+    use super::*;
+    use crate::budget::Limits;
+    use crate::model::Field;
+    use crate::testing::common::TestResult;
+
+    /// Build a live original with unrelated complex checked evidence.
+    fn published_fixture() -> TestResult<(crate::testing::sort_routing::Fixture, Handle, Handle)> {
+        use crate::domain_model::{AmbientDomain, ContextDraft, RegionDraft, RegionExpr};
+        use crate::graph::{AssumptionDraft, Draft, ExpressionDraft, Reference};
+        use crate::model::{AtomicSort, Constant, Operator, PredicateKind, Sort};
+        use crate::testing::sorts::admit;
+        let mut fixture = crate::testing::sort_routing::Fixture::new(Field::Real, 0)?;
+        let mut setup = Budget::new(Limits::default())?;
+        let original = fixture.cas.checked(&fixture.real, &mut setup)?;
+        let header_id = fixture.cas.state.expression(original, &mut setup)?.header;
+        let header = fixture.cas.handle(header_id);
+        let reference = |handle: &Handle| Reference::Existing(handle.clone());
+        let pi = admit(
+            &mut fixture.cas,
+            Draft::Expression(ExpressionDraft {
+                space: None,
+                operator: Operator::Constant(Constant::Pi),
+                sort: Sort::Value(AtomicSort::Scalar(Field::Real)),
+                header: reference(&header),
+                scope: Vec::new(),
+                binding: None,
+                operands: Vec::new(),
+            }),
+        )?;
+        let region = admit(
+            &mut fixture.cas,
+            Draft::Region(RegionDraft {
+                header: reference(&header),
+                scope: Vec::new(),
+                ambient: AmbientDomain::Assignments,
+                expression: RegionExpr::Ambient,
+            }),
+        )?;
+        let condition = admit(
+            &mut fixture.cas,
+            Draft::Condition {
+                kind: PredicateKind::Equal,
+                header: reference(&header),
+                scope: Vec::new(),
+                arguments: vec![reference(&fixture.complex), reference(&fixture.complex)],
+            },
+        )?;
+        let context = admit(
+            &mut fixture.cas,
+            Draft::Context(ContextDraft::Root {
+                header: reference(&header),
+                admissible: reference(&region),
+                assumptions: vec![AssumptionDraft {
+                    key: "unrelated complex".into(),
+                    condition: reference(&condition),
+                }],
+            }),
+        )?;
+        Ok((fixture, pi, context))
+    }
+
+    /// Cover an original occurrence of the published expression.
+    fn original_input(
+        cas: &mut Cas,
+        expression: &Handle,
+    ) -> TestResult<crate::request_model::CoveredInput> {
+        use crate::graph::{Draft, OccurrenceDraft, Reference};
+        use crate::testing::sorts::admit;
+        let source = admit(
+            cas,
+            Draft::Source {
+                key: "published input".into(),
+                text: "pi".into(),
+            },
+        )?;
+        let root = admit(
+            cas,
+            Draft::Occurrence(OccurrenceDraft {
+                expression: Reference::Existing(expression.clone()),
+                source: Some(Reference::Existing(source)),
+                span: None,
+                children: Vec::new(),
+                provenance: None,
+                binder_names: Vec::new(),
+            }),
+        )?;
+        let receipt = cas
+            .walk_original(&root, &mut Budget::new(Limits::default())?)?
+            .receipt;
+        Ok(crate::request_model::CoveredInput { root, receipt })
+    }
+
+    /// Check that publication attached evidence to its original.
+    fn checked_evidence_at(cas: &Cas, original: &Handle) -> TestResult<bool> {
+        let index = cas
+            .state
+            .index(original.logical_id(), &mut Budget::new(Limits::default())?)?;
+        Ok(cas
+            .state
+            .graph
+            .edges(index)
+            .any(|edge| matches!(edge.weight(), Edge::CheckedEvidence)))
+    }
+
+    /// Real checked publication leaves a named original route unchanged.
+    /// ´test:unit:sort-routing-real-published-judgment´
+    #[test]
+    fn sort_routing_real_published_judgment() -> TestResult {
+        let (mut fixture, pi, context) = published_fixture()?;
+        let roots = [pi.clone()];
+        let mut before_budget = Budget::new(Limits::default())?;
+        let before = fixture
+            .cas
+            .sort_routing(&fixture.problem, &roots, &mut before_budget)?;
+        assert_ne!(
+            before.refusal,
+            Some(crate::solving::SolveReason::RealProblemHasComplexSymbol)
+        );
+        // The smallest accepted limit moves if evidence enters the walk.
+        let limited = |cas: &Cas, problem: &Handle| -> TestResult<Vec<u64>> {
+            let mut boundaries = Vec::new();
+            for kind in 0..3 {
+                let mut needed = None;
+                for limit in 1..=256_u64 {
+                    let mut limits = Limits::default();
+                    match kind {
+                        0 => limits.depth = limit,
+                        1 => limits.edges = limit,
+                        _ => limits.vertices = limit,
+                    }
+                    let mut budget = Budget::new(limits)?;
+                    if cas.sort_routing(problem, &roots, &mut budget).is_ok() {
+                        needed = Some(limit);
+                        break;
+                    }
+                }
+                boundaries.push(needed.ok_or("routing limit boundary")?);
+            }
+            Ok(boundaries)
+        };
+        let limited_before = limited(&fixture.cas, &fixture.problem)?;
+        let input = original_input(&mut fixture.cas, &pi)?;
+        let request = crate::request_model::Request {
+            task: crate::task::Task::Solve(Box::new(crate::solving::SolveSpec {
+                problem: fixture.problem.clone(),
+                goal: crate::solving::SolveGoal::Complete,
+                form: crate::solving::SolveForm::RealExact,
+                exclusions: crate::solving::ExclusionPolicy::PreserveOriginal,
+            })),
+            context: context.clone(),
+            inputs: vec![input],
+            premises: Vec::new(),
+            limits: crate::budget::LimitsOverride::default(),
+        };
+        let record = fixture.problem.clone();
+        let solve = |cas: &mut Cas| -> TestResult<(Option<crate::solving::SolveReason>, u64)> {
+            let mut generation = Budget::new(Limits::default())?;
+            let mut checker = Budget::new(Limits::default())?;
+            let outcome = crate::solving::execute(
+                cas,
+                &request,
+                &record,
+                &crate::search::SearchPolicy::default(),
+                &mut generation,
+                &mut checker,
+            );
+            let crate::request_model::Outcome::Unresolved { solve_reason, .. } = outcome else {
+                return Err("solve preflight did not refuse".into());
+            };
+            Ok((solve_reason, generation.usage().work))
+        };
+        let solve_before = solve(&mut fixture.cas)?;
+        assert_eq!(
+            solve_before.0,
+            Some(crate::solving::SolveReason::RealProblemHasComplexSymbol)
+        );
+        fixture
+            .cas
+            .prepare_constant(&context, &pi, &mut Budget::new(Limits::default())?)?;
+        assert!(checked_evidence_at(&fixture.cas, &pi)?);
+        let mut after_budget = Budget::new(Limits::default())?;
+        let after = fixture
+            .cas
+            .sort_routing(&fixture.problem, &roots, &mut after_budget)?;
+        assert_eq!(before, after);
+        assert_eq!(limited(&fixture.cas, &fixture.problem)?, limited_before);
+        assert_eq!(solve(&mut fixture.cas)?, solve_before);
+        assert_eq!(before_budget.usage().work, after_budget.usage().work);
+        assert_eq!(after_budget.usage().work, 21_858);
+        let run = || -> TestResult<(SortRouting, u64)> {
+            let mut budget = Budget::new(Limits::default())?;
+            let route = fixture
+                .cas
+                .sort_routing(&fixture.problem, &roots, &mut budget)?;
+            Ok((route, budget.usage().work))
+        };
+        let disabled = crate::testing::work_trace::without_observation(run)?;
+        let (enabled, report) = crate::testing::work_trace::observed(1024, run);
+        assert_eq!(enabled?, disabled);
+        assert!(report.complete);
+        assert!(!report.ledgers.is_empty());
+
+        Ok(())
+    }
+
+    /// Retained evidence does not join the request's routed dependencies.
+    /// ´test:unit:sort-routing-excludes-retained-evidence´
+    #[test]
+    fn sort_routing_excludes_retained_evidence() -> TestResult {
+        let mut fixture = crate::testing::sort_routing::Fixture::new(Field::Real, 0)?;
+        let mut before_budget = Budget::new(Limits::default())?;
+        let before = fixture
+            .cas
+            .sort_routing(&fixture.problem, &[], &mut before_budget)?;
+        let prior = 7;
+        let mut exact = Budget::new(Limits {
+            work: before_budget.usage().work + prior,
+            ..Limits::default()
+        })?;
+        exact.work(prior, AT)?;
+        fixture
+            .cas
+            .sort_routing(&fixture.problem, &[], &mut exact)?;
+        assert_eq!(exact.usage().work, before_budget.usage().work + prior);
+        let mut short = Budget::new(Limits {
+            work: before_budget.usage().work + prior - 1,
+            ..Limits::default()
+        })?;
+        short.work(prior, AT)?;
+        assert!(
+            fixture
+                .cas
+                .sort_routing(&fixture.problem, &[], &mut short)
+                .is_err()
+        );
+        // The smallest accepted limit moves if evidence enters the walk.
+        let limited = |cas: &Cas, problem: &Handle| -> TestResult<Vec<u64>> {
+            let mut boundaries = Vec::new();
+            for kind in 0..3 {
+                let mut needed = None;
+                for limit in 1..=256_u64 {
+                    let mut limits = Limits::default();
+                    match kind {
+                        0 => limits.depth = limit,
+                        1 => limits.edges = limit,
+                        _ => limits.vertices = limit,
+                    }
+                    let mut budget = Budget::new(limits)?;
+                    if cas.sort_routing(problem, &[], &mut budget).is_ok() {
+                        needed = Some(limit);
+                        break;
+                    }
+                }
+                boundaries.push(needed.ok_or("routing limit boundary")?);
+            }
+            Ok(boundaries)
+        };
+        let limited_before = limited(&fixture.cas, &fixture.problem)?;
+        let mut setup = Budget::new(Limits::default())?;
+        let source = fixture
+            .cas
+            .state
+            .index(fixture.problem.logical_id(), &mut setup)?;
+        let target = fixture
+            .cas
+            .state
+            .index(fixture.complex.logical_id(), &mut setup)?;
+        fixture
+            .cas
+            .state
+            .graph
+            .add_edge(source, target, Edge::CheckedEvidence);
+        let mut after_budget = Budget::new(Limits::default())?;
+        let after = fixture
+            .cas
+            .sort_routing(&fixture.problem, &[], &mut after_budget)?;
+        assert_eq!(after, before);
+        assert_eq!(after_budget.usage().work, before_budget.usage().work);
+        assert_eq!(limited(&fixture.cas, &fixture.problem)?, limited_before);
+        let explicit = fixture.cas.sort_routing(
+            &fixture.problem,
+            &[fixture.real.clone(), fixture.complex.clone()],
+            &mut Budget::new(Limits::default())?,
+        )?;
+        assert_eq!(
+            explicit.refusal,
+            Some(crate::solving::SolveReason::RealProblemHasComplexSymbol)
+        );
+        Ok(())
+    }
 }

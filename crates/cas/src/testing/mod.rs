@@ -140,6 +140,13 @@ pub(crate) mod solve_local;
 )]
 pub(crate) mod sorts;
 
+#[path = "sort_routing.rs"]
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "original routing fixture is shared with unit controls"
+)]
+pub(crate) mod sort_routing;
+
 #[expect(
     clippy::redundant_pub_crate,
     reason = "replay tests share ledgers and syntax-only proposals"
