@@ -48,10 +48,14 @@ pub use horizon::{LcHorizon, LcHorizonCoordinate, LcHorizonValue};
 pub use inclusion::LcInputRefinement;
 mod interval;
 mod joint_elements;
+mod joint_original;
 pub use impossible::LcImpossible;
 pub use joint_elements::{
     LcJointElementsCover, LcJointElementsParameters, LcJointRootCover, LcJointRootParameters,
     LcRootRateEndpoint,
+};
+pub use joint_original::{
+    LcJointOriginal, LcJointOriginalError, LcJointOriginalRequest, LcJointOriginalSource,
 };
 mod pairs;
 mod phase;

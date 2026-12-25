@@ -2,6 +2,7 @@
 //! Original LC exact witness lifecycles; these are not projection or numerical acceptance tests.
 
 mod forward_box;
+mod joint_original;
 mod quiescent;
 mod refusals;
 mod support;

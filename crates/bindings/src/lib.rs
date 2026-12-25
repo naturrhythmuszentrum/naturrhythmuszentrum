@@ -135,6 +135,7 @@ pub use lc_relation::{
     LcEnergyOnlyWitness, LcEnergySamples, LcEnergyWitness, LcForwardArc, LcForwardCover,
     LcFreeDirection, LcHorizon, LcHorizonCoordinate, LcHorizonValue, LcImpossible, LcInput,
     LcInputRefinement, LcInterval, LcJointElementsCover, LcJointElementsParameters,
+    LcJointOriginal, LcJointOriginalError, LcJointOriginalRequest, LcJointOriginalSource,
     LcJointRootCover, LcJointRootParameters, LcMeasurementImpossible, LcObservationValue,
     LcPairAttempt, LcPairParameters, LcPairRefinement, LcPairsCover, LcPhaseCover, LcPhaseEndpoint,
     LcPhaseGauge, LcPhaseParameters, LcPhaseWitness, LcQuantity, LcQuiescentCover,

@@ -142,6 +142,49 @@ impl TimingRequest {
 }
 
 impl Receipt {
+    /// Concrete retained receipt bytes, including all owned nested storage.
+    #[must_use]
+    pub fn retained_payload_bytes(&self) -> u64 {
+        fn rational(value: &crate::Rational) -> u64 {
+            let (n, d) = value.component_bits();
+            n.div_ceil(8).max(1).saturating_add(d.div_ceil(8).max(1))
+        }
+        let mut bytes = (size_of::<Self>() as u64)
+            .saturating_add(timing_request_storage(&self.original))
+            .saturating_add(
+                (self.topology.vertices.len() as u64).saturating_mul(size_of::<Vertex>() as u64),
+            )
+            .saturating_add(
+                (self.topology.edges.len() as u64).saturating_mul(size_of::<Edge>() as u64),
+            )
+            .saturating_add(
+                (self.original_signs.len() as u64)
+                    .saturating_mul(size_of::<SignPredicate>() as u64),
+            )
+            .saturating_add(self.wire.len() as u64);
+        for vertex in &self.topology.vertices {
+            bytes = bytes.saturating_add(
+                (vertex.active.len() as u64).saturating_mul(size_of::<u32>() as u64),
+            );
+            for point in &vertex.point {
+                bytes = bytes
+                    .saturating_add(rational(&point.base))
+                    .saturating_add(rational(&point.pi));
+            }
+        }
+        for edge in &self.topology.edges {
+            bytes = bytes.saturating_add(
+                (edge.supports.len() as u64).saturating_mul(size_of::<u32>() as u64),
+            );
+        }
+        for sign in &self.original_signs {
+            bytes = bytes
+                .saturating_add(rational(&sign.image[0]))
+                .saturating_add(rational(&sign.image[1]));
+        }
+        bytes
+    }
+
     /// Authenticate retained source ownership without rerunning its theorem.
     pub(crate) fn same_owner(&self, cas: &Cas) -> bool {
         Arc::ptr_eq(&self.owner, &cas.memo_owner)
