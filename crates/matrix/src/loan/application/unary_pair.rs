@@ -772,10 +772,6 @@ impl Heap {
 }
 
 /// A selected member returns six readings after one value and partial schedule.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the shared six-channel schedule stays in one ordered path"
-)]
 fn unary_readings(
     law: NativeUnaryLaw,
     center: f64,
@@ -839,19 +835,7 @@ fn unary_readings(
                 Enclosure::new(center, center).map_err(UnaryPairNumericalError::Derivative)?;
             let twice = Enclosure::new(2.0, 2.0).map_err(UnaryPairNumericalError::Derivative)?;
             let box_for = |radius| -> Result<Enclosure<f64>, UnaryPairNumericalError> {
-                let bound =
-                    Enclosure::new(radius, radius).map_err(UnaryPairNumericalError::Derivative)?;
-                let lower = singleton
-                    .sub(bound, context)
-                    .map_err(UnaryPairNumericalError::Derivative)?
-                    .lower()
-                    .get();
-                let upper = singleton
-                    .add(bound, context)
-                    .map_err(UnaryPairNumericalError::Derivative)?
-                    .upper()
-                    .get();
-                Enclosure::new(lower, upper).map_err(UnaryPairNumericalError::Derivative)
+                outward_box(singleton, radius, context).map_err(UnaryPairNumericalError::Derivative)
             };
             let derivative = twice
                 .mul(box_for(total)?, context)
@@ -909,24 +893,24 @@ fn reciprocal_box(
     }
     let point = Enclosure::new(center, center)
         .map_err(|cause| UnaryPairNumericalError::Value(cause.into()))?;
-    let bound = Enclosure::new(radius, radius)
+    let working = outward_box(point, radius, context)
         .map_err(|cause| UnaryPairNumericalError::Value(cause.into()))?;
-    let lower = point
-        .sub(bound, context)
-        .map_err(|cause| UnaryPairNumericalError::Value(cause.into()))?
-        .lower()
-        .get();
-    let upper = point
-        .add(bound, context)
-        .map_err(|cause| UnaryPairNumericalError::Value(cause.into()))?
-        .upper()
-        .get();
-    let working = Enclosure::new(lower, upper)
-        .map_err(|cause| UnaryPairNumericalError::Value(cause.into()))?;
-    if lower <= 0.0 && upper >= 0.0 {
+    if working.lower().get() <= 0.0 && working.upper().get() >= 0.0 {
         return Err(domain());
     }
     Ok(working)
+}
+
+/// Form the box around a point outward; the caller names the channel of a refusal.
+fn outward_box(
+    point: Enclosure<f64>,
+    radius: f64,
+    context: &ArithmeticContext,
+) -> Result<Enclosure<f64>, ArithmeticFailure> {
+    let bound = Enclosure::new(radius, radius)?;
+    let lower = point.sub(bound, context)?.lower().get();
+    let upper = point.add(bound, context)?.upper().get();
+    Enclosure::new(lower, upper)
 }
 
 /// Share q=1/u between the value law and its outward local partial −q².
