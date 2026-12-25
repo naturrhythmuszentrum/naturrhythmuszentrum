@@ -1410,7 +1410,7 @@ The checker reconstructs dense affine coefficients for rational literals, coordi
 
 **Example (Mixed cut ownership boundaries)** · `ex:cas:integer-coordinate-cut-costs`
 
-The nonnegative, bounded `[0,5)` and parameter-bounded mixed floor boxes cost 21,214/59,680, 27,574/61,500 and 39,686/74,532 Work/staged bytes respectively. Literal `N`/`N−1` tests retain prior Work, leave graph occupancy unchanged on success or exhaustion, and succeed with zero output and retained-payload capacity (`test:integration:integer-coordinate-cut-boundaries`). Parameter boxes check both Integer endpoints over every supplied assignment (`test:integration:integer-coordinate-cut-parameters`); no cache or proof is published (`rule:cas:decision-cut-lifecycle`).
+The nonnegative, bounded `[0,5)` and parameter-bounded mixed floor boxes cost 21,006/59,680, 27,300/61,500 and 39,266/74,532 Work/staged bytes respectively. Literal `N`/`N−1` tests retain prior Work, leave graph occupancy unchanged on success or exhaustion, and succeed with zero output and retained-payload capacity (`test:integration:integer-coordinate-cut-boundaries`). Parameter boxes check both Integer endpoints over every supplied assignment (`test:integration:integer-coordinate-cut-parameters`); no cache or proof is published (`rule:cas:decision-cut-lifecycle`).
 
 **Rule (Integral rational case cut)** · `rule:cas:decision-cut-integer`
 
@@ -1428,9 +1428,9 @@ The integer, sign and upper-left cut fixtures have literal measured resource bou
 
 |Cut fixture|Work|Minimum staged bytes|Added graph bytes|Output bytes|Cache calls|
 |-----------|----|--------------------|-----------------|------------|-----------|
-|Integer cell|11,670|51,736|0|0|0|
-|Negative sign|4,721|47,728|0|0|0|
-|Upper-left chart|9,356|54,992|0|0|0|
+|Integer cell|11,589|51,736|0|0|0|
+|Negative sign|4,725|47,728|0|0|0|
+|Upper-left chart|9,310|54,992|0|0|0|
 
 The staged figures are conservative allowance thresholds, not allocator measurements. Exact N/N−1 tests cover Work and staging, one unit of prior Work, a retained input byte and restoration of temporary limits (`test:integration:decision-cut-resource-boundaries`). Repeating a cut costs the same Work on the cumulative ledger; an exhausted third attempt leaves usage and graph occupancy unchanged (`test:integration:decision-cut-cumulative-ledger`). These are cut-only costs and exclude target enclosure replay, partition admission and certified-membership introduction.
 
@@ -1466,15 +1466,15 @@ Independent public tests cover complete examples (`test:integration:decision-par
 
 **Example (Finite integer partition costs)** · `ex:cas:decision-partition-integer-costs`
 
-Five integer cells over `[0,5)` require 165,692 Work, 77,288 staged bytes and 524 returned bytes for admission, with 13 exact cells. Reusing that contract with the worked cycle box costs 23,132 Work and 58,076 staged bytes. These are the finite integer declaration and reuse lifecycles (`rule:cas:decision-partition-integer`), (`rule:cas:decision-partition-reuse`), pinned by literal resource tests (`test:integration:decision-partition-resource-boundaries`), (`test:integration:decision-partition-reuse-boundaries`).
+Five integer cells over `[0,5)` require 160,532 Work, 77,288 staged bytes and 524 returned bytes for admission, with 13 exact cells. Reusing that contract with the worked cycle box costs 22,757 Work and 58,076 staged bytes. These are the finite integer declaration and reuse lifecycles (`rule:cas:decision-partition-integer`), (`rule:cas:decision-partition-reuse`), pinned by literal resource tests (`test:integration:decision-partition-resource-boundaries`), (`test:integration:decision-partition-reuse-boundaries`).
 
 **Example (Sign partition costs)** · `ex:cas:decision-partition-sign-costs`
 
-The sign trichotomy requires 17,140 Work, 52,332 staged bytes and 192 returned bytes for admission, with three exact cells. Reusing that contract with the worked negative box costs 5,388 Work and 47,920 staged bytes. These are the complete admission and reuse lifecycles (`rule:cas:decision-partition-admission`), (`rule:cas:decision-partition-reuse`), pinned by literal resource tests (`test:integration:decision-partition-resource-boundaries`), (`test:integration:decision-partition-reuse-boundaries`).
+The sign trichotomy requires 17,073 Work, 52,332 staged bytes and 192 returned bytes for admission, with three exact cells. Reusing that contract with the worked negative box costs 5,392 Work and 47,920 staged bytes. These are the complete admission and reuse lifecycles (`rule:cas:decision-partition-admission`), (`rule:cas:decision-partition-reuse`), pinned by literal resource tests (`test:integration:decision-partition-resource-boundaries`), (`test:integration:decision-partition-reuse-boundaries`).
 
 **Example (Phase partition costs)** · `ex:cas:decision-partition-phase-costs`
 
-The seven phase charts require 48,944 Work, 67,112 staged bytes and 256 returned bytes for admission, with nine exact Cartesian cells. Reusing that contract with the upper-left rectangle costs 10,420 Work and 55,248 staged bytes. These are the complete admission and reuse lifecycles (`rule:cas:decision-partition-admission`), (`rule:cas:decision-partition-reuse`), pinned by literal resource tests (`test:integration:decision-partition-resource-boundaries`), (`test:integration:decision-partition-reuse-boundaries`).
+The seven phase charts require 46,833 Work, 67,112 staged bytes and 256 returned bytes for admission, with nine exact Cartesian cells. Reusing that contract with the upper-left rectangle costs 10,374 Work and 55,248 staged bytes. These are the complete admission and reuse lifecycles (`rule:cas:decision-partition-admission`), (`rule:cas:decision-partition-reuse`), pinned by literal resource tests (`test:integration:decision-partition-resource-boundaries`), (`test:integration:decision-partition-reuse-boundaries`).
 
 **Rule (Finite partition resource ownership)** · `rule:cas:decision-partition-resources`
 
@@ -1598,7 +1598,7 @@ Integer option literals retain distinct graph identities from the Real literals 
 
 **Example (Explicit floor frame boundary)** · `ex:cas:integer-case-family-boundary`
 
-The explicit declarations q:Real and n:Integer express `n <= q < n+1` using `IntegerEmbed` in the comparisons, with Integer n as the case result. Declaring the nonnegative range costs 15,315 Work; its native association/case admission costs 6,925 Work and adds 965 graph bytes. The bounded `[0,5)` twin costs 17,527 and 7,561 Work and adds the same graph bytes. Complete partition checking refuses `UnsupportedCertificate` after 530 or 1,390 Work, with no graph growth; ordinary selection remains `PendingPremise` at the exact-region partition after 647,440 or 703,003 Work (`test:integration:integer-case-family-boundary`). Syntax admission supplies no projected cover or uniqueness lemma for either family, as required by `docs/design/decision-nodes.md` (`rule:cas:decision-partition-authority`).
+The explicit declarations q:Real and n:Integer express `n <= q < n+1` using `IntegerEmbed` in the comparisons, with Integer n as the case result. Declaring the nonnegative range costs 15,315 Work; its native association/case admission costs 6,925 Work and adds 965 graph bytes. The bounded `[0,5)` twin costs 17,527 and 7,561 Work and adds the same graph bytes. Complete partition checking refuses `UnsupportedCertificate` after 364 or 1,164 Work, with no graph growth; ordinary selection remains `PendingPremise` at the exact-region partition after 647,440 or 703,003 Work (`test:integration:integer-case-family-boundary`). Syntax admission supplies no projected cover or uniqueness lemma for either family, as required by `docs/design/decision-nodes.md` (`rule:cas:decision-partition-authority`).
 
 **Theorem (Unique Integer floor family)** · `thm:cas:decision-integer-floor-family`
 
@@ -1730,7 +1730,7 @@ The admitted coordinate domain is exactly the native intersection of the scalar 
 
 **Example (Measured lattice range resource boundaries)** · `ex:cas:lattice-index-costs`
 
-Range admission costs 1,356 Work for `ℤ^2`, 1,425 for the signed box and 921 for the one-coordinate parameter/count intersection, after basis and scalar proofs already exist. Literal `N`/`N−1` checks include 37 prior Work and unchanged graph snapshots (`test:integration:lattice-index-work`). The parameter fixture needs 769 output bytes, 3,633 staged bytes and 10 condition atoms; 257 retained caller bytes raise the staged boundary to 3,890, each with a literal refusal twin (`test:integration:lattice-index-capacities`). The read-only wrapper publishes no graph nodes, retains spent Work, and changes no default or existing path cost (`rule:cas:lattice-index-domains`).
+Range admission costs 1,364 Work for `ℤ^2`, 1,389 for the signed box and 875 for the one-coordinate parameter/count intersection, after basis and scalar proofs already exist. Literal `N`/`N−1` checks include 37 prior Work and unchanged graph snapshots (`test:integration:lattice-index-work`). The parameter fixture needs 769 output bytes, 3,633 staged bytes and 10 condition atoms; 257 retained caller bytes raise the staged boundary to 3,890, each with a literal refusal twin (`test:integration:lattice-index-capacities`). The read-only wrapper publishes no graph nodes, retains spent Work, and changes no default or existing path cost (`rule:cas:lattice-index-domains`).
 
 **Theorem (Finite affine lattice floor cover)** · `thm:cas:decision-lattice-floor-cover`
 
@@ -1750,11 +1750,11 @@ The ordinary portable witness retains the original context, basis, offset, order
 
 **Example (Composition and replay costs for lattice ranges)** · `ex:cas:lattice-cover-range-costs`
 
-With basis and scalar prerequisites already retained, the identity-basis `ℤ^2` cover costs 123,740 Work with a 2,332-byte witness; fresh inspection costs 2,332 Work. The signed-box cover costs 195,240 Work with 3,664 bytes and 3,664 replay Work. The one-coordinate parameter/count intersection costs 154,306 Work with 3,005 bytes and 3,005 replay Work (`test:integration:lattice-cover-costs`). Replay rechecks the determinant, both inverse identities and scalar floor lemmas inside the prepaid phase, so the fresh entry costs equal witness bytes (`rule:cas:lattice-cover-replay`).
+With basis and scalar prerequisites already retained, the identity-basis `ℤ^2` cover costs 123,748 Work with a 2,332-byte witness; fresh inspection costs 2,332 Work. The signed-box cover costs 195,204 Work with 3,664 bytes and 3,664 replay Work. The one-coordinate parameter/count intersection costs 154,260 Work with 3,005 bytes and 3,005 replay Work (`test:integration:lattice-cover-costs`). Replay rechecks the determinant, both inverse identities and scalar floor lemmas inside the prepaid phase, so the fresh entry costs equal witness bytes (`rule:cas:lattice-cover-replay`).
 
 **Example (Composition and replay costs for affine fixtures)** · `ex:cas:lattice-cover-affine-costs`
 
-The translated determinant-one two-dimensional cover costs 150,191 Work with a 2,910-byte witness and 2,910 fresh replay Work; the translated negative-determinant skew cover costs 157,515 Work with 3,110 bytes and 3,110 replay Work. The exact `2π` phase cover with offset `π` and the parameter/count range costs 183,140 Work with 3,577 bytes and 3,577 replay Work (`test:integration:lattice-cover-costs`). These are finite composition costs after the separately measured basis and range prerequisites; the six fixtures use unchanged defaults, and their measured range does not establish asymptotic dimension scaling (`ex:cas:lattice-basis-costs`), (`ex:cas:lattice-index-costs`), (`rule:cas:lattice-cover`).
+The translated determinant-one two-dimensional cover costs 150,187 Work with a 2,910-byte witness and 2,910 fresh replay Work; the translated negative-determinant skew cover costs 157,513 Work with 3,110 bytes and 3,110 replay Work. The exact `2π` phase cover with offset `π` and the parameter/count range costs 183,074 Work with 3,577 bytes and 3,577 replay Work (`test:integration:lattice-cover-costs`). These are finite composition costs after the separately measured basis and range prerequisites; the six fixtures use unchanged defaults, and their measured range does not establish asymptotic dimension scaling (`ex:cas:lattice-basis-costs`), (`ex:cas:lattice-index-costs`), (`rule:cas:lattice-cover`).
 
 **Rule (Affine cover resource refusal)** · `rule:cas:lattice-cover-capacity`
 

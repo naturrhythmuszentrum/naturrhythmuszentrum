@@ -341,7 +341,7 @@ A separate finite partition checker reconstructs globally total rational affine 
 
 **Example (Finite partition lifecycle costs)** · `ex:nrz:decision-partition-costs`
 
-The finite partition admission fixtures cost 165,692 Work and 77,288 staged bytes for five integer cells, 17,140 and 52,332 for sign, and 48,944 and 67,112 for the seven phase charts. Their returned contracts retain 524, 192 and 256 logical bytes; added graph bytes and cache calls are zero. Contract reuse together with a fresh cut costs 23,132, 5,388 and 10,420 Work and 58,076, 47,920 and 55,248 staged bytes respectively. These are costs of the prerequisite checker (`rule:nrz:decision-partition-implementation`), excluding certified introduction and portable proof. Literal N/N−1 tests cover admission Work, staging, output and exact cell counts; reuse and cumulative ledgers retain spent Work on atomic refusal.
+The finite partition admission fixtures cost 160,532 Work and 77,288 staged bytes for five integer cells, 17,073 and 52,332 for sign, and 46,833 and 67,112 for the seven phase charts. Their returned contracts retain 524, 192 and 256 logical bytes; added graph bytes and cache calls are zero. Contract reuse together with a fresh cut costs 22,757, 5,392 and 10,374 Work and 58,076, 47,920 and 55,248 staged bytes respectively. These are costs of the prerequisite checker (`rule:nrz:decision-partition-implementation`), excluding certified introduction and portable proof. Literal N/N−1 tests cover admission Work, staging, output and exact cell counts; reuse and cumulative ledgers retain spent Work on atomic refusal.
 
 **Example (Rational arithmetic cost floor)** · `ex:nrz:decision-replay-cost-floor`
 
@@ -385,7 +385,7 @@ The closed `decision.membership-nonzero` schema proves nonzero for the identical
 
 **Example (Measured Integer floor frame boundary)** · `ex:nrz:decision-integer-frame-boundary`
 
-The explicit q:Real,n:Integer relation `n <= q < n+1` admits an Integer result under the declared-sort contract (`rule:nrz:cas-piecewise-integer-results`). Declaring nonnegative n costs 15,315 Work and its finite native association/case costs 6,925 Work; declaring `[0,5)` costs 17,527 and its case costs 7,561 Work. Each admitted association/case adds 965 graph bytes. Complete partition checking refuses the mixed relation as unsupported after 530 or 1,390 Work; ordinary selection reaches the exact-region pending obligation after 646,328 or 701,891 Work. These measurements establish the syntax boundary and do not discharge the projected floor cover in (`rule:nrz:decision-option-ranges`).
+The explicit q:Real,n:Integer relation `n <= q < n+1` admits an Integer result under the declared-sort contract (`rule:nrz:cas-piecewise-integer-results`). Declaring nonnegative n costs 15,315 Work and its finite native association/case costs 6,925 Work; declaring `[0,5)` costs 17,527 and its case costs 7,561 Work. Each admitted association/case adds 965 graph bytes. Complete partition checking refuses the mixed relation as unsupported after 364 or 1,164 Work; ordinary selection reaches the exact-region pending obligation after 646,328 or 701,891 Work. These measurements establish the syntax boundary and do not discharge the projected floor cover in (`rule:nrz:decision-option-ranges`).
 
 **Requirement (Remaining Integer family and capacity checks)** · `req:nrz:decision-integer-family-remaining`
 

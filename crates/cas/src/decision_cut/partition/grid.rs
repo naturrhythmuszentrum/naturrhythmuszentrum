@@ -215,7 +215,7 @@ fn boolean(
 ) -> Result<bool, Fault> {
     let mut result = conjunction;
     for id in arguments {
-        budget.work(size(truth.len(), AT)?.saturating_add(1), AT)?;
+        budget.work(1, AT)?;
         let value = get(truth, *id)?;
         result = if conjunction {
             result && value

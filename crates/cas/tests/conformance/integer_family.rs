@@ -211,8 +211,8 @@ impl Frame {
 #[test]
 fn integer_case_family_boundary() -> TestResult {
     for (bounded, declaration, admission, partition, selection) in [
-        (false, 15_315, 6_925, 530, 653_594),
-        (true, 17_527, 7_561, 1_390, 710_224),
+        (false, 15_315, 6_925, 364, 653_594),
+        (true, 17_527, 7_561, 1_164, 710_224),
     ] {
         let mut frame = Frame::new()?;
         let (region, [coordinate, value]) = frame.relation(bounded)?;
@@ -272,7 +272,7 @@ fn mixed_cut(bounded: bool) -> TestResult<(Frame, nrz_cas::decision::CaseCut)> {
 /// ´test:integration:integer-coordinate-cut-boundaries´
 #[test]
 fn integer_coordinate_cut_boundaries() -> TestResult {
-    let measured = [(21_214, 59_680), (27_574, 61_500), (39_686, 74_532)];
+    let measured = [(21_006, 59_680), (27_300, 61_500), (39_266, 74_532)];
     for ((_, frame, cut), (work, staged)) in cut_fixtures()?.into_iter().zip(measured) {
         let before = frame.cas.counts();
         let mut budget = ledger()?;

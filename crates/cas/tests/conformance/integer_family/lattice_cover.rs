@@ -262,12 +262,12 @@ fn lattice_cover_missing_premises() -> TestResult {
 
 /// Kind, composition Work, witness bytes, added graph bytes and fresh inspection Work.
 const COSTS: [(u32, u64, usize, u64, u64); 6] = [
-    (0, 123_740, 2_332, 2_251, 2_332), // Identity basis, unrestricted Z².
-    (1, 195_240, 3_664, 2_487, 3_664), // Identity basis, signed Integer box.
-    (2, 154_306, 3_005, 2_135, 3_005), // Identity basis, parameter/count intersection.
-    (3, 150_191, 2_910, 2_251, 2_910), // Translated determinant-one basis.
-    (4, 157_515, 3_110, 2_251, 3_110), // Translated negative-determinant skew basis.
-    (5, 183_140, 3_577, 2_266, 3_577), // Exact 2Pi phase, Pi offset, parameter range.
+    (0, 123_748, 2_332, 2_251, 2_332), // Identity basis, unrestricted Z².
+    (1, 195_204, 3_664, 2_487, 3_664), // Identity basis, signed Integer box.
+    (2, 154_260, 3_005, 2_135, 3_005), // Identity basis, parameter/count intersection.
+    (3, 150_187, 2_910, 2_251, 2_910), // Translated determinant-one basis.
+    (4, 157_513, 3_110, 2_251, 3_110), // Translated negative-determinant skew basis.
+    (5, 183_074, 3_577, 2_266, 3_577), // Exact 2Pi phase, Pi offset, parameter range.
 ];
 
 /// Measured finite composition and fresh replay costs name every fixture and preserve all old pins.

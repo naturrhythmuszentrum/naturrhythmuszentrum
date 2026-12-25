@@ -557,7 +557,7 @@ fn boundary(
 /// ´test:integration:lattice-index-work´
 #[test]
 fn lattice_index_work() -> TestResult {
-    for (kind, needed) in [(0, 1_356), (1, 1_425), (2, 921)] {
+    for (kind, needed) in [(0, 1_364), (1, 1_389), (2, 875)] {
         let source = fixture(kind, 2, false, false)?;
         assert!(boundary(&source, BudgetKind::Work, needed, 0, 0)?);
         assert!(!boundary(&source, BudgetKind::Work, needed - 1, 0, 0)?);

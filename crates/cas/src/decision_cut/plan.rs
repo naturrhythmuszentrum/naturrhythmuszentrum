@@ -23,7 +23,7 @@ pub(crate) fn order(
     let mut seen = BTreeSet::new();
     let mut result = Vec::new();
     while let Some((id, expanded)) = pending.pop() {
-        budget.work(size(seen.len(), AT)?.saturating_add(1), AT)?;
+        budget.work(3, AT)?;
         if seen.contains(&id) {
             continue;
         }
@@ -107,4 +107,24 @@ fn copy(
         .map_err(|_| Fault::allocation(AT))?;
     target.extend_from_slice(source);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::order;
+    use crate::budget::{Budget, Limits};
+    use crate::graph::Cas;
+    use crate::testing::common::TestResult;
+
+    /// An empty request reaches no identity probe and keeps prior Work.
+    /// ´test:unit:decision-cut-empty-plan-work´
+    #[test]
+    fn decision_cut_empty_plan_work() -> TestResult {
+        let cas = Cas::new(Limits::default())?;
+        let mut budget = Budget::new(Limits::default())?;
+        budget.work(7, super::AT)?;
+        assert_eq!(order(&cas, &[], &mut budget)?, Vec::new());
+        assert_eq!(budget.usage().work, 7);
+        Ok(())
+    }
 }

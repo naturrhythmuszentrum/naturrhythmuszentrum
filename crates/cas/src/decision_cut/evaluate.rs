@@ -221,7 +221,7 @@ fn boolean(
 ) -> Result<Truth, Fault> {
     let mut result = if conjunction { Truth::All } else { Truth::None };
     for id in arguments {
-        budget.work(size(values.len(), AT)?.saturating_add(1), AT)?;
+        budget.work(1, AT)?;
         let operand = truth(values, *id)?;
         result = if conjunction {
             result.and(operand)

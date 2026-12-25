@@ -330,9 +330,9 @@ fn decision_cut_read_only_lifecycle() -> TestResult {
 
 /// Literal first measurements for each cut under unchanged component and arithmetic ceilings.
 const CUT_COSTS: [(Example, u64, u64); 3] = [
-    (Example::Integer, 11_670, 51_736),
-    (Example::Sign, 4_721, 47_728),
-    (Example::Phase, 9_356, 54_992),
+    (Example::Integer, 11_589, 51_736),
+    (Example::Sign, 4_725, 47_728),
+    (Example::Phase, 9_310, 54_992),
 ];
 
 fn cut_attempt(

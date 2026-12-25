@@ -492,9 +492,9 @@ fn decision_partition_no_membership_authority() -> TestResult {
 
 /// Literal measurements distinguish full admission from authenticated reuse plus a new cut.
 const PARTITION_COSTS: [(Example, u64, u64, u64, u64, u64, u64); 3] = [
-    (Example::Integer, 165_692, 77_288, 524, 13, 23_132, 58_076),
-    (Example::Sign, 17_140, 52_332, 192, 3, 5_388, 47_920),
-    (Example::Phase, 48_944, 67_112, 256, 9, 10_420, 55_248),
+    (Example::Integer, 160_532, 77_288, 524, 13, 22_757, 58_076),
+    (Example::Sign, 17_073, 52_332, 192, 3, 5_392, 47_920),
+    (Example::Phase, 46_833, 67_112, 256, 9, 10_374, 55_248),
 ];
 
 fn allowance(kind: BudgetKind, needed: u64) -> Limits {
