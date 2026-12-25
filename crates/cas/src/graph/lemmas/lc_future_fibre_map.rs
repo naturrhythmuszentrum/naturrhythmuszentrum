@@ -146,9 +146,12 @@ impl Cas {
         if child_context != &question.context {
             return Err(invalid());
         }
-        let question_count = question.handles().count();
+        let question_work =
+            crate::enclosure::lc_future_fibre_map::relation::question_work_handles(&question, AT)?;
+        let question_count =
+            usize::try_from(question_work).map_err(|_| Fault::capacity(BudgetKind::Edges, AT))?;
         let count = question_count
-            .checked_add(relation.max_handle_count())
+            .checked_add(relation.max_handle_count()?)
             .and_then(|n| n.checked_add(authorities.len()))
             .and_then(|n| n.checked_add(1))
             .ok_or_else(invalid)?;
@@ -169,7 +172,13 @@ impl Cas {
             bytes.saturating_add(scratch).saturating_add(key_bytes),
             AT,
         )?;
-        budget.work(bytes.saturating_add(count as u64), AT)?;
+        let work = question_work
+            .checked_add(relation.work_slots()?)
+            .and_then(|value| value.checked_add(u64::try_from(authorities.len()).ok()?))
+            .and_then(|value| value.checked_add(u64::try_from(wire.len()).ok()?))
+            .and_then(|value| value.checked_add(1))
+            .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
+        budget.work(work, AT)?;
         let mut key = Vec::new();
         key.try_reserve_exact(wire.len().saturating_add(2))
             .map_err(|_| Fault::allocation(AT))?;

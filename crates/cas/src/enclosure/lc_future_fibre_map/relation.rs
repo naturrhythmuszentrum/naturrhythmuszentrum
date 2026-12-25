@@ -103,7 +103,86 @@ const fn fibre_bytes(value: &Fibre) -> u64 {
         .saturating_add(vector_bytes(&value.physical_phase))
 }
 
+/// Checked question-handle occurrences without an iterator or allocated capacity.
+pub(crate) fn question_work_handles(
+    question: &crate::enclosure::lc_joint::Question,
+    at: crate::Location,
+) -> Result<u64, Fault> {
+    [
+        question.variables.len(),
+        question.constraints.len(),
+        question.predicates.len(),
+        question.denominators.len(),
+        question.queries.len(),
+    ]
+    .into_iter()
+    .try_fold(
+        1_u64
+            + u64::from(question.solve_problem.is_some())
+            + u64::from(question.solve_domain.is_some()),
+        |sum, len| {
+            sum.checked_add(u64::try_from(len).map_err(|_| Fault::capacity(BudgetKind::Work, at))?)
+                .ok_or_else(|| Fault::capacity(BudgetKind::Work, at))
+        },
+    )
+}
+
 impl Relation {
+    /// Logical field slots of this checked relation, including repeated entries.
+    pub(crate) fn work_slots(&self) -> Result<u64, Fault> {
+        fn length(len: usize) -> Result<u64, Fault> {
+            u64::try_from(len).map_err(|_| Fault::capacity(BudgetKind::Work, super::AT))
+        }
+        fn sum(parts: impl IntoIterator<Item = u64>) -> Result<u64, Fault> {
+            parts.into_iter().try_fold(0_u64, |total, part| {
+                total
+                    .checked_add(part)
+                    .ok_or_else(|| Fault::capacity(BudgetKind::Work, super::AT))
+            })
+        }
+        fn product(count: usize, factor: u64) -> Result<u64, Fault> {
+            length(count)?
+                .checked_mul(factor)
+                .ok_or_else(|| Fault::capacity(BudgetKind::Work, super::AT))
+        }
+        fn fibre(value: &Fibre) -> Result<u64, Fault> {
+            sum([
+                length(value.coordinates.len())?,
+                product(value.occurrences.len(), 4)?,
+                length(value.phase.len())?,
+                length(value.physical_phase.len())?,
+                2,
+            ])
+        }
+        let original = fibre(&self.original)?;
+        let bound = sum([
+            length(self.bound.roles.len())?,
+            product(self.bound.occurrences.len(), 2)?,
+            length(self.bound.residual_constraints.len())?,
+        ])?;
+        let child = sum([
+            fibre(&self.child.original)?,
+            length(self.child.variables.len())?,
+            product(self.child.occurrences.len(), 4)?,
+            2,
+        ])?;
+        let map = sum([
+            length(self.map.forward.len())?,
+            length(self.map.lifting.len())?,
+            length(self.map.denominators.len())?,
+        ])?;
+        let frame = if let Some(frame) = &self.frame {
+            sum([
+                8,
+                product(frame.original.observations.len(), 3)?,
+                length(frame.child.errors.len())?,
+            ])?
+        } else {
+            0
+        };
+        sum([7, original, bound, child, map, frame])
+    }
+
     /// Exact guarded original cell proved by this relation.
     pub(crate) const fn cell(&self) -> &Handle {
         &self.cell
@@ -115,26 +194,51 @@ impl Relation {
     }
 
     /// Request-derived ceiling for directly retained graph references.
-    pub(crate) fn max_handle_count(&self) -> usize {
-        const fn fibre_count(value: &Fibre) -> usize {
-            value.coordinates.len()
-                + value.occurrences.len() * 2
-                + value.phase.len()
-                + value.physical_phase.len()
-                + 2
+    pub(crate) fn max_handle_count(&self) -> Result<usize, Fault> {
+        fn sum(parts: impl IntoIterator<Item = usize>) -> Result<usize, Fault> {
+            parts.into_iter().try_fold(0_usize, |total, part| {
+                total
+                    .checked_add(part)
+                    .ok_or_else(|| Fault::capacity(BudgetKind::Edges, super::AT))
+            })
         }
-        let frame_count = self.frame.as_ref().map_or(0, |frame| {
-            1 + 4 + frame.original.observations.len() * 3 + 3 + frame.child.errors.len()
-        });
-        3 + fibre_count(&self.original)
-            + fibre_count(&self.child.original)
-            + self.child.variables.len()
-            + self.child.occurrences.len() * 2
-            + 2
-            + self.map.forward.len()
-            + self.map.lifting.len()
-            + self.map.denominators.len()
-            + frame_count
+        fn double(count: usize) -> Result<usize, Fault> {
+            count
+                .checked_mul(2)
+                .ok_or_else(|| Fault::capacity(BudgetKind::Edges, super::AT))
+        }
+        fn fibre_count(value: &Fibre) -> Result<usize, Fault> {
+            sum([
+                value.coordinates.len(),
+                double(value.occurrences.len())?,
+                value.phase.len(),
+                value.physical_phase.len(),
+                2,
+            ])
+        }
+        let frame_count = if let Some(frame) = &self.frame {
+            let observations = frame
+                .original
+                .observations
+                .len()
+                .checked_mul(3)
+                .ok_or_else(|| Fault::capacity(BudgetKind::Edges, super::AT))?;
+            sum([8, observations, frame.child.errors.len()])?
+        } else {
+            0
+        };
+        sum([
+            3,
+            fibre_count(&self.original)?,
+            fibre_count(&self.child.original)?,
+            self.child.variables.len(),
+            double(self.child.occurrences.len())?,
+            2,
+            self.map.forward.len(),
+            self.map.lifting.len(),
+            self.map.denominators.len(),
+            frame_count,
+        ])
     }
 
     /// Traverse only directly retained graph references in stable field order.
@@ -237,7 +341,11 @@ impl Relation {
             bytes.saturating_mul(2),
             super::AT,
         )?;
-        budget.work(bytes.saturating_add(2), super::AT)?;
+        let work = lifting
+            .work_slots()?
+            .checked_add(2)
+            .ok_or_else(|| Fault::capacity(BudgetKind::Work, super::AT))?;
+        budget.work(work, super::AT)?;
         let mut candidate = lifting.clone();
         candidate.direction = Conclusion::Forward;
         if &candidate != self {

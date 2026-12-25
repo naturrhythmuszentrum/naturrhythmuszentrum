@@ -2589,6 +2589,22 @@ fn check_affine_child_coordinates(
     Ok(())
 }
 
+/// Copy the single rate denominator after concrete storage admission.
+fn copy_denominator(rate: &Handle, budget: &mut Budget) -> Result<Vec<Handle>, Fault> {
+    budget.check(
+        BudgetKind::StagedPayloadBytes,
+        size_of::<Handle>() as u64,
+        AT,
+    )?;
+    budget.work(3, AT)?;
+    let mut denominators = Vec::new();
+    denominators
+        .try_reserve_exact(1)
+        .map_err(|_| Fault::allocation(AT))?;
+    denominators.push(rate.clone());
+    Ok(denominators)
+}
+
 /// Build only the closed z, gamma and w map bodies. Their stored syntax is a
 /// proposal until the positive-rate and scoped implication checker proves it.
 pub(super) fn affine_map_bodies(
@@ -2675,17 +2691,7 @@ pub(super) fn affine_map_bodies(
     for observation in &original.observations {
         forward.push(observation.turn.clone());
     }
-    budget.check(
-        BudgetKind::StagedPayloadBytes,
-        size_of::<Handle>() as u64,
-        AT,
-    )?;
-    budget.work(size_of::<Handle>() as u64 + 2, AT)?;
-    let mut denominators = Vec::new();
-    denominators
-        .try_reserve_exact(1)
-        .map_err(|_| Fault::allocation(AT))?;
-    denominators.push(original.rate.clone());
+    let denominators = copy_denominator(&original.rate, budget)?;
     Ok(MapBodies {
         lifting,
         forward,
@@ -5126,6 +5132,13 @@ mod tests {
         reason = "the cumulative Work and byte twins share one fresh fixture"
     )]
     fn bridge_route_work_and_storage() -> TestResult {
+        fn spare<T>(values: &mut Vec<T>) {
+            let old = std::mem::take(values);
+            let mut expanded = Vec::with_capacity(old.len() + 32);
+            expanded.extend(old);
+            assert!(expanded.capacity() > expanded.len());
+            *values = expanded;
+        }
         let TimingBridgeCase {
             mut cas,
             coordinates,
@@ -5164,9 +5177,119 @@ mod tests {
         )?;
         let work = measured.usage().work;
         let storage = cas.lc_future_fibre_map_bytes(result.judgment(), &mut budget()?)?;
-        assert_eq!(work, 524_544);
+        assert_eq!(work, 520_144);
         assert_eq!(storage, 20_757);
         assert_eq!(before_storage, 12_614);
+        // Keep the logical tariff fixed while the same checked record has
+        // excess capacity in every directly retained vector.
+        let tight_question = question.clone();
+        let (_, borrowed_relation) = result.claim(&cas, &mut budget()?)?;
+        let tight_relation = borrowed_relation.clone();
+        let mut spare_question = tight_question.clone();
+        for values in [
+            &mut spare_question.variables,
+            &mut spare_question.constraints,
+            &mut spare_question.predicates,
+            &mut spare_question.denominators,
+            &mut spare_question.queries,
+        ] {
+            spare(values);
+        }
+        let mut spare_relation = tight_relation.clone();
+        spare(&mut spare_relation.original.coordinates);
+        spare(&mut spare_relation.original.occurrences);
+        spare(&mut spare_relation.original.phase);
+        spare(&mut spare_relation.original.physical_phase);
+        spare(&mut spare_relation.bound.roles);
+        spare(&mut spare_relation.bound.occurrences);
+        spare(&mut spare_relation.bound.residual_constraints);
+        spare(&mut spare_relation.child.original.coordinates);
+        spare(&mut spare_relation.child.original.occurrences);
+        spare(&mut spare_relation.child.original.phase);
+        spare(&mut spare_relation.child.original.physical_phase);
+        spare(&mut spare_relation.child.variables);
+        spare(&mut spare_relation.child.occurrences);
+        spare(&mut spare_relation.map.forward);
+        spare(&mut spare_relation.map.lifting);
+        spare(&mut spare_relation.map.denominators);
+        if let Some(frame) = &mut spare_relation.frame {
+            spare(&mut frame.original.observations);
+            spare(&mut frame.child.errors);
+        }
+        assert_eq!(
+            relation::question_work_handles(&tight_question, AT)?,
+            relation::question_work_handles(&spare_question, AT)?
+        );
+        assert_eq!(tight_relation.work_slots()?, spare_relation.work_slots()?);
+        assert!(spare_question.heap_bytes() > tight_question.heap_bytes());
+        assert!(
+            spare_relation.retained_bytes(&mut budget()?)?
+                > tight_relation.retained_bytes(&mut budget()?)?
+        );
+        let wire = result.certificate(&cas, &mut budget()?)?;
+        let mut tight_budget = budget()?;
+        cas.retain_lc_future_fibre_map(
+            tight_question.clone(),
+            tight_relation.clone(),
+            &checked,
+            &[],
+            &wire,
+            &mut tight_budget,
+        )?;
+        let mut spare_budget = budget()?;
+        cas.retain_lc_future_fibre_map(
+            spare_question.clone(),
+            spare_relation.clone(),
+            &checked,
+            &[],
+            &wire,
+            &mut spare_budget,
+        )?;
+        assert_eq!(tight_budget.usage().work, spare_budget.usage().work);
+        let mut short_storage = Budget::new(Limits {
+            staged_payload_bytes: tight_relation.retained_bytes(&mut budget()?)?,
+            ..Limits::blind_cubic()
+        })?;
+        assert!(
+            cas.retain_lc_future_fibre_map(
+                spare_question.clone(),
+                spare_relation.clone(),
+                &checked,
+                &[],
+                &wire,
+                &mut short_storage,
+            )
+            .is_err_and(|fault| matches!(
+                fault.kind,
+                crate::FaultKind::Exhausted {
+                    budget: BudgetKind::StagedPayloadBytes,
+                    ..
+                }
+            ))
+        );
+        let mut short_tight = Budget::new(Limits {
+            work: tight_budget.usage().work - 1,
+            ..Limits::blind_cubic()
+        })?;
+        let mut short_spare = Budget::new(Limits {
+            work: tight_budget.usage().work - 1,
+            ..Limits::blind_cubic()
+        })?;
+        for (question, relation, budget) in [
+            (tight_question, tight_relation, &mut short_tight),
+            (spare_question, spare_relation, &mut short_spare),
+        ] {
+            assert!(
+                cas.retain_lc_future_fibre_map(question, relation, &checked, &[], &wire, budget,)
+                    .is_err_and(|fault| matches!(
+                        fault.kind,
+                        crate::FaultKind::Exhausted {
+                            budget: BudgetKind::Work,
+                            ..
+                        }
+                    ))
+            );
+        }
         let TimingBridgeCase {
             mut cas,
             coordinates,
@@ -5214,8 +5337,8 @@ mod tests {
             crate::FaultKind::Exhausted {
                 reason: crate::error::Exhaustion::Limit,
                 budget: BudgetKind::Work,
-                limit: 524_543,
-                needed: 524_544,
+                limit: 520_143,
+                needed: 520_144,
             }
         ));
         assert!(short.usage().work > 0);
@@ -5554,7 +5677,7 @@ mod tests {
             &bytes,
             &mut replay_budget,
         )?;
-        assert_eq!(replay_budget.usage().work, 541_688);
+        assert_eq!(replay_budget.usage().work, 537_288);
         assert_eq!(
             imported.claim(&cas, &mut budget()?)?.1.direction(),
             relation::Conclusion::Forward
@@ -5659,7 +5782,7 @@ mod tests {
         };
         let before = cas.lc_future_fibre_map_prior_bytes();
         let mut short_replay = Budget::new(Limits {
-            work: 541_687,
+            work: 537_287,
             ..Limits::blind_cubic()
         })?;
         let fault = cas
@@ -5677,8 +5800,8 @@ mod tests {
                 fault.kind,
                 crate::FaultKind::Exhausted {
                     budget: BudgetKind::Work,
-                    limit: 541_687,
-                    needed: 541_688,
+                    limit: 537_287,
+                    needed: 537_288,
                     ..
                 }
             ),
@@ -6013,6 +6136,73 @@ mod tests {
             &[],
             &mut budget()?,
         )?;
+        let (_, retained_relation) = receipt.claim(&cas, &mut budget()?)?;
+        let tight_relation = retained_relation.clone();
+        let mut spare_relation = tight_relation.clone();
+        let spare_frame = spare_relation.frame.as_mut().ok_or("retained frame")?;
+        let observations = std::mem::take(&mut spare_frame.original.observations);
+        let mut larger_observations = Vec::with_capacity(observations.len() + 32);
+        larger_observations.extend(observations);
+        spare_frame.original.observations = larger_observations;
+        let errors = std::mem::take(&mut spare_frame.child.errors);
+        let mut larger_errors = Vec::with_capacity(errors.len() + 32);
+        larger_errors.extend(errors);
+        spare_frame.child.errors = larger_errors;
+        assert_eq!(tight_relation.work_slots()?, spare_relation.work_slots()?);
+        assert!(
+            spare_relation.retained_bytes(&mut budget()?)?
+                > tight_relation.retained_bytes(&mut budget()?)?
+        );
+        let wire = receipt.certificate(&cas, &mut budget()?)?;
+        let mut tight_work = budget()?;
+        cas.retain_lc_future_fibre_map(
+            question.clone(),
+            tight_relation.clone(),
+            &checked,
+            &[],
+            &wire,
+            &mut tight_work,
+        )?;
+        let mut spare_work = budget()?;
+        cas.retain_lc_future_fibre_map(
+            question.clone(),
+            spare_relation.clone(),
+            &checked,
+            &[],
+            &wire,
+            &mut spare_work,
+        )?;
+        assert_eq!(tight_work.usage().work, spare_work.usage().work);
+        let mut short_tight = Budget::new(Limits {
+            work: tight_work.usage().work - 1,
+            ..Limits::blind_cubic()
+        })?;
+        let mut short_spare = Budget::new(Limits {
+            work: tight_work.usage().work - 1,
+            ..Limits::blind_cubic()
+        })?;
+        for (relation, budget) in [
+            (tight_relation, &mut short_tight),
+            (spare_relation, &mut short_spare),
+        ] {
+            assert!(
+                cas.retain_lc_future_fibre_map(
+                    question.clone(),
+                    relation,
+                    &checked,
+                    &[],
+                    &wire,
+                    budget,
+                )
+                .is_err_and(|fault| matches!(
+                    fault.kind,
+                    crate::FaultKind::Exhausted {
+                        budget: BudgetKind::Work,
+                        ..
+                    }
+                ))
+            );
+        }
         assert_eq!(
             receipt.claim(&cas, &mut budget()?)?.1.direction(),
             relation::Conclusion::Forward
@@ -7749,9 +7939,9 @@ mod tests {
             let again = cas.construct_lc_future_union_bridge(&proposal, &mut measured)?;
             let exact_work = measured.usage().work;
             let (work_pin, output_pin, staged_pin) = if index == 0 {
-                (951_448_u64, 28_537_u64, 105_051_u64)
+                (947_146_u64, 28_537_u64, 105_051_u64)
             } else {
-                (988_823_u64, 28_921_u64, 207_811_u64)
+                (984_521_u64, 28_921_u64, 207_811_u64)
             };
             assert_eq!(again.judgment(), forward.judgment());
             assert_eq!(exact_work, work_pin);
@@ -8906,10 +9096,10 @@ mod tests {
             &isomorphism_bytes,
             &mut replay_budget,
         )?;
-        assert_eq!(replay_budget.usage().work, 1_536_007);
+        assert_eq!(replay_budget.usage().work, 1_520_507);
         assert_eq!(imported_isomorphism.judgment(), isomorphism.judgment());
         let mut short_replay = Budget::new(Limits {
-            work: 1_536_006,
+            work: 1_520_506,
             ..Limits::blind_cubic()
         })?;
         let fault = cas
@@ -8929,8 +9119,8 @@ mod tests {
                 fault.kind,
                 crate::FaultKind::Exhausted {
                     budget: BudgetKind::Work,
-                    limit: 1_536_006,
-                    needed: 1_536_007,
+                    limit: 1_520_506,
+                    needed: 1_520_507,
                     ..
                 }
             ),
@@ -9129,6 +9319,37 @@ mod tests {
             bind_original(&cas, &question, &fibre, &roles, &positions, &mut budget()?)
                 .is_err_and(|fault| fault.kind
                     == crate::FaultKind::Invalid(InvalidCode::UnsupportedCertificate))
+        );
+        Ok(())
+    }
+
+    /// ´test:unit:lc-future-bridge-clock-denominator-work´
+    #[test]
+    fn clock_denominator_work() -> TestResult {
+        let (_, _, coords, _, _) = fixture()?;
+        let mut exact = Budget::new(Limits {
+            work: 3,
+            ..Limits::blind_cubic()
+        })?;
+        assert_eq!(
+            copy_denominator(&coords.rate, &mut exact)?,
+            vec![coords.rate.clone()]
+        );
+        assert_eq!(exact.usage().work, 3);
+        let mut short = Budget::new(Limits {
+            work: 2,
+            ..Limits::blind_cubic()
+        })?;
+        assert!(
+            copy_denominator(&coords.rate, &mut short).is_err_and(|fault| matches!(
+                fault.kind,
+                crate::FaultKind::Exhausted {
+                    budget: BudgetKind::Work,
+                    limit: 2,
+                    needed: 3,
+                    ..
+                }
+            ))
         );
         Ok(())
     }

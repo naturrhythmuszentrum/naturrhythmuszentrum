@@ -723,9 +723,9 @@ fn prepare_union(cas: &mut Cas) -> TestResult<PreparedUnion> {
             ..empty
         };
         let (forward_work, forward_staged, forward_output) = if index == 0 {
-            (898_882, 98_470, 41_147)
+            (894_580, 98_470, 41_147)
         } else {
-            (936_257, 169_135, 108_843)
+            (931_955, 169_135, 108_843)
         };
         let forward = publish_bridge(cas, &proposal, forward_work, forward_staged, forward_output)?;
         bridges.push(forward);
@@ -806,9 +806,9 @@ fn prepare_union(cas: &mut Cas) -> TestResult<PreparedUnion> {
             ..empty
         };
         let (lifting_work, lifting_staged, lifting_output) = if index == 0 {
-            (1_019_546, 110_342, 65_664)
+            (1_015_244, 110_342, 65_664)
         } else {
-            (1_021_760, 215_474, 133_553)
+            (1_017_458, 215_474, 133_553)
         };
         let lifting = publish_bridge(
             cas,
@@ -1132,7 +1132,7 @@ fn external_clipped_union_constructs_and_replays() -> TestResult {
         })
     ));
     let mut work_short = Budget::new(Limits {
-        work: 20_362_372,
+        work: 20_353_768,
         ..Limits::blind_cubic()
     })?;
     work_short.work(17, nrz_cas::Location::new("prior external union"))?;
@@ -1174,14 +1174,14 @@ fn external_clipped_union_constructs_and_replays() -> TestResult {
         assert!(short.usage().work >= 17);
     }
     let mut exact = Budget::new(Limits {
-        work: 20_362_373,
+        work: 20_353_769,
         staged_payload_bytes: 1_255_409,
         output_bytes: 281_113,
         ..Limits::blind_cubic()
     })?;
     exact.work(17, nrz_cas::Location::new("prior external union"))?;
     let receipt = sender.construct_lc_future_union(&request, &mut exact)?;
-    assert_eq!(exact.usage().work, 20_362_373);
+    assert_eq!(exact.usage().work, 20_353_769);
     let wire = receipt.certificate(&sender, &mut budget()?)?;
     let imported = receiver.check_lc_future_union(&independent.expected, &wire, &mut budget()?)?;
     assert_eq!(

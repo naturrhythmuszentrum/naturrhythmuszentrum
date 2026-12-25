@@ -198,7 +198,10 @@ fn retain(
         .saturating_add(size_of::<crate::enclosure::lc_joint::Question>() as u64);
     let copy_bytes = question_bytes;
     budget.check(BudgetKind::StagedPayloadBytes, copy_bytes, AT)?;
-    budget.work(copy_bytes.saturating_add(4), AT)?;
+    let work = relation::question_work_handles(question, AT)?
+        .checked_add(4)
+        .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
+    budget.work(work, AT)?;
     let judgment = cas.retain_lc_future_fibre_map(
         expected.question.clone(),
         relation,
@@ -459,7 +462,10 @@ impl Cas {
             .saturating_add(size_of::<crate::enclosure::lc_joint::Question>() as u64);
         let copy_bytes = question_bytes;
         budget.check(BudgetKind::StagedPayloadBytes, copy_bytes, AT)?;
-        budget.work(copy_bytes.saturating_add(4), AT)?;
+        let work = relation::question_work_handles(expected.question, AT)?
+            .checked_add(4)
+            .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
+        budget.work(work, AT)?;
         let judgment = self.retain_lc_future_fibre_map(
             expected.question.clone(),
             relation,

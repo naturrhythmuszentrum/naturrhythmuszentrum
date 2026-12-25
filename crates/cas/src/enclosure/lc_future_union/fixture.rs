@@ -266,7 +266,7 @@ pub(crate) fn clipped_shared_inventory(
     super::wire::replay_inventory(cas, &proposal.expected, &encoded, &mut replay_budget)?;
     assert_eq!(encoded.len(), 70_160);
     assert_eq!(encode_budget.usage().work, 2_465_654);
-    assert_eq!(replay_budget.usage().work, 18_435_274);
+    assert_eq!(replay_budget.usage().work, 18_426_670);
     if external.is_none() {
         assert_canonical_dependencies(&encoded)?;
     }
@@ -315,7 +315,7 @@ pub(crate) fn clipped_shared_inventory(
             ))
     );
     let mut short_replay = Budget::new(Limits {
-        work: 18_435_273,
+        work: 18_426_669,
         ..Limits::blind_cubic()
     })?;
     assert!(
@@ -546,7 +546,7 @@ pub(crate) fn clipped_shared_inventory(
             (wire, receipt)
         };
         assert!(foreign_receipt.claim(cas, &mut budget()?).is_err());
-        let replay_work = if first_split { 19_375_536 } else { 18_661_847 };
+        let replay_work = if first_split { 19_366_932 } else { 18_653_243 };
         let publication = Cas::lc_future_union_publication_bytes(
             &expected,
             foreign_wire.len(),
@@ -741,7 +741,7 @@ pub(crate) fn clipped_shared_inventory(
             .is_err()
     );
     let mut short_construct = Budget::new(Limits {
-        work: 21_189_636,
+        work: 21_181_032,
         ..Limits::blind_cubic()
     })?;
     short_construct.work(17, super::AT)?;
@@ -779,16 +779,16 @@ pub(crate) fn clipped_shared_inventory(
         assert!(matches!(fault.kind, crate::FaultKind::Exhausted { budget, .. } if budget == kind));
     }
     let mut exact_bytes = Budget::new(Limits {
-        work: 21_189_637,
+        work: 21_181_033,
         staged_payload_bytes: 1_331_831,
         output_bytes: 297_657,
         ..Limits::blind_cubic()
     })?;
     exact_bytes.work(17, super::AT)?;
     let receipt = cas.construct_lc_future_union(&public_request, &mut exact_bytes)?;
-    assert_eq!(exact_bytes.usage().work, 21_189_637);
+    assert_eq!(exact_bytes.usage().work, 21_181_033);
     let mut short_physical_work = Budget::new(Limits {
-        work: 38_407_490,
+        work: 38_398_886,
         ..Limits::blind_cubic()
     })?;
     short_physical_work.work(17, super::AT)?;
@@ -838,7 +838,7 @@ pub(crate) fn clipped_shared_inventory(
     );
     assert!(short_physical_staged.usage().work >= 17);
     let mut physical_budget = Budget::new(Limits {
-        work: 38_407_491,
+        work: 38_398_887,
         staged_payload_bytes: 1_557_593,
         ..Limits::blind_cubic()
     })?;
@@ -856,7 +856,7 @@ pub(crate) fn clipped_shared_inventory(
         )?,
         super::physical::CheckedPhysicalUnionRay::Full,
     );
-    assert_eq!(physical_budget.usage().work, 38_407_491);
+    assert_eq!(physical_budget.usage().work, 38_398_887);
     assert!(
         super::physical::check_physical_union_ray(
             cas,
@@ -1027,7 +1027,7 @@ pub(crate) fn clipped_shared_inventory(
         .is_err()
     );
     let mut short_repeat = Budget::new(Limits {
-        work: 21_189_619,
+        work: 21_181_015,
         ..Limits::blind_cubic()
     })?;
     short_repeat.work(17, super::AT)?;
@@ -1065,14 +1065,14 @@ pub(crate) fn clipped_shared_inventory(
         assert!(matches!(fault.kind, crate::FaultKind::Exhausted { budget, .. } if budget == kind));
     }
     let mut repeat_budget = Budget::new(Limits {
-        work: 21_189_620,
+        work: 21_181_016,
         staged_payload_bytes: 1_487_945,
         output_bytes: 453_771,
         ..Limits::blind_cubic()
     })?;
     repeat_budget.work(17, super::AT)?;
     let public_receipt = cas.construct_lc_future_union(&public_request, &mut repeat_budget)?;
-    assert_eq!(repeat_budget.usage().work, 21_189_620);
+    assert_eq!(repeat_budget.usage().work, 21_181_016);
     assert_eq!(public_receipt.claim(cas, &mut budget()?)?, &expected);
     assert_eq!(
         cas.export_lc_future_union(&public_receipt, &mut budget()?)?,
