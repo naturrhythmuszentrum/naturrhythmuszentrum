@@ -198,7 +198,7 @@ This decision supplies the predicates and the proof asked for in (`proposal:nrz:
 - domain on value, when near ≥ 2^(-1073), `0x0000000000000002`;
 - finite-representation on value, when near ≥ 2^(-1023), `0x0008000000000000`, and far ≤ H;
 - finite-representation on derivative, when near ≥ 2^(-511), `0x2000000000000000`, and far ≤ H;
-- finite-representation on either channel, when the box contains zero.
+- finite-representation on either channel, when the box contains zero;
 - finite-representation on derivative, when near·MAX < 1 or far > MAX, because the value channel refuses first.
 
 It also rejects an enclosure claim in either seed role when near²·MAX < 1 or far > MAX: an outward endpoint is at least the exact magnitude, so no finite one exists, and a fixed seed evaluates the same squared partials.

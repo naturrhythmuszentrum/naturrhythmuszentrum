@@ -662,19 +662,8 @@ fn unary_continued_readings(
                 |value: f64, radius: f64| -> Result<Enclosure<f64>, UnaryPairNumericalError> {
                     let point = Enclosure::new(value, value)
                         .map_err(UnaryPairNumericalError::Derivative)?;
-                    let bound = Enclosure::new(radius, radius)
-                        .map_err(UnaryPairNumericalError::Derivative)?;
-                    let lower = point
-                        .sub(bound, context)
-                        .map_err(UnaryPairNumericalError::Derivative)?
-                        .lower()
-                        .get();
-                    let upper = point
-                        .add(bound, context)
-                        .map_err(UnaryPairNumericalError::Derivative)?
-                        .upper()
-                        .get();
-                    Enclosure::new(lower, upper).map_err(UnaryPairNumericalError::Derivative)
+                    super::outward_box(point, radius, context)
+                        .map_err(UnaryPairNumericalError::Derivative)
                 };
             let twice = Enclosure::new(2.0, 2.0).map_err(UnaryPairNumericalError::Derivative)?;
             let derivative_box = twice
@@ -697,19 +686,8 @@ fn unary_continued_readings(
             let box_for = |radius| -> Result<Enclosure<f64>, UnaryPairNumericalError> {
                 let point = Enclosure::new(derivative, derivative)
                     .map_err(UnaryPairNumericalError::Derivative)?;
-                let bound =
-                    Enclosure::new(radius, radius).map_err(UnaryPairNumericalError::Derivative)?;
-                let lower = point
-                    .sub(bound, context)
-                    .map_err(UnaryPairNumericalError::Derivative)?
-                    .lower()
-                    .get();
-                let upper = point
-                    .add(bound, context)
-                    .map_err(UnaryPairNumericalError::Derivative)?
-                    .upper()
-                    .get();
-                Enclosure::new(lower, upper).map_err(UnaryPairNumericalError::Derivative)
+                super::outward_box(point, radius, context)
+                    .map_err(UnaryPairNumericalError::Derivative)
             };
             let partial = super::reciprocal_partial(whole_box, context)?;
             let nominal_partial = super::reciprocal_partial(nominal_box, context)?;
