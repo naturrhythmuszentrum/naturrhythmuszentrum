@@ -93,6 +93,9 @@ pub(crate) fn check<'a>(
                 }
             }
             for edge in cas.state.graph.edges(index) {
+                if matches!(edge.weight(), Edge::CheckedEvidence) {
+                    continue;
+                }
                 if matches!(value, Vertex::Header(_))
                     && !matches!(edge.weight(), Edge::ParentHeader)
                 {
@@ -125,4 +128,122 @@ pub(crate) fn evidence(
         roots.extend(additional);
     }
     check(cas, &roots, None, budget)
+}
+#[cfg(test)]
+mod evidence_tests {
+    use super::*;
+    use crate::budget::Limits;
+    use crate::domain_model::{AmbientDomain, ContextDraft, HeaderDraft, RegionDraft, RegionExpr};
+    use crate::graph::{Draft, ExpressionDraft, Reference};
+    use crate::model::{Constant, Environment, Operator};
+    use crate::testing::common::TestResult;
+
+    /// A real original whose checked judgment is added after its first walk.
+    fn fixture() -> TestResult<(Cas, Handle, Handle)> {
+        let drafts = [
+            Draft::Header(HeaderDraft::Core(Environment::default())),
+            Draft::Expression(ExpressionDraft {
+                space: None,
+                operator: Operator::Constant(Constant::Pi),
+                sort: Sort::Value(AtomicSort::Scalar(Field::Real)),
+                header: Reference::Local(0),
+                scope: Vec::new(),
+                binding: None,
+                operands: Vec::new(),
+            }),
+            Draft::Region(RegionDraft {
+                header: Reference::Local(0),
+                scope: Vec::new(),
+                ambient: AmbientDomain::Assignments,
+                expression: RegionExpr::Ambient,
+            }),
+            Draft::Context(ContextDraft::Root {
+                header: Reference::Local(0),
+                admissible: Reference::Local(2),
+                assumptions: Vec::new(),
+            }),
+        ];
+        let mut cas = Cas::new(Limits::default())?;
+        let handles = cas.admit(&drafts, &mut Budget::new(Limits::default())?)?;
+        let [_header, original, _region, context]: [Handle; 4] =
+            handles.try_into().map_err(|_| "closure fixture")?;
+        Ok((cas, original, context))
+    }
+
+    /// The minimum accepted structural ceilings ignore later checked evidence.
+    fn boundaries(cas: &Cas, original: &Handle) -> TestResult<Vec<u64>> {
+        let mut result = Vec::new();
+        for kind in 0..2 {
+            let mut accepted = None;
+            for limit in 1..=256_u64 {
+                let mut limits = Limits::default();
+                match kind {
+                    0 => limits.depth = limit,
+                    _ => limits.vertices = limit,
+                }
+                let mut budget = Budget::new(limits)?;
+                if check(cas, [original], None, &mut budget).is_ok() {
+                    accepted = Some(limit);
+                    break;
+                }
+            }
+            result.push(accepted.ok_or("closure boundary")?);
+        }
+        Ok(result)
+    }
+
+    /// Retained checked publication does not enter the real closure.
+    /// ´test:unit:real-closure-excludes-retained-evidence´
+    #[test]
+    fn real_closure_excludes_retained_evidence() -> TestResult {
+        let (mut cas, original, context) = fixture()?;
+        let run = |cas: &Cas| -> TestResult<u64> {
+            let mut budget = Budget::new(Limits::default())?;
+            check(cas, [&original], None, &mut budget)?;
+            Ok(budget.usage().work)
+        };
+        let before = run(&cas)?;
+        let before_limits = boundaries(&cas, &original)?;
+        cas.prepare_constant(&context, &original, &mut Budget::new(Limits::default())?)?;
+        let index = cas
+            .state
+            .index(original.logical_id(), &mut Budget::new(Limits::default())?)?;
+        assert!(
+            cas.state
+                .graph
+                .edges(index)
+                .any(|edge| matches!(edge.weight(), Edge::CheckedEvidence))
+        );
+        let after = run(&cas)?;
+        let after_limits = boundaries(&cas, &original)?;
+        assert_eq!(before, 18);
+        assert_eq!(after, 18);
+        assert_eq!(before_limits, [2, 3]);
+        assert_eq!(after_limits, before_limits);
+        let mut exact = Budget::new(Limits {
+            work: before + 7,
+            ..Limits::default()
+        })?;
+        exact.work(7, AT)?;
+        check(&cas, [&original], None, &mut exact)?;
+        assert_eq!(exact.usage().work, before + 7);
+        let mut short = Budget::new(Limits {
+            work: before + 6,
+            ..Limits::default()
+        })?;
+        short.work(7, AT)?;
+        assert!(matches!(
+            check(&cas, [&original], None, &mut short),
+            Err(fault) if matches!(
+                fault.kind,
+                crate::FaultKind::Exhausted { budget: BudgetKind::Work, .. }
+            )
+        ));
+        assert!(short.usage().work >= 7);
+        let disabled = crate::testing::work_trace::without_observation(|| run(&cas))?;
+        let (enabled, report) = crate::testing::work_trace::observed(1024, || run(&cas));
+        assert_eq!(enabled?, disabled);
+        assert!(report.complete && !report.ledgers.is_empty());
+        Ok(())
+    }
 }
