@@ -3,7 +3,8 @@
 
 use super::CheckedNumericalInput;
 use crate::{
-    AdmissionError, BindingSymbols, LcWaveformBinding, NumericalInputNode, readings::ReadingSource,
+    AdmissionError, BindingSymbols, CheckedDeclarations, LcWaveformBinding, NumericalInputNode,
+    Role, readings::ReadingSource,
 };
 use nrz_cas::{
     Cas, Handle, Location,
@@ -198,6 +199,53 @@ impl CheckedNumericalInput {
 }
 
 impl CheckedNumericalInputSources {
+    /// Authenticate a direct leaf as a receiving source with its own physical conversion.
+    ///
+    /// This does not equate its coordinate with another expression's coordinate.
+    /// # Errors
+    /// Refuses a foreign owner, leaf, root, snapshot, conversion or exhausted Work.
+    pub fn authenticate_receiving_direct_leaf(
+        &self,
+        owner: &CheckedDeclarations,
+        expected_binding: &LcWaveformBinding,
+        selected_root: &Handle,
+        budget: &mut Budget,
+    ) -> Result<(), AdmissionError> {
+        budget.work(1, AT)?;
+        if !std::ptr::eq(self.input.owner(), owner)
+            || !matches!(self.input.nodes(), [NumericalInputNode::Leaf(0)])
+        {
+            return Err(AdmissionError::ValueMismatch);
+        }
+        owner
+            .validate_checked(self.input.original())
+            .map_err(|_| AdmissionError::ValueMismatch)?;
+        self.input.check_leaf(0, expected_binding, budget)?;
+        let Some((root, retained)) = self.direct_leaf() else {
+            return Err(AdmissionError::ValueMismatch);
+        };
+        let original = self.input.original();
+        let conversion = original.nodes().last().map(|node| &node.conversion);
+        if root != selected_root
+            || retained.snapshot.as_ref() != Some(original.snapshot_id())
+            || original.descriptor().role() != Role::Difference
+            || conversion != Some(&retained.conversion)
+            || retained.conversion.scale != *original.descriptor().measure().scale()
+            || !retained.conversion.shift.is_zero()
+        {
+            return Err(AdmissionError::ValueMismatch);
+        }
+        Ok(())
+    }
+
+    /// Coherent coordinate of a direct-leaf-shaped input, without authenticating it.
+    ///
+    /// Call `authenticate_receiving_direct_leaf` before relying on it.
+    #[must_use]
+    pub fn direct_leaf_coordinate(&self) -> Option<&Handle> {
+        self.direct_leaf().map(|_| &self.input.original.coordinates)
+    }
+
     /// Authenticate and retain each leaf's ordered source-family definition.
     pub(crate) fn attach_source_families(
         &mut self,

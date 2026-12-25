@@ -534,10 +534,17 @@ fn reserve_attachment(budget: &mut Budget, edges: u64) -> Result<(), Fault> {
 mod tests {
     use std::rc::Rc;
 
-    use nrz_cas::domain::{AmbientDomain, ContextDraft, RegionDraft, RegionExpr};
+    use nrz_cas::domain::{AmbientDomain, ContextDraft, HeaderDraft, RegionDraft, RegionExpr};
     use nrz_cas::limits::{Budget, BudgetKind, Limits as CasLimits};
     use nrz_cas::proof::{ApplicationDraft, Certificate, DomainContract, Primitive, Statement};
-    use nrz_cas::syntax::{AtomicSort, Draft, ExpressionDraft, Field, Operator, Sort};
+    use nrz_cas::readings::{AffineMap, EntryIndex, SelectionSpec};
+    use nrz_cas::solving::{
+        CertificateRealSign, RealSignConclusion, RealSignRule, RealSignStep, SolveCertificate,
+        SolveSchema,
+    };
+    use nrz_cas::syntax::{
+        AtomicSort, Draft, ExpressionDraft, Extent, Field, Operator, PredicateKind, Sort,
+    };
     use nrz_cas::{
         Cas, CheckedPhaseChart, FaultKind, Handle, PhaseArgument, PhaseArgumentChart, PhaseChart,
         PhaseCoverEvidence, PhaseNormalizationEvidence, PhaseSource, PhaseSourceGuards, Rational,
@@ -548,12 +555,14 @@ mod tests {
         PhaseRow, PhaseShift, PiBudget, PiEnclosure, PiLimits, Scalar,
     };
 
+    use crate::readings::{CoordinateFamily, EntryMeaning, PhysicalReading, ReadingDefinition};
     use crate::{
-        BinaryOp, BindingSymbols, CheckedExpression, Context, Declaration, Descriptor, Dimension,
-        Evidence, ExponentPolicy, Kind, LcInterval, LcQuantity, LcRelation, LcWaveformBinding,
+        BinaryOp, BindingSymbols, CheckedDeclarations, CheckedExpression, CheckedNumericalInput,
+        CheckedNumericalInputSources, Context, Declaration, Descriptor, Dimension, Evidence,
+        ExponentPolicy, Kind, LcInterval, LcQuantity, LcRelation, LcWaveformBinding,
         LcWaveformDeclaration, LcWaveformDeclarationToken, LcWaveformEmbedding,
-        LcWaveformOccurrence, LcWaveformPosition, LcWaveformRole, Limits, Measure, Registry, Role,
-        Scale,
+        LcWaveformOccurrence, LcWaveformPosition, LcWaveformRole, Limits, Measure,
+        NumericalInputNode, NumericalInputRequest, ReferenceDefinition, Registry, Role, Scale,
     };
 
     use super::{
@@ -561,10 +570,826 @@ mod tests {
         CheckedPhaseMeaning, CheckedPhasePreparation, CheckedPhasePreparationAuthority,
         CheckedPhaseSupport, PhaseAuthorityRequest, PhaseAuthorityStore, PhaseConsumer,
         PhaseCorrespondenceError, PhaseEndpointRequest, PhaseNativeRequest, PhaseOriginalMap,
-        PhasePreparationRequest, PhasePreparationRow, negated_product,
+        PhasePreparationRequest, PhasePreparationRow, PhaseSupportRequest, negated_product,
     };
 
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    /// A composite phase coordinate joins a distinct source only by proof.
+    /// ´test:unit:varying-phase-coordinate-identity´
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the varying source and guarded phase evidence share one store"
+    )]
+    #[expect(
+        clippy::many_single_char_names,
+        reason = "CAS symbols mirror the phase argument"
+    )]
+    fn varying_phase_coordinate_identity() -> TestResult {
+        let voltage = Kind::Named(
+            "voltage".into(),
+            Box::new(Dimension::integers([2, 1, -3, -1, 0, 0, 0])?),
+        );
+        let impedance = Kind::Named(
+            "impedance".into(),
+            Box::new(Dimension::integers([2, 1, -3, -2, 0, 0, 0])?),
+        );
+        let current = Kind::Named(
+            "current".into(),
+            Box::new(Dimension::integers([0, 0, 0, 1, 0, 0, 0])?),
+        );
+        let mut registry = Registry::new(ExponentPolicy::Rational);
+        registry.register_binary(
+            BinaryOp::Multiply,
+            impedance.clone(),
+            current.clone(),
+            voltage.clone(),
+        )?;
+        let environment = nrz_cas::syntax::Environment {
+            declarations: ["R", "i0", "j0", "k", "rho", "v0"]
+                .into_iter()
+                .map(|key| nrz_cas::syntax::Declaration {
+                    key: key.into(),
+                    display_name: key.into(),
+                    sort: if key == "k" {
+                        Sort::Value(AtomicSort::Integer)
+                    } else {
+                        Sort::Value(AtomicSort::Scalar(Field::Real))
+                    },
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let mut context = Context::with_cas_limits(
+            registry,
+            Limits::default(),
+            environment,
+            native_budget()?.limits().clone(),
+        )?;
+        context.declare(
+            "R".into(),
+            Declaration::Constant {
+                descriptor: Descriptor::new(impedance, Measure::coherent(), Role::Difference)?,
+                value: Rational::from_ratio(-1, 1, &mut budget()?)?,
+                evidence: Evidence::default(),
+            },
+        )?;
+        for (name, kind) in [("v0", voltage), ("i0", current.clone()), ("j0", current)] {
+            context.declare(
+                name.into(),
+                Declaration::Input {
+                    descriptor: Descriptor::new(kind, Measure::coherent(), Role::Difference)?,
+                    nonzero: false,
+                    evidence: Evidence::default(),
+                },
+            )?;
+        }
+        let a = Rc::new(context.check(&context.parse("phase:varying:a", "v0")?)?);
+        let r = Rc::new(context.check(&context.parse("phase:varying:r", "R")?)?);
+        let b = Rc::new(context.check(&context.parse("phase:varying:b", "-(R*i0)")?)?);
+        let i = Rc::new(context.check(&context.parse("phase:varying:i", "i0")?)?);
+        let j = Rc::new(context.check(&context.parse("phase:varying:j", "j0")?)?);
+        let mut cas = context.engine()?;
+        let domain = cas.admissible_region(&context.semantic, &mut budget()?)?;
+        let proof = cas.check_proof(
+            &context.semantic,
+            &[ApplicationDraft {
+                rule: Primitive::RationalIdentity,
+                context: context.semantic.clone(),
+                conclusion: Statement::Equality {
+                    left: b.coordinates.clone(),
+                    right: i.coordinates.clone(),
+                    domain: domain.clone(),
+                    domain_contract: DomainContract::DefinedAndEqual,
+                },
+                premises: Vec::new(),
+                substitutions: Vec::new(),
+                certificate: Certificate::None,
+            }],
+            &mut budget()?,
+        )?;
+        assert!(proof.is_unconditional());
+        let header = cas.expression_header(&a.coordinates, &mut budget()?)?;
+        let rho = term(&mut cas, &header, Operator::Free("rho".into()), &[])?;
+        let a_square = term(
+            &mut cas,
+            &header,
+            Operator::IntegerPower(2),
+            std::slice::from_ref(&a.coordinates),
+        )?;
+        let b_square = term(
+            &mut cas,
+            &header,
+            Operator::IntegerPower(2),
+            std::slice::from_ref(&b.coordinates),
+        )?;
+        let rho_square = term(
+            &mut cas,
+            &header,
+            Operator::IntegerPower(2),
+            std::slice::from_ref(&rho),
+        )?;
+        let sum = term(&mut cas, &header, Operator::Add, &[a_square, b_square])?;
+        let diff = term(
+            &mut cas,
+            &header,
+            Operator::Sub,
+            &[rho_square.clone(), sum.clone()],
+        )?;
+        let zero = term(&mut cas, &header, Operator::Rational(Rational::zero()), &[])?;
+        let guards = [
+            predicate_term(
+                &mut cas,
+                &header,
+                PredicateKind::Positive,
+                std::slice::from_ref(&a.coordinates),
+            )?,
+            predicate_term(
+                &mut cas,
+                &header,
+                PredicateKind::Positive,
+                std::slice::from_ref(&rho),
+            )?,
+            predicate_term(
+                &mut cas,
+                &header,
+                PredicateKind::Equal,
+                &[diff.clone(), zero],
+            )?,
+        ];
+        let mut guarded = domain;
+        for predicate in guards {
+            guarded = cas
+                .admit(
+                    &[Draft::Region(RegionDraft {
+                        header: Reference::Existing(header.clone()),
+                        scope: Vec::new(),
+                        ambient: AmbientDomain::Assignments,
+                        expression: RegionExpr::GuardTrue {
+                            base: Reference::Existing(guarded),
+                            predicate: Reference::Existing(predicate),
+                        },
+                    })],
+                    &mut budget()?,
+                )?
+                .pop()
+                .ok_or("guarded phase region")?;
+        }
+        let k = integer_term(&mut cas, &header, Operator::Free("k".into()), &[])?;
+        let zero_int = integer_term(&mut cas, &header, Operator::Rational(Rational::zero()), &[])?;
+        let one_int = integer_term(&mut cas, &header, Operator::Rational(Rational::one()), &[])?;
+        let range = predicate_term(
+            &mut cas,
+            &header,
+            PredicateKind::IntegerRange,
+            &[k.clone(), zero_int.clone(), one_int],
+        )?;
+        let domain = cas
+            .admit(
+                &[Draft::Region(RegionDraft {
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression: RegionExpr::GuardTrue {
+                        base: Reference::Existing(guarded.clone()),
+                        predicate: Reference::Existing(range),
+                    },
+                })],
+                &mut budget()?,
+            )?
+            .pop()
+            .ok_or("phase selector domain")?;
+        let equal_k_zero = predicate_term(
+            &mut cas,
+            &header,
+            PredicateKind::Equal,
+            &[k.clone(), zero_int],
+        )?;
+        let chart_region = cas
+            .admit(
+                &[Draft::Region(RegionDraft {
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression: RegionExpr::GuardTrue {
+                        base: Reference::Existing(domain.clone()),
+                        predicate: Reference::Existing(equal_k_zero),
+                    },
+                })],
+                &mut budget()?,
+            )?
+            .pop()
+            .ok_or("phase chart region")?;
+        let root = cas
+            .admit(
+                &[Draft::Context(ContextDraft::Root {
+                    header: Reference::Existing(header.clone()),
+                    admissible: Reference::Existing(domain.clone()),
+                    assumptions: Vec::new(),
+                })],
+                &mut budget()?,
+            )?
+            .pop()
+            .ok_or("guarded phase context")?;
+        let chart_context = cas
+            .admit(
+                &[Draft::Context(ContextDraft::Root {
+                    header: Reference::Existing(header),
+                    admissible: Reference::Existing(chart_region.clone()),
+                    assumptions: Vec::new(),
+                })],
+                &mut budget()?,
+            )?
+            .pop()
+            .ok_or("phase chart context")?;
+        let equality = cas.check_proof(
+            &root,
+            &[ApplicationDraft {
+                rule: Primitive::Solve(SolveSchema::RealSign),
+                context: root.clone(),
+                conclusion: Statement::Equality {
+                    left: rho_square,
+                    right: sum,
+                    domain: domain.clone(),
+                    domain_contract: DomainContract::DefinedAndEqual,
+                },
+                premises: Vec::new(),
+                substitutions: Vec::new(),
+                certificate: Certificate::Solve(Box::new(SolveCertificate::RealSign(
+                    CertificateRealSign {
+                        subject: diff.clone(),
+                        region: domain.clone(),
+                        steps: vec![RealSignStep {
+                            rule: RealSignRule::Hypothesis,
+                            subject: diff,
+                            conclusion: RealSignConclusion::Zero,
+                            arguments: Vec::new(),
+                            premises: Vec::new(),
+                            exponent: 0,
+                        }],
+                        root: 0,
+                    },
+                ))),
+            }],
+            &mut budget()?,
+        )?;
+        assert!(equality.is_unconditional());
+        let coordinate_proof = cas.check_proof(
+            &root,
+            &[ApplicationDraft {
+                rule: Primitive::RationalIdentity,
+                context: root.clone(),
+                conclusion: Statement::Equality {
+                    left: b.coordinates.clone(),
+                    right: i.coordinates.clone(),
+                    domain: domain.clone(),
+                    domain_contract: DomainContract::DefinedAndEqual,
+                },
+                premises: Vec::new(),
+                substitutions: Vec::new(),
+                certificate: Certificate::None,
+            }],
+            &mut budget()?,
+        )?;
+        assert!(coordinate_proof.is_unconditional());
+        let wrong_equality = cas.check_proof(
+            &root,
+            &[ApplicationDraft {
+                rule: Primitive::RationalIdentity,
+                context: root.clone(),
+                conclusion: Statement::Equality {
+                    left: i.coordinates.clone(),
+                    right: i.coordinates.clone(),
+                    domain: domain.clone(),
+                    domain_contract: DomainContract::DefinedAndEqual,
+                },
+                premises: Vec::new(),
+                substitutions: Vec::new(),
+                certificate: Certificate::None,
+            }],
+            &mut budget()?,
+        )?;
+        let wrong_domain = cas.check_proof(
+            &chart_context,
+            &[ApplicationDraft {
+                rule: Primitive::RationalIdentity,
+                context: chart_context.clone(),
+                conclusion: Statement::Equality {
+                    left: b.coordinates.clone(),
+                    right: i.coordinates.clone(),
+                    domain: chart_region.clone(),
+                    domain_contract: DomainContract::DefinedAndEqual,
+                },
+                premises: Vec::new(),
+                substitutions: Vec::new(),
+                certificate: Certificate::None,
+            }],
+            &mut budget()?,
+        )?;
+        let wrong_context = proof;
+        let defined_a = cas.defined_total(&a.coordinates, &root, &mut budget()?)?;
+        let defined_b = cas.defined_total(&b.coordinates, &root, &mut budget()?)?;
+        let positive_rho = cas.prove_strict_sign(&root, &rho, &mut budget()?)?;
+        let chart_a = cas.prove_strict_sign(&chart_context, &a.coordinates, &mut budget()?)?;
+        let source = check_phase_source(
+            &cas,
+            PhaseSource::RealPair {
+                a: a.coordinates.clone(),
+                b: b.coordinates.clone(),
+            },
+            &mut budget()?,
+        )?;
+        let chart = check_phase_chart_signs(
+            &cas,
+            &source,
+            &chart_context,
+            PhaseChart::PositiveReal,
+            Some(&chart_a),
+            None,
+            &mut budget()?,
+        )?;
+        let cover = cas.check_proof(
+            &root,
+            &[ApplicationDraft {
+                rule: Primitive::RegionDecide,
+                context: root.clone(),
+                conclusion: Statement::Cover {
+                    domain: domain.clone(),
+                    members: vec![chart_region.clone()],
+                },
+                premises: Vec::new(),
+                substitutions: Vec::new(),
+                certificate: Certificate::SelectorPartition(Box::new(
+                    nrz_cas::enclosure::SelectorPartition {
+                        context: root.clone(),
+                        base: guarded,
+                        domain: domain.clone(),
+                        selector: k,
+                        lower: Rational::zero(),
+                        upper: Rational::zero(),
+                        cells: vec![chart_region.clone()],
+                    },
+                )),
+            }],
+            &mut budget()?,
+        )?;
+        let subset = region_theorem(
+            &mut cas,
+            &root,
+            Statement::Subset {
+                subset: chart_region.clone(),
+                superset: domain.clone(),
+            },
+        )?;
+        let argument = PhaseArgument {
+            source: PhaseSource::RealPair {
+                a: a.coordinates.clone(),
+                b: b.coordinates.clone(),
+            },
+            context: root.clone(),
+            domain: domain.clone(),
+            rho: rho.clone(),
+            charts: vec![PhaseArgumentChart {
+                chart: PhaseChart::PositiveReal,
+                context: chart_context,
+                region: chart_region,
+            }],
+        };
+        let witness = cas.trig_phase_argument(
+            argument,
+            &[
+                defined_a.clone(),
+                defined_b.clone(),
+                positive_rho.clone(),
+                equality.clone(),
+                chart_a,
+                cover.clone(),
+                subset.clone(),
+            ],
+            &mut budget()?,
+        )?;
+        drop(cas);
+        let owner = Rc::new(context.freeze()?);
+        let cas = owner.cas()?;
+        let attached = CheckedPhaseCorrespondence::real_pair(&owner, &a, &b, &mut budget()?)?;
+        let angle = Descriptor::new(Kind::Angle, Measure::coherent(), Role::Difference)?;
+        let meaning = CheckedPhaseMeaning::oscillation(
+            &cas,
+            attached,
+            &r,
+            &i,
+            witness,
+            angle,
+            &mut budget()?,
+        )?;
+        let charts = [chart];
+        let subsets = [subset];
+        let request = PhaseAuthorityRequest {
+            source_guards: PhaseSourceGuards::RealPair {
+                a: &defined_a,
+                b: &defined_b,
+            },
+            normalization: PhaseNormalizationEvidence {
+                context: &root,
+                domain: &domain,
+                rho: &rho,
+                positive: &positive_rho,
+                equality: &equality,
+            },
+            cover: PhaseCoverEvidence {
+                charts: &charts,
+                cover: &cover,
+                subsets: &subsets,
+                disjoint: &[],
+            },
+        };
+        let authority = Rc::new(CheckedPhasePreparationAuthority::new(
+            PhaseAuthorityStore::RealPair(Rc::clone(&owner)),
+            &meaning,
+            request,
+            &mut native_budget()?,
+        )?);
+        assert_eq!(authority.cover().charts().len(), 1);
+        let (source_a, binding_a, root_a) =
+            direct_source_row(&owner, &a, LcWaveformRole::InitialVoltage, "v0", 0)?;
+        let (source_i, binding_i, root_i) =
+            direct_source_row(&owner, &i, LcWaveformRole::InitialCurrent, "i0", 0)?;
+        let (source_j, binding_j, root_j) =
+            direct_source_row(&owner, &j, LcWaveformRole::InitialCurrent, "j0", 0)?;
+        let (source_i_spare, binding_i_spare, root_i_spare) =
+            direct_source_row(&owner, &i, LcWaveformRole::InitialCurrent, "i0", 128)?;
+        let join = |source_b: Rc<CheckedNumericalInputSources>,
+                    binding_b: &LcWaveformBinding,
+                    root_b: &Handle,
+                    equality: Option<nrz_cas::proof::VerifiedWitness>,
+                    budget: &mut Budget| {
+            CheckedPhaseSupport::with_coordinate_equalities(
+                Rc::clone(&authority),
+                PhaseSupportRequest {
+                    sources: [Rc::clone(&source_a), source_b],
+                    bindings: [&binding_a, binding_b],
+                    selected_roots: [&root_a, root_b],
+                    bounds: [
+                        [Rational::zero(), Rational::one()],
+                        [Rational::zero(), Rational::one()],
+                    ],
+                    chart: 0,
+                },
+                [None, equality],
+                budget,
+            )
+        };
+        let mut measured = native_budget()?;
+        measured.work(7, nrz_cas::Location::new("prior phase source work"))?;
+        let support = join(
+            Rc::clone(&source_i),
+            &binding_i,
+            &root_i,
+            Some(coordinate_proof.clone()),
+            &mut measured,
+        )?;
+        assert_eq!(support.sources().ok_or("source rows")?.len(), 2);
+        let mut spare_ledger = native_budget()?;
+        spare_ledger.work(7, nrz_cas::Location::new("prior phase source work"))?;
+        join(
+            source_i_spare,
+            &binding_i_spare,
+            &root_i_spare,
+            Some(coordinate_proof.clone()),
+            &mut spare_ledger,
+        )?;
+        assert_eq!(spare_ledger.usage().work, measured.usage().work);
+        assert!(
+            join(
+                Rc::clone(&source_i),
+                &binding_i,
+                &root_i,
+                None,
+                &mut native_budget()?
+            )
+            .is_err()
+        );
+        assert!(
+            join(
+                source_j,
+                &binding_j,
+                &root_j,
+                Some(coordinate_proof.clone()),
+                &mut native_budget()?
+            )
+            .is_err()
+        );
+        assert!(
+            join(
+                Rc::clone(&source_i),
+                &binding_i,
+                &root_a,
+                Some(coordinate_proof.clone()),
+                &mut native_budget()?
+            )
+            .is_err()
+        );
+        let mut wrong_conversion = binding_i.clone();
+        wrong_conversion.conversion.scale = crate::ExactConstant::zero();
+        assert!(
+            join(
+                Rc::clone(&source_i),
+                &wrong_conversion,
+                &root_i,
+                Some(coordinate_proof.clone()),
+                &mut native_budget()?
+            )
+            .is_err()
+        );
+        let wrong_snapshot = LcWaveformBinding {
+            snapshot: None,
+            ..binding_i.clone()
+        };
+        assert!(
+            join(
+                Rc::clone(&source_i),
+                &wrong_snapshot,
+                &root_i,
+                Some(coordinate_proof.clone()),
+                &mut native_budget()?
+            )
+            .is_err()
+        );
+        assert!(
+            join(
+                Rc::clone(&source_i),
+                &binding_i,
+                &root_i,
+                Some(wrong_equality),
+                &mut native_budget()?
+            )
+            .is_err()
+        );
+        assert!(
+            join(
+                Rc::clone(&source_i),
+                &binding_i,
+                &root_i,
+                Some(wrong_domain),
+                &mut native_budget()?
+            )
+            .is_err()
+        );
+        assert!(
+            join(
+                Rc::clone(&source_i),
+                &binding_i,
+                &root_i,
+                Some(wrong_context),
+                &mut native_budget()?
+            )
+            .is_err()
+        );
+        let exact_work = measured.usage().work;
+        assert_eq!(exact_work, 1903);
+        let mut limits = native_budget()?.limits().clone();
+        limits.work = exact_work;
+        let mut exact = Budget::new(limits.clone())?;
+        exact.work(7, nrz_cas::Location::new("prior phase source work"))?;
+        join(
+            Rc::clone(&source_i),
+            &binding_i,
+            &root_i,
+            Some(coordinate_proof.clone()),
+            &mut exact,
+        )?;
+        limits.work -= 1;
+        let mut short = Budget::new(limits)?;
+        short.work(7, nrz_cas::Location::new("prior phase source work"))?;
+        assert!(matches!(
+            join(
+                Rc::clone(&source_i),
+                &binding_i,
+                &root_i,
+                Some(coordinate_proof.clone()),
+                &mut short
+            ),
+            Err(PhaseCorrespondenceError::Algebra(fault))
+                if matches!(fault.kind, FaultKind::Exhausted {
+                    budget: BudgetKind::Work, ..
+                })
+        ));
+        for kind in [BudgetKind::StagedPayloadBytes, BudgetKind::OutputBytes] {
+            let mut low = 0;
+            let mut high = match kind {
+                BudgetKind::StagedPayloadBytes => native_budget()?.limits().staged_payload_bytes,
+                BudgetKind::OutputBytes => native_budget()?.limits().output_bytes,
+                _ => unreachable!(),
+            };
+            let attempt = |cap: u64| -> TestResult<bool> {
+                let mut limits = native_budget()?.limits().clone();
+                match kind {
+                    BudgetKind::StagedPayloadBytes => limits.staged_payload_bytes = cap,
+                    BudgetKind::OutputBytes => limits.output_bytes = cap,
+                    _ => unreachable!(),
+                }
+                let mut ledger = Budget::new(limits)?;
+                ledger.work(7, nrz_cas::Location::new("prior phase source work"))?;
+                Ok(join(
+                    Rc::clone(&source_i),
+                    &binding_i,
+                    &root_i,
+                    Some(coordinate_proof.clone()),
+                    &mut ledger,
+                )
+                .is_ok())
+            };
+            while low < high {
+                let mid = low + (high - low) / 2;
+                if attempt(mid)? {
+                    high = mid;
+                } else {
+                    low = mid + 1;
+                }
+            }
+            assert!(attempt(low)?);
+            assert!(low > 0);
+            assert!(!attempt(low - 1)?);
+            assert_eq!(low, 1566);
+            assert_eq!(low, u64::try_from(coordinate_proof.exported_byte_len())?);
+        }
+        Ok(())
+    }
+
+    fn direct_source_row(
+        owner: &Rc<CheckedDeclarations>,
+        original: &Rc<CheckedExpression>,
+        role: LcWaveformRole,
+        key: &str,
+        spare_capacity: usize,
+    ) -> TestResult<(Rc<CheckedNumericalInputSources>, LcWaveformBinding, Handle)> {
+        let mut budget = native_budget()?;
+        let descriptor = original.descriptor().clone();
+        let relation = LcRelation::new("epoch".into(), 0, vec![], &mut budget)?;
+        let positions = [
+            LcWaveformPosition::new(
+                LcWaveformRole::Inductance,
+                0,
+                None,
+                None,
+                None,
+                LcQuantity::Inductance.descriptor()?,
+            )?,
+            LcWaveformPosition::new(
+                LcWaveformRole::Capacitance,
+                0,
+                None,
+                None,
+                None,
+                LcQuantity::Capacitance.descriptor()?,
+            )?,
+            LcWaveformPosition::new(role, 0, None, None, Some(0), descriptor.clone())?,
+        ];
+        let occurrences = [LcWaveformOccurrence {
+            position: 2,
+            source: 0,
+            support: LcInterval::unbounded(),
+        }];
+        let embeddings = [
+            LcWaveformEmbedding {
+                position: 0,
+                quantity: LcQuantity::Inductance,
+                root_input: None,
+            },
+            LcWaveformEmbedding {
+                position: 1,
+                quantity: LcQuantity::Capacitance,
+                root_input: None,
+            },
+        ];
+        let binding = LcWaveformBinding {
+            occurrence: 0,
+            selection: 0,
+            symbols: selected_reading_symbols(&descriptor, spare_capacity)?,
+            snapshot: Some(owner.id().clone()),
+            original_key: Some(key.into()),
+            conversion: descriptor.conversion_to(&role.descriptor()?)?,
+        };
+        let declaration = Rc::new(LcWaveformDeclaration::new_with_requested(
+            &relation,
+            &positions,
+            &occurrences,
+            &embeddings,
+            std::slice::from_ref(&binding),
+            std::slice::from_ref(original),
+            &mut budget,
+        )?);
+        let token = LcWaveformDeclarationToken::admit(
+            &declaration,
+            std::slice::from_ref(&binding),
+            &mut budget,
+        )?;
+        let input = CheckedNumericalInput::new(
+            NumericalInputRequest {
+                owner: Rc::clone(owner),
+                original: Rc::clone(original),
+                requested: 0,
+                declaration,
+                token: &token,
+                leaves: std::slice::from_ref(&binding),
+                nodes: &[NumericalInputNode::Leaf(0)],
+            },
+            &mut budget,
+        )?;
+        let source = Rc::new(input.authenticate_reading_sources(&mut budget)?);
+        let root = source.direct_leaf().ok_or("direct source leaf")?.0.clone();
+        Ok((source, binding, root))
+    }
+
+    fn selected_reading_symbols(
+        descriptor: &Descriptor,
+        spare_capacity: usize,
+    ) -> TestResult<BindingSymbols> {
+        let mut budget = native_budget()?;
+        let mut cas = Cas::new(CasLimits::default())?;
+        let matrix = Sort::Value(AtomicSort::Matrix {
+            field: Field::Real,
+            rows: Extent::Literal(1),
+            columns: Extent::Literal(1),
+        });
+        let scalar = Sort::Value(AtomicSort::Scalar(Field::Real));
+        let mut declarations = [("z", matrix.clone()), ("v", scalar.clone())]
+            .into_iter()
+            .map(|(key, sort)| nrz_cas::syntax::Declaration {
+                key: key.into(),
+                display_name: key.into(),
+                sort,
+            })
+            .collect::<Vec<_>>();
+        declarations.reserve(spare_capacity);
+        let environment = nrz_cas::syntax::Environment {
+            declarations,
+            ..Default::default()
+        };
+        let nodes = cas.admit(
+            &[
+                Draft::Header(HeaderDraft::Core(environment)),
+                Draft::Region(RegionDraft {
+                    header: Reference::Local(0),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression: RegionExpr::Ambient,
+                }),
+                Draft::Context(ContextDraft::Root {
+                    header: Reference::Local(0),
+                    admissible: Reference::Local(1),
+                    assumptions: Vec::new(),
+                }),
+            ],
+            &mut budget,
+        )?;
+        let header = nodes[0].clone();
+        let context = nodes[2].clone();
+        let symbol =
+            |cas: &mut Cas, key: &str, sort: Sort, budget: &mut Budget| -> TestResult<Handle> {
+                Ok(cas
+                    .admit(
+                        &[Draft::Expression(ExpressionDraft {
+                            header: Reference::Existing(header.clone()),
+                            space: None,
+                            operator: Operator::Free(key.into()),
+                            sort,
+                            scope: Vec::new(),
+                            binding: None,
+                            operands: Vec::new(),
+                        })],
+                        budget,
+                    )?
+                    .pop()
+                    .ok_or("reading symbol")?)
+            };
+        let z = symbol(&mut cas, "z", matrix, &mut budget)?;
+        let v = symbol(&mut cas, "v", scalar, &mut budget)?;
+        let entry = EntryMeaning::new(
+            descriptor.clone(),
+            ReferenceDefinition::unit("source", descriptor)?,
+            None,
+            &mut budget,
+        )?;
+        let family = CoordinateFamily::new(&cas, &context, &z, vec![entry.clone()], &mut budget)?;
+        let reading = PhysicalReading::define(
+            &mut cas,
+            &family,
+            ReadingDefinition {
+                symbol: v,
+                selection: SelectionSpec::Entry(EntryIndex { row: 0, column: 0 }),
+                map: AffineMap::identity(1, &mut budget)?,
+                entries: vec![entry],
+            },
+            &mut budget,
+        )?;
+        Ok(BindingSymbols::from_reading(
+            Rc::new(cas),
+            &reading,
+            &mut budget,
+        )?)
+    }
 
     fn budget() -> Result<Budget, nrz_cas::Fault> {
         Budget::new(CasLimits::default())
@@ -677,6 +1502,49 @@ mod tests {
             )?
             .pop()
             .ok_or("phase term")?)
+    }
+
+    fn predicate_term(
+        cas: &mut Cas,
+        header: &Handle,
+        kind: PredicateKind,
+        operands: &[Handle],
+    ) -> TestResult<Handle> {
+        Ok(cas
+            .admit(
+                &[Draft::Condition {
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    kind,
+                    arguments: operands.iter().cloned().map(Reference::Existing).collect(),
+                }],
+                &mut budget()?,
+            )?
+            .pop()
+            .ok_or("phase predicate")?)
+    }
+
+    fn integer_term(
+        cas: &mut Cas,
+        header: &Handle,
+        operator: Operator,
+        operands: &[Handle],
+    ) -> TestResult<Handle> {
+        Ok(cas
+            .admit(
+                &[Draft::Expression(ExpressionDraft {
+                    header: Reference::Existing(header.clone()),
+                    space: None,
+                    operator,
+                    sort: Sort::Value(AtomicSort::Integer),
+                    scope: Vec::new(),
+                    binding: None,
+                    operands: operands.iter().cloned().map(Reference::Existing).collect(),
+                })],
+                &mut budget()?,
+            )?
+            .pop()
+            .ok_or("phase integer")?)
     }
 
     fn region_theorem(

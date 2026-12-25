@@ -56,6 +56,8 @@ pub struct CheckedPhaseSupport {
     sources: Option<[Rc<CheckedNumericalInputSources>; 2]>,
     /// Conditional exact constant proofs when no publication is needed.
     constant_proofs: Option<[VerifiedWitness; 2]>,
+    /// Equality bridges from phase coordinates to distinct direct source leaves.
+    coordinate_equalities: [Option<VerifiedWitness>; 2],
     /// Original checked Complex reading when source projections share one target.
     complex_reading: Option<Rc<PhysicalReading>>,
     /// Declared conditional closure in original coherent coordinates.
@@ -121,6 +123,104 @@ impl CheckedPhaseSupport {
             authority,
             sources: Some(request.sources),
             constant_proofs: None,
+            coordinate_equalities: [None, None],
+            complex_reading: None,
+            bounds: PhaseSupportBounds::Rectangle(request.bounds),
+            chart: request.chart,
+        })
+    }
+
+    /// Seal direct receiving sources with optional proved coordinate equalities.
+    ///
+    /// The wrapper pays one entry, two source visits and one visit per supplied
+    /// bridge. Source and CAS children retain their cumulative Work charges.
+    /// Each bridge proves `original == source`, in that order, on the original
+    /// phase domain. The source keeps its own conversion and snapshot.
+    ///
+    /// # Errors
+    /// Refuses a foreign source, an unproved coordinate bridge or resources.
+    pub fn with_coordinate_equalities(
+        authority: Rc<CheckedPhasePreparationAuthority>,
+        request: PhaseSupportRequest<'_>,
+        equalities: [Option<VerifiedWitness>; 2],
+        budget: &mut Budget,
+    ) -> Result<Self, PhaseCorrespondenceError> {
+        let proof_count = u64::try_from(equalities.iter().flatten().count())
+            .map_err(|_| PhaseCorrespondenceError::Source)?;
+        budget.work(3 + proof_count, AT)?;
+        authority.check_chart_join(request.chart)?;
+        let PhaseCorrespondenceInner::RealPair { owner, a, b, .. } =
+            &authority.input().meaning().correspondence().0
+        else {
+            return Err(PhaseCorrespondenceError::Source);
+        };
+        let PhaseOriginalMap::RealPair {
+            conversions,
+            snapshots,
+        } = authority.input().original_map()
+        else {
+            return Err(PhaseCorrespondenceError::Source);
+        };
+        for (index, original) in [a, b].into_iter().enumerate() {
+            let source = &request.sources[index];
+            source.authenticate_receiving_direct_leaf(
+                owner,
+                request.bindings[index],
+                request.selected_roots[index],
+                budget,
+            )?;
+            if request.bounds[index][0].compare(&request.bounds[index][1], budget)?
+                == Ordering::Greater
+            {
+                return Err(PhaseCorrespondenceError::Source);
+            }
+            if let Some(proof) = &equalities[index] {
+                let source_coordinate = source
+                    .direct_leaf_coordinate()
+                    .ok_or(PhaseCorrespondenceError::Source)?;
+                authority.with_cas(|cas| {
+                    drop(cas.export_witness(proof, budget)?);
+                    let Statement::Equality {
+                        left,
+                        right,
+                        domain,
+                        domain_contract,
+                    } = &proof.judgment().statement
+                    else {
+                        return Err(PhaseCorrespondenceError::Source);
+                    };
+                    if !proof.is_unconditional()
+                        || proof.judgment().context != *authority.nonzero().domain().context()
+                        || domain != authority.cover().domain()
+                        || *domain_contract != DomainContract::DefinedAndEqual
+                        || left != &original.coordinates
+                        || right != source_coordinate
+                    {
+                        return Err(PhaseCorrespondenceError::Source);
+                    }
+                    Ok(())
+                })?;
+            } else {
+                let Some((_, retained)) = source.direct_leaf() else {
+                    return Err(PhaseCorrespondenceError::Source);
+                };
+                if !source.input().has_original(original)
+                    || retained.conversion != conversions[index]
+                    || retained.snapshot.as_ref() != Some(&snapshots[index])
+                {
+                    return Err(PhaseCorrespondenceError::Source);
+                }
+            }
+        }
+        let bytes =
+            u64::try_from(size_of::<Self>()).map_err(|_| PhaseCorrespondenceError::Source)?;
+        budget.check(BudgetKind::StagedPayloadBytes, bytes, AT)?;
+        budget.check(BudgetKind::OutputBytes, bytes, AT)?;
+        Ok(Self {
+            authority,
+            sources: Some(request.sources),
+            constant_proofs: None,
+            coordinate_equalities: equalities,
             complex_reading: None,
             bounds: PhaseSupportBounds::Rectangle(request.bounds),
             chart: request.chart,
@@ -190,6 +290,7 @@ impl CheckedPhaseSupport {
             authority,
             sources: None,
             constant_proofs: Some(proofs),
+            coordinate_equalities: [None, None],
             complex_reading: None,
             bounds: PhaseSupportBounds::Point(values),
             chart,
@@ -249,6 +350,7 @@ impl CheckedPhaseSupport {
             authority,
             sources: None,
             constant_proofs: None,
+            coordinate_equalities: [None, None],
             complex_reading: Some(Rc::clone(reading)),
             bounds: PhaseSupportBounds::Rectangle(bounds),
             chart,
@@ -300,6 +402,12 @@ impl CheckedPhaseSupport {
     #[must_use]
     pub const fn sources(&self) -> Option<&[Rc<CheckedNumericalInputSources>; 2]> {
         self.sources.as_ref()
+    }
+
+    /// Proofs retained for coordinates joined to distinct direct source leaves.
+    #[must_use]
+    pub const fn coordinate_equalities(&self) -> &[Option<VerifiedWitness>; 2] {
+        &self.coordinate_equalities
     }
 
     /// Original Complex target selected source for later live authentication.

@@ -1682,6 +1682,36 @@ fn numerical_input_original_leaf() -> TestResult {
     let authenticated = source_map.authenticate_reading_sources(&mut budget)?;
     assert_eq!(authenticated.source_count(), 1);
     let (selected_root, retained_leaf) = authenticated.direct_leaf().ok_or("direct leaf")?;
+    assert!(authenticated.direct_leaf_coordinate().is_some());
+    authenticated.authenticate_receiving_direct_leaf(
+        &owner,
+        &source_binding,
+        selected_root,
+        &mut budget,
+    )?;
+    assert_eq!(
+        authenticated.authenticate_receiving_direct_leaf(
+            &owner,
+            &substituted,
+            selected_root,
+            &mut budget,
+        ),
+        Err(AdmissionError::ValueMismatch)
+    );
+    assert_eq!(
+        authenticated.authenticate_receiving_direct_leaf(
+            &owner,
+            &source_binding,
+            source_binding
+                .symbols
+                .value()
+                .reading()
+                .ok_or("reading")?
+                .node(),
+            &mut budget,
+        ),
+        Err(AdmissionError::ValueMismatch)
+    );
     assert_eq!(retained_leaf.original_key.as_deref(), Some("v0"));
     assert_eq!(
         selected_root,
