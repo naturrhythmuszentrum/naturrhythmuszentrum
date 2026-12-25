@@ -70,6 +70,7 @@ pub use lc_future_union::{
     UnionCoverEdge, UnionCoverForm, UnionCoverNode, UnionInitialRestriction, UnionProof,
     UnionQuestion, UnionRootBranchBinding,
 };
+pub use lc_joint::CheckedJointQuestion;
 pub mod lc_root;
 pub mod lc_source_substitution;
 mod log;

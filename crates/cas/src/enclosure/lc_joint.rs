@@ -18,7 +18,7 @@ mod scale;
 mod service;
 mod wire;
 
-pub use original::Question;
+pub use original::{CheckedJointQuestion, Question};
 
 /// Authenticate an independently supplied original question for a sibling
 /// enclosure checker using the same closed inventory checks as joint replay.
