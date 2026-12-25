@@ -174,6 +174,8 @@ pub enum Primitive {
     DifferentiateQuotient,
     /// Strict fixed-integer power rule with a child derivative premise.
     DifferentiatePower,
+    /// Strict-real half power with a shared root and its two domain guards.
+    DifferentiateSquareRoot,
     /// One local chain identity with ordered selected derivative cells.
     ChainStep,
     /// Transport a derivative result along an equality premise.
@@ -488,6 +490,7 @@ impl Primitive {
             Self::DifferentiateProduct => ("diff.product", 2),
             Self::DifferentiateQuotient => ("diff.quotient", 2),
             Self::DifferentiatePower => ("diff.integer-power", 2),
+            Self::DifferentiateSquareRoot => ("diff.sqrt", 2),
             Self::ChainStep => ("diff.chain-step", 2),
             Self::DerivativeTransport => ("diff.transport", 1),
             Self::Substitute => ("eq.substitute", 1),
@@ -576,6 +579,7 @@ impl Primitive {
             | Self::DifferentiateProduct
             | Self::DifferentiateQuotient
             | Self::DifferentiatePower
+            | Self::DifferentiateSquareRoot
             | Self::ChainStep
             | Self::DerivativeTransport
             | Self::CaseInterior => ConclusionKind::Derivative,
@@ -633,6 +637,7 @@ impl Primitive {
             | Self::DifferentiateSub
             | Self::DifferentiateProduct
             | Self::DifferentiateQuotient
+            | Self::DifferentiateSquareRoot
             | Self::DerivativeTransport => PremiseShape::Exact(2),
             Self::TrigReduction | Self::SymbolicHalfPi => PremiseShape::Exact(3),
             Self::TrigQuadrantFixed | Self::TrigQuadrantCover | Self::TrigPeriodic => {
@@ -707,7 +712,7 @@ impl Primitive {
 }
 
 /// Every registered primitive, in ASCII key order; availability is separate metadata.
-pub const PRIMITIVES: [Primitive; 115] = [
+pub const PRIMITIVES: [Primitive; 116] = [
     Primitive::CaseCongruence,
     Primitive::CaseDomain,
     Primitive::CaseEliminate,
@@ -730,6 +735,7 @@ pub const PRIMITIVES: [Primitive; 115] = [
     Primitive::DifferentiateNeg,
     Primitive::DifferentiateProduct,
     Primitive::DifferentiateQuotient,
+    Primitive::DifferentiateSquareRoot,
     Primitive::DifferentiateSub,
     Primitive::DerivativeTransport,
     Primitive::DifferentiateVariable,

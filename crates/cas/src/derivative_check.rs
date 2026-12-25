@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use crate::budget::{Budget, BudgetKind};
 use crate::error::{Fault, InvalidCode, Location};
 use crate::graph::{Cas, LogicalId, State, size};
-use crate::model::{AtomicSort, Field, Operator, Sort};
+use crate::model::{AtomicSort, Branch, Field, Operator, Sort};
 use crate::rule::Primitive;
 use crate::rule_check::{TermReader, binary_in, literal_in, mismatch, premise, scalar, unary_in};
 use crate::scalar_model::{CheckedStep, ProofStep, Relation};
@@ -221,6 +221,22 @@ pub(crate) fn formula<R: TermReader>(
             *exponent,
             budget,
         ),
+        (Primitive::DifferentiateSquareRoot, Operator::GeneralPower(Branch::StrictReal)) => {
+            let exponent = operand(1)?;
+            let exponent_term = state.term(exponent, budget)?;
+            if !matches!(exponent_term.operator, Operator::Rational(value) if value.is_half())
+                || !literal_in(state, derivative(1)?, 0, budget)?
+            {
+                return Ok(false);
+            }
+            let (partial, incoming) = binary_in(state, right, &Operator::Mul, budget)?;
+            let (one, twice) = binary_in(state, partial, &Operator::Div, budget)?;
+            let (two, root) = binary_in(state, twice, &Operator::Mul, budget)?;
+            Ok(literal_in(state, one, 1, budget)?
+                && literal_in(state, two, 2, budget)?
+                && root == *left
+                && incoming == derivative(0)?)
+        }
         _ => Err(mismatch()),
     }
 }

@@ -15,8 +15,9 @@ type Expansion = (Vec<LogicalId>, Option<VerifiedWitness>);
 impl Cas {
     /// Derive the exact ordered Jacobian and replay its complete partial proof fresh.
     ///
-    /// Supported originals are Real scalar rational-function expressions, explicit
-    /// Real matrices of them and ordered products of such matrices. Matrices flatten
+    /// Scalar originals may contain strict-real half powers. Matrix originals are
+    /// explicit Real matrices of rational-function entries or ordered products of
+    /// such matrices, because expansion normalizes each entry first. Matrices flatten
     /// in logical column order. All original domain obligations must discharge from
     /// the retained context. Construction is atomic and never resets the ledger.
     /// # Errors

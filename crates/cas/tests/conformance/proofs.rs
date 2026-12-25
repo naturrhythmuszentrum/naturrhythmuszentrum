@@ -4,7 +4,7 @@
 use nrz_cas::limits::{Budget, BudgetKind, Limits};
 use nrz_cas::proof::{GuardKind, Judgment, Primitive, Statement, VerifiedWitness};
 use nrz_cas::syntax::{
-    AtomicSort, Declaration, Draft, ExpressionDraft, Field, Operator, Sort, Substitution,
+    AtomicSort, Branch, Declaration, Draft, ExpressionDraft, Field, Operator, Sort, Substitution,
 };
 use nrz_cas::{Cas, Fault, FaultKind, InvalidCode, Rational, Reference};
 
@@ -258,6 +258,494 @@ fn derivative_power_domain_cases() -> TestResult {
         .cas
         .check_proof(&fixture.context, &one_steps, &mut budget()?)?;
     assert!(one.is_discharged());
+    Ok(())
+}
+
+/// A checked half-power derivative retains both guards and rejects a changed root factor.
+/// ´test:integration:derivative-sqrt-raw-identity´
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one original fixture checks residual guards, altered premises and fresh replay"
+)]
+fn derivative_sqrt_raw_identity() -> TestResult {
+    let mut fixture = Fixture::new()?;
+    let half = fixture.term(
+        Operator::Rational(Rational::parse("1/2", &mut budget()?)?),
+        &[],
+    )?;
+    let root = fixture.term(
+        Operator::GeneralPower(Branch::StrictReal),
+        &[fixture.x.clone(), half.clone()],
+    )?;
+    let twice = fixture.term(Operator::Mul, &[fixture.two.clone(), root.clone()])?;
+    let partial = fixture.term(Operator::Div, &[fixture.one.clone(), twice])?;
+    let result = fixture.term(Operator::Mul, &[partial.clone(), fixture.one.clone()])?;
+    let variable = derivative(
+        &fixture.context,
+        &fixture.domain,
+        Primitive::DifferentiateVariable,
+        &fixture.x,
+        &fixture.one,
+        &[],
+    );
+    let exponent = derivative(
+        &fixture.context,
+        &fixture.domain,
+        Primitive::DifferentiateConstant,
+        &half,
+        &fixture.zero,
+        &[],
+    );
+    let root_step = derivative(
+        &fixture.context,
+        &fixture.domain,
+        Primitive::DifferentiateSquareRoot,
+        &root,
+        &result,
+        &[0, 1],
+    );
+    let proof = fixture.cas.check_proof(
+        &fixture.context,
+        &[variable.clone(), exponent.clone(), root_step],
+        &mut budget()?,
+    )?;
+    assert!(!proof.is_discharged());
+    let residuals = proof.judgment().residuals.clone();
+    for kind in [GuardKind::Defined, GuardKind::NonZero] {
+        let guard =
+            crate::testing::witness::guarded(&mut fixture.cas, &fixture.context, kind, &root)?;
+        assert!(residuals.contains(&guard));
+    }
+    let wrong = fixture.term(Operator::Mul, &[fixture.two.clone(), fixture.x.clone()])?;
+    let wrong_partial = fixture.term(Operator::Div, &[fixture.one.clone(), wrong])?;
+    let wrong_result = fixture.term(Operator::Mul, &[wrong_partial, fixture.one.clone()])?;
+    let forged = derivative(
+        &fixture.context,
+        &fixture.domain,
+        Primitive::DifferentiateSquareRoot,
+        &root,
+        &wrong_result,
+        &[0, 1],
+    );
+    let fault = fixture
+        .cas
+        .check_proof(
+            &fixture.context,
+            &[variable, exponent, forged],
+            &mut budget()?,
+        )
+        .err()
+        .ok_or("accepted changed root factor")?;
+    assert_eq!(fault.kind, FaultKind::Invalid(InvalidCode::Rule));
+    let wrong_derivative = fixture.term(Operator::Mul, &[partial, fixture.zero.clone()])?;
+    let wrong_child = derivative(
+        &fixture.context,
+        &fixture.domain,
+        Primitive::DifferentiateSquareRoot,
+        &root,
+        &wrong_derivative,
+        &[0, 1],
+    );
+    let variable = derivative(
+        &fixture.context,
+        &fixture.domain,
+        Primitive::DifferentiateVariable,
+        &fixture.x,
+        &fixture.one,
+        &[],
+    );
+    let exponent = derivative(
+        &fixture.context,
+        &fixture.domain,
+        Primitive::DifferentiateConstant,
+        &half,
+        &fixture.zero,
+        &[],
+    );
+    let fault = fixture
+        .cas
+        .check_proof(
+            &fixture.context,
+            &[variable, exponent, wrong_child],
+            &mut budget()?,
+        )
+        .err()
+        .ok_or("accepted changed child derivative")?;
+    assert_eq!(fault.kind, FaultKind::Invalid(InvalidCode::Rule));
+    let other_branch = fixture.term(
+        Operator::GeneralPower(Branch::Declared("other".into())),
+        &[fixture.x.clone(), half.clone()],
+    )?;
+    let other_twice = fixture.term(Operator::Mul, &[fixture.two.clone(), other_branch.clone()])?;
+    let other_partial = fixture.term(Operator::Div, &[fixture.one.clone(), other_twice])?;
+    let other_result = fixture.term(Operator::Mul, &[other_partial, fixture.one.clone()])?;
+    let wrong_branch = derivative(
+        &fixture.context,
+        &fixture.domain,
+        Primitive::DifferentiateSquareRoot,
+        &other_branch,
+        &other_result,
+        &[0, 1],
+    );
+    let variable = derivative(
+        &fixture.context,
+        &fixture.domain,
+        Primitive::DifferentiateVariable,
+        &fixture.x,
+        &fixture.one,
+        &[],
+    );
+    let exponent = derivative(
+        &fixture.context,
+        &fixture.domain,
+        Primitive::DifferentiateConstant,
+        &half,
+        &fixture.zero,
+        &[],
+    );
+    let fault = fixture
+        .cas
+        .check_proof(
+            &fixture.context,
+            &[variable, exponent, wrong_branch],
+            &mut budget()?,
+        )
+        .err()
+        .ok_or("accepted changed power branch")?;
+    assert_eq!(fault.kind, FaultKind::Invalid(InvalidCode::Rule));
+    let third = fixture.term(
+        Operator::Rational(Rational::parse("1/3", &mut budget()?)?),
+        &[],
+    )?;
+    let other_power = fixture.term(
+        Operator::GeneralPower(Branch::StrictReal),
+        &[fixture.x.clone(), third.clone()],
+    )?;
+    let other_twice = fixture.term(Operator::Mul, &[fixture.two.clone(), other_power.clone()])?;
+    let other_partial = fixture.term(Operator::Div, &[fixture.one.clone(), other_twice])?;
+    let other_result = fixture.term(Operator::Mul, &[other_partial, fixture.one.clone()])?;
+    let variable = derivative(
+        &fixture.context,
+        &fixture.domain,
+        Primitive::DifferentiateVariable,
+        &fixture.x,
+        &fixture.one,
+        &[],
+    );
+    let exponent = derivative(
+        &fixture.context,
+        &fixture.domain,
+        Primitive::DifferentiateConstant,
+        &third,
+        &fixture.zero,
+        &[],
+    );
+    let wrong_exponent = derivative(
+        &fixture.context,
+        &fixture.domain,
+        Primitive::DifferentiateSquareRoot,
+        &other_power,
+        &other_result,
+        &[0, 1],
+    );
+    let fault = fixture
+        .cas
+        .check_proof(
+            &fixture.context,
+            &[variable, exponent, wrong_exponent],
+            &mut budget()?,
+        )
+        .err()
+        .ok_or("accepted one-third power as square root")?;
+    assert_eq!(fault.kind, FaultKind::Invalid(InvalidCode::Rule));
+    let bytes = fixture.cas.export_witness(&proof, &mut budget()?)?;
+    let mut receiver = Fixture::new()?;
+    let receiver_half = receiver.term(
+        Operator::Rational(Rational::parse("1/2", &mut budget()?)?),
+        &[],
+    )?;
+    let receiver_root = receiver.term(
+        Operator::GeneralPower(Branch::StrictReal),
+        &[receiver.x.clone(), receiver_half],
+    )?;
+    let receiver_twice = receiver.term(
+        Operator::Mul,
+        &[receiver.two.clone(), receiver_root.clone()],
+    )?;
+    let receiver_partial = receiver.term(Operator::Div, &[receiver.one.clone(), receiver_twice])?;
+    let receiver_result =
+        receiver.term(Operator::Mul, &[receiver_partial, receiver.one.clone()])?;
+    let expected_residuals = [GuardKind::Defined, GuardKind::NonZero]
+        .into_iter()
+        .map(|kind| {
+            crate::testing::witness::guarded(
+                &mut receiver.cas,
+                &receiver.context,
+                kind,
+                &receiver_root,
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let expected = Judgment {
+        context: receiver.context.clone(),
+        layer: nrz_cas::domain::Layer::Pointwise,
+        space: None,
+        statement: Statement::DerivativeOn {
+            function: receiver_root,
+            derivative: receiver_result,
+            coordinate: "x".into(),
+            domain: receiver.domain.clone(),
+        },
+        residuals: expected_residuals,
+    };
+    for position in 0..expected.residuals.len() {
+        let mut missing = expected.clone();
+        missing.residuals.remove(position);
+        assert!(
+            receiver
+                .cas
+                .replay(&bytes, &missing, &mut budget()?)
+                .is_err()
+        );
+    }
+    assert!(
+        receiver
+            .cas
+            .replay(&bytes, &expected, &mut budget()?)
+            .is_ok()
+    );
+    Ok(())
+}
+
+fn sqrt_source_setup() -> TestResult<(
+    Fixture,
+    nrz_cas::Handle,
+    nrz_cas::jacobians::SourceJacobianKey,
+)> {
+    use nrz_cas::domain::AssumptionDraft;
+    use nrz_cas::jacobians::SourceCoordinates;
+    use nrz_cas::syntax::PredicateKind;
+
+    let mut fixture = Fixture::new()?;
+    let half = fixture.term(
+        Operator::Rational(Rational::parse("1/2", &mut budget()?)?),
+        &[],
+    )?;
+    let root = fixture.term(
+        Operator::GeneralPower(Branch::StrictReal),
+        &[fixture.x.clone(), half],
+    )?;
+    let header = fixture
+        .cas
+        .context_header(&fixture.context, &mut budget()?)?;
+    let mut assumptions = Vec::new();
+    for (key, kind) in [
+        ("root-defined", PredicateKind::Defined),
+        ("root-nonzero", PredicateKind::NonZero),
+    ] {
+        let predicate = crate::testing::builders::admit(
+            &mut fixture.cas,
+            Draft::Condition {
+                kind,
+                header: Reference::Existing(header.clone()),
+                scope: Vec::new(),
+                arguments: vec![Reference::Existing(root.clone())],
+            },
+            &mut budget()?,
+        )?;
+        assumptions.push(AssumptionDraft {
+            key: key.into(),
+            condition: Reference::Existing(predicate),
+        });
+    }
+    fixture.context = crate::testing::builders::core_context(
+        &mut fixture.cas,
+        fixture.environment.clone(),
+        assumptions,
+        &mut budget()?,
+    )?;
+    let contract = SourceCoordinates {
+        sources: vec!["x".into()],
+        fixed: vec!["y".into()],
+    };
+    let key =
+        fixture
+            .cas
+            .source_jacobian_key(&fixture.context, &root, &contract, &mut budget()?)?;
+    Ok((fixture, root, key))
+}
+
+/// A guarded source request keeps the raw root derivative, because the simplifier refuses a root.
+/// ´test:integration:source-derivative-sqrt-raw´
+#[test]
+fn source_derivative_sqrt_raw() -> TestResult {
+    let (mut fixture, root, key) = sqrt_source_setup()?;
+    let result = fixture.cas.source_jacobian(&key, &mut budget()?)?;
+    assert!(result.witness().is_discharged());
+    let twice = fixture.term(Operator::Mul, &[fixture.two.clone(), root])?;
+    let partial = fixture.term(Operator::Div, &[fixture.one.clone(), twice])?;
+    let raw = fixture.term(Operator::Mul, &[partial, fixture.one.clone()])?;
+    let expected = crate::testing::builders::expression(
+        &mut fixture.cas,
+        &fixture.context,
+        Operator::Matrix {
+            rows: 1,
+            columns: 1,
+        },
+        crate::testing::readings::matrix(1, 1),
+        &[raw],
+        &mut budget()?,
+    )?;
+    assert_eq!(result.matrix(), &expected);
+    Ok(())
+}
+
+fn sqrt_source_with_limit(
+    bound: Option<(BudgetKind, u64)>,
+) -> TestResult<(Result<(), Fault>, u64)> {
+    let (mut fixture, _, key) = sqrt_source_setup()?;
+    let mut limits = budget()?.limits().clone();
+    if let Some((kind, ceiling)) = bound {
+        match kind {
+            BudgetKind::Work => limits.work = ceiling,
+            BudgetKind::StagedPayloadBytes => limits.staged_payload_bytes = ceiling,
+            _ => return Err("unexpected square-root source limit".into()),
+        }
+    }
+    let mut meter = Budget::new(limits)?;
+    let result = fixture.cas.source_jacobian(&key, &mut meter).map(|_| ());
+    Ok((result, meter.usage().work))
+}
+
+/// A root source request succeeds at exact Work and staged-byte ceilings and refuses one below.
+/// ´test:integration:source-derivative-sqrt-boundaries´
+#[test]
+fn source_derivative_sqrt_boundaries() -> TestResult {
+    let (result, work) = sqrt_source_with_limit(None)?;
+    result?;
+    assert_eq!(work, 181_406);
+    let (at_work, _) = sqrt_source_with_limit(Some((BudgetKind::Work, work)))?;
+    assert!(at_work.is_ok());
+    let (below_work, _) = sqrt_source_with_limit(Some((BudgetKind::Work, work - 1)))?;
+    assert!(matches!(
+        below_work,
+        Err(Fault {
+            kind: FaultKind::Exhausted {
+                budget: BudgetKind::Work,
+                ..
+            },
+            ..
+        })
+    ));
+    let mut low = 0;
+    let mut high = budget()?.limits().staged_payload_bytes;
+    while low < high {
+        let middle = low + (high - low) / 2;
+        let (attempt, _) = sqrt_source_with_limit(Some((BudgetKind::StagedPayloadBytes, middle)))?;
+        match attempt {
+            Ok(()) => high = middle,
+            Err(Fault {
+                kind:
+                    FaultKind::Exhausted {
+                        budget: BudgetKind::StagedPayloadBytes,
+                        ..
+                    },
+                ..
+            }) => low = middle + 1,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    assert_eq!(high, 34_600);
+    let (at_bytes, _) = sqrt_source_with_limit(Some((BudgetKind::StagedPayloadBytes, high)))?;
+    assert!(at_bytes.is_ok());
+    let (below_bytes, _) =
+        sqrt_source_with_limit(Some((BudgetKind::StagedPayloadBytes, high - 1)))?;
+    assert!(matches!(
+        below_bytes,
+        Err(Fault {
+            kind: FaultKind::Exhausted {
+                budget: BudgetKind::StagedPayloadBytes,
+                ..
+            },
+            ..
+        })
+    ));
+    Ok(())
+}
+
+/// Shared Real-field admission refuses the Complex coordinate before the root rule.
+/// ´test:integration:derivative-sqrt-real-field-only´
+#[test]
+fn derivative_sqrt_real_field_only() -> TestResult {
+    let environment = crate::testing::builders::environment(Field::Complex, &["x"]);
+    let mut cas = Cas::new(budget()?.limits().clone())?;
+    let context =
+        crate::testing::builders::core_context(&mut cas, environment, Vec::new(), &mut budget()?)?;
+    let domain = cas.admissible_region(&context, &mut budget()?)?;
+    let sort = Sort::Value(AtomicSort::Scalar(Field::Complex));
+    let mut term = |operator, operands: &[nrz_cas::Handle]| {
+        crate::testing::builders::expression(
+            &mut cas,
+            &context,
+            operator,
+            sort.clone(),
+            operands,
+            &mut budget()?,
+        )
+    };
+    let x = term(Operator::Free("x".into()), &[])?;
+    let zero = term(Operator::Rational(Rational::zero()), &[])?;
+    let one = term(Operator::Rational(Rational::one()), &[])?;
+    let two = term(
+        Operator::Rational(Rational::from_ratio(2, 1, &mut budget()?)?),
+        &[],
+    )?;
+    let half = term(
+        Operator::Rational(Rational::parse("1/2", &mut budget()?)?),
+        &[],
+    )?;
+    let root = term(
+        Operator::GeneralPower(Branch::StrictReal),
+        &[x.clone(), half.clone()],
+    )?;
+    let twice = term(Operator::Mul, &[two, root.clone()])?;
+    let partial = term(Operator::Div, &[one.clone(), twice])?;
+    let result = term(Operator::Mul, &[partial, one.clone()])?;
+    let proof = [
+        derivative(
+            &context,
+            &domain,
+            Primitive::DifferentiateVariable,
+            &x,
+            &one,
+            &[],
+        ),
+        derivative(
+            &context,
+            &domain,
+            Primitive::DifferentiateConstant,
+            &half,
+            &zero,
+            &[],
+        ),
+        derivative(
+            &context,
+            &domain,
+            Primitive::DifferentiateSquareRoot,
+            &root,
+            &result,
+            &[0, 1],
+        ),
+    ];
+    let fault = cas
+        .check_proof(&context, &proof, &mut budget()?)
+        .err()
+        .ok_or("accepted strict-real root differentiation in Complex")?;
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedFragment)
+    );
     Ok(())
 }
 

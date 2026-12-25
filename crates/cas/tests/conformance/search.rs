@@ -4,7 +4,9 @@
 use nrz_cas::limits::{Budget, BudgetKind, Limits};
 use nrz_cas::proof::{Judgment, Primitive, Statement};
 use nrz_cas::request::{CostPolicy, Outcome, SearchPolicy, Task};
-use nrz_cas::syntax::{AtomicSort, Declaration, Draft, Environment, Field, Operator, Sort};
+use nrz_cas::syntax::{
+    AtomicSort, Branch, Declaration, Draft, Environment, Field, Operator, PredicateKind, Sort,
+};
 use nrz_cas::{Fault, FaultKind, InvalidCode, Rational, Reference};
 
 use crate::testing::budgets::derivation_budget as budget;
@@ -12,6 +14,106 @@ use crate::testing::builders::at;
 use crate::testing::common::{TestResult, real};
 use crate::testing::requests::Fixture;
 use crate::testing::witness::{completed, equal, equality, replay};
+
+fn root_derivative_task(domain: &nrz_cas::Handle) -> Task {
+    Task::Differentiate {
+        coordinate: "x".into(),
+        order: 1,
+        layer: nrz_cas::domain::Layer::Pointwise,
+        domain: domain.clone(),
+    }
+}
+
+/// Ordinary requests over a root end conditional, alone or inside a product or a sum;
+/// a one-third power stays pending and names its own node.
+/// ´test:integration:ordinary-square-root-composites´
+#[test]
+fn ordinary_square_root_composites() -> TestResult {
+    let mut fixture = Fixture::new(&["x"])?;
+    let x = fixture.variable("x")?;
+    let half = fixture.number("1/2")?;
+    let root = fixture.term(
+        Operator::GeneralPower(Branch::StrictReal),
+        &[x.clone(), half],
+    )?;
+    let three = fixture.number("3")?;
+    let product = fixture.term(Operator::Mul, &[three, root.clone()])?;
+    let sum = fixture.term(Operator::Add, &[root.clone(), x.clone()])?;
+    for input in [root, product, sum] {
+        let request = fixture.request(root_derivative_task(&fixture.domain), &[input])?;
+        assert!(matches!(
+            fixture.cas.run(&request),
+            Outcome::Conditional { .. }
+        ));
+    }
+    let third = fixture.number("1/3")?;
+    let pending = fixture.term(Operator::GeneralPower(Branch::StrictReal), &[x, third])?;
+    let request = fixture.request(
+        root_derivative_task(&fixture.domain),
+        std::slice::from_ref(&pending),
+    )?;
+    let outcome = fixture.cas.run(&request);
+    let Outcome::Unresolved {
+        blocker: Some(fault),
+        ..
+    } = outcome
+    else {
+        return Err(format!("expected pending one-third power: {outcome:?}").into());
+    };
+    assert_eq!(
+        fault.kind,
+        FaultKind::Invalid(InvalidCode::UnsupportedFragment)
+    );
+    assert_eq!(fault.location.logical_id, Some(pending.logical_id().serial));
+    Ok(())
+}
+
+/// Both assumed root guards discharge an otherwise conditional ordinary derivative.
+/// ´test:integration:ordinary-square-root-guarded´
+#[test]
+fn ordinary_square_root_guarded() -> TestResult {
+    use nrz_cas::domain::AssumptionDraft;
+
+    let mut fixture = Fixture::new(&["x"])?;
+    let x = fixture.variable("x")?;
+    let half = fixture.number("1/2")?;
+    let root = fixture.term(Operator::GeneralPower(Branch::StrictReal), &[x, half])?;
+    let header = fixture
+        .cas
+        .context_header(&fixture.context, &mut budget()?)?;
+    let mut assumptions = Vec::new();
+    for (key, kind) in [
+        ("root-defined", PredicateKind::Defined),
+        ("root-nonzero", PredicateKind::NonZero),
+    ] {
+        let condition = crate::testing::builders::admit(
+            &mut fixture.cas,
+            Draft::Condition {
+                kind,
+                header: Reference::Existing(header.clone()),
+                scope: Vec::new(),
+                arguments: vec![Reference::Existing(root.clone())],
+            },
+            &mut budget()?,
+        )?;
+        assumptions.push(AssumptionDraft {
+            key: key.into(),
+            condition: Reference::Existing(condition),
+        });
+    }
+    fixture.context = crate::testing::builders::core_context(
+        &mut fixture.cas,
+        crate::testing::builders::environment(Field::Real, &["x"]),
+        assumptions,
+        &mut budget()?,
+    )?;
+    fixture.domain = fixture
+        .cas
+        .admissible_region(&fixture.context, &mut budget()?)?;
+    let request = fixture.request(root_derivative_task(&fixture.domain), &[root])?;
+    assert!(matches!(fixture.cas.run(&request), Outcome::Proved { .. }));
+    Ok(())
+}
 
 /// All elementary formulas are tested against hand-derived rational expressions.
 /// ´test:integration:generated-calculus-laws´

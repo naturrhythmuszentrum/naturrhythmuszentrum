@@ -441,12 +441,12 @@ mod tests {
         Ok(builder)
     }
 
-    /// Unsupported named-root derivative grammar cannot create an explicit derivative witness.
+    /// Neither an unsupported power nor a conditional root derivative becomes a derivative witness.
     /// ´test:unit:sensitivity-unsupported-cas-evidence-refusal´
     #[test]
     fn sensitivity_unsupported_cas_evidence_refusal() -> Result<(), Box<dyn std::error::Error>> {
         let builder = fixture()?;
-        let original = builder.parse("unsupported derivative", "sqrt(x)")?;
+        let original = builder.parse("unsupported derivative", "x^(1/3)")?;
         let checked = builder.check(&original)?;
         let mut graph = Graph::new(&builder, &LimitsOverride::default())?;
         let error = graph
@@ -460,6 +460,18 @@ mod tests {
             *outcome,
             Outcome::Unresolved { .. } | Outcome::Unsupported { .. }
         ));
+        drop(graph);
+        let original = builder.parse("conditional derivative", "sqrt(x)")?;
+        let checked = builder.check(&original)?;
+        let mut graph = Graph::new(&builder, &LimitsOverride::default())?;
+        let error = graph
+            .jacobian(&[checked], &["x".into()])
+            .err()
+            .ok_or("conditional CAS derivative accepted")?;
+        let SensitivityError::Evidence(outcome) = error else {
+            return Err("CAS outcome not retained".into());
+        };
+        assert!(matches!(*outcome, Outcome::Conditional { .. }));
         Ok(())
     }
 
