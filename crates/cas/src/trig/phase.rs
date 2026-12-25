@@ -16,6 +16,10 @@ use crate::proof_model::{DomainContract, Statement, VerifiedWitness};
 use crate::solving::{RealSignConclusion, SolveStatement};
 
 pub(crate) mod argument;
+mod rectangle;
+pub use rectangle::{
+    CheckedPhaseRectangleCover, PhaseRectangleFace, PhaseRectangleRow, check_phase_rectangle_cover,
+};
 mod transfer;
 mod width;
 pub use argument::{PhaseArgument, PhaseArgumentChart};

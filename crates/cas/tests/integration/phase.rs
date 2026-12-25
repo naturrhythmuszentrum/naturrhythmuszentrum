@@ -1380,3 +1380,577 @@ fn phase_argument_principal_replay() -> TestResult {
     );
     Ok(())
 }
+
+/// A negative-real parent box retains both limiting sides and the owned axis.
+/// ´test:integration:phase-rectangle-negative-axis-cover´
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the three original sign regions and their exact cover share one fixture"
+)]
+fn phase_rectangle_negative_axis_cover() -> TestResult {
+    use nrz_cas::{PhaseRectangleFace as Face, PhaseRectangleRow, check_phase_rectangle_cover};
+    use std::rc::Rc;
+    let (mut source, _) = fixture(-1, 0)?;
+    let a = source.symbol("L")?;
+    let b = source.symbol("C")?;
+    let base = source.context.clone();
+    let base_region = source.cas.admissible_region(&base, &mut ledger()?)?;
+    let pair = check_phase_source(
+        &source.cas,
+        PhaseSource::RealPair {
+            a: a.clone(),
+            b: b.clone(),
+        },
+        &mut ledger()?,
+    )?;
+    guarded(&mut source, &b, 1)?;
+    let upper_context = source.context.clone();
+    let upper_region = source
+        .cas
+        .admissible_region(&upper_context, &mut ledger()?)?;
+    let upper_a = source
+        .cas
+        .prove_strict_sign(&upper_context, &a, &mut ledger()?)?;
+    let upper_b = source
+        .cas
+        .prove_strict_sign(&upper_context, &b, &mut ledger()?)?;
+    let upper = check_phase_chart_signs(
+        &source.cas,
+        &pair,
+        &upper_context,
+        PhaseChart::UpperLeft,
+        Some(&upper_a),
+        Some(&upper_b),
+        &mut ledger()?,
+    )?;
+
+    source.context = base.clone();
+    guarded(&mut source, &b, -1)?;
+    let lower_context = source.context.clone();
+    let lower_region = source
+        .cas
+        .admissible_region(&lower_context, &mut ledger()?)?;
+    let lower_a = source
+        .cas
+        .prove_strict_sign(&lower_context, &a, &mut ledger()?)?;
+    let lower_b = source
+        .cas
+        .prove_strict_sign(&lower_context, &b, &mut ledger()?)?;
+    let lower = check_phase_chart_signs(
+        &source.cas,
+        &pair,
+        &lower_context,
+        PhaseChart::LowerLeft,
+        Some(&lower_a),
+        Some(&lower_b),
+        &mut ledger()?,
+    )?;
+
+    let header = source.cas.context_header(&base, &mut ledger()?)?;
+    let zero = source.term(
+        Operator::Rational(Rational::zero()),
+        crate::testing::common::real(),
+        &[],
+    )?;
+    let predicate = source
+        .cas
+        .admit(
+            &[Draft::Condition {
+                header: Reference::Existing(header.clone()),
+                scope: Vec::new(),
+                kind: PredicateKind::Equal,
+                arguments: vec![Reference::Existing(b.clone()), Reference::Existing(zero)],
+            }],
+            &mut ledger()?,
+        )?
+        .pop()
+        .ok_or("axis predicate")?;
+    let axis_region = source
+        .cas
+        .admit(
+            &[Draft::Region(RegionDraft {
+                header: Reference::Existing(header.clone()),
+                scope: Vec::new(),
+                ambient: AmbientDomain::Assignments,
+                expression: RegionExpr::GuardTrue {
+                    base: Reference::Existing(base_region),
+                    predicate: Reference::Existing(predicate),
+                },
+            })],
+            &mut ledger()?,
+        )?
+        .pop()
+        .ok_or("axis region")?;
+    let axis_context = source
+        .cas
+        .admit(
+            &[Draft::Context(ContextDraft::Root {
+                header: Reference::Existing(header.clone()),
+                admissible: Reference::Existing(axis_region.clone()),
+                assumptions: Vec::new(),
+            })],
+            &mut ledger()?,
+        )?
+        .pop()
+        .ok_or("axis context")?;
+    let axis_a = source
+        .cas
+        .prove_strict_sign(&axis_context, &a, &mut ledger()?)?;
+    let axis_statement = StatementRealSign {
+        subject: b.clone(),
+        region: axis_region.clone(),
+        conclusion: RealSignConclusion::Zero,
+    };
+    let axis_b = source.cas.check_proof(
+        &axis_context,
+        &[ApplicationDraft {
+            rule: Primitive::Solve(SolveSchema::RealSign),
+            context: axis_context.clone(),
+            conclusion: Statement::Solve(Box::new(SolveStatement::RealSign(axis_statement))),
+            premises: Vec::new(),
+            substitutions: Vec::new(),
+            certificate: Certificate::Solve(Box::new(SolveCertificate::RealSign(
+                CertificateRealSign {
+                    subject: b.clone(),
+                    region: axis_region.clone(),
+                    steps: vec![RealSignStep {
+                        rule: RealSignRule::Hypothesis,
+                        subject: b.clone(),
+                        conclusion: RealSignConclusion::Zero,
+                        arguments: Vec::new(),
+                        premises: Vec::new(),
+                        exponent: 0,
+                    }],
+                    root: 0,
+                },
+            ))),
+        }],
+        &mut ledger()?,
+    )?;
+    let axis = check_phase_chart_signs(
+        &source.cas,
+        &pair,
+        &axis_context,
+        PhaseChart::NegativeRealAxis,
+        Some(&axis_a),
+        Some(&axis_b),
+        &mut ledger()?,
+    )?;
+
+    let regions = [upper_region, lower_region, axis_region];
+    let domain = source
+        .cas
+        .admit(
+            &[Draft::Region(RegionDraft {
+                header: Reference::Existing(header.clone()),
+                scope: Vec::new(),
+                ambient: AmbientDomain::Assignments,
+                expression: RegionExpr::Union(
+                    regions.iter().cloned().map(Reference::Existing).collect(),
+                ),
+            })],
+            &mut ledger()?,
+        )?
+        .pop()
+        .ok_or("three-chart union")?;
+    let root = source
+        .cas
+        .admit(
+            &[Draft::Context(ContextDraft::Root {
+                header: Reference::Existing(header),
+                admissible: Reference::Existing(domain.clone()),
+                assumptions: Vec::new(),
+            })],
+            &mut ledger()?,
+        )?
+        .pop()
+        .ok_or("cover context")?;
+    let cover = region_theorem(
+        &mut source.cas,
+        &root,
+        Statement::Cover {
+            domain: domain.clone(),
+            members: regions.to_vec(),
+        },
+    )?;
+    let mut subsets = Vec::new();
+    for region in &regions {
+        subsets.push(region_theorem(
+            &mut source.cas,
+            &root,
+            Statement::Subset {
+                subset: region.clone(),
+                superset: domain.clone(),
+            },
+        )?);
+    }
+    let mut disjoint = Vec::new();
+    for (index, left) in regions.iter().enumerate() {
+        for right in regions.iter().skip(index + 1) {
+            disjoint.push(region_theorem(
+                &mut source.cas,
+                &root,
+                Statement::Disjoint {
+                    left: left.clone(),
+                    right: right.clone(),
+                },
+            )?);
+        }
+    }
+    let checked = Rc::new(check_phase_chart_cover(
+        &source.cas,
+        &pair,
+        &root,
+        &domain,
+        PhaseCoverEvidence {
+            charts: &[upper, lower, axis],
+            cover: &cover,
+            subsets: &subsets,
+            disjoint: &disjoint,
+        },
+        &mut ledger()?,
+    )?);
+    let r = |value| Rational::from_ratio(value, 1, &mut ledger()?);
+    let parent = [[r(-2)?, r(-1)?], [r(-1)?, r(1)?]];
+    let rows = vec![
+        PhaseRectangleRow {
+            chart_ordinal: 0,
+            bounds: [[r(-2)?, r(-1)?], [r(0)?, r(1)?]],
+            faces: [[Face::Owned; 2], [Face::Limit, Face::Owned]],
+        },
+        PhaseRectangleRow {
+            chart_ordinal: 1,
+            bounds: [[r(-2)?, r(-1)?], [r(-1)?, r(0)?]],
+            faces: [[Face::Owned; 2], [Face::Owned, Face::Limit]],
+        },
+        PhaseRectangleRow {
+            chart_ordinal: 2,
+            bounds: [[r(-2)?, r(-1)?], [r(0)?, r(0)?]],
+            faces: [[Face::Owned; 2], [Face::Owned; 2]],
+        },
+    ];
+    let sealed = check_phase_rectangle_cover(
+        Rc::clone(&checked),
+        pair.source(),
+        parent.clone(),
+        &rows,
+        &mut ledger()?,
+    )?;
+    assert!(sealed.is_conditional());
+    let swapped = PhaseSource::RealPair {
+        a: b.clone(),
+        b: a.clone(),
+    };
+    assert!(
+        check_phase_rectangle_cover(
+            Rc::clone(&checked),
+            &swapped,
+            parent.clone(),
+            &rows,
+            &mut ledger()?,
+        )
+        .is_err()
+    );
+    assert_eq!(sealed.rows(), rows);
+    let mut wrong_chart = rows.clone();
+    wrong_chart[1].chart_ordinal = 2;
+    assert!(
+        check_phase_rectangle_cover(
+            Rc::clone(&checked),
+            pair.source(),
+            parent.clone(),
+            &wrong_chart,
+            &mut ledger()?,
+        )
+        .is_err()
+    );
+    let mut altered = rows.clone();
+    altered[1].faces[1][1] = Face::Owned;
+    assert!(
+        check_phase_rectangle_cover(
+            Rc::clone(&checked),
+            pair.source(),
+            parent.clone(),
+            &altered,
+            &mut ledger()?,
+        )
+        .is_err()
+    );
+    assert!(
+        check_phase_rectangle_cover(
+            Rc::clone(&checked),
+            pair.source(),
+            parent.clone(),
+            &rows[..2],
+            &mut ledger()?,
+        )
+        .is_err()
+    );
+    assert!(
+        check_phase_rectangle_cover(
+            Rc::clone(&checked),
+            pair.source(),
+            [[r(0)?, r(0)?], parent[1].clone()],
+            &rows,
+            &mut ledger()?,
+        )
+        .is_err()
+    );
+    assert!(
+        check_phase_rectangle_cover(
+            Rc::clone(&checked),
+            pair.source(),
+            [[r(-2)?, r(-1)?], [r(0)?, r(0)?]],
+            &rows,
+            &mut ledger()?,
+        )
+        .is_err()
+    );
+
+    let at = nrz_cas::Location::new("phase rectangle resource control");
+    let mut measured = ledger()?;
+    measured.work(7, at)?;
+    check_phase_rectangle_cover(
+        Rc::clone(&checked),
+        pair.source(),
+        parent.clone(),
+        &rows,
+        &mut measured,
+    )?;
+    let exact_work = measured.usage().work;
+    let mut limits = ledger()?.limits().clone();
+    limits.work = exact_work;
+    let mut exact = Budget::new(limits.clone())?;
+    exact.work(7, at)?;
+    check_phase_rectangle_cover(
+        Rc::clone(&checked),
+        pair.source(),
+        parent.clone(),
+        &rows,
+        &mut exact,
+    )?;
+    assert_eq!(exact.usage().work, exact_work);
+    limits.work = exact_work - 1;
+    let mut short = Budget::new(limits)?;
+    short.work(7, at)?;
+    let refused = check_phase_rectangle_cover(
+        Rc::clone(&checked),
+        pair.source(),
+        parent.clone(),
+        &rows,
+        &mut short,
+    );
+    assert!(matches!(
+        refused,
+        Err(nrz_cas::Fault {
+            kind: FaultKind::Exhausted {
+                budget: nrz_cas::limits::BudgetKind::Work,
+                ..
+            },
+            ..
+        })
+    ));
+    assert!(short.usage().work >= 7);
+
+    let backing = |value: &Rational| {
+        let (a, b) = value.component_bits();
+        (a.div_ceil(64) + b.div_ceil(64)) * 8
+    };
+    let parent_backing: u64 = parent.iter().flatten().map(&backing).sum();
+    let row_backing: u64 = rows
+        .iter()
+        .flat_map(|row| row.bounds.iter().flatten())
+        .map(&backing)
+        .sum();
+    let exact_bytes = (std::mem::size_of::<nrz_cas::CheckedPhaseRectangleCover>()
+        + 3 * std::mem::size_of::<PhaseRectangleRow>()) as u64
+        + parent_backing
+        + row_backing;
+    assert_eq!(exact_work, 539);
+    assert_eq!(exact_bytes, 1456);
+    for kind in [
+        nrz_cas::limits::BudgetKind::StagedPayloadBytes,
+        nrz_cas::limits::BudgetKind::OutputBytes,
+    ] {
+        let mut limits = ledger()?.limits().clone();
+        match kind {
+            nrz_cas::limits::BudgetKind::StagedPayloadBytes => {
+                limits.staged_payload_bytes = exact_bytes;
+            }
+            nrz_cas::limits::BudgetKind::OutputBytes => limits.output_bytes = exact_bytes,
+            _ => return Err("unsupported byte kind".into()),
+        }
+        let mut exact = Budget::new(limits.clone())?;
+        exact.work(7, at)?;
+        check_phase_rectangle_cover(
+            Rc::clone(&checked),
+            pair.source(),
+            parent.clone(),
+            &rows,
+            &mut exact,
+        )?;
+        match kind {
+            nrz_cas::limits::BudgetKind::StagedPayloadBytes => {
+                limits.staged_payload_bytes = exact_bytes - 1;
+            }
+            nrz_cas::limits::BudgetKind::OutputBytes => limits.output_bytes = exact_bytes - 1,
+            _ => return Err("unsupported byte kind".into()),
+        }
+        let mut short = Budget::new(limits)?;
+        short.work(7, at)?;
+        assert!(
+            check_phase_rectangle_cover(
+                Rc::clone(&checked),
+                pair.source(),
+                parent.clone(),
+                &rows,
+                &mut short,
+            )
+            .is_err()
+        );
+        assert_eq!(short.usage().work, exact_work);
+    }
+    Ok(())
+}
+
+/// A strict sign and literal-zero equality are disjoint in either order.
+/// ´test:integration:region-strict-sign-zero-disjoint´
+#[expect(
+    clippy::too_many_lines,
+    reason = "nine sign pairs share one region fixture"
+)]
+#[test]
+fn region_strict_sign_zero_disjoint() -> TestResult {
+    fn guard(
+        cas: &mut Cas,
+        header: &Handle,
+        base: &Handle,
+        kind: PredicateKind,
+        arguments: &[Handle],
+    ) -> TestResult<Handle> {
+        let predicate = cas
+            .admit(
+                &[Draft::Condition {
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    kind,
+                    arguments: arguments.iter().cloned().map(Reference::Existing).collect(),
+                }],
+                &mut ledger()?,
+            )?
+            .pop()
+            .ok_or("guard predicate")?;
+        Ok(cas
+            .admit(
+                &[Draft::Region(RegionDraft {
+                    header: Reference::Existing(header.clone()),
+                    scope: Vec::new(),
+                    ambient: AmbientDomain::Assignments,
+                    expression: RegionExpr::GuardTrue {
+                        base: Reference::Existing(base.clone()),
+                        predicate: Reference::Existing(predicate),
+                    },
+                })],
+                &mut ledger()?,
+            )?
+            .pop()
+            .ok_or("guard region")?)
+    }
+
+    let (mut source, _) = fixture(0, 0)?;
+    let b = source.symbol("C")?;
+    let a = source.symbol("L")?;
+    let below_b = source.term(
+        Operator::Neg,
+        crate::testing::common::real(),
+        std::slice::from_ref(&b),
+    )?;
+    let zero = source.term(
+        Operator::Rational(Rational::zero()),
+        crate::testing::common::real(),
+        &[],
+    )?;
+    let one = source.term(
+        Operator::Rational(Rational::from_ratio(1, 1, &mut ledger()?)?),
+        crate::testing::common::real(),
+        &[],
+    )?;
+    let base = source
+        .cas
+        .admissible_region(&source.context, &mut ledger()?)?;
+    let header = source.cas.context_header(&source.context, &mut ledger()?)?;
+    let regions = [
+        guard(
+            &mut source.cas,
+            &header,
+            &base,
+            PredicateKind::Positive,
+            std::slice::from_ref(&b),
+        )?,
+        guard(
+            &mut source.cas,
+            &header,
+            &base,
+            PredicateKind::Positive,
+            std::slice::from_ref(&below_b),
+        )?,
+        guard(
+            &mut source.cas,
+            &header,
+            &base,
+            PredicateKind::Equal,
+            &[b.clone(), zero.clone()],
+        )?,
+        guard(
+            &mut source.cas,
+            &header,
+            &base,
+            PredicateKind::Equal,
+            &[zero, b.clone()],
+        )?,
+        guard(
+            &mut source.cas,
+            &header,
+            &base,
+            PredicateKind::Equal,
+            &[a, b.clone()],
+        )?,
+        guard(
+            &mut source.cas,
+            &header,
+            &base,
+            PredicateKind::Equal,
+            &[b.clone(), one],
+        )?,
+        guard(
+            &mut source.cas,
+            &header,
+            &base,
+            PredicateKind::NonNegative,
+            std::slice::from_ref(&b),
+        )?,
+    ];
+    for (left, right, expected) in [
+        (0, 2, true),
+        (2, 0, true),
+        (1, 2, true),
+        (2, 1, true),
+        (0, 3, true),
+        (0, 4, false),
+        (4, 1, false),
+        (0, 5, false),
+        (6, 2, false),
+    ] {
+        let result = region_theorem(
+            &mut source.cas,
+            &source.context,
+            Statement::Disjoint {
+                left: regions[left].clone(),
+                right: regions[right].clone(),
+            },
+        );
+        assert_eq!(result.is_ok(), expected, "pair {left}, {right}");
+    }
+    Ok(())
+}

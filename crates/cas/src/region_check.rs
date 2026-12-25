@@ -372,6 +372,10 @@ pub(crate) fn measure(value: &RegionCertificate, budget: &mut Budget) -> Result<
 }
 
 /// Check only defining set identities; an undefined false branch is never a complement.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the finite region constructor arms share one checker"
+)]
 pub(crate) fn construct(
     cas: &Cas,
     statement: &Statement,
@@ -454,7 +458,11 @@ pub(crate) fn construct(
                             base: other,
                             predicate: guard,
                         },
-                    ) if base == other => opposite_strict_signs(cas, *predicate, *guard, budget)?,
+                    ) if base == other => {
+                        opposite_strict_signs(cas, *predicate, *guard, budget)?
+                            || strict_sign_and_zero(cas, *predicate, *guard, budget)?
+                            || strict_sign_and_zero(cas, *guard, *predicate, budget)?
+                    }
                     (
                         RegionExpr::GuardTrue { base, predicate },
                         RegionExpr::GuardFalse {
@@ -502,6 +510,41 @@ fn opposite_strict_signs(
         (left_value.operator == Operator::Neg && left_value.operands == [*right_subject])
             || (right_value.operator == Operator::Neg && right_value.operands == [*left_subject]),
     )
+}
+
+/// A strict sign and equality to zero for the same Real subject are disjoint.
+fn strict_sign_and_zero(
+    cas: &Cas,
+    strict: LogicalId,
+    zero: LogicalId,
+    budget: &mut Budget,
+) -> Result<bool, Fault> {
+    budget.work(1, AT)?;
+    let (strict_kind, strict_args) =
+        crate::solving::elementary::evidence::predicate(cas, strict, budget)?;
+    let (zero_kind, zero_args) =
+        crate::solving::elementary::evidence::predicate(cas, zero, budget)?;
+    let ([strict_subject], [left, right]) = (strict_args, zero_args) else {
+        return Ok(false);
+    };
+    if *strict_kind != PredicateKind::Positive || *zero_kind != PredicateKind::Equal {
+        return Ok(false);
+    }
+    let subject = cas.state.expression(*strict_subject, budget)?;
+    let actual = if subject.operator == Operator::Neg {
+        subject.operands.first().copied().unwrap_or(*strict_subject)
+    } else {
+        *strict_subject
+    };
+    let other = if *left == actual {
+        *right
+    } else if *right == actual {
+        *left
+    } else {
+        return Ok(false);
+    };
+    Ok(matches!(&cas.state.expression(other, budget)?.operator,
+        Operator::Rational(value) if value.is_zero()))
 }
 
 /// Compare the exact constructor cover inventory without changing its accounting.
