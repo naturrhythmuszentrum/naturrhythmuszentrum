@@ -924,3 +924,78 @@ fn frozen_domain_refusal() -> TestResult {
     assert_eq!(fixture.cas.counts(), before);
     Ok(())
 }
+
+/// An unrelated same-context equality leaves the scalar search receipt unchanged.
+/// ´test:integration:scalar-search-unrelated-known-work´
+#[test]
+fn scalar_search_unrelated_known_work() -> TestResult {
+    let run = |retained: bool| -> TestResult<(u64, u64, u64)> {
+        let mut fixture = Fixture::new(&["x"])?;
+        let one = fixture.number("1")?;
+        let variable = fixture.variable("x")?;
+        let request = fixture.request(Task::Simplify, &[one])?;
+        if retained {
+            fixture.cas.check_proof(
+                &fixture.context,
+                &[equality(
+                    &fixture.context,
+                    &fixture.domain,
+                    Primitive::Reflexivity,
+                    &variable,
+                    &variable,
+                )],
+                &mut budget()?,
+            )?;
+        }
+        let Outcome::Proved { usage, result, .. } = fixture
+            .cas
+            .run_with_policy(&request, &SearchPolicy::default())
+        else {
+            return Err("scalar search did not prove the request".into());
+        };
+        Ok((usage.work, result.cost, result.primitive_steps))
+    };
+    assert_eq!(run(false)?, run(true)?);
+    Ok(())
+}
+
+/// A matching retained proof that is never attempted adds no search Work.
+/// ´test:integration:scalar-search-unattempted-known-work´
+#[test]
+fn scalar_search_unattempted_known_work() -> TestResult {
+    let run = |retained: bool| -> TestResult<u64> {
+        let mut fixture = Fixture::new(&["x"])?;
+        let variable = fixture.variable("x")?;
+        let zero = fixture.number("0")?;
+        let sum = fixture.term(Operator::Add, &[variable.clone(), zero])?;
+        let request = fixture.request(
+            Task::Equal {
+                domain: fixture.domain.clone(),
+                domain_contract: nrz_cas::proof::DomainContract::DefinedAndEqual,
+            },
+            &[sum.clone(), sum.clone()],
+        )?;
+        if retained {
+            fixture.cas.check_proof(
+                &fixture.context,
+                &[equality(
+                    &fixture.context,
+                    &fixture.domain,
+                    Primitive::Jets,
+                    &sum,
+                    &variable,
+                )],
+                &mut budget()?,
+            )?;
+        }
+        let Outcome::Proved { usage, .. } = fixture
+            .cas
+            .run_with_policy(&request, &SearchPolicy::default())
+        else {
+            return Err("equal endpoints were not proved".into());
+        };
+        Ok(usage.work)
+    };
+    assert_eq!(run(false)?, run(true)?);
+    Ok(())
+}

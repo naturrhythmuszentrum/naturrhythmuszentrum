@@ -350,7 +350,7 @@ impl Search {
         {
             return Ok(());
         }
-        let actions = crate::rewrite::actions(
+        let (actions, generated) = crate::rewrite::actions(
             cas,
             endpoint,
             self.target,
@@ -373,7 +373,12 @@ impl Search {
             })
             .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
         budget.check(BudgetKind::StagedPayloadBytes, retained, AT)?;
-        budget.work(bytes, AT)?;
+        let label_work = size(plan.steps.len(), AT)?
+            .checked_mul(1024)
+            .and_then(|n| n.checked_add(size(generated, AT).ok()?.checked_mul(512)?))
+            .and_then(|n| n.checked_add(size(witness.bytes.len(), AT).ok()?))
+            .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?;
+        budget.work(label_work, AT)?;
         let same_class = self
             .labels
             .first()

@@ -78,7 +78,7 @@ pub(crate) fn actions(
     known: &[crate::known::Known],
     expanded: bool,
     budget: &mut Budget,
-) -> Result<Vec<Action>, Fault> {
+) -> Result<(Vec<Action>, usize), Fault> {
     let mut paths = Vec::new();
     let mut pending = vec![(root, Vec::new())];
     let mut expansion = false;
@@ -151,8 +151,9 @@ pub(crate) fn actions(
             });
         }
     }
-    insert_known(&mut result, root, known, budget)?;
-    Ok(result)
+    let generated = result.len();
+    insert_known(&mut result, root, known)?;
+    Ok((result, generated))
 }
 
 /// Merge older root matches into the already ordered finite generator schedule.
@@ -160,22 +161,14 @@ fn insert_known(
     actions: &mut Vec<Action>,
     root: LogicalId,
     known: &[crate::known::Known],
-    budget: &mut Budget,
 ) -> Result<(), Fault> {
     for value in known {
-        budget.work(1, AT)?;
         if value.left != root {
             continue;
         }
-        let count = size(actions.len(), AT)?
+        let _ = size(actions.len(), AT)?
             .checked_add(1)
             .ok_or_else(|| Fault::capacity(BudgetKind::MatchAttempts, AT))?;
-        budget.work(
-            count
-                .checked_mul(256)
-                .ok_or_else(|| Fault::capacity(BudgetKind::Work, AT))?,
-            AT,
-        )?;
         let proposal = Action {
             primitive: value.primitive,
             path: Vec::new(),
@@ -460,4 +453,72 @@ fn replace(
 /// Malformed internal references remain explicit failures.
 const fn invalid() -> Fault {
     Fault::invalid(InvalidCode::Reference, AT)
+}
+
+#[cfg(test)]
+mod tariff_tests {
+    use super::*;
+    use crate::budget::Budget;
+    use crate::testing::common::TestResult;
+    use crate::testing::native::{Fixture, fresh_budget};
+
+    /// Unrelated known proofs do not price a generated action schedule.
+    /// ´test:unit:rewrite-known-candidate-work-independence´
+    #[test]
+    fn rewrite_known_candidate_work_independence() -> TestResult {
+        let fixture = Fixture::new()?;
+        let root = fixture.x.logical_id();
+        let other = fixture.zero.logical_id();
+        let candidate = crate::known::Known {
+            proof: root,
+            left: other,
+            primitive: Primitive::Jets,
+            cost: 1,
+        };
+        let matching = crate::known::Known {
+            left: root,
+            ..candidate
+        };
+        let run = |known: &[crate::known::Known], budget: &mut Budget| {
+            actions(&fixture.cas, root, None, known, false, budget)
+        };
+        let mut empty = fresh_budget()?;
+        let (baseline, generated) = run(&[], &mut empty)?;
+        let base_work = empty.usage().work;
+        for known in [
+            vec![candidate],
+            vec![matching, candidate],
+            vec![candidate, matching],
+        ] {
+            let mut budget = fresh_budget()?;
+            let (result, count) = run(&known, &mut budget)?;
+            assert_eq!(budget.usage().work, base_work);
+            assert_eq!(count, generated);
+            assert_eq!(
+                result.len(),
+                baseline.len() + usize::from(known.iter().any(|value| value.left == root))
+            );
+        }
+        let mut limits = fresh_budget()?.limits().clone();
+        limits.work = base_work + 7;
+        let mut exact = Budget::new(limits.clone())?;
+        exact.work(7, AT)?;
+        run(&[candidate], &mut exact)?;
+        assert_eq!(exact.usage().work, base_work + 7);
+        limits.work -= 1;
+        let mut short = Budget::new(limits)?;
+        short.work(7, AT)?;
+        assert!(matches!(
+            run(&[candidate], &mut short),
+            Err(Fault {
+                kind: crate::FaultKind::Exhausted {
+                    budget: BudgetKind::Work,
+                    ..
+                },
+                ..
+            })
+        ));
+        assert!(short.usage().work >= 7);
+        Ok(())
+    }
 }

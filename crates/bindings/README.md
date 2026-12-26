@@ -455,7 +455,7 @@ Quantity sensitivity preparation must use the caller's finite ledger for semanti
 
 **Example (Cumulative quantity product preparation)** · `ex:bindings:quantity-product-sensitivity-costs`
 
-The two-ratio product factory consumes 485,337 Work at its 485,615 service allowance, leaving 278 Work unspent. Its checked per-request counters are construction 24,998, generation 64,123 and replay 90,117 across four requests; these counters are not additive totals. All four outcomes are proved and use no fallback reservation. The literal allowance and one-below named exhaustion are checked by (`test:integration:quantity-product-sensitivity-work-boundary`) under (`rule:bindings:quantity-sensitivity-caller-accounting`), (`rule:bindings:quantity-product-sensitivity-support`).
+The two-ratio product factory consumes 485,333 Work at its 485,614 service allowance, leaving 281 Work unspent. Its checked per-request counters are construction 24,998, generation 64,123 and replay 90,117 across four requests; these counters are not additive totals. All four outcomes are proved and use no fallback reservation. The literal allowance and one-below named exhaustion are checked by (`test:integration:quantity-product-sensitivity-work-boundary`) under (`rule:bindings:quantity-sensitivity-caller-accounting`), (`rule:bindings:quantity-product-sensitivity-support`).
 
 **Observation (Mirror product replay costs)** · `obs:bindings:quantity-product-mirror-replays`
 
