@@ -635,7 +635,17 @@ fn observation_routes() -> TestResult<ObservationRoutes> {
         work.push(budget.usage());
         states.push((source.counts(), 0, 0));
         assert_eq!(ordinary.request(&source, &mut ledger()?)?, &request);
+        let foreign = Cas::new(Limits::default())?;
+        assert!(
+            ordinary
+                .authenticated_transcript_byte_len(&foreign, &mut ledger()?)
+                .is_err()
+        );
         let certificate = ordinary.certificate(&source, &mut ledger()?)?;
+        assert_eq!(
+            ordinary.authenticated_transcript_byte_len(&source, &mut ledger()?)?,
+            u64::try_from(certificate.to_bytes(&mut ledger()?)?.len())?
+        );
         certificates.push(certificate.clone());
         let (mut receiver, expected) = source_request_fixture(Tag::MappedCover)?;
         if unrelated {

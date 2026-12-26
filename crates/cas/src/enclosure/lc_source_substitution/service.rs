@@ -244,6 +244,23 @@ impl Receipt {
         &SCHEMA
     }
 
+    /// Borrow the authenticated transcript length without exporting it.
+    /// # Errors
+    /// Refuses a foreign or stale receipt or exhausted caller resources.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "joint replay intake awaits the tariff switch")
+    )]
+    pub(crate) fn authenticated_transcript_byte_len(
+        &self,
+        cas: &Cas,
+        budget: &mut Budget,
+    ) -> Result<u64, Fault> {
+        self.request(cas, budget)?;
+        let length = self.wire.len();
+        u64::try_from(length).map_err(|_| Fault::capacity(BudgetKind::Work, AT))
+    }
+
     /// Export a copy of the complete portable proposal.
     /// # Errors
     /// Refuses foreign/stale authority or exhausted caller resources.

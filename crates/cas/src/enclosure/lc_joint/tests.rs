@@ -72,6 +72,10 @@ fn condition_predicate(
 
 /// ´test:unit:lc-joint-checked-empty-coverage-excludes-root´
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the control enumerates all supplied form shapes"
+)]
 fn checked_empty_coverage_excludes_root() -> TestResult {
     use crate::proof_model::Statement;
     use crate::solving::SolveStatement;
@@ -103,6 +107,117 @@ fn checked_empty_coverage_excludes_root() -> TestResult {
         constraints: vec![0],
         direction: Direction::Exclusion,
     }];
+    let measured = super::intake::typed(
+        &fixture.cas,
+        &question,
+        &[Authority::EmptyCoverage(&witness)],
+        &forms,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )?;
+    assert_eq!(
+        (measured.q, measured.a, measured.f, measured.i),
+        (7, 1, 1, 3)
+    );
+    assert_eq!(measured.b, u64::try_from(witness.bytes.len() * 2)?);
+
+    let authorities = [
+        Authority::SolveTransport {
+            witness: &witness,
+            direction: Direction::Exclusion,
+        },
+        Authority::FamilyCoverage {
+            witness: &witness,
+            direction: Direction::Exclusion,
+        },
+        Authority::SolveMembership {
+            witness: &witness,
+            direction: Direction::Exclusion,
+        },
+        Authority::EmptyCoverage(&witness),
+    ];
+    let shapes = [
+        forms[0].clone(),
+        Form::Restriction {
+            child: 0,
+            guard: Guard {
+                predicate: 0,
+                positive: true,
+            },
+            original_constraint: false,
+            direction: Direction::Exclusion,
+        },
+        Form::ChangeOfCoordinates {
+            child: 1,
+            forward: vec![0, 0],
+            reverse: vec![0, 0],
+            theorem: Some(1),
+            direction: Direction::Exclusion,
+        },
+        Form::CoveredUnion {
+            children: vec![0, 1, 2],
+            coverage: Some(2),
+            direction: Direction::Exclusion,
+        },
+        Form::Join {
+            left: 2,
+            right: 3,
+            omitted: vec![0],
+            residuals: vec![0],
+            shared: vec![[0, 0]],
+            direction: Direction::Exclusion,
+        },
+    ];
+    let shape_measure = super::intake::typed(
+        &fixture.cas,
+        &question,
+        &authorities,
+        &shapes,
+        &mut Budget::new(Limits::blind_cubic())?,
+    )?;
+    assert_eq!(
+        (
+            shape_measure.q,
+            shape_measure.a,
+            shape_measure.f,
+            shape_measure.i
+        ),
+        (7, 4, 5, 21)
+    );
+    assert_eq!(shape_measure.b, u64::try_from(witness.bytes.len() * 5)?);
+    let forward = [Form::Restriction {
+        child: 0,
+        guard: Guard {
+            predicate: 0,
+            positive: true,
+        },
+        original_constraint: false,
+        direction: Direction::Exclusion,
+    }];
+    assert!(
+        super::intake::typed(
+            &fixture.cas,
+            &question,
+            &authorities,
+            &forward,
+            &mut Budget::new(Limits::blind_cubic())?,
+        )
+        .is_err_and(|fault| fault.kind == FaultKind::Invalid(InvalidCode::UnsupportedCertificate))
+    );
+    let mut missing_authority = forms.clone();
+    if let Form::Leaf { authority, .. } = &mut missing_authority[0] {
+        *authority = 4;
+    }
+    assert!(
+        super::intake::typed(
+            &fixture.cas,
+            &question,
+            &authorities,
+            &missing_authority,
+            &mut Budget::new(Limits::blind_cubic())?,
+        )
+        .is_err_and(|fault| fault.kind == FaultKind::Invalid(InvalidCode::UnsupportedCertificate))
+    );
+
     let receipt = fixture.cas.check_lc_joint(
         &question,
         &[Authority::EmptyCoverage(&witness)],
@@ -3526,6 +3641,11 @@ fn checked_source_subquestions_join() -> TestResult {
     let checked = check(&cas, &question, &authorities, &nodes, 4, &mut budget()?)
         .expect("checked reordered child slots must agree on original coordinates");
     assert_eq!(checked, Direction::OriginalToCover);
+    let measured = super::intake::typed(&cas, &question, &authorities, &nodes, &mut budget()?)?;
+    let transcripts = left.authenticated_transcript_byte_len(&cas, &mut budget()?)?
+        + right.authenticated_transcript_byte_len(&cas, &mut budget()?)?;
+    assert_eq!((measured.a, measured.f, measured.i), (2, 3, 15));
+    assert_eq!(measured.b, 2 * transcripts);
     let joined = replay_relation(2, 3, 3, &leaves, &nodes, 4, &mut budget()?)?;
     assert_eq!(joined.constraints, vec![0, 1, 2]);
     assert_eq!(
@@ -3546,7 +3666,17 @@ fn checked_source_subquestions_join() -> TestResult {
     assert_eq!(cited_root, &question);
     assert_eq!(cited_direction, Direction::OriginalToCover);
     assert_eq!(cited_relation, &joined);
+    let foreign = Cas::new(Limits::default())?;
+    assert!(
+        receipt
+            .authenticated_transcript_byte_len(&foreign, &mut budget()?)
+            .is_err()
+    );
     let certificate = receipt.certificate(&cas, &mut budget()?)?;
+    assert_eq!(
+        receipt.authenticated_transcript_byte_len(&cas, &mut budget()?)?,
+        u64::try_from(certificate.len())?
+    );
     let replayed =
         cas.check_lc_joint_certificate(&question, &authorities, &certificate, 4, &mut budget()?)?;
     assert_eq!(

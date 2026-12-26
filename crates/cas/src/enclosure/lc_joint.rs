@@ -13,6 +13,7 @@ use crate::rule::Primitive;
 use crate::solving::{SolveSchema, SolveStatement};
 use crate::{Cas, Fault, FaultKind, Handle, InvalidCode, Location};
 
+mod intake;
 mod original;
 mod scale;
 mod service;

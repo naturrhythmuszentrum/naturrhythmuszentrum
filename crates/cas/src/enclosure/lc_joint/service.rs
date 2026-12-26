@@ -44,6 +44,23 @@ impl Receipt {
         cas.lc_joint_claim(&self.judgment, budget)
     }
 
+    /// Borrow the authenticated transcript length without exporting it.
+    /// # Errors
+    /// Refuses a foreign or stale receipt or exhausted caller resources.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "joint replay intake awaits the tariff switch")
+    )]
+    pub(crate) fn authenticated_transcript_byte_len(
+        &self,
+        cas: &Cas,
+        budget: &mut Budget,
+    ) -> Result<u64, Fault> {
+        self.authenticate(cas)?;
+        let length = cas.lc_joint_wire(&self.judgment, budget)?.len();
+        u64::try_from(length).map_err(|_| Fault::capacity(BudgetKind::Work, AT))
+    }
+
     /// Export the bounded proposal associated with the checked graph claim.
     pub(crate) fn certificate(&self, cas: &Cas, budget: &mut Budget) -> Result<Vec<u8>, Fault> {
         self.authenticate(cas)?;

@@ -201,7 +201,16 @@ fn lc_root_cache_cold_warm_replay() -> TestResult {
     assert_eq!(short.usage().work, 143_564);
     assert_eq!(source.cas.counts(), before);
 
+    let foreign = Cas::new(Limits::default())?;
+    assert!(
+        hit.authenticated_transcript_byte_len(&foreign, &mut ledger()?)
+            .is_err()
+    );
     let certificate = hit.certificate(&source.cas, &mut ledger()?)?;
+    assert_eq!(
+        hit.authenticated_transcript_byte_len(&source.cas, &mut ledger()?)?,
+        u64::try_from(certificate.to_bytes(&mut ledger()?)?.len())?
+    );
     let mut receiver = fixture()?;
     let replayed = receiver
         .cas
