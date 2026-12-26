@@ -359,6 +359,12 @@ impl<P: Scalar> CheckedPhasePreparation<P> {
         &self.rows
     }
 
+    /// Whether any row still requires a live numerical publication.
+    #[must_use]
+    pub fn is_conditional(&self) -> bool {
+        self.rows.iter().any(|row| row.support.is_conditional())
+    }
+
     /// Exact checked native result for each required corner.
     #[must_use]
     pub fn checked(&self) -> &[Vec<CheckedPhaseNativeRow>] {

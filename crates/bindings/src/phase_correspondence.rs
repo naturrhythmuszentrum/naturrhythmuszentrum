@@ -1004,6 +1004,19 @@ mod tests {
                 disjoint: &[],
             },
         };
+        assert!(matches!(
+            CheckedPhasePreparationAuthority::new(
+                PhaseAuthorityStore::RealPair(Rc::clone(&owner)),
+                &meaning,
+                request,
+                &mut native_budget()?,
+            ),
+            Err(PhaseCorrespondenceError::Consumer)
+        ));
+        let unjoined = meaning.clone();
+        let waveform_checked = [Rc::clone(&a), Rc::clone(&r), Rc::clone(&i)];
+        let (declaration, token) = waveform_pair(&waveform_checked, "R")?;
+        let meaning = meaning.join_waveform(&cas, &declaration, &token, &mut budget()?)?;
         let authority = Rc::new(CheckedPhasePreparationAuthority::new(
             PhaseAuthorityStore::RealPair(Rc::clone(&owner)),
             &meaning,
@@ -1011,6 +1024,10 @@ mod tests {
             &mut native_budget()?,
         )?);
         assert_eq!(authority.cover().charts().len(), 1);
+        assert!(matches!(
+            authority.check_expected(&unjoined, &mut native_budget()?),
+            Err(PhaseCorrespondenceError::Consumer)
+        ));
         let (source_a, binding_a, root_a) =
             direct_source_row(&owner, &a, LcWaveformRole::InitialVoltage, "v0", 0)?;
         let (source_i, binding_i, root_i) =
@@ -1050,6 +1067,7 @@ mod tests {
             &mut measured,
         )?;
         assert_eq!(support.sources().ok_or("source rows")?.len(), 2);
+        assert!(support.is_conditional());
         let mut spare_ledger = native_budget()?;
         spare_ledger.work(7, nrz_cas::Location::new("prior phase source work"))?;
         join(
@@ -1835,10 +1853,7 @@ mod tests {
             &mut native_budget()?,
         )?;
         assert_eq!(native.chart(), PhaseChart::PositiveReal);
-        assert_eq!(
-            native.meaning().consumer(),
-            PhaseConsumer::OscillationCandidate
-        );
+        assert_eq!(native.meaning().consumer(), PhaseConsumer::Oscillation);
         assert!(
             native
                 .width()
@@ -1940,6 +1955,7 @@ mod tests {
         let exact_work = measured.usage().work;
         assert!(exact_work > 1);
         assert_eq!(prepared.direct_bytes(), expected_bytes);
+        assert!(!prepared.is_conditional());
         let mut limits = native_budget()?.limits().clone();
         limits.work = exact_work;
         let mut exact = Budget::new(limits.clone())?;
@@ -2250,6 +2266,12 @@ mod tests {
         )?;
         assert_eq!(bound.angle(), &angle);
         assert_eq!(bound.consumer(), PhaseConsumer::OscillationCandidate);
+        let unjoined = bound;
+        let (declaration, token) = waveform_pair(&checked, "R")?;
+        let bound = unjoined
+            .clone()
+            .join_waveform(&cas, &declaration, &token, &mut budget()?)?;
+        assert_eq!(bound.consumer(), PhaseConsumer::Oscillation);
         let cover_charts = [chart.clone()];
         let cover_subsets = [proofs.subset.clone()];
         let request = PhaseAuthorityRequest {
@@ -2271,6 +2293,15 @@ mod tests {
                 disjoint: &[],
             },
         };
+        assert!(matches!(
+            CheckedPhasePreparationAuthority::new(
+                PhaseAuthorityStore::RealPair(Rc::clone(&owner)),
+                &unjoined,
+                request,
+                &mut native_budget()?,
+            ),
+            Err(PhaseCorrespondenceError::Consumer)
+        ));
         let mut measured_authority = native_budget()?;
         let authority = CheckedPhasePreparationAuthority::new(
             PhaseAuthorityStore::RealPair(Rc::clone(&owner)),
@@ -2290,6 +2321,7 @@ mod tests {
             &mut native_budget()?,
         )?);
         support.check_expected(&authority, &mut native_budget()?)?;
+        assert!(!support.is_conditional());
         let copied_authority = Rc::new(authority.as_ref().clone());
         assert!(
             support
@@ -2432,25 +2464,21 @@ mod tests {
         authority.check_expected(&bound, &mut native_budget()?)?;
 
         assert!(bound.oscillation_operands().is_some());
-        let (declaration, token) = waveform_pair(&checked, "R")?;
-        let joined = bound
-            .clone()
-            .join_waveform(&cas, &declaration, &token, &mut budget()?)?;
-        assert_eq!(joined.consumer(), PhaseConsumer::Oscillation);
+        assert_eq!(unjoined.consumer(), PhaseConsumer::OscillationCandidate);
         assert!(
             authority
-                .check_expected(&joined, &mut native_budget()?)
+                .check_expected(&unjoined, &mut native_budget()?)
                 .is_err()
         );
         let (substituted, substituted_token) = waveform_pair(&checked, "other")?;
         assert!(
-            bound
-                .clone()
+            unjoined
                 .join_waveform(&cas, &substituted, &substituted_token, &mut budget()?)
                 .is_err()
         );
         assert!(
-            joined
+            bound
+                .clone()
                 .join_waveform(&cas, &declaration, &token, &mut budget()?)
                 .is_err()
         );

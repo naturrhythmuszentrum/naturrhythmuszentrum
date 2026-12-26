@@ -14,7 +14,7 @@ use nrz_cas::{
 use crate::CheckedDeclarations;
 
 use super::{
-    CheckedPhaseInputCorrespondence, CheckedPhaseMeaning, PhaseCorrespondenceError,
+    CheckedPhaseInputCorrespondence, CheckedPhaseMeaning, PhaseConsumer, PhaseCorrespondenceError,
     PhaseCorrespondenceInner,
 };
 
@@ -97,6 +97,12 @@ impl CheckedPhasePreparationAuthority {
             .and_then(|n| n.checked_add(disjoint))
             .ok_or(PhaseCorrespondenceError::Source)?;
         budget.work(visits, AT)?;
+        if !matches!(
+            meaning.consumer(),
+            PhaseConsumer::Oscillation | PhaseConsumer::Impedance
+        ) {
+            return Err(PhaseCorrespondenceError::Consumer);
+        }
         let matching = matches!(
             (&store, &meaning.correspondence().0),
             (PhaseAuthorityStore::RealPair(expected),
@@ -192,6 +198,15 @@ impl CheckedPhasePreparationAuthority {
             AT,
         )?;
         let retained = self.input.meaning();
+        if !matches!(
+            expected.consumer(),
+            PhaseConsumer::Oscillation | PhaseConsumer::Impedance
+        ) || !matches!(
+            retained.consumer(),
+            PhaseConsumer::Oscillation | PhaseConsumer::Impedance
+        ) {
+            return Err(PhaseCorrespondenceError::Consumer);
+        }
         if retained.consumer != expected.consumer
             || retained.angle != expected.angle
             || retained.argument.proof() != expected.argument.proof()

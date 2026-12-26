@@ -398,6 +398,12 @@ impl CheckedPhaseSupport {
         &self.authority
     }
 
+    /// Whether a live numerical source or Complex reading remains required.
+    #[must_use]
+    pub const fn is_conditional(&self) -> bool {
+        self.sources.is_some() || self.complex_reading.is_some()
+    }
+
     /// Ordered published source maps for matrix's live source check.
     #[must_use]
     pub const fn sources(&self) -> Option<&[Rc<CheckedNumericalInputSources>; 2]> {
