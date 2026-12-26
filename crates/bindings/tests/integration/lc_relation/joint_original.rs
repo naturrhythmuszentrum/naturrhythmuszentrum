@@ -8,7 +8,8 @@ use nrz_bindings::{
     LcSharedClock, LcSharedClockPhase, LcSharedTiming, Limits,
 };
 use nrz_cas::{
-    Cas, FaultKind, Handle, Location, Rational,
+    Cas, FaultKind, Handle, InvalidCode, Location, Rational,
+    enclosure::UnionQuestion,
     limits::BudgetKind,
     pi_bounds::PiBoundCertificate,
     syntax::{Operator, PredicateKind},
@@ -311,6 +312,102 @@ fn repeated_occurrences() -> TestResult {
         original.question().constraints[5],
         original.question().constraints[13]
     );
+    let mut stale = request(&source)?;
+    stale.source_versions = &[1, 2, 3, 4, 5, 6, 6];
+    assert!(matches!(
+        original.check_expected(&stale, &mut joint_ledger()?),
+        Err(LcJointOriginalError::Mismatch)
+    ));
+    let mut reordered = request(&source)?;
+    reordered.source_versions = &[1, 2, 7, 4, 5, 6, 3];
+    assert!(matches!(
+        original.check_expected(&reordered, &mut joint_ledger()?),
+        Err(LcJointOriginalError::Mismatch)
+    ));
+    Ok(())
+}
+
+fn graph_refusal(
+    original: &LcJointOriginal,
+    cas: &Cas,
+    question: &UnionQuestion,
+) -> TestResult<FaultKind> {
+    match original.check_graph(cas, question, &mut joint_ledger()?) {
+        Err(LcJointOriginalError::Graph(fault)) => Ok(fault.kind),
+        other => Err(format!("expected a graph refusal: {other:?}").into()),
+    }
+}
+
+/// Distinct original stores cannot exchange graph handles or physical authority.
+/// `test:integration:lc-joint-original-cross-store-graph`
+#[test]
+fn cross_store_graph_and_mutations() -> TestResult {
+    let source = fixture()?;
+    let other_source = fixture()?;
+    let original = LcJointOriginal::new(request(&source)?, &mut joint_ledger()?)?;
+    let other = LcJointOriginal::new(request(&other_source)?, &mut joint_ledger()?)?;
+    assert!(matches!(
+        original.check_expected(&request(&other_source)?, &mut joint_ledger()?),
+        Err(LcJointOriginalError::Mismatch)
+    ));
+    for (cas, question) in [
+        (other.store(), original.question()),
+        (original.store(), other.question()),
+        (other.store(), other.question()),
+    ] {
+        assert_eq!(
+            graph_refusal(&original, cas, question)?,
+            FaultKind::Invalid(InvalidCode::ForeignHandle)
+        );
+    }
+    let foreign: [fn(&mut UnionQuestion, &UnionQuestion); 5] = [
+        |q, o| q.context = o.context.clone(),
+        |q, o| q.variables[0] = o.variables[0].clone(),
+        |q, o| {
+            q.constraints[0] = o.constraints[0].clone();
+            q.predicates[0] = o.predicates[0].clone();
+        },
+        |q, o| q.denominators[0] = o.denominators[0].clone(),
+        |q, o| q.queries[0] = o.queries[0].clone(),
+    ];
+    for substitute in foreign {
+        let mut changed = original.question().clone();
+        substitute(&mut changed, other.question());
+        assert_eq!(
+            graph_refusal(&original, original.store(), &changed)?,
+            FaultKind::Invalid(InvalidCode::ForeignHandle)
+        );
+    }
+    // Each question remains well formed, so only the complete comparison can refuse it.
+    let mutations: [fn(&mut UnionQuestion); 7] = [
+        |q| {
+            q.constraints.swap(1, 3);
+            q.predicates.swap(1, 3);
+        },
+        |q| {
+            q.constraints.pop();
+            q.predicates.pop();
+        },
+        |q| q.predicates.push(q.predicates[0].clone()),
+        |q| q.denominators.clear(),
+        |q| q.queries.clear(),
+        |q| q.variables.swap(0, 1),
+        |q| {
+            q.solve_problem = Some(q.context.clone());
+            q.solve_domain = Some(q.context.clone());
+        },
+    ];
+    for mutate in mutations {
+        let mut changed = original.question().clone();
+        mutate(&mut changed);
+        original
+            .store()
+            .authenticate_lc_joint_question(&changed, &mut joint_ledger()?)?;
+        assert_eq!(
+            graph_refusal(&original, original.store(), &changed)?,
+            FaultKind::Invalid(InvalidCode::UnsupportedCertificate)
+        );
+    }
     Ok(())
 }
 

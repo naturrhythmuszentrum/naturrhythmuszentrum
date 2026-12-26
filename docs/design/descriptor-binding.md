@@ -820,6 +820,10 @@ Scalar identity readings of expanded families may enter native storage when ever
 
 Its reading maps, overlapping coverage and authenticated numerical versions constrain the placement concept (`spec:nrz:placement-concept`). That concept records collection conflicts for a later design and does not replace the contracts here.
 
+**Rule (Independent plain-timing original)** · `rule:nrz:descriptor-binding-plain-timing-original`
+
+For the independent plain-timing subset, `LcJointOriginalRequest` carries a borrowed `LcJointOriginalSource`, explicit query time, complete finite turn domains, selected turns and ordered source versions. `LcJointOriginal` retains the physical original and independently generates the `UnionQuestion`; it preserves repeated declaration positions even when their expressions share CAS storage. `check_expected` rechecks the physical correspondence, while `check_graph` uses the store-qualified checked question. `store` lends the receiving store read-only. `LcJointOriginalError` separates unsupported source forms and changed originals from graph and timing faults. This is a scoped timing embedding under (`dec:nrz:lc-evaluation-union-inventory`), not a physical feasibility result or a whole-family union theorem.
+
 **Argument (Dependency relations retain their own projections)** · `arg:nrz:descriptor-work-mechanisms`
 
 Provenance already retains forward parents and reverse source edges; live symbolic invalidation is a different relation, as distinguished in (`def:nrz:work-mechanisms-dependencies`). Exact source authority, current numerical attachment and allocation occupation remain separate; sharing an index cannot replace the graph distinctions in (`prin:nrz:descriptor-binding-two-graphs`).
