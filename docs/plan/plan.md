@@ -134,16 +134,9 @@ The contributor submits a named commit series through the approved Git transport
 
 **Gate (Verification of the candidate)** · `gate:nrz:verification-of-candidate`
 
-The gate fetches the candidate and checks commit policy over every commit past the base: a Conventional Commits subject of at most 72 characters, a non-empty body explaining why, and no squash prefix. The full meaningful-unit policy also governs review and acceptance (`rule:vision:meaningful-commit-series`), (`rule:nrz:coherent-main-commits`), (`rule:nrz:commit-subject-and-body`), (`rule:nrz:generated-artifacts-with-causes`), (`rule:nrz:fold-working-squashes`).
+The gate fetches the candidate and checks commit policy over every commit past the base: a Conventional Commits subject of at most 72 characters, a non-empty body explaining why, and no squash prefix. The full meaningful-unit policy also governs review and acceptance (`rule:vision:meaningful-commit-series`), (`rule:nrz:coherent-main-commits`), (`rule:nrz:commit-subject-and-body`), (`rule:nrz:generated-artifacts-with-causes`), (`rule:nrz:fold-working-squashes`). Pass each commit's subject and body to `nrz-docgen check-message` on standard input.
 
-The gate runs the following checks:
-
-- The workspace nightly rustfmt check (`dec:nrz:toolchain-tracks-nightly`).
-- `cargo clippy --workspace --all-targets -- -D warnings`.
-- `cargo doc --no-deps` with documentation warnings denied.
-- `cargo test --workspace --no-fail-fast`.
-- `nrz-docgen check`.
-- The host linter's `check` and `fmt --check`.
+The gate follows the selection rules and commands in (`rule:nrz:required-verification`). On the same nightly compiler (`dec:nrz:toolchain-tracks-nightly`), the gate reuses verified base results for unaffected packages. It always runs documentation and host linter checks and reports which packages it selected and which sections it ran or skipped.
 
 The verification evidence includes appropriate package and integration tests, compile-success and compile-failure cases for dimensions, measures, counts, kinds, affine roles and uncertainty descriptors, implemented data-time expression checks and assembly-time block checks (`def:vision:dimensions`), (`def:vision:measures`), (`def:vision:counts`), (`req:vision:algebraic-unit-checks`), (`rule:vision:uncertainty-unit-algebra`), architecture dependency checks, and relevant supported feature configurations (`rule:vision:gate-of-record`), (`rule:vision:verification-locations`), (`rule:vision:layer-enforcement`). Workspace rustc and clippy groups are denied except nursery and cargo, which are configured to warn; the gate's warnings-denied clippy invocation remains as stated. Unsafe code is forbidden. Missing documentation, missing Debug implementations, unreachable public items, unwrap, todo, unimplemented, dbg, and print macros are denied. Fallible I/O serves routine tooling output. The documentation check verifies committed bytes, inventory, and the generation fixed point (`rule:vision:fixed-point-gate-and-bootstrap`).
 

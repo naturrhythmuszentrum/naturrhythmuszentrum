@@ -124,7 +124,21 @@ A property cited under another kind, such as a rule, decision or requirement, is
 
 **Rule (Required verification)** · `rule:nrz:required-verification`
 
-Every shipped unit must meet the gate of record (`gate:nrz:verification-of-candidate`). After fetching the candidate, first check commit policy over every commit past the base: a Conventional Commits subject of at most 72 characters, a non-empty body explaining why, and no `squash:` prefix, then pass each subject and body to `nrz-docgen check-message` on standard input (`rule:nrz:commit-subject-and-body`), (`rule:nrz:fold-working-squashes`). Then run these commands from the repository root, in order:
+Every shipped unit must meet the gate of record (`gate:nrz:verification-of-candidate`). After fetching the candidate, first check commit policy over every commit past the base: a Conventional Commits subject of at most 72 characters, a non-empty body explaining why, and no `squash:` prefix, then pass each subject and body to `nrz-docgen check-message` on standard input (`rule:nrz:commit-subject-and-body`), (`rule:nrz:fold-working-squashes`).
+
+Classify the union of paths changed by each commit past the base against its own parent, including both sides of renames. A later revert therefore keeps the original change in scope. Print the base commit, compiler version, selection mode, selected packages, sections run and sections skipped on every invocation. On the same nightly compiler as the verified base (`dec:nrz:toolchain-tracks-nightly`), untouched packages outside the selected set retain the base commit's formatter, clippy, rustdoc and test verification (`rule:vision:gate-of-record`).
+
+Apply the following rules in order.
+
+- **Entire workspace.** Select all members and run the full commands below if the compiler changes, base verification is uncertain or any path has uncertain ownership or impact. This mode also applies to any changed `Cargo.toml`, including a member manifest, because architecture tests inspect manifests across the workspace. Other shared inputs include `Cargo.lock`, `clippy.toml`, `.linter/`, `rust-toolchain*` and, where present, `.cargo/` and `rustfmt.toml`. Any shared input or unclassified path requires the full workspace.
+- **Documentation only.** If every change is a Markdown render, a `.md.j2` template or `LICENSE-DOCS` that no package reads, the entire Rust workspace retains its base verification. Select no packages and skip `cargo fmt`, `cargo clippy`, `cargo doc` and `cargo test`. Count crate documentation, doctests, build scripts and tests as readers.
+- **Package scope.** Select every touched workspace member under `crates/<member>/` and select `nrz-docgen` for `tools/docgen/`. Add every package that reads a changed input, including Markdown and templates. Apply all matching mappings below.
+
+A member's `README.md` under `crates/<member>/` or `tools/docgen/` and its corresponding `templates/` source ending in `README.md.j2` select the owning member. Both `templates/docs/compute/` and the paired renders under `docs/compute/` select `nrz-docgen`, as does `templates/docs/design/compute-benchmarks.md.j2`, which the documentation generator's admission tests read. All of `data/` selects `nrz-docgen`. Additionally, `data/golden/` selects `nrz-matrix` and `data/fixtures/compute/` selects `nrz-compute`.
+
+For package scope, use the workspace members' dependency declarations from `cargo metadata --no-deps` to follow normal, build and development dependencies in reverse. Add all direct and transitive workspace dependents, including packages connected only through development dependencies. For example, selecting `nrz-docgen` also selects `nrz-matrix` through a development dependency. Run the workspace formatter and replace `--workspace` in the clippy, rustdoc and test commands with one `-p <pkg>` per selected package. A scoped build may omit optional features enabled by other members. For example, omitting `nrz-compute` can leave the `benchmark` feature of `nrz-matrix` disabled.
+
+Run the selected commands from the repository root in order. Always run the final documentation fixed-point check.
 
 ```sh
 cargo fmt --all -- --check
