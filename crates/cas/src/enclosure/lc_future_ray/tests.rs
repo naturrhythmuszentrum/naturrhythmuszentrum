@@ -1275,9 +1275,9 @@ fn lc_future_ray_work_passes() -> TestResult {
             encode_work,
             retain_work
         ],
-        [1_248_593, 99_683, 80_611, 902, 2_918, 64]
+        [1_247_225, 99_683, 80_611, 902, 2_918, 64]
     );
-    assert_eq!(construction, 1_432_771);
+    assert_eq!(construction, 1_431_403);
     assert_eq!(retain_work, 64);
     let mut full = wide()?;
     let actual = cas.construct_lc_future_ray(&input, &mut full)?;
@@ -1309,10 +1309,10 @@ fn lc_future_ray_work_passes() -> TestResult {
             receive_verify,
             receive_retain
         ],
-        [902, 9_214, 1_248_593, 80_611, 1_446]
+        [902, 9_214, 1_247_225, 80_611, 1_446]
     );
     assert_eq!(receive_retain, retain_work + bytes.len() as u64);
-    assert_eq!(replay, 1_340_766);
+    assert_eq!(replay, 1_339_398);
     let mut full_replay = wide()?;
     let certificate = actual.certificate(&cas, &mut wide()?)?;
     let _rechecked = cas.check_lc_future_ray(&input, &certificate, &mut full_replay)?;
@@ -1335,7 +1335,7 @@ fn lc_future_ray_work_passes() -> TestResult {
         std::borrow::Cow::Owned(_)
     ));
     assert_eq!(unchanged.usage().work, 84_394);
-    assert_eq!(changed.usage().work, 1_432_770);
+    assert_eq!(changed.usage().work, 1_431_402);
     assert_eq!(bytes.len(), 1_382);
     let exact_limits = Limits {
         work: construction,

@@ -44,11 +44,7 @@ pub(super) fn read_pair(reader: &mut Reader<'_, '_>) -> Result<[Rational; 2], Fa
 
 /// Decode a bounded ordered list of original supports.
 pub(super) fn read_ranges(reader: &mut Reader<'_, '_>) -> Result<Vec<[Rational; 2]>, Fault> {
-    let count = reader.count(
-        BudgetKind::MatrixEntries,
-        2,
-        size_of::<[Rational; 2]>() as u64,
-    )?;
+    let count = reader.records::<[Rational; 2]>(BudgetKind::MatrixEntries, 2)?;
     let mut ranges = Vec::new();
     ranges
         .try_reserve_exact(count)
@@ -87,11 +83,7 @@ pub(super) fn decode_scope(bytes: &[u8], b: &mut Budget) -> Result<TimingRequest
     let initial = read_pair(&mut reader)?;
     let rate_declarations = read_ranges(&mut reader)?;
     let initial_declarations = read_ranges(&mut reader)?;
-    let count = reader.count(
-        BudgetKind::MatrixEntries,
-        2,
-        size_of::<TimingObservation>() as u64,
-    )?;
+    let count = reader.records::<TimingObservation>(BudgetKind::MatrixEntries, 2)?;
     let mut observations = Vec::new();
     observations
         .try_reserve_exact(count)
@@ -107,7 +99,7 @@ pub(super) fn decode_scope(bytes: &[u8], b: &mut Budget) -> Result<TimingRequest
         });
     }
     let epoch = reader.name()?;
-    let count = reader.count(BudgetKind::MatrixEntries, 1, size_of::<Rational>() as u64)?;
+    let count = reader.records::<Rational>(BudgetKind::MatrixEntries, 1)?;
     let mut nominal = Vec::new();
     nominal
         .try_reserve_exact(count)
@@ -115,7 +107,7 @@ pub(super) fn decode_scope(bytes: &[u8], b: &mut Budget) -> Result<TimingRequest
     for _ in 0..count {
         nominal.push(reader.rational()?);
     }
-    let count = reader.count(
+    let count = reader.records_with_width(
         BudgetKind::MatrixEntries,
         1,
         (size_of::<TimingSourceSlot>() + size_of::<u64>()) as u64,
@@ -273,7 +265,7 @@ pub(super) fn decode(bytes: &[u8], scope: &[u8], b: &mut Budget) -> Result<Topol
         3 => Dimension::Polygon,
         _ => return Err(invalid()),
     };
-    let count = reader.count(BudgetKind::MatrixEntries, 1, size_of::<Vertex>() as u64)?;
+    let count = reader.records::<Vertex>(BudgetKind::MatrixEntries, 1)?;
     let mut vertices = Vec::new();
     vertices
         .try_reserve_exact(count)
@@ -290,7 +282,7 @@ pub(super) fn decode(bytes: &[u8], scope: &[u8], b: &mut Budget) -> Result<Topol
         }
         vertices.push(Vertex { point, active });
     }
-    let count = reader.count(BudgetKind::MatrixEntries, 1, size_of::<Edge>() as u64)?;
+    let count = reader.records::<Edge>(BudgetKind::MatrixEntries, 1)?;
     let mut edges = Vec::new();
     edges
         .try_reserve_exact(count)

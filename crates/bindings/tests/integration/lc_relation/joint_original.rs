@@ -1014,7 +1014,7 @@ fn branch_bridge_boundaries() -> TestResult {
     };
     let (result, exact_work) = branch_attempt(wide.clone())?;
     result?;
-    assert_eq!(exact_work, 6_959_852);
+    assert_eq!(exact_work, 6_958_484);
     let (result, spent) = branch_attempt(Limits {
         work: exact_work,
         ..wide
@@ -2135,7 +2135,7 @@ fn complete_root_prepare_boundaries() -> TestResult {
     );
     let staged = complete_byte_pin(BudgetKind::StagedPayloadBytes, complete_prepare_attempt)?;
     let output = complete_byte_pin(BudgetKind::OutputBytes, complete_prepare_attempt)?;
-    assert_eq!((work, staged, output), (13_637_736, 165_072, 95_547));
+    assert_eq!((work, staged, output), (13_637_083, 165_072, 95_547));
     Ok(())
 }
 
@@ -2833,7 +2833,7 @@ fn finite_union_boundaries() -> TestResult {
     );
     let staged = complete_byte_pin(BudgetKind::StagedPayloadBytes, finite_union_attempt)?;
     let output = complete_byte_pin(BudgetKind::OutputBytes, finite_union_attempt)?;
-    assert_eq!((work, staged, output), (32_615_923, 1_688_652, 553_874));
+    assert_eq!((work, staged, output), (32_601_887, 1_688_652, 553_874));
     Ok(())
 }
 
@@ -2861,7 +2861,7 @@ fn finite_union_lifting_boundaries() -> TestResult {
     );
     let staged = complete_byte_pin(BudgetKind::StagedPayloadBytes, finite_union_lifting_attempt)?;
     let output = complete_byte_pin(BudgetKind::OutputBytes, finite_union_lifting_attempt)?;
-    assert_eq!((work, staged, output), (32_676_236, 1_819_158, 718_800));
+    assert_eq!((work, staged, output), (32_662_200, 1_819_158, 718_800));
     Ok(())
 }
 
@@ -3350,9 +3350,9 @@ fn verdict_admission() -> TestResult {
             Ok((result, budget.usage().work))
         };
         let (work, output_bytes, staged_payload_bytes, operation) = match index {
-            0 => (43_121_812, 23_765, 2_016_913, "check union window"),
-            1 => (70_799_661, 23_765, 2_016_913, "check union growth ray"),
-            _ => (64_130_383, 32_630, 1_897_455, "check union relative period"),
+            0 => (43_104_916, 23_765, 2_016_913, "check union window"),
+            1 => (70_765_869, 23_765, 2_016_913, "check union growth ray"),
+            _ => (64_102_311, 32_630, 1_897_455, "check union relative period"),
         };
         let exact = Limits {
             work,
@@ -3836,19 +3836,19 @@ fn portable_admission() -> TestResult {
     assert_eq!(size_of::<nrz_bindings::LcJointPortableVerdict<'_>>(), 776);
     let pins = [
         [
-            (44_244_728, 690_291, 2_350_100),
+            (44_227_832, 690_291, 2_350_100),
             (151_726, 839_093, 151_626),
-            (72_080_079, 690_291, 2_350_100),
+            (72_046_287, 690_291, 2_350_100),
         ],
         [
-            (71_922_625, 690_307, 2_350_100),
+            (71_888_833, 690_307, 2_350_100),
             (151_734, 839_117, 151_634),
-            (99_757_976, 690_307, 2_350_100),
+            (99_707_288, 690_307, 2_350_100),
         ],
         [
-            (64_751_825, 481_557, 2_163_248),
+            (64_723_753, 481_557, 2_163_248),
             (88_762, 567_395, 88_662),
-            (94_061_091, 497_614, 2_163_248),
+            (94_018_983, 497_614, 2_163_248),
         ],
     ];
     for (index, request) in requests.into_iter().enumerate() {

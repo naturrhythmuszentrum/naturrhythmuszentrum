@@ -236,7 +236,7 @@ fn lc_affine_timing_expected_claim() -> TestResult {
     let mut receiver = Cas::new(Limits::default())?;
     let mut replay_budget = ledger()?;
     let replay = receiver.check_lc_affine_timing(&original, &certificate, &mut replay_budget)?;
-    assert_eq!(replay_budget.usage().work, 827_829);
+    assert_eq!(replay_budget.usage().work, 826_461);
     let mut apply_budget = ledger()?;
     receipt.apply(&cas, &original, &mut apply_budget)?;
     assert_eq!(apply_budget.usage().work, 2_237);
@@ -292,7 +292,7 @@ fn lc_affine_timing_restoration() -> TestResult {
     let mut receiver = Cas::new(Limits::default())?;
     let mut replay = wide()?;
     receiver.check_lc_affine_timing(&original, &certificate, &mut replay)?;
-    assert_eq!(replay.usage().work, 2_059_589);
+    assert_eq!(replay.usage().work, 2_058_221);
     let topology = receipt.topology(&cas, &mut wide()?)?;
     for vertex in &topology.vertices {
         let witness = receipt.restore(&cas, &original, &vertex.point, &mut wide()?)?;
@@ -440,7 +440,7 @@ fn lc_affine_timing_sign_stratum() -> TestResult {
     let mut receiver = Cas::new(Limits::default())?;
     let mut replay_budget = wide()?;
     receiver.check_lc_affine_timing(&original, &certificate, &mut replay_budget)?;
-    assert_eq!(replay_budget.usage().work, 2_053_726);
+    assert_eq!(replay_budget.usage().work, 2_052_358);
     assert!(matches!(
         receiver.check_lc_affine_timing(&original, &certificate, &mut ledger()?),
         Err(Fault {
@@ -640,5 +640,172 @@ fn receipt_forwarding_and_observation() -> TestResult {
     let (limited, loss) = observed(0, run);
     assert_eq!(limited?, plain);
     assert!(!loss.complete);
+    Ok(())
+}
+
+#[test]
+fn affine_wire_layout_and_shapes() -> TestResult {
+    assert_eq!(size_of::<[Rational; 2]>(), 144);
+    assert_eq!(size_of::<TimingObservation>(), 360);
+    assert_eq!(size_of::<Rational>(), 72);
+    assert_eq!(size_of::<TimingSourceSlot>(), 24);
+    assert_eq!(size_of::<u64>(), 8);
+    assert_eq!(size_of::<Vertex>(), 312);
+    assert_eq!(size_of::<Edge>(), 32);
+    for (rate, initial, phase, dimension, vertices, edges) in [
+        ([1, 2], [0, 1], [2, 3], Dimension::Empty, 0, 0),
+        ([1, 1], [0, 0], [0, 0], Dimension::Point, 1, 0),
+        ([1, 2], [0, 0], [0, 0], Dimension::Segment, 2, 1),
+        ([1, 2], [0, 1], [0, 1], Dimension::Polygon, 4, 4),
+    ] {
+        let original = request(rate, initial, vec![([0, 0], phase)])?;
+        let cas = Cas::new(Limits::default())?;
+        let receipt = cas.construct_lc_affine_timing(&original, &mut ledger()?)?;
+        let topology = receipt.topology(&cas, &mut ledger()?)?;
+        assert_eq!(topology.dimension, dimension);
+        assert_eq!(topology.vertices.len(), vertices);
+        assert_eq!(topology.edges.len(), edges);
+        let bytes = wire::encode(&[], topology, &mut wide()?)?;
+        // Each coordinate pair has four signs and eight magnitude lengths.
+        let active = topology.vertices.iter().map(|v| v.active.len());
+        let supporting = topology.edges.iter().map(|e| e.supports.len());
+        let indices = active.sum::<usize>();
+        let supports = supporting.sum::<usize>();
+        let rows = indices + supports;
+        let magnitudes = bytes.len() - 21 - 40 * vertices - 12 * edges - 4 * rows;
+        let storage = (312 * vertices + 32 * edges + 4 * rows + 2 * magnitudes) as u64;
+        let mut budget = wide()?;
+        assert_eq!(&wire::decode(&bytes, &[], &mut budget)?, topology);
+        let work = budget.usage().work;
+        for (limit, staged_payload_bytes, success) in [
+            (work, storage, true),
+            (work - 1, storage, false),
+            (work, storage.saturating_sub(1), storage == 0),
+        ] {
+            let mut caller = Budget::new(Limits {
+                work: limit,
+                staged_payload_bytes,
+                ..Limits::blind_cubic()
+            })?;
+            assert_eq!(wire::decode(&bytes, &[], &mut caller).is_ok(), success);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn affine_wire_refusal_prefixes() -> TestResult {
+    use crate::budget::BudgetKind::{MatrixEntries, StagedPayloadBytes, Work};
+
+    let exhausted = |kind, limit, needed| Fault::exhausted(kind, limit, needed, AT).kind;
+    let encoding = FaultKind::Invalid(InvalidCode::Encoding);
+    let mut frame = b"NRZLAT01".to_vec();
+    frame.extend_from_slice(&[0; 5]);
+    frame.extend_from_slice(&1_u32.to_le_bytes());
+    frame.push(255);
+    for (matrix_entries, staged_payload_bytes, work, spent, expected) in [
+        (0, 312, 26, 24, exhausted(MatrixEntries, 0, 1)),
+        (1, 311, 26, 24, exhausted(StagedPayloadBytes, 311, 312)),
+        (1, 312, 24, 24, exhausted(Work, 24, 25)),
+        (1, 312, 25, 25, exhausted(Work, 25, 26)),
+        (1, 312, 26, 26, encoding),
+    ] {
+        let mut caller = Budget::new(Limits {
+            staged_payload_bytes,
+            work,
+            matrix_entries,
+            ..Limits::blind_cubic()
+        })?;
+        caller.work(7, AT)?;
+        let fault = wire::decode(&frame, &[], &mut caller).expect_err("vertex");
+        assert_eq!(fault.kind, expected);
+        assert_eq!(caller.usage().work, spent);
+    }
+    frame.pop();
+    let mut short = wide()?;
+    short.work(7, AT)?;
+    let fault = wire::decode(&frame, &[], &mut short).expect_err("short vertex frame");
+    assert_eq!(fault.kind, encoding);
+    assert_eq!(short.usage().work, 24);
+
+    frame.truncate(13);
+    frame.extend_from_slice(&0_u32.to_le_bytes());
+    frame.extend_from_slice(&1_u32.to_le_bytes());
+    frame.extend_from_slice(&[0; 8]);
+    for (limit, expected) in [
+        (28, exhausted(Work, 28, 29)),
+        (29, exhausted(Work, 29, 33)),
+        (37, encoding),
+    ] {
+        let mut caller = Budget::new(Limits {
+            work: limit,
+            ..Limits::blind_cubic()
+        })?;
+        caller.work(7, AT)?;
+        let fault = wire::decode(&frame, &[], &mut caller).expect_err("edge");
+        assert_eq!(fault.kind, expected);
+        assert_eq!(caller.usage().work, limit);
+    }
+    let mut original = request([1, 2], [1, 2], Vec::new())?;
+    original.source_versions = vec![1, u64::MAX];
+    let mut scope = wire::scope(&original, &mut wide()?)?;
+    let end = scope
+        .windows(8)
+        .position(|bytes| bytes == u64::MAX.to_le_bytes())
+        .ok_or("missing source version")?
+        + 8;
+    let start = end - 34;
+    let mut prefix = wide()?;
+    let fault = wire::decode_scope(&scope[..start], &mut prefix).expect_err("short slots");
+    assert_eq!(fault.kind, encoding);
+    let paid = prefix.usage().work;
+    // Two ranges, eight unit-width numerator/denominator pairs and the epoch.
+    let prior = 2 * 144 + 8 * 4 + 2 * u64::try_from(original.epoch.len())?;
+    let storage = exhausted(StagedPayloadBytes, prior + 63, prior + 64);
+    let unpaid = exhausted(Work, paid + 1, paid + 2);
+    for (length, bytes, extra, retained, expected) in [
+        (34, 63, 2, 0, storage),
+        (34, 64, 1, 0, unpaid),
+        (34, 64, 2, 2, exhausted(Work, paid + 2, paid + 3)),
+        (17, 64, 19, 19, encoding),
+        (34, 64, 36, 36, encoding),
+    ] {
+        let mut caller = Budget::new(Limits {
+            staged_payload_bytes: prior + bytes,
+            work: paid + extra,
+            ..Limits::blind_cubic()
+        })?;
+        let truncated = &scope[..start + length];
+        let fault = wire::decode_scope(truncated, &mut caller).expect_err("source slots");
+        assert_eq!(fault.kind, expected);
+        assert_eq!(caller.usage().work, paid + retained);
+    }
+    scope[start] = 255;
+    let mut caller = wide()?;
+    let fault = wire::decode_scope(&scope, &mut caller).expect_err("source tag");
+    assert_eq!(fault.kind, claim::invalid().kind);
+    assert_eq!(caller.usage().work, paid + 7);
+    Ok(())
+}
+
+#[test]
+fn affine_wire_observation_and_retry() -> TestResult {
+    use crate::testing::work_trace::{observed, without_observation};
+    let original = request([1, 2], [0, 1], vec![([0, 0], [0, 1])])?;
+    let scope = wire::scope(&original, &mut wide()?)?;
+    let run = || -> Result<_, Fault> {
+        let mut caller = wide()?;
+        caller.work(7, AT)?;
+        for end in 0..scope.len() {
+            assert!(wire::decode_scope(&scope[..end], &mut caller).is_err());
+        }
+        let prior = caller.usage().work;
+        let decoded = wire::decode_scope(&scope, &mut caller)?;
+        assert_eq!(wire::scope(&decoded, &mut wide()?)?, scope);
+        Ok((prior, caller.usage().work))
+    };
+    let plain = without_observation(run)?;
+    let (seen, _) = observed(4096, run);
+    assert_eq!(seen?, plain);
     Ok(())
 }

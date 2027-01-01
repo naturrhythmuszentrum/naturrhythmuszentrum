@@ -270,7 +270,7 @@ pub(crate) fn clipped_shared_inventory(
     super::wire::replay_inventory(cas, &proposal.expected, &encoded, &mut replay_budget)?;
     assert_eq!(encoded.len(), 70_160);
     assert_eq!(encode_budget.usage().work, 2_464_426);
-    assert_eq!(replay_budget.usage().work, 18_312_306);
+    assert_eq!(replay_budget.usage().work, 18_300_762);
     if external.is_none() {
         assert_canonical_dependencies(&encoded)?;
     }
@@ -319,7 +319,7 @@ pub(crate) fn clipped_shared_inventory(
             ))
     );
     let mut short_replay = Budget::new(Limits {
-        work: 18_312_305,
+        work: 18_300_761,
         ..Limits::blind_cubic()
     })?;
     assert!(
@@ -554,7 +554,7 @@ pub(crate) fn clipped_shared_inventory(
             (wire, receipt)
         };
         assert!(foreign_receipt.claim(cas, &mut budget()?).is_err());
-        let replay_work = if first_split { 19_238_354 } else { 18_526_444 };
+        let replay_work = if first_split { 19_226_810 } else { 18_514_900 };
         let publication = Cas::lc_future_union_publication_bytes(
             &expected,
             foreign_wire.len(),
@@ -749,7 +749,7 @@ pub(crate) fn clipped_shared_inventory(
             .is_err()
     );
     let mut short_construct = Budget::new(Limits {
-        work: 21_053_005,
+        work: 21_041_461,
         ..Limits::blind_cubic()
     })?;
     short_construct.work(17, super::AT)?;
@@ -787,7 +787,7 @@ pub(crate) fn clipped_shared_inventory(
         assert!(matches!(fault.kind, crate::FaultKind::Exhausted { budget, .. } if budget == kind));
     }
     let mut exact_bytes = Budget::new(Limits {
-        work: 21_053_006,
+        work: 21_041_462,
         staged_payload_bytes: 1_331_831,
         output_bytes: 297_681,
         ..Limits::blind_cubic()
@@ -808,7 +808,7 @@ pub(crate) fn clipped_shared_inventory(
         cas.retain_lc_future_union(unequal, &encoded, receipts, bridges, &mut budget()?)
             .is_err()
     );
-    assert_eq!(exact_bytes.usage().work, 21_053_006);
+    assert_eq!(exact_bytes.usage().work, 21_041_462);
     let public_window = super::UnionWindowProposal {
         start: start.clone(),
         end: end.clone(),
@@ -904,7 +904,7 @@ pub(crate) fn clipped_shared_inventory(
         .is_err()
     );
     let mut short_physical_work = Budget::new(Limits {
-        work: 38_170_790,
+        work: 38_159_246,
         ..Limits::blind_cubic()
     })?;
     short_physical_work.work(17, super::AT)?;
@@ -954,7 +954,7 @@ pub(crate) fn clipped_shared_inventory(
     );
     assert!(short_physical_staged.usage().work >= 17);
     let mut physical_budget = Budget::new(Limits {
-        work: 38_170_791,
+        work: 38_159_247,
         staged_payload_bytes: 1_557_617,
         ..Limits::blind_cubic()
     })?;
@@ -972,7 +972,7 @@ pub(crate) fn clipped_shared_inventory(
         )?,
         super::physical::CheckedPhysicalUnionRay::Full,
     );
-    assert_eq!(physical_budget.usage().work, 38_170_791);
+    assert_eq!(physical_budget.usage().work, 38_159_247);
     assert!(
         super::physical::check_physical_union_ray(
             cas,
@@ -1143,7 +1143,7 @@ pub(crate) fn clipped_shared_inventory(
         .is_err()
     );
     let mut short_repeat = Budget::new(Limits {
-        work: 21_052_988,
+        work: 21_041_444,
         ..Limits::blind_cubic()
     })?;
     short_repeat.work(17, super::AT)?;
@@ -1181,14 +1181,14 @@ pub(crate) fn clipped_shared_inventory(
         assert!(matches!(fault.kind, crate::FaultKind::Exhausted { budget, .. } if budget == kind));
     }
     let mut repeat_budget = Budget::new(Limits {
-        work: 21_052_989,
+        work: 21_041_445,
         staged_payload_bytes: 1_487_969,
         output_bytes: 453_819,
         ..Limits::blind_cubic()
     })?;
     repeat_budget.work(17, super::AT)?;
     let public_receipt = cas.construct_lc_future_union(&public_request, &mut repeat_budget)?;
-    assert_eq!(repeat_budget.usage().work, 21_052_989);
+    assert_eq!(repeat_budget.usage().work, 21_041_445);
     assert_eq!(public_receipt.claim(cas, &mut budget()?)?, &expected);
     assert_eq!(
         cas.export_lc_future_union(&public_receipt, &mut budget()?)?,

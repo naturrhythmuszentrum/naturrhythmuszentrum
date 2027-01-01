@@ -120,12 +120,17 @@ impl<'a, 'b> Reader<'a, 'b> {
 
     /// Prepay one Work per declared inventory record, retaining concrete storage limits.
     pub(crate) fn records<T>(&mut self, kind: BudgetKind, minimum: u64) -> Result<usize, Fault> {
-        self.vector_count(
-            kind,
-            minimum,
-            std::mem::size_of::<T>() as u64,
-            |count, _| count,
-        )
+        self.records_with_width(kind, minimum, std::mem::size_of::<T>() as u64)
+    }
+
+    /// Charge one record across parallel vectors using their combined element widths.
+    pub(crate) fn records_with_width(
+        &mut self,
+        kind: BudgetKind,
+        minimum: u64,
+        item_bytes: u64,
+    ) -> Result<usize, Fault> {
+        self.vector_count(kind, minimum, item_bytes, |count, _| count)
     }
 
     /// Prepay records after the caller has consumed the count.
@@ -632,6 +637,20 @@ mod tests {
             assert_eq!(reader.budget.usage().work, 0);
         }
         let refusal = |budget| Fault::exhausted(budget, 1, 2, AT).kind;
+        for explicit in [false, true] {
+            let mut budget = Budget::new(Limits::blind_cubic())?;
+            let mut reader = Reader::new(&[2, 0, 0, 0], &mut budget)?;
+            let kind = BudgetKind::MatrixEntries;
+            let count = if explicit {
+                reader.records_with_width(kind, 0, 32)?
+            } else {
+                reader.records::<[u64; 4]>(kind, 0)?
+            };
+            assert_eq!(
+                (count, reader.allocated, reader.budget.usage().work),
+                (2, 64, 6)
+            );
+        }
         for (minimum, width, prior, expected) in [
             (u64::MAX, 1, 0, invalid().kind),
             (1, u64::MAX, 0, invalid().kind),
@@ -641,7 +660,7 @@ mod tests {
             let mut budget = Budget::new(Limits::blind_cubic())?;
             let mut reader = Reader::new(&[2, 0, 0, 0], &mut budget)?;
             reader.allocated = prior;
-            let result = reader.count(BudgetKind::MatrixEntries, minimum, width);
+            let result = reader.records_with_width(BudgetKind::MatrixEntries, minimum, width);
             assert_eq!(
                 result.expect_err("invalid frame or storage overflow").kind,
                 expected

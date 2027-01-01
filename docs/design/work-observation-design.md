@@ -2155,7 +2155,7 @@ The census covers nine files below crates/cas/src/enclosure/. It counts only `Re
 |`lc_affine_fibre/clock_phase/wire.rs`|48 `ClockPhaseObservation`, 68 `ClockPhaseSourceSlot` + `u64`, 247 `ClockPhaseVertex`, 275 `ClockPhaseEdge`|—|
 |`lc_affine_fibre/timing_clock_phase/wire.rs`|49 `Observation`, 71 `Slot` + `u64`, 246 `Vertex`, 275 `Edge`|—|
 
-The census excludes literal widths at lc_affine_fibre/wire.rs:283,300 and lc_future_union/wire.rs:461 and the supplied byte length at lc_joint/wire.rs:272. Inventory inspection at lc_future_union/wire.rs:447 reaches `union_root` in wire_decode.rs and then `decode_root_bindings` at :570. The baseline retained the byte tariff at lc_future_union/dependencies.rs:80 during (`step:nrz:backlog-work-future-union-wire-decode`). The inventory baseline includes that child debit. The later record charges appear in (`req:nrz:work-observation-cover-binding-evidence`) and (`req:nrz:work-observation-fibre-map-path-evidence`). The future-ray reconciliation follows in (`req:nrz:work-observation-future-ray-evidence`). The joint form reconciliation follows in (`req:nrz:work-observation-joint-wire-evidence`). The root universal handle reconciliation follows in (`req:nrz:work-observation-root-handle-evidence`). The affine fibre forecast follows in (`req:nrz:work-observation-affine-fibre-wire-evidence`).
+The census excludes literal widths at lc_affine_fibre/wire.rs:283,300 and lc_future_union/wire.rs:461 and the supplied byte length at lc_joint/wire.rs:272. Inventory inspection at lc_future_union/wire.rs:447 reaches `union_root` in wire_decode.rs and then `decode_root_bindings` at :570. The baseline retained the byte tariff at lc_future_union/dependencies.rs:80 during (`step:nrz:backlog-work-future-union-wire-decode`). The inventory baseline includes that child debit. The later record charges appear in (`req:nrz:work-observation-cover-binding-evidence`) and (`req:nrz:work-observation-fibre-map-path-evidence`). The future-ray reconciliation follows in (`req:nrz:work-observation-future-ray-evidence`). The joint form reconciliation follows in (`req:nrz:work-observation-joint-wire-evidence`). The root universal handle reconciliation follows in (`req:nrz:work-observation-root-handle-evidence`). The affine fibre reconciliation follows in (`req:nrz:work-observation-affine-fibre-wire-evidence`).
 
 The three fixed-width allocations retain four Work per hull index at lc_future_ray/wire.rs:422 and four per index or eight per shared pair at lc_joint/wire.rs:226,339. These widths follow the wire fields on every target. At lc_future_union/wire.rs:55 only staged storage uses the Handle size. The object visit at :59 already charges the handle count.
 
@@ -2511,10 +2511,10 @@ The registered and substitution routes save 207 Work each. Both correspondence r
 
 **Decision (Prepay affine fibre wire records)** · `dec:nrz:work-observation-affine-fibre-wire-tariff`
 
-In crates/cas/src/enclosure/lc_affine_fibre/wire.rs at dbee2df5478b905502d1b1736bd0679825124a05 each declared range, observation, nominal value, versioned source slot, vertex and edge pays one Work on admission under (`prin:nrz:work-symbolic-abstraction`). This migration proceeds alongside LC closing and adds no closing prerequisite. All eight count sites use `BudgetKind::MatrixEntries`. There is no direct Reader allocation call. Keep the existing weak minimum frame tests in bytes per item. Strengthening them would change which refusal occurs first. The widths and changes from the current allocation tariff in this table are x86_64 forecasts.
+In crates/cas/src/enclosure/lc_affine_fibre/wire.rs at dbee2df5478b905502d1b1736bd0679825124a05 each declared range, observation, nominal value, versioned source slot, vertex and edge pays one Work on admission under (`prin:nrz:work-symbolic-abstraction`). This migration proceeds alongside LC closing and adds no closing prerequisite. All eight count sites use `BudgetKind::MatrixEntries`. There is no direct Reader allocation call. Keep the existing weak minimum frame tests in bytes per item. Strengthening them would change which refusal occurs first. The widths and changes from the former allocation tariff in this table are x86_64 expectations.
 
-|Count site or width line|Record|Minimum|Forecast storage bytes each|Forecast Work each before → after|
-|------------------------|------|-------|---------------------------|---------------------------------|
+|Count site or width line|Record|Minimum|Storage bytes each|Work each before → after|
+|------------------------|------|-------|------------------|------------------------|
 |47–50|D ranges `[Rational; 2]`|2|144|144 → 1|
 |90–93|O TimingObservation records|2|360|360 → 1|
 |110|N nominal Rational values|1|72|72 → 1|
@@ -2524,26 +2524,26 @@ In crates/cas/src/enclosure/lc_affine_fibre/wire.rs at dbee2df5478b905502d1b1736
 |293|E Edge records|1|32|32 → 1|
 |300|Supporting row indices|1|4|4 → 4|
 
-Use `Reader::records<T>` for the five ordinary vectors. One source count governs two parallel vectors. One loop reads a tag, a kind index, a declaration index and an eight-byte version, so one declared record funds both placements. Preserve the sum of the two separate element widths without tuple padding. In the implementation change add a width-explicit record entry in wire_read.rs delegating to the existing vector_count with the count tariff for this pair. Reserve source order then versions before filling either. Each fixed index list retains the literal four Work per declared index and the separate four-byte read per successful index.
+Use `Reader::records<T>` for the five ordinary vectors. One source count governs two parallel vectors. One loop reads a tag, a kind index, a declaration index and an eight-byte version, so one declared record funds both placements. Preserve the sum of the two separate element widths without tuple padding. Reader::records_with_width passes the combined width and count tariff to vector_count. Reserve source order then versions before filling either. Each fixed index list retains the literal four Work per declared index and the separate four-byte read per successful index.
 
 Count every read_ranges admission independently. Timing has rate and initial declarations plus time and phase declarations per observation. Clock-phase shares four outer lists and three per observation. Timing-clock-phase shares four outer lists and four per observation. The latter two decoders retain their own observation, source and topology tariffs until their respective migrations.
 
 Under (`rule:nrz:work-bounded-effort`) each declared record bounds one placement and release, including a partial fill. A range has two rationals. A timing observation has four inline rationals, two separately admitted lists and three signed turns. A nominal has one rational. A vertex has two affine coordinates with four rationals altogether and an independently admitted active list. An edge has two endpoint indices and an independently admitted support list. Keep the child charges for wire reads, magnitudes, rational construction and canonical encoding, names, pi bounds and exact verification. Each vector has its own semantic count limit. Cumulative staged bytes bound concrete storage before reservation.
 
-Follow wire_read.rs:146–175. Read and pay the four-byte count, widen it to u64 and check MatrixEntries. Checked-multiply by the minimum, checked-subtract the cursor from frame length and compare with the converted remainder. Invalid arithmetic or a short frame refuses as invalid encoding. Checked-multiply the count by the storage width and checked-add to cumulative decoded storage. Either overflow gives StagedPayloadBytes capacity failure. Store the sum, check StagedPayloadBytes, pay the declared count once including zero, convert to usize with invalid encoding on failure and reserve exactly with the existing allocation fault. Preserve the shared observation boundary.
+Follow wire_read.rs:146–175 at that revision. Read and pay the four-byte count, widen it to u64 and check MatrixEntries. Checked-multiply by the minimum, checked-subtract the cursor from frame length and compare with the converted remainder. Invalid arithmetic or a short frame refuses as invalid encoding. Checked-multiply the count by the storage width and checked-add to cumulative decoded storage. Either overflow gives StagedPayloadBytes capacity failure. Store the sum, check StagedPayloadBytes, pay the declared count once including zero, convert to usize with invalid encoding on failure and reserve exactly with the existing allocation fault. Preserve the shared observation boundary.
 
 A short count leaves earlier spend. A semantic, frame, storage or refused Work payment retains the paid count and earlier spend. Conversion failure, either failed reservation, malformed children, trailing bytes and later verification refusal retain every successful prepayment and read. Scope mismatch precedes vertex admission. Read the source tag and index before validating the pair, then the declaration and version. Roll back partial publication and preserve caller spend on failure.
 
 **Requirement (Reconcile affine fibre wire admissions)** · `req:nrz:work-observation-affine-fibre-wire-evidence`
 
-All new widths, shapes, savings, refusal prefixes and totals below are forecasts for x86_64. Measure layouts and exact admissions before adopting figures under (`rule:nrz:reviewed-figure-changes`). Check the table in (`dec:nrz:work-observation-affine-fibre-wire-tariff`) against concrete sizes and exact and one-below cumulative storage ceilings. The forecast uses a 72-byte Rational, a 24-byte vector header, a 16-byte source kind and an eight-byte declaration index. Four rationals, two vector headers and three signed words give 360 bytes. Four rationals and one vector header give 312 bytes. Two endpoint indices and a vector header give 32 bytes.
+The x86_64 layout controls check concrete record widths and cumulative byte limits. Admission tests check the changed totals under (`rule:nrz:reviewed-figure-changes`). Check the table in (`dec:nrz:work-observation-affine-fibre-wire-tariff`) against concrete sizes and exact and one-below cumulative storage ceilings. The layout uses a 72-byte Rational, a 24-byte vector header, a 16-byte source kind and an eight-byte declaration index. Four rationals, two vector headers and three signed words give 360 bytes. Four rationals and one vector header give 312 bytes. Two endpoint indices and a vector header give 32 bytes.
 
-Sum declared counts at each successful admission, including partial fills. The forecast replaces `144D + 360O + 72N + 32S + 312V + 32E` by `D + O + N + S + V + E` and saves `143D + 359O + 71N + 31S + 311V + 31E` Work. Every identical route forecasts zero byte delta for concrete storage, wire, witness, staged payload, output and retention. Check each byte ceiling and its predecessor independently, including prior caller reservations.
+Sum declared counts at each successful admission, including partial fills. The count tariff replaces `144D + 360O + 72N + 32S + 312V + 32E` by `D + O + N + S + V + E` and saves `143D + 359O + 71N + 31S + 311V + 31E` Work. Every identical route keeps the same byte ceilings for concrete storage, wire, witness, staged payload, output and retention. Check each byte ceiling and its predecessor independently, including prior caller reservations.
 
-Direct receiving replay encodes the expected scope and decodes topology. The restoration constraints allow every corner of the original rectangle since rate plus initial phase is at most three. In the sign fixture the maxima of rate plus initial phase and twice rate plus initial phase are three and five, within the respective limits of 7/2 and 27/5. Verify the source topology before projection. Forecast decoding alone at 4,773 → 3,405, 4,901 → 3,533 and 4,891 → 3,523 Work in the first three controls. At the default ceiling the replay prefix forecasts before the predicate pass are 696,204 → 694,836 Work for sign and 726,675 → 725,307 Work for restoration. Check both refusal prefixes and successful wide admissions.
+Direct receiving replay encodes the expected scope and decodes topology. The restoration constraints allow every corner of the original rectangle since rate plus initial phase is at most three. In the sign fixture the maxima of rate plus initial phase and twice rate plus initial phase are three and five, within the respective limits of 7/2 and 27/5. Verify the source topology before projection. Decoding alone moves by 1,368 Work, from 4,773 → 3,405, 4,901 → 3,533 and 4,891 → 3,523 Work in the first three controls. At the default ceiling the replay prefix costs before the predicate pass are 696,204 → 694,836 Work for sign and 726,675 → 725,307 Work for restoration. Check both refusal prefixes and successful wide admissions.
 
-|Direct or nested control|Forecast Work or change|
-|------------------------|-----------------------|
+|Direct or nested control|Work before → after or change|
+|------------------------|-----------------------------|
 |CAS polygon replay, four vertices and four edges|827,829 → 826,461|
 |CAS restoration replay, four vertices and four edges|2,059,589 → 2,058,221|
 |CAS sign replay, four vertices and four edges|2,053,726 → 2,052,358|
@@ -2556,42 +2556,42 @@ Direct receiving replay encodes the expected scope and decodes topology. The res
 |Bindings timing ray with repeated time declaration and segment|−653|
 |Bindings rectangular branch preparation|6,959,852 → 6,958,484|
 |Bindings selected union segment preparation|13,637,736 → 13,637,083|
-|Bindings finite union forward and lifting|32,615,923 → 32,603,193 and 32,676,236 → 32,663,506|
+|Bindings finite union forward and lifting|32,615,923 → 32,601,887 and 32,676,236 → 32,662,200|
 
 The plain scope has four ranges, one observation, one nominal and four slots, giving 1,136 → 10 vector Work. The two-observation scope with six ranges, two nominals and six slots gives 1,920 → 16. The paired scope reader copies the certificate. Checked portable import also replays topology through the future-ray source check. A retained request skips original decoding. For a clock variant only the shared ranges change here.
 
-For the inventories in (`req:nrz:work-observation-future-ray-evidence`), wire_decode.rs reads the root original for binding cardinality and lc_future_union/dependencies.rs reads it again to reconstruct sources. Each distinct child reads its own original and checks its certificate. Matched roots reuse child evidence. Add a topology debit for each separately owned timing certificate actually checked. Two root branches and two distinct children give six original reads. The clipped and growing CAS children supply seven source vertices and seven edges together. The doubled selector repeats both. Fixed rate gives two segments. Bindings growth gives two rectangles. Confirm the request counts, shapes and reuse before reconciling whole calls.
+For the inventories in (`req:nrz:work-observation-future-ray-evidence`), wire_decode.rs reads the root original for binding cardinality and lc_future_union/dependencies.rs reads it again to reconstruct sources. Each distinct child reads its own original and checks its certificate. Matched roots reuse child evidence. Add a topology debit for each separately owned timing certificate actually checked. Two root branches and two distinct children give six original reads. The clipped and growing CAS children supply seven source vertices and seven edges together. The doubled selector repeats both. Fixed rate gives two segments. Bindings growth gives two rectangles. Every root branch in these controls carries its own certificate, so lc_future_union/dependencies.rs decodes one root topology beside each child's. Both have the same vertex and edge counts. The bindings period inventory has two segments. Its window and periodic checks replay that inventory separately.
 
-|Inventory|Forecast savings per inventory in Work|
-|---------|--------------------------------------|
-|CAS clipped and growing|6 × 1,126 + 7 × 342 = 9,150|
-|CAS two-selector|18,300|
-|CAS fixed rate|6 × 1,126 + 2 × 653 = 8,062|
-|Bindings growing|6 × 1,904 + 8 × 342 = 14,160|
-|Bindings fixed rate|6 × 1,904 + 2 × 653 = 12,730|
+|Inventory|Confirmed savings per inventory in Work|
+|---------|---------------------------------------|
+|CAS clipped and growing|6 × 1,126 + 14 × 342 = 11,544|
+|CAS two-selector|23,088|
+|CAS fixed rate|6 × 1,126 + 4 × 653 = 9,368|
+|Bindings growing|6 × 1,904 + 16 × 342 = 16,896|
+|Bindings fixed rate|6 × 1,904 + 4 × 653 = 14,036|
 
-Window checks and construction each replay one inventory. GrowthRay and RelativePeriod include a window and replay two inventories each. Receiving adds one inventory. Export copies authenticated bytes. Keep 17 prior Work wherever supplied. Each fixed-rate segment carries one edge. The following forecasts use the original admissions in (`req:nrz:work-observation-joint-wire-evidence`).
+Window checks and construction each replay one inventory. GrowthRay and RelativePeriod include a window and replay two inventories each. Receiving adds one inventory. Export copies authenticated bytes. Keep 17 prior Work wherever supplied. Each fixed-rate segment carries one edge. The following totals start from the admissions in (`req:nrz:work-observation-joint-wire-evidence`).
 
-|Control|Forecast Work for check / construction / reception|
-|-------|--------------------------------------------------|
-|CAS Window|37,433,872 / 37,897,373 / 55,690,004|
-|CAS GrowthRay|55,127,764 / 55,591,313 / 73,383,944|
-|CAS RelativePeriod|75,879,152 / 76,333,769 / 93,396,127|
-|Bindings Window|43,107,652 / 44,230,568 / 72,051,759|
-|Bindings GrowthRay|70,771,341 / 71,894,305 / 99,715,496|
-|Bindings RelativePeriod|64,104,923 / 64,726,365 / 94,022,901|
+|Control|Confirmed Work for check / construction / reception|
+|-------|---------------------------------------------------|
+|CAS Window|37,431,478 / 37,894,979 / 55,685,216|
+|CAS GrowthRay|55,122,976 / 55,586,525 / 73,376,762|
+|CAS RelativePeriod|75,876,540 / 76,331,157 / 93,392,209|
+|Bindings Window|43,104,916 / 44,227,832 / 72,046,287|
+|Bindings GrowthRay|70,765,869 / 71,888,833 / 99,707,288|
+|Bindings RelativePeriod|64,102,311 / 64,723,753 / 94,018,983|
 
-|Additional control|Forecast Work|
-|------------------|-------------|
-|Raw inventory replay, paired and split reception|18,303,156 / 18,517,294 / 19,229,204|
-|Fresh and repeat construction, physical ray|21,043,856 / 21,043,839 / 38,161,641|
-|CAS clipped and staged|20,216,686 / 20,218,537|
-|CAS two-selector without and with prior spend|56,115,326 / 56,115,343|
+|Additional control|Confirmed Work|
+|------------------|--------------|
+|Raw inventory replay, paired and split reception|18,300,762 / 18,514,900 / 19,226,810|
+|Fresh and repeat construction, physical ray|21,041,462 / 21,041,445 / 38,159,247|
+|CAS clipped and staged|20,214,292 / 20,216,143|
+|CAS two-selector without and with prior spend|56,110,538 / 56,110,555|
 
-Check the following zero-delta forecasts on separate caller ledgers. Repeat projection and handback with fixture setup charged independently. Check the delegated verdict ledger separately. Direct fibre-map encoding, publication and canonical comparison use retained evidence. Portable imports that decode a ray independently pay the affine children above.
+Check the following confirmed zero deltas on separate caller ledgers. Repeat projection and handback with fixture setup charged independently. Check the delegated verdict ledger separately. Direct fibre-map encoding, publication and canonical comparison use retained evidence. Portable imports that decode a ray independently pay the affine children above.
 
-|Control with forecast zero change|Forecast Work|
-|---------------------------------|-------------|
+|Control with confirmed zero change|Confirmed Work|
+|----------------------------------|--------------|
 |Plain affine construction and unchanged apply|1,160,505 / 2,237|
 |Future-ray proposal decode and unchanged apply|9,214 / 84,394|
 |Bindings clock construction and joint original construction|2,849,627,506 / 2,552,016|
@@ -2611,7 +2611,7 @@ With seven prior Work and empty expected scope, the eight-byte magic, four-byte 
 
 For two source slots with P Work immediately before the count, supply 64 additional staged bytes and P+6 Work through admission. A 63-byte allowance or a P+5 Work ceiling retains P+4. An invalid first tag and index pair retains P+11. A complete first pair retains P+23. Check zero count, the semantic ceiling and its successor, truncation before and after each count, nested range refusal, malformed rationals, changed scope and versions, trailing bytes, absent dependencies, rollback and retry without partial publication.
 
-On implementation reconcile the measured admission totals, affected decoding terms, refusal prefixes and adjacent limits in docs/design/cas-enclosures-design.md, docs/design/lc-work-charges.md and crates/cas/README.md together with their owning templates. Audit docs/design/abstract-work-concept.md and crates/bindings/README.md against their own boundaries, including the clock control. Reconcile the current figures here and the remaining decoder inventory in docs/plan/backlog.md with their templates. Preserve the scope and revision of historical evidence.
+Physical ray checking replays the clipped inventory once, saving 11,544 Work. The leaf bridge and portable byte copies retain their admissions. Earlier measurement reports retain their original revision and scope.
 
 ## Matrix numerical LC relations · `sec:nrz:work-observation-matrix-lc-relation`
 

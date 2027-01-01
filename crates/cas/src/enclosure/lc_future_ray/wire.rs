@@ -459,7 +459,9 @@ mod request_decode_tests {
         let mut budget = Budget::new(Limits::blind_cubic())?;
         let original = request_scope(&request, &mut budget)?;
         let certificates = scope(&request, &mut budget)?;
-        let decoded = super::super::decode_request_scopes(&original, &certificates, &mut budget)?;
+        let mut paired = Budget::new(Limits::blind_cubic())?;
+        let decoded = super::super::decode_request_scopes(&original, &certificates, &mut paired)?;
+        assert_eq!(paired.usage().work, 8_446);
         assert_eq!(decoded, request);
         let mut header = request.clone();
         header.branches.clear();
@@ -518,17 +520,21 @@ mod request_decode_tests {
         )?;
         let bytes = crate::wire_build::envelope_roots(records, &indices, &rules, &mut budget)?;
         let mut receiver = Cas::new(Limits::blind_cubic())?;
-        let roots = crate::wire_decode::inspect_roots(&mut receiver, &bytes, &mut budget)?;
+        let mut ordinary = Budget::new(Limits::blind_cubic())?;
+        let roots = crate::wire_decode::inspect_roots(&mut receiver, &bytes, &mut ordinary)?;
+        assert_eq!(ordinary.usage().work, 1_541_089);
         assert_eq!(roots.len(), 1);
         let (_, replayed_request, _, _) =
             receiver.checked_future_ray_handle(&roots[0], &mut budget)?;
         assert_eq!(replayed_request, &original);
         let mut typed_receiver = Cas::new(Limits::blind_cubic())?;
+        let mut typed_input = Budget::new(Limits::blind_cubic())?;
         let typed = crate::wire_decode::inspect_checked_future_ray_roots(
             &mut typed_receiver,
             &bytes,
-            &mut budget,
+            &mut typed_input,
         )?;
+        assert_eq!(typed_input.usage().work, 1_541_091);
         assert_eq!(typed.len(), 1);
         let (_, replayed_request, _, _) =
             typed_receiver.checked_future_ray(&typed[0], &mut budget)?;
