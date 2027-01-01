@@ -222,8 +222,7 @@ pub(super) fn encode(scope: &[u8], forms: &[Form], budget: &mut Budget) -> Resul
 
 /// Decode one bounded index vector, retaining every original position.
 fn read_indices(reader: &mut Reader<'_, '_>) -> Result<Vec<u32>, Fault> {
-    let count = reader.index()? as usize;
-    reader.allocation((count as u64).saturating_mul(size_of::<u32>() as u64))?;
+    let count = reader.count(BudgetKind::MatrixEntries, 4, 4)?;
     let mut values = Vec::new();
     values
         .try_reserve_exact(count)
@@ -237,7 +236,7 @@ fn read_indices(reader: &mut Reader<'_, '_>) -> Result<Vec<u32>, Fault> {
 /// Decode the untrusted transcript against the independently rebuilt scope.
 #[expect(
     clippy::too_many_lines,
-    reason = "the four form tags share one checked wire cursor and node order"
+    reason = "the five form tags share one checked wire cursor and node order"
 )]
 pub(super) fn decode(bytes: &[u8], scope: &[u8], budget: &mut Budget) -> Result<Vec<Form>, Fault> {
     let mut reader = Reader::new(bytes, budget)?;
@@ -248,8 +247,7 @@ pub(super) fn decode(bytes: &[u8], scope: &[u8], budget: &mut Budget) -> Result<
     if reader.take(length)? != scope {
         return Err(invalid());
     }
-    let count = reader.index()? as usize;
-    reader.allocation((count as u64).saturating_mul(size_of::<Form>() as u64))?;
+    let count = reader.records::<Form>(BudgetKind::ProofNodes, 7)?;
     let mut forms = Vec::new();
     forms
         .try_reserve_exact(count)
@@ -268,8 +266,7 @@ pub(super) fn decode(bytes: &[u8], scope: &[u8], budget: &mut Budget) -> Result<
                     6 => Recipe::ScaleInterval,
                     _ => return Err(invalid()),
                 };
-                let length = reader.index()? as usize;
-                reader.allocation(length as u64)?;
+                let length = reader.count(BudgetKind::WitnessBytes, 1, 1)?;
                 let mut premise = Vec::new();
                 premise
                     .try_reserve_exact(length)
@@ -335,8 +332,7 @@ pub(super) fn decode(bytes: &[u8], scope: &[u8], budget: &mut Budget) -> Result<
                 let right = reader.index()?;
                 let omitted = read_indices(&mut reader)?;
                 let residuals = read_indices(&mut reader)?;
-                let count = reader.index()? as usize;
-                reader.allocation((count as u64).saturating_mul(size_of::<[u32; 2]>() as u64))?;
+                let count = reader.count(BudgetKind::MatrixEntries, 8, 8)?;
                 let mut shared = Vec::new();
                 shared
                     .try_reserve_exact(count)

@@ -3103,6 +3103,192 @@ fn solve_transport_expected_embedding() -> TestResult {
     Ok(())
 }
 
+/// Round-trip every form and refuse corrupt fields before typed replay.
+/// ´test:unit:lc-joint-wire-forms-and-frames´
+#[test]
+fn joint_wire_forms_and_frames() -> TestResult {
+    let direction = Direction::OriginalToCover;
+    let forms = [
+        leaf(0, &[0], &[0], direction),
+        Form::Restriction {
+            child: 0,
+            guard: Guard {
+                predicate: 0,
+                positive: true,
+            },
+            original_constraint: false,
+            direction,
+        },
+        Form::ChangeOfCoordinates {
+            child: 1,
+            forward: vec![0],
+            reverse: vec![0],
+            theorem: Some(0),
+            direction,
+        },
+        Form::CoveredUnion {
+            children: Vec::new(),
+            coverage: None,
+            direction,
+        },
+        Form::Join {
+            left: 0,
+            right: 2,
+            omitted: Vec::new(),
+            residuals: vec![1],
+            shared: vec![[0, 0]],
+            direction,
+        },
+    ];
+    let bytes = wire::encode(&[], &forms, &mut budget()?)?;
+    let decoded = wire::decode(&bytes, &[], &mut budget()?)?;
+    assert_eq!(decoded, forms);
+    assert_eq!(wire::encode(&[], &decoded, &mut budget()?)?, bytes);
+    for end in 0..bytes.len() {
+        assert!(wire::decode(&bytes[..end], &[], &mut budget()?).is_err());
+    }
+    for (form, offset) in [(0, 0), (0, 5), (1, 9), (1, 10), (2, 21), (3, 5), (3, 6)] {
+        let mut bad = wire::encode(&[], &forms[form..=form], &mut budget()?)?;
+        bad[16 + offset] = 255;
+        assert!(wire::decode(&bad, &[], &mut budget()?).is_err());
+    }
+    for (form, offset, kind) in [
+        (0, 6, BudgetKind::WitnessBytes),
+        (0, 32, BudgetKind::MatrixEntries),
+        (4, 21, BudgetKind::MatrixEntries),
+    ] {
+        let mut bad = wire::encode(&[], &forms[form..=form], &mut budget()?)?;
+        bad[16 + offset..20 + offset].copy_from_slice(&u32::MAX.to_le_bytes());
+        let fault = wire::decode(&bad, &[], &mut budget()?).expect_err("oversized field");
+        assert!(matches!(fault.kind, FaultKind::Exhausted { budget, .. } if budget == kind));
+    }
+    let mut extra = bytes;
+    extra.push(0);
+    assert!(wire::decode(&extra, &[], &mut budget()?).is_err());
+    Ok(())
+}
+
+/// Admission pays only the reached prefix, including all declared form slots.
+/// ´test:unit:lc-joint-wire-admission-order´
+#[test]
+fn joint_wire_admission_order() -> TestResult {
+    let forms = [Form::CoveredUnion {
+        children: Vec::new(),
+        coverage: None,
+        direction: Direction::OriginalToCover,
+    }];
+    let bytes = wire::encode(&[], &forms, &mut budget()?)?;
+    assert_eq!(bytes.len(), 23);
+    let width = u64::try_from(size_of::<Form>())?;
+    let run = |input: &[u8], limits: Limits| {
+        let mut caller = Budget::new(limits)?;
+        caller.work(7, super::AT)?;
+        let result = wire::decode(input, &[], &mut caller).map_err(|fault| fault.kind);
+        Ok::<_, Fault>((result, caller.usage().work, caller.usage().condition_steps))
+    };
+    let exact = Limits {
+        staged_payload_bytes: width,
+        work: 31,
+        witness_bytes: 23,
+        ..Limits::default()
+    };
+    let mut malformed = bytes.clone();
+    malformed[16] = 255;
+    let mut oversized = bytes.clone();
+    oversized[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
+    let refuse = |kind, limit, needed| Fault::exhausted(kind, limit, needed, super::AT).kind;
+    let storage = Limits {
+        staged_payload_bytes: width - 1,
+        work: 23,
+        ..exact
+    };
+    for (input, limits, expected, spent) in [
+        (&bytes[..], exact.clone(), Ok(forms.to_vec()), 31),
+        (
+            &bytes,
+            Limits {
+                witness_bytes: 22,
+                ..exact
+            },
+            Err(refuse(BudgetKind::WitnessBytes, 22, 23)),
+            7,
+        ),
+        (
+            &oversized,
+            Limits {
+                proof_nodes: 1,
+                ..storage
+            },
+            Err(refuse(BudgetKind::ProofNodes, 1, u64::from(u32::MAX))),
+            23,
+        ),
+        (
+            &bytes[..22],
+            storage.clone(),
+            Err(crate::wire_read::invalid().kind),
+            23,
+        ),
+        (
+            &bytes,
+            storage,
+            Err(refuse(BudgetKind::StagedPayloadBytes, width - 1, width)),
+            23,
+        ),
+        (
+            &bytes,
+            Limits { work: 23, ..exact },
+            Err(refuse(BudgetKind::Work, 23, 24)),
+            23,
+        ),
+        (&malformed, exact, Err(super::invalid().kind), 25),
+    ] {
+        let (observed, _) =
+            crate::testing::work_trace::observed(1024, || run(input, limits.clone()));
+        let plain = crate::testing::work_trace::without_observation(|| run(input, limits))?;
+        assert_eq!(observed?, plain);
+        assert_eq!(plain.0, expected);
+        assert_eq!(plain.1, spent);
+    }
+    Ok(())
+}
+
+/// A short certificate keeps caller spend and permits another decode on the same ledger.
+/// ´test:unit:lc-joint-wire-certificate-retry´
+#[test]
+fn joint_wire_certificate_retry() -> TestResult {
+    let forms = [leaf(0, &[0], &[0], Direction::OriginalToCover)];
+    let bytes = wire::encode(&[], &forms, &mut budget()?)?;
+    let mut caller = budget()?;
+    caller.work(7, super::AT)?;
+    assert!(wire::decode(&bytes[..30], &[], &mut caller).is_err());
+    assert_eq!(caller.usage().work, 34);
+    assert_eq!(wire::decode(&bytes, &[], &mut caller)?, forms);
+    assert_eq!(caller.usage().work, 34 + 65 + 31);
+    let width = u64::try_from(size_of::<Form>())?;
+    for staged_payload_bytes in [width + 29, width + 30] {
+        let mut bounded = Budget::new(Limits {
+            staged_payload_bytes,
+            ..Limits::default()
+        })?;
+        bounded.work(7, super::AT)?;
+        let decoded = wire::decode(&bytes, &[], &mut bounded);
+        if staged_payload_bytes == width + 30 {
+            assert_eq!(decoded?, forms);
+        } else {
+            assert!(decoded.is_err_and(|fault| matches!(
+                fault.kind,
+                FaultKind::Exhausted {
+                    budget: BudgetKind::StagedPayloadBytes,
+                    ..
+                }
+            )));
+            // The final index count is paid before checking its four staged bytes.
+            assert_eq!(bounded.usage().work, 94);
+        }
+    }
+    Ok(())
+}
+
 /// ´test:unit:lc-joint-original-scope-and-wire´
 #[test]
 fn original_scope_and_wire() -> TestResult {
@@ -3111,7 +3297,27 @@ fn original_scope_and_wire() -> TestResult {
     let scope = wire::scope(&cas, &question, &mut budget()?)?;
     let forms = [leaf(0, &[0], &[0], Direction::OriginalToCover)];
     let encoded = wire::encode(&scope, &forms, &mut budget()?)?;
-    assert_eq!(wire::decode(&encoded, &scope, &mut budget()?)?, forms);
+    assert_eq!(encoded.len(), 1036);
+    for work in [1073, 1074] {
+        let mut caller = Budget::new(Limits {
+            work,
+            ..Limits::default()
+        })?;
+        caller.work(7, super::AT)?;
+        let result = wire::decode(&encoded, &scope, &mut caller);
+        if work == 1074 {
+            assert_eq!(result?, forms);
+        } else {
+            assert!(result.is_err_and(|fault| matches!(
+                fault.kind,
+                FaultKind::Exhausted {
+                    budget: BudgetKind::Work,
+                    ..
+                }
+            )));
+        }
+        assert_eq!(caller.usage().work, work);
+    }
     let mut wrong = question;
     wrong.variables[0] = wrong.constraints[0].clone();
     let fault = original::authenticate(&cas, &wrong, &mut budget()?)
@@ -3764,7 +3970,36 @@ fn checked_source_subquestions_join() -> TestResult {
                 }
             ))
     );
-    let receipt = cas.check_lc_joint(&question, &authorities, &nodes, 4, &mut budget()?)?;
+    let scope = wire::scope(&cas, &question, &mut budget()?)?;
+    let proposal = wire::encode(&scope, &nodes, &mut budget()?)?;
+    let output = u64::try_from(proposal.len())?;
+    let mut limited = Budget::new(Limits {
+        output_bytes: output,
+        ..Limits::default()
+    })?;
+    let refused =
+        cas.check_lc_joint_certificate(&question, &authorities, &proposal, 4, &mut limited);
+    let FaultKind::Exhausted {
+        budget: BudgetKind::OutputBytes,
+        needed,
+        ..
+    } = refused.err().ok_or("expected output refusal")?.kind
+    else {
+        return Err("wrong publication ceiling".into());
+    };
+    let mut below = Budget::new(Limits {
+        output_bytes: needed - 1,
+        ..Limits::default()
+    })?;
+    assert!(
+        cas.check_lc_joint_certificate(&question, &authorities, &proposal, 4, &mut below)
+            .is_err()
+    );
+    let mut full = Budget::new(Limits {
+        output_bytes: needed,
+        ..Limits::default()
+    })?;
+    let receipt = cas.check_lc_joint(&question, &authorities, &nodes, 4, &mut full)?;
     let repeated = cas.check_lc_joint(&question, &authorities, &nodes, 4, &mut budget()?)?;
     assert_eq!(
         repeated.judgment().logical_id(),
@@ -3791,8 +4026,32 @@ fn checked_source_subquestions_join() -> TestResult {
         receipt.authenticated_transcript_byte_len(&cas, &mut budget()?)?,
         u64::try_from(certificate.len())?
     );
+    assert_eq!(certificate.len(), 21_943);
+    let initial_nodes = cas.state.graph.node_count();
+    let mut short = Budget::new(Limits {
+        work: 401_158,
+        ..Limits::default()
+    })?;
+    short.work(7, super::AT)?;
+    let refused =
+        cas.check_lc_joint_certificate(&question, &authorities, &certificate, 4, &mut short);
+    assert!(refused.is_err_and(|fault| matches!(
+        fault.kind,
+        FaultKind::Exhausted {
+            budget: BudgetKind::Work,
+            ..
+        }
+    )));
+    assert!(short.usage().work > 7);
+    assert_eq!(cas.state.graph.node_count(), initial_nodes);
+    let mut exact = Budget::new(Limits {
+        work: 401_159,
+        ..Limits::default()
+    })?;
+    exact.work(7, super::AT)?;
     let replayed =
-        cas.check_lc_joint_certificate(&question, &authorities, &certificate, 4, &mut budget()?)?;
+        cas.check_lc_joint_certificate(&question, &authorities, &certificate, 4, &mut exact)?;
+    assert_eq!(exact.usage().work, 401_159);
     assert_eq!(
         replayed.claim(&cas, &mut budget()?)?.1,
         Direction::OriginalToCover
