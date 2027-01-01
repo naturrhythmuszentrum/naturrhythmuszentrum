@@ -123,7 +123,23 @@ pub(crate) fn check(
     if guard.judgment.context != draft.context {
         return Err(invalid());
     }
-    definedness(cas, &original, region, &guard.judgment.statement, budget)?;
+    if draft.rule == Primitive::ExpDefined
+        && let Statement::DerivativeOn { coordinate, .. } = &guard.judgment.statement
+    {
+        use crate::proof_model::SemanticPremise;
+        use crate::scalar_model::ScalarPremise;
+        crate::proof_view::semantic_premise(
+            cas,
+            draft.rule.specification().version,
+            guard,
+            &draft.context,
+            &original,
+            SemanticPremise::Scalar(ScalarPremise::DomainGuard, coordinate),
+            budget,
+        )?;
+    } else {
+        definedness(cas, &original, region, &guard.judgment.statement, budget)?;
+    }
     let mut result = ScopedConditions::default();
     crate::statement::merge(cas, &mut result, &guard.conditions, budget)?;
     if let Some(sign) = premises.get(1) {

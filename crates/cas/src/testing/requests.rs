@@ -69,3 +69,59 @@ impl Fixture {
         builders::request(&mut self.cas, &self.context, task, expressions)
     }
 }
+
+/// Construct an independent ordered call with precisely the requested regularity facts.
+pub(crate) fn opaque(keys: &[&str]) -> TestResult<(Fixture, Handle)> {
+    opaque_in(keys, &["x", "y"])
+}
+
+/// Allow a declared axis outside the signature of the call.
+pub(crate) fn opaque_in(keys: &[&str], names: &[&str]) -> TestResult<(Fixture, Handle)> {
+    use crate::test_api::Reference;
+    use crate::test_api::domain::AssumptionDraft;
+    use crate::test_api::syntax::{AtomicSort, Declaration, Draft, PredicateKind, Sort};
+
+    let mut f = Fixture::new(names)?;
+    let mut environment = builders::environment(Field::Real, names);
+    let scalar = AtomicSort::Scalar(Field::Real);
+    environment.declarations.push(Declaration {
+        key: "F".into(),
+        display_name: "F".into(),
+        sort: Sort::Function {
+            inputs: vec![scalar.clone(), scalar.clone()],
+            output: scalar,
+        },
+    });
+    let mut ledger = budget()?;
+    f.context = builders::core_context(&mut f.cas, environment.clone(), Vec::new(), &mut ledger)?;
+    let x = f.variable("x")?;
+    let y = f.variable("y")?;
+    let subject = f.term(Operator::Call("F".into()), &[x.clone(), y.clone()])?;
+    let order = f.number("1")?;
+    let header = f.cas.context_header(&f.context, &mut ledger)?;
+    let mut slots = Vec::new();
+    for &key in keys {
+        let axis = if key == "x" { &x } else { &y };
+        let condition = builders::admit(
+            &mut f.cas,
+            Draft::Condition {
+                header: Reference::Existing(header.clone()),
+                scope: Vec::new(),
+                kind: PredicateKind::Differentiable,
+                arguments: [&subject, axis, &order]
+                    .into_iter()
+                    .cloned()
+                    .map(Reference::Existing)
+                    .collect(),
+            },
+            &mut ledger,
+        )?;
+        slots.push(AssumptionDraft {
+            key: key.into(),
+            condition: Reference::Existing(condition),
+        });
+    }
+    f.context = builders::core_context(&mut f.cas, environment, slots, &mut ledger)?;
+    f.domain = f.cas.admissible_region(&f.context, &mut ledger)?;
+    Ok((f, subject))
+}

@@ -71,8 +71,18 @@ pub(crate) fn execute(
             deferred: None,
         };
         let (payload, mut fault) = runner.run(&function);
-        if !policy.allow_conditional && !payload.discharged() {
-            fault = Some(pending());
+        if !policy.allow_conditional {
+            for witness in payload.facts() {
+                if !crate::search::unconditional(
+                    runner.cas,
+                    witness.is_discharged(),
+                    witness.proof(),
+                    runner.checker,
+                )? {
+                    fault = Some(pending());
+                    break;
+                }
+            }
         }
         let result = payload.facts().last().cloned().map(|witness| {
             let mut trace = vec![function];

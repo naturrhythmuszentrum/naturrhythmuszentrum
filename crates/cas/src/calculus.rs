@@ -3,7 +3,7 @@
 //!
 //! # Generated derivatives and Jacobians
 //!
-//! Differentiation uses an explicit postorder stack and memoizes by expression, context and ordered variable key. It proposes constant, variable, negation, sum, difference, product, quotient, fixed-integer-power, strict-real half-power, sine, cosine, exponential, positive logarithm, sigmoid and tanh formulas. Formulas in the finite coefficient fragment use checked simplification and derivative transport; any formula containing a root stays raw and retains its guards. Composite denominators retain factored syntax when coefficient expansion would introduce additional unknown guards. Zero and negative powers retain nonzero conditions; exponent one avoids a new zero power. Unknown functions and other unimplemented grammar produce an unresolved blocker naming the pending logical expression. No whole Jacobian is emitted until all ordered partials check. Shared expressions reuse proof work while the requested row and variable order remain explicit.
+//! Differentiation uses an explicit postorder stack and memoizes by expression, context and ordered variable key. It proposes constant, variable, negation, sum, difference, product, quotient, fixed-integer-power, strict-real half-power, sine, cosine, exponential, positive logarithm, sigmoid and tanh formulas. Formulas in the finite coefficient fragment use checked simplification and derivative transport; any formula containing a root stays raw and retains its guards. Composite denominators retain factored syntax when coefficient expansion would introduce additional unknown guards. Zero and negative powers retain nonzero conditions; exponent one avoids a new zero power. Regular opaque calls use the qualified first partial. Ineligible calls and other unimplemented forms produce an unresolved blocker naming the pending logical expression. No whole Jacobian is emitted until all ordered partials check. Shared expressions reuse proof work while the requested row and variable order remain explicit.
 //!
 //! The three-output pendulum fixture checks a three-by-eight Jacobian, the shared final two columns and exact nominal coefficients. Its simultaneous operating-point substitutions are also applied to original domain judgments with the equality-instantiation schema. Independent hand formulas give the nonzero cells pi², -(621/625)pi² and -(1242/625)pi². Neither those symbolic derivatives nor their substitutions infer a covariance model or physical validity.
 
@@ -54,6 +54,11 @@ impl Deriver {
                 fault
             })?;
             budget.check(BudgetKind::Depth, expression.depth, AT)?;
+            if primitive == Primitive::DifferentiateOpaque {
+                let (output, proof) = self.opaque(cas, context, id, variable, budget)?;
+                self.memo.insert(key, (output, proof));
+                continue;
+            }
             if !expanded {
                 pending
                     .try_reserve(
@@ -93,25 +98,22 @@ impl Deriver {
                 derivatives.push(value);
                 premises.push(proof);
             }
-            let raw = formula(cas, id, variable, &derivatives, budget).map_err(|mut fault| {
-                if fault.kind == FaultKind::Invalid(InvalidCode::UnsupportedFragment) {
-                    fault.location.logical_id = Some(id.serial);
-                }
-                fault
-            })?;
+            let raw = proposed_formula(cas, id, variable, &derivatives, budget)?;
             let relation = Relation::Derivative {
                 variable: variable.to_owned(),
             };
             if primitive.unary_chain() {
-                let [child] = premises.as_slice() else {
-                    return Err(pending_derivative());
-                };
-                // Keep one regularity source for the three projections until
-                // native expansion can cite a separate totality derivation.
-                premises = vec![*child; crate::scalar_model::ScalarPremise::CHAIN.len()];
+                premises = projections(&premises)?;
             }
+            let scale = primitive == Primitive::DifferentiateProduct
+                && is_scaled_call(&self.plan, &premises, cas, &derivatives, budget)?;
             let proposal = step(cas, primitive, relation.clone(), id, raw, premises);
             let proof = self.plan.push(proposal, budget)?;
+            if scale {
+                let reduced = crate::opaque::scaled(cas, &mut self.plan, proof, raw, budget)?;
+                self.memo.insert(key, reduced);
+                continue;
+            }
             // A standalone rational equality cannot cite the native positive
             // projection. Keep the reciprocal attached to its checked sign.
             if primitive == Primitive::DifferentiateLog {
@@ -137,6 +139,39 @@ impl Deriver {
             .get(&(context, root, variable.to_owned()))
             .copied()
             .ok_or_else(pending_derivative)
+    }
+
+    /// Keep a regular call atomic even when its argument tuple is shared.
+    fn opaque(
+        &mut self,
+        cas: &mut Cas,
+        context: LogicalId,
+        id: LogicalId,
+        variable: &str,
+        budget: &mut Budget,
+    ) -> Result<(LogicalId, u32), Fault> {
+        match crate::opaque::assumption(cas, &cas.handle(context), id, variable, budget) {
+            Ok(Some(_)) => {}
+            Ok(None)
+            | Err(Fault {
+                kind: FaultKind::Invalid(InvalidCode::Rule),
+                ..
+            }) => {
+                let mut fault = pending_derivative();
+                fault.location.logical_id = Some(id.serial);
+                return Err(fault);
+            }
+            Err(fault) => return Err(fault),
+        }
+        let relation = Relation::Derivative {
+            variable: variable.to_owned(),
+        };
+        let request = Operator::Derivative(variable.to_owned());
+        let output = term(cas, id, request, &[id], budget)?;
+        let rule = Primitive::DifferentiateOpaque;
+        let proposal = step(cas, rule, relation, id, output, Vec::new());
+        let proof = self.plan.push(proposal, budget)?;
+        Ok((output, proof))
     }
 
     /// Account for bounded key comparisons and retained memo/plan payload before each access.
@@ -253,6 +288,51 @@ impl Deriver {
     }
 }
 
+/// Preserve the original unresolved subject when the formula itself is unavailable.
+fn proposed_formula(
+    cas: &mut Cas,
+    id: LogicalId,
+    variable: &str,
+    derivatives: &[LogicalId],
+    budget: &mut Budget,
+) -> Result<LogicalId, Fault> {
+    formula(cas, id, variable, derivatives, budget).map_err(|mut fault| {
+        if fault.kind == FaultKind::Invalid(InvalidCode::UnsupportedFragment) {
+            fault.location.logical_id = Some(id.serial);
+        }
+        fault
+    })
+}
+
+/// Cite one child derivative in every semantic slot until native expansion.
+fn projections(premises: &[u32]) -> Result<Vec<u32>, Fault> {
+    let [child] = premises else {
+        return Err(pending_derivative());
+    };
+    Ok(vec![
+        *child;
+        crate::scalar_model::ScalarPremise::CHAIN.len()
+    ])
+}
+
+/// Limit field transport to the ordered zero-times-call product.
+fn is_scaled_call(
+    plan: &Plan,
+    premises: &[u32],
+    cas: &Cas,
+    derivatives: &[LogicalId],
+    budget: &mut Budget,
+) -> Result<bool, Fault> {
+    let ([_, source], [zero, _]) = (premises, derivatives) else {
+        return Err(pending_derivative());
+    };
+    if plan.get(*source)?.primitive != Primitive::DifferentiateOpaque {
+        return Ok(false);
+    }
+    let factor = cas.state.expression(*zero, budget)?;
+    Ok(matches!(&factor.operator, Operator::Rational(n) if n.is_zero()))
+}
+
 /// Missing symbolic derivative grammar is an explicit pending task.
 const fn pending_derivative() -> Fault {
     Fault::invalid(InvalidCode::UnsupportedFragment, AT)
@@ -262,6 +342,7 @@ const fn pending_derivative() -> Fault {
 const fn primitive(operator: &Operator) -> Result<Primitive, Fault> {
     match operator {
         Operator::Rational(_) | Operator::Constant(_) => Ok(Primitive::DifferentiateConstant),
+        Operator::Call(_) => Ok(Primitive::DifferentiateOpaque),
         Operator::Free(_) => Ok(Primitive::DifferentiateVariable),
         Operator::Exponential => Ok(Primitive::DifferentiateExp),
         Operator::NaturalLog => Ok(Primitive::DifferentiateLog),

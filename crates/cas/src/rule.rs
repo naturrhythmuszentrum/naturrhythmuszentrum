@@ -180,6 +180,8 @@ pub enum Primitive {
     DifferentiateVariable,
     /// Derivative of a negation from its child premise.
     DifferentiateNeg,
+    /// Formal first partial under a checked regularity fact.
+    DifferentiateOpaque,
     /// Derivative of an ordered sum from both child premises.
     DifferentiateAdd,
     /// Derivative of an ordered difference from both child premises.
@@ -362,7 +364,8 @@ impl Primitive {
     pub(crate) const fn native(self) -> bool {
         matches!(
             self,
-            Self::Solve(_)
+            Self::DifferentiateOpaque
+                | Self::Solve(_)
                 | Self::IntegerEuclideanDivision
                 | Self::IntegerResidueWitness
                 | Self::IntegerResidueCover
@@ -523,6 +526,7 @@ impl Primitive {
             Self::DifferentiateCos => ("diff.cos", 2),
             Self::DifferentiateConstant => ("diff.constant", 2),
             Self::DifferentiateVariable => ("diff.variable", 2),
+            Self::DifferentiateOpaque => ("diff.opaque", 2),
             Self::DifferentiateNeg => ("diff.neg", 2),
             Self::DifferentiateAdd => ("diff.add", 2),
             Self::DifferentiateSub => ("diff.sub", 2),
@@ -620,6 +624,7 @@ impl Primitive {
             | Self::DifferentiateCos
             | Self::DifferentiateConstant
             | Self::DifferentiateVariable
+            | Self::DifferentiateOpaque
             | Self::DifferentiateNeg
             | Self::DifferentiateAdd
             | Self::DifferentiateSub
@@ -713,6 +718,7 @@ impl Primitive {
             | Self::CosHalfPi
             | Self::Congruence
             | Self::Substitute
+            | Self::DifferentiateOpaque
             | Self::DifferentiateNeg
             | Self::DifferentiatePower => PremiseShape::Exact(1),
             _ => PremiseShape::Exact(0),
@@ -768,7 +774,7 @@ impl Primitive {
 }
 
 /// Every registered primitive, in ASCII key order; availability is separate metadata.
-pub const PRIMITIVES: [Primitive; 124] = [
+pub const PRIMITIVES: [Primitive; 125] = [
     Primitive::CaseCongruence,
     Primitive::CaseDomain,
     Primitive::CaseEliminate,
@@ -792,6 +798,7 @@ pub const PRIMITIVES: [Primitive; 124] = [
     Primitive::Jacobian,
     Primitive::DifferentiateLog,
     Primitive::DifferentiateNeg,
+    Primitive::DifferentiateOpaque,
     Primitive::DifferentiateProduct,
     Primitive::DifferentiateQuotient,
     Primitive::DifferentiateSigmoid,

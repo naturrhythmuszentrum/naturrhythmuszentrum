@@ -43,10 +43,20 @@ pub(crate) fn check(
     budget: &mut Budget,
 ) -> Result<Handle, Fault> {
     let expression = cas.state.expression(function, budget)?;
-    if super::law(&expression.operator) != Some(draft.rule)
-        || domain != &cas.admissible_region(&draft.context, budget)?
-    {
+    if super::law(&expression.operator) != Some(draft.rule) {
         return Err(invalid());
+    }
+    let home = cas.admissible_region(&draft.context, budget)?;
+    if domain != &home {
+        // Closing a frame over its parent's full region interns the singleton
+        // intersection. Its only member must be the exact original region.
+        let local = cas.state.region(cas.checked(domain, budget)?, budget)?;
+        if draft.rule != Primitive::ExpDefined
+            || !matches!(&local.expression, crate::domain_model::RegionExpr::Meet(items)
+                if items.as_slice() == [cas.checked(&home, budget)?])
+        {
+            return Err(invalid());
+        }
     }
     let subject = crate::trig::defined::real_operand(cas, &cas.handle(function), budget)?;
     match (draft.rule, premises) {
@@ -64,14 +74,25 @@ pub(crate) fn assumption(
     subject: &Handle,
     budget: &mut Budget,
 ) -> Result<Option<ApplicationDraft>, Fault> {
+    let argument = cas.checked(subject, budget)?;
+    matching_assumption(cas, context, budget, |fact, _| {
+        Ok(fact.kind == crate::model::PredicateKind::Positive && fact.arguments == [argument])
+    })
+}
+
+/// Resolve a predicate without losing the exact introducing frame or slot.
+pub(crate) fn matching_assumption(
+    cas: &Cas,
+    context: &Handle,
+    budget: &mut Budget,
+    matches: impl Fn(&crate::graph::Condition, &mut Budget) -> Result<bool, Fault>,
+) -> Result<Option<ApplicationDraft>, Fault> {
     use crate::domain_model::HypothesisRef;
     use crate::graph::Vertex;
-    use crate::model::PredicateKind;
     use crate::proof_model::{Certificate, Statement};
 
-    const AT: Location = Location::new("logarithm sign lookup");
+    const AT: Location = Location::new("predicate lookup");
     let mut next = Some(cas.checked(context, budget)?);
-    let argument = cas.checked(subject, budget)?;
     let region = cas.admissible_region(context, budget)?;
     while let Some(id) = next {
         budget.condition(1, AT)?;
@@ -92,7 +113,7 @@ pub(crate) fn assumption(
             let Vertex::Condition(fact) = cas.state.node(*id, budget)? else {
                 return Err(invalid());
             };
-            if fact.kind == PredicateKind::Positive && fact.arguments == [argument] {
+            if matches(fact, budget)? {
                 let slot = u32::try_from(index)
                     .ok()
                     .and_then(|i| i.checked_add(u32::from(local)))

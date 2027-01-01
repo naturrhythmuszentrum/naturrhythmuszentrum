@@ -1041,7 +1041,7 @@ fn call_sorts(
 }
 
 /// Prepay canonical key lookup and the selected signature before any structural comparison.
-fn indexed_sort<'a>(
+pub(crate) fn indexed_sort<'a>(
     environment: &'a Environment,
     key: &str,
     budget: &mut Budget,

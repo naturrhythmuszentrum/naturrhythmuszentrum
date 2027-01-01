@@ -96,6 +96,7 @@ mod jacobian_composition;
 mod elementary_chain;
 mod half_pi;
 mod half_pi_work;
+mod opaque;
 mod phase;
 mod strict_sign;
 mod trig;

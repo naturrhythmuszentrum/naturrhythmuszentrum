@@ -68,6 +68,7 @@ mod elementary_chain;
 mod half_pi;
 mod half_pi_work;
 mod integer_euclidean;
+mod opaque;
 mod reading_memo;
 mod trig;
 mod trig_chain;

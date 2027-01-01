@@ -125,7 +125,9 @@ impl Plan {
         context: LogicalId,
         checker: &mut Budget,
     ) -> Result<crate::proof_model::VerifiedWitness, Fault> {
-        if !self.steps.iter().any(|step| step.primitive.unary_chain()) {
+        if !self.steps.iter().any(|step| {
+            step.primitive.unary_chain() || step.primitive == Primitive::DifferentiateOpaque
+        }) {
             let scalar = self.verify(cas, context, checker)?;
             return crate::proof_view::native_witness(cas, scalar, checker);
         }
@@ -165,6 +167,21 @@ impl Plan {
                         .get(usize::try_from(*index).map_err(|_| mismatch())?)
                         .ok_or_else(mismatch)?,
                 );
+            }
+            if source.primitive == Primitive::DifferentiateOpaque {
+                let Relation::Derivative { variable } = &source.relation else {
+                    return Err(mismatch());
+                };
+                let fact = crate::opaque::assumption(
+                    cas,
+                    context,
+                    cas.checked(&source.left, budget)?,
+                    variable,
+                    budget,
+                )?
+                .ok_or_else(mismatch)?;
+                premises.push(next_index(&drafts, budget)?);
+                drafts.push(fact);
             }
             if source.primitive.unary_chain() {
                 let argument = crate::exp_log::operand(cas, &source.left, budget)?;

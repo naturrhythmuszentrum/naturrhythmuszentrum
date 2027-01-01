@@ -463,7 +463,9 @@ impl<N: Clone + Ord, F: Clone + Ord> Conditions<N, F> {
             }
             let chain = matches!(
                 term.operator,
-                Operator::Sine
+                Operator::Call(_)
+                    | Operator::Derivative(_)
+                    | Operator::Sine
                     | Operator::Cosine
                     | Operator::Exponential
                     | Operator::NaturalLog
@@ -735,6 +737,17 @@ fn assumption(
         let Vertex::Condition(condition) = state.node(*id, budget)? else {
             return Err(Fault::invalid(InvalidCode::Reference, AT));
         };
+        if obligation.kind == GuardKind::Defined
+            && condition.kind == PredicateKind::Differentiable
+            && crate::opaque::defined(state, context, condition, obligation.term, budget)?
+        {
+            charge(0, budget)?;
+            return Ok(Evidence {
+                truth: Some(true),
+                hypotheses: BTreeSet::from([key.clone()]),
+                qualified: BTreeSet::new(),
+            });
+        }
         let mut pending = vec![(&condition.kind, condition.arguments.as_slice(), false)];
         while let Some((kind, arguments, negative)) = pending.pop() {
             budget.condition(1, AT)?;

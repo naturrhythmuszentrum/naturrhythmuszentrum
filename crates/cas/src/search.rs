@@ -19,7 +19,7 @@ use crate::scalar_model::{Relation, VerifiedWitness};
 pub struct SearchPolicy {
     /// Immutable admitted weights for the rules this request may use.
     pub costs: CostPolicy,
-    /// Whether results with the original domain's unresolved guards may be returned.
+    /// Whether results may retain unresolved guards or rely on differentiability assumptions.
     pub allow_conditional: bool,
 }
 
@@ -383,7 +383,8 @@ impl Search {
             .labels
             .first()
             .is_none_or(|initial| initial.witness.claim.residuals == witness.claim.residuals);
-        let allowed = (self.policy.allow_conditional || witness.is_discharged())
+        let allowed = (self.policy.allow_conditional
+            || unconditional(cas, witness.is_discharged(), &witness.proof, budget)?)
             && self.target.is_none_or(|target| target == endpoint);
         if same_class
             && allowed
@@ -598,6 +599,40 @@ pub(crate) fn typed_metrics(
         support,
         encoding: result.witness.bytes.clone(),
     })
+}
+
+/// Strict search excludes regularity slots because they can discharge domain guards
+/// for opaque calls. Other frame assumptions remain available by policy, whereas
+/// `VerifiedWitness::is_unconditional` requires an empty hypothesis closure.
+pub(crate) fn unconditional(
+    cas: &Cas,
+    discharged: bool,
+    proof: &Handle,
+    budget: &mut Budget,
+) -> Result<bool, Fault> {
+    if !discharged {
+        return Ok(false);
+    }
+    let root = crate::proof_view::application(cas, cas.checked(proof, budget)?, budget)?;
+    for used in &root.conditions.hypotheses {
+        budget.condition(1, AT)?;
+        if used.slot == 0
+            && cas
+                .state
+                .context(used.context.logical_id(), budget)?
+                .parent
+                .is_some()
+        {
+            continue;
+        }
+        let fact = crate::context_check::predicate(cas, used, budget)?;
+        if matches!(cas.state.node(fact.logical_id(), budget)?, crate::graph::Vertex::Condition(value)
+            if value.kind == crate::model::PredicateKind::Differentiable)
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 #[cfg(test)]

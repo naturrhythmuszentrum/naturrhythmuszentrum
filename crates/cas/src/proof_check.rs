@@ -191,6 +191,10 @@ pub(crate) fn preflight_step(
     budget: &mut Budget,
 ) -> Result<(), Fault> {
     crate::work_observation::observe!(budget, AT, {
+        // Regularity is available only through the scoped predicate checker.
+        if step.primitive == Primitive::DifferentiateOpaque {
+            return Err(mismatch());
+        }
         if (step.primitive != Primitive::Congruence && !step.path.is_empty())
             || (step.primitive != Primitive::Substitute && !step.substitutions.is_empty())
             || (step.primitive == Primitive::SquareFree) != step.certificate.is_some()

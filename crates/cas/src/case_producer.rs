@@ -213,7 +213,9 @@ impl<'a> Plan<'a> {
         checker: &mut Budget,
     ) -> Result<SearchResult, Fault> {
         let witness = cas.seal_scoped(proof, checker)?;
-        if !self.policy.allow_conditional && !witness.is_discharged() {
+        if !self.policy.allow_conditional
+            && !crate::search::unconditional(cas, witness.is_discharged(), proof, checker)?
+        {
             return Err(Fault::invalid(InvalidCode::PendingPremise, AT));
         }
         replay(cas, &witness, checker)?;

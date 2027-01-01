@@ -144,6 +144,7 @@ mod decision_pi;
 mod elementary_chain;
 mod half_pi;
 mod half_pi_work;
+mod opaque;
 mod trig;
 mod trig_values;
 mod trig_values_work;

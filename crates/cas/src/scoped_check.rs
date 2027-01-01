@@ -243,6 +243,13 @@ fn rule_conditions(
 ) -> Result<(ScopedConditions, Option<crate::scalar_model::CheckedStep>), Fault> {
     let mut scalar_view = None;
     let conditions = match draft.rule {
+        Primitive::DifferentiateOpaque => {
+            let checked = crate::opaque::check(cas, draft, premises, budget)?;
+            let mut result = crate::proof_view::scalar_conditions(cas, &checked, budget)?;
+            crate::statement::merge(cas, &mut result, &premises[0].conditions, budget)?;
+            scalar_view = Some(checked);
+            result
+        }
         Primitive::ChainStep => {
             let (conditions, checked) = crate::chain_step::check(cas, draft, premises, budget)?;
             scalar_view = Some(checked);

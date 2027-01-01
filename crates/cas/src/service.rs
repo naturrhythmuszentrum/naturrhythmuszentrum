@@ -335,7 +335,14 @@ impl Cas {
                 generation,
             )?;
             let witness = plan.verify(candidate, context, checker)?;
-            if !policy.allow_conditional && !witness.is_discharged() {
+            if !policy.allow_conditional
+                && !crate::search::unconditional(
+                    candidate,
+                    witness.is_discharged(),
+                    &witness.proof,
+                    checker,
+                )?
+            {
                 return Err(Fault::invalid(InvalidCode::UnsupportedFragment, AT));
             }
             let trace = vec![witness.claim.left.clone(), witness.claim.right.clone()];
@@ -377,7 +384,14 @@ impl Cas {
             let growth = after.saturating_sub(before);
             generation.check(BudgetKind::ExpansionCredits, growth, AT)?;
             let witness = plan.verify(candidate, context, checker)?;
-            if !policy.allow_conditional && !witness.is_discharged() {
+            if !policy.allow_conditional
+                && !crate::search::unconditional(
+                    candidate,
+                    witness.is_discharged(),
+                    &witness.proof,
+                    checker,
+                )?
+            {
                 return Err(Fault::invalid(InvalidCode::UnsupportedFragment, AT));
             }
             let trace = vec![witness.claim.left.clone(), witness.claim.right.clone()];
@@ -425,7 +439,14 @@ impl Cas {
             };
             let plan = deriver.plan.selected(root, generation)?;
             let witness = plan.verify_derivative(candidate, context, checker)?;
-            if !policy.allow_conditional && !witness.is_discharged() {
+            if !policy.allow_conditional
+                && !crate::search::unconditional(
+                    candidate,
+                    witness.is_discharged(),
+                    &witness.proof,
+                    checker,
+                )?
+            {
                 return Err(Fault::invalid(InvalidCode::UnsupportedFragment, AT));
             }
             let cost = policy

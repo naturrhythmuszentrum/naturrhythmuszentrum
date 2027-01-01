@@ -240,6 +240,11 @@ mod descriptor_model;
 mod emptiness;
 mod lemma_cache;
 mod number;
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "the scoped checker and scalar producer share private regularity projections"
+)]
+mod opaque;
 mod parse_error;
 mod parser;
 #[expect(
