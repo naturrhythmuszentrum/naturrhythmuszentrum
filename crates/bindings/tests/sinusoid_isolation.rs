@@ -40,9 +40,9 @@ fn boundaries(bytes: &[u8]) -> TestResult {
         })
     };
     let exact = Limits {
-        work: 13_325_174,
+        work: 13_325_189,
         output_bytes: 241_659,
-        staged_payload_bytes: 689_639,
+        staged_payload_bytes: 692_857,
         payload_bytes: 618_715,
         condition_steps: 10_000_000,
         replay_work: 1_000_000_000,
@@ -262,6 +262,7 @@ fn sinusoid_physical_isolation() -> TestResult {
 /// ´test:integration:sinusoid-owned-publications´
 #[test]
 fn sinusoid_owned_publications() -> TestResult {
+    attachment_storage()?;
     let result = checked_snapshot(
         |i, _, _| Ok([u64::try_from(i)? + 1, 1, 1, 2, 1]),
         false,
@@ -322,7 +323,7 @@ fn sinusoid_independent_replay() -> TestResult {
         versions[word] -= 1;
     }
     // Each original coefficient must still have its full checking allowance.
-    let ceiling = 13_384_581;
+    let ceiling = 13_384_596;
     receive(&versions, false, |q, _| {
         let mut full = ledger(Limits {
             work: ceiling,
@@ -381,4 +382,30 @@ fn sinusoid_independent_replay() -> TestResult {
         Isolation::replay(q, &bytes, b)?;
         Ok(())
     })
+}
+
+/// Determine the staged ceiling independently for identical logical publications.
+fn attachment_storage() -> TestResult {
+    for (spare, peak) in [(0, 1_007_012), (131_072, 1_134_692)] {
+        let exact = Limits {
+            staged_payload_bytes: peak,
+            work: 2_162_454,
+            ..allowance()
+        };
+        let owner = capacity_control(spare, exact.clone())?;
+        assert_eq!(owner.retained_payload_bytes(), 97_687);
+        for short in [
+            Limits {
+                staged_payload_bytes: peak - 1,
+                ..exact.clone()
+            },
+            Limits {
+                work: exact.work - 1,
+                ..exact
+            },
+        ] {
+            assert!(capacity_control(spare, short).is_err());
+        }
+    }
+    Ok(())
 }

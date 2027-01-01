@@ -600,8 +600,8 @@ fn admit_limit<P: Scalar + 'static>(
 fn ceilings<P: Scalar + 'static>(format: GeneralScalarFormat) -> TestResult {
     let exact = Limits {
         work: 332,
-        output_bytes: 126_693,
-        staged_payload_bytes: 240_497,
+        output_bytes: 124_415,
+        staged_payload_bytes: 238_219,
         ..Limits::default()
     };
     assert_eq!(admit_limit::<P>(format, &exact)?, (exact.work, true));
@@ -627,6 +627,8 @@ fn ceilings<P: Scalar + 'static>(format: GeneralScalarFormat) -> TestResult {
 /// ´test:unit:isolation-funded-limits´
 #[test]
 fn isolation_funded_limits() -> TestResult {
+    let publication = physical::capacity_control(131_072, physical::allowance())?;
+    assert_eq!(publication.retained_payload_bytes(), 97_687);
     ceilings::<f32>(GeneralScalarFormat::Binary32)?;
     ceilings::<f64>(GeneralScalarFormat::Binary64)
 }

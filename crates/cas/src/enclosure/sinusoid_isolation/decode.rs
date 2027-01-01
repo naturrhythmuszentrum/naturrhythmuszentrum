@@ -55,6 +55,13 @@ impl std::ops::DerefMut for Input<'_, '_> {
 }
 
 impl Input<'_, '_> {
+    /// Carry reduced components through comparison and checking.
+    fn component(&mut self) -> Result<crate::Rational, Fault> {
+        let value = self.reader.rational()?;
+        self.keep(1, value.limb_bytes())?;
+        Ok(value)
+    }
+
     /// The reader has already charged this backing. Carry only the live byte obligation.
     fn keep(&mut self, count: u64, width: u64) -> Result<(), Fault> {
         self.retained = count
@@ -114,8 +121,8 @@ fn blob(r: &mut Input<'_, '_>) -> Result<Vec<u8>, Fault> {
 /// Exact affine expression in pi.
 fn face(r: &mut Input<'_, '_>) -> Result<Face, Fault> {
     Ok(Face {
-        a: r.rational()?,
-        b: r.rational()?,
+        a: r.component()?,
+        b: r.component()?,
     })
 }
 
@@ -143,9 +150,9 @@ fn reduction(r: &mut Input<'_, '_>) -> Result<Reduction, Fault> {
                 k,
                 Box::new(SincosTaylorClaim {
                     degree,
-                    radius: r.rational()?,
-                    sine_tail: r.rational()?,
-                    cosine_tail: r.rational()?,
+                    radius: r.component()?,
+                    sine_tail: r.component()?,
+                    cosine_tail: r.component()?,
                 }),
             ))
         }
@@ -155,7 +162,7 @@ fn reduction(r: &mut Input<'_, '_>) -> Result<Reduction, Fault> {
 
 /// Preserve mode order and outward target.
 fn recipe(r: &mut Input<'_, '_>) -> Result<FiniteSumRecipe, Fault> {
-    let claimed = Interval::new(r.rational()?, r.rational()?, r.budget)?;
+    let claimed = Interval::new(r.component()?, r.component()?, r.budget)?;
     Ok(FiniteSumRecipe {
         claimed,
         reductions: list(r, 1, REDUCTION, reduction)?,
@@ -246,11 +253,24 @@ fn parameter(r: &mut Input<'_, '_>) -> Result<ValueEvidence, Fault> {
             if policy.version != 1 {
                 return Err(invalid());
             }
-            let length = r.records(BudgetKind::WitnessBytes, 1, 1)?;
+            let length = r.count(BudgetKind::WitnessBytes, 1, 1)?;
             let bytes = r.take(length)?;
             r.boxed(ENCLOSURE)?;
             r.budget.work(2, AT)?;
-            let proof = super::EnclosureCertificate::from_bytes(bytes, r.budget)?;
+            let retained = r.retained;
+            let proof = r.budget.with_retained_payload(retained, AT, |b| {
+                super::EnclosureCertificate::from_bytes(bytes, b)
+            })?;
+            let mut storage = Storage {
+                bytes: 0,
+                budget: r.budget,
+            };
+            storage.enclosure(&proof)?;
+            let children = storage
+                .bytes
+                .checked_sub(size_of_val(&proof) as u64)
+                .ok_or_else(invalid)?;
+            r.keep(1, children)?;
             Ok(ValueEvidence::OriginalEnclosure(policy, Box::new(proof)))
         }
         _ => Err(invalid()),
@@ -268,6 +288,21 @@ pub(super) fn read(
     b.check(BudgetKind::WitnessBytes, length, AT)?;
     b.check(BudgetKind::OutputBytes, length, AT)?;
     b.work(1, AT)?;
+    // Comparison carries the borrowed frame through its own canonical encoding.
+    // End the reader reservation at that boundary so the input pays once.
+    let (forest, retained) =
+        b.with_retained_payload(length, AT, |b| reconstruct(cas, q, bytes, b))?;
+    b.with_retained_payload(retained, AT, |b| wire::compare(cas, q, &forest, bytes, b))?;
+    Ok((forest, retained))
+}
+
+/// Preserve the live prefix and child storage inside the input reservation.
+fn reconstruct(
+    cas: &Cas,
+    q: &Question<'_>,
+    bytes: &[u8],
+    b: &mut Budget,
+) -> Result<(Certificate, u64), Fault> {
     let mut r = Input {
         reader: Reader::new(bytes, b)?,
         retained: 0,
@@ -290,9 +325,9 @@ pub(super) fn read(
     let pi = PiBoundCertificate {
         version,
         terms: [r.small()?, r.small()?],
-        sums: [r.rational()?, r.rational()?],
-        lower: r.rational()?,
-        upper: r.rational()?,
+        sums: [r.component()?, r.component()?],
+        lower: r.component()?,
+        upper: r.component()?,
     };
     let derivatives = [blob(&mut r)?, blob(&mut r)?];
     let parameters = list(&mut r, 4, ROW, |row| list(row, 1, VALUE, parameter))?;
@@ -307,6 +342,190 @@ pub(super) fn read(
         nodes,
         complete,
     };
-    b.with_retained_payload(retained, AT, |b| wire::compare(cas, q, &forest, bytes, b))?;
     Ok((forest, retained))
+}
+
+/// Live backing excluding the inline certificate. Charge each variable sequence
+/// by occupied records before traversal. Spare capacity affects storage alone.
+struct Storage<'a> {
+    /// Checked cumulative bytes.
+    bytes: u64,
+    /// Caller account for inspection, including malformed proposals.
+    budget: &'a mut Budget,
+}
+
+impl Storage<'_> {
+    /// Reject overflow before returning a size.
+    fn add(&mut self, n: u64) -> Result<(), Fault> {
+        self.bytes = self
+            .bytes
+            .checked_add(n)
+            .ok_or_else(|| Fault::capacity(BudgetKind::StagedPayloadBytes, AT))?;
+        Ok(())
+    }
+
+    /// One header visit covers a byte array irrespective of its contents.
+    fn blob(&mut self, bytes: &Vec<u8>) -> Result<(), Fault> {
+        self.budget.work(1, AT)?;
+        self.add(size(bytes.capacity(), AT)?)
+    }
+
+    /// Count spare slots without inspecting them.
+    fn vector<T>(&mut self, v: &Vec<T>) -> Result<(), Fault> {
+        self.budget.work(size(v.len(), AT)?, AT)?;
+        self.add(
+            size(v.capacity(), AT)?
+                .checked_mul(size_of::<T>() as u64)
+                .ok_or_else(invalid)?,
+        )
+    }
+
+    /// Two reduced endpoints.
+    fn interval(&mut self, i: &Interval) -> Result<(), Fault> {
+        self.add(i.lower().limb_bytes())?;
+        self.add(i.upper().limb_bytes())
+    }
+
+    /// Two exact coefficients.
+    fn face(&mut self, f: &Face) -> Result<(), Fault> {
+        self.add(f.a.limb_bytes())?;
+        self.add(f.b.limb_bytes())
+    }
+
+    /// Both time faces.
+    fn window(&mut self, w: &Window) -> Result<(), Fault> {
+        self.face(&w.lower)?;
+        self.face(&w.upper)
+    }
+
+    /// A finite sum owns one ordered reduction array.
+    fn recipe(&mut self, recipe: &FiniteSumRecipe) -> Result<(), Fault> {
+        self.interval(&recipe.claimed)?;
+        self.vector(&recipe.reductions)?;
+        for reduction in &recipe.reductions {
+            if let Reduction::Taylor(_, claim) = reduction {
+                self.add(size_of_val(claim.as_ref()) as u64)?;
+                self.add(claim.radius.limb_bytes())?;
+                self.add(claim.sine_tail.limb_bytes())?;
+                self.add(claim.cosine_tail.limb_bytes())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Count endpoint blobs and wider neighborhoods only when present.
+    fn leaf(&mut self, leaf: &Leaf) -> Result<(), Fault> {
+        self.add(size_of::<Leaf>() as u64)?;
+        match leaf {
+            Leaf::RootFree(recipe) | Leaf::Unresolved(_, Some(recipe)) => self.recipe(recipe)?,
+            Leaf::Unresolved(_, None) => {}
+            Leaf::Isolated(recipes, _) => {
+                for recipe in recipes {
+                    self.recipe(recipe)?;
+                }
+            }
+            Leaf::Endpoint(_, proof, anchor, recipe, _) => {
+                self.blob(proof)?;
+                match anchor {
+                    Anchor::Simple(None) => {}
+                    Anchor::Simple(Some(w)) => self.window(w)?,
+                    Anchor::Quadratic(w, bytes) => {
+                        self.window(w)?;
+                        self.blob(bytes)?;
+                    }
+                }
+                self.recipe(recipe)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Delegated original evidence owns its complete analytic transcript.
+    fn enclosure(&mut self, proof: &super::EnclosureCertificate) -> Result<(), Fault> {
+        self.add(size_of_val(proof) as u64)?;
+        self.blob(&proof.scope)?;
+        self.vector(&proof.records)?;
+        for interval in &proof.records {
+            self.interval(interval)?;
+        }
+        self.vector(&proof.logarithms)?;
+        for log in &proof.logarithms {
+            for endpoint in [&log.lower, &log.upper] {
+                self.add(endpoint.mantissa.limb_bytes())?;
+                self.add(endpoint.argument.limb_bytes())?;
+                for series in [&endpoint.reduced, &endpoint.two] {
+                    self.interval(&series.sum)?;
+                    self.interval(&series.power)?;
+                    self.interval(&series.tail)?;
+                }
+            }
+        }
+        self.vector(&proof.exponentials)?;
+        for exp in &proof.exponentials {
+            for endpoint in [&exp.lower, &exp.upper] {
+                self.add(endpoint.argument.limb_bytes())?;
+                self.interval(&endpoint.series.sum)?;
+                self.interval(&endpoint.series.omitted)?;
+                self.interval(&endpoint.series.tail)?;
+            }
+        }
+        self.vector(&proof.powers)?;
+        for power in &proof.powers {
+            self.vector(&power.roots)?;
+            for root in &power.roots {
+                self.interval(root)?;
+            }
+            if let Some(log) = &power.logarithm {
+                self.interval(log)?;
+            }
+        }
+        self.vector(&proof.derivatives)?;
+        for derivative in &proof.derivatives {
+            self.add(size(derivative.coordinate.capacity(), AT)?)?;
+            self.vector(&derivative.steps)?;
+            for step in &derivative.steps {
+                self.interval(&step.bound)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Certificate {
+    /// Measure owned backing, including vector slack and canonical exact limbs.
+    /// # Errors
+    /// Refuses size overflow or exhausted traversal Work.
+    pub fn backing_bytes(&self, budget: &mut Budget) -> Result<u64, Fault> {
+        budget.work(1, AT)?;
+        let mut storage = Storage { bytes: 0, budget };
+        for r in [
+            &self.pi.lower,
+            &self.pi.upper,
+            &self.pi.sums[0],
+            &self.pi.sums[1],
+        ] {
+            storage.add(r.limb_bytes())?;
+        }
+        for proof in &self.derivatives {
+            storage.blob(proof)?;
+        }
+        storage.vector(&self.parameters)?;
+        for row in &self.parameters {
+            storage.vector(row)?;
+            for item in row {
+                if let ValueEvidence::OriginalEnclosure(_, proof) = item {
+                    storage.enclosure(proof)?;
+                }
+            }
+        }
+        storage.vector(&self.nodes)?;
+        for node in &self.nodes {
+            storage.window(&node.window)?;
+            match &node.status {
+                Status::Split(face, _) => storage.face(face)?,
+                Status::Terminal(leaf) => storage.leaf(leaf)?,
+            }
+        }
+        Ok(storage.bytes)
+    }
 }

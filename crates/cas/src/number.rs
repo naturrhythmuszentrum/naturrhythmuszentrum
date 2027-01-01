@@ -316,6 +316,22 @@ impl Rational {
         self.negative
     }
 
+    /// Canonical reduced limb backing in bytes. Zero magnitude takes no digits.
+    /// num-bigint keeps spare vector capacity private and selects 64-bit digits
+    /// on 64-bit targets and 32-bit digits elsewhere. Saturates on overflow.
+    #[must_use]
+    pub fn limb_bytes(&self) -> u64 {
+        let width = if cfg!(target_pointer_width = "64") {
+            8
+        } else {
+            4
+        };
+        let (n, d) = self.component_bits();
+        n.div_ceil(width * 8)
+            .saturating_add(d.div_ceil(width * 8))
+            .saturating_mul(width)
+    }
+
     /// Measured numerator and denominator bit lengths.
     #[must_use]
     pub fn component_bits(&self) -> (u64, u64) {

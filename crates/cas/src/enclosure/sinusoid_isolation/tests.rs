@@ -621,8 +621,8 @@ fn dense(cas: &Cas, q: &Question<'_>, c: &mut Certificate, b: &mut Budget) -> Te
     let mut baseline = Budget::new(cas.limits.clone())?;
     run(&mut baseline)?;
     let cost = baseline.usage().work;
-    assert_eq!((n, retained, cost), (99_038, 469_164, 1_398_606));
-    let high = 702_162;
+    assert_eq!((n, retained, cost), (99_038, 481_468, 1_398_606));
+    let high = 714_466;
     adjacent(&cas.limits, run, cost, Some(n), high, Some(n))?;
     c.nodes = saved;
     Ok(())
@@ -844,6 +844,78 @@ fn bracket(right: bool) -> TestResult<Leaf> {
     Ok(Leaf::Isolated(premises, Disposition::Emit))
 }
 
+/// Supply both derivative closures before comparing component widths.
+fn receiving_bracket(
+    cas: &mut Cas,
+    q: &Question<'_>,
+    budget: &mut Budget,
+) -> TestResult<Certificate> {
+    let mut forest = Certificate {
+        pi: pi()?,
+        derivatives: [
+            cas.prove_sinusoid_derivative(&q.first, budget)?,
+            cas.prove_sinusoid_derivative(
+                &Derivative {
+                    order: Order::Second,
+                    target: q.second,
+                    ..q.first
+                },
+                budget,
+            )?,
+        ],
+        parameters: vec![(0..9).map(|_| ValueEvidence::Literal).collect()],
+        nodes: vec![Node {
+            parent: None,
+            depth: 0,
+            window: q.window.clone(),
+            status: Status::Terminal(Box::new(bracket(false)?)),
+        }],
+        complete: true,
+    };
+    component_storage(cas, q, &mut forest, budget)?;
+    forest.nodes[0].status = Status::Terminal(Box::new(bracket(false)?));
+    Ok(forest)
+}
+
+/// Exercise canonical limb widths independently of the range checker.
+fn component_storage(
+    cas: &Cas,
+    q: &Question<'_>,
+    forest: &mut Certificate,
+    b: &mut Budget,
+) -> TestResult {
+    let measure = |proposal: &Certificate, ledger: &mut Budget| -> TestResult<u64> {
+        let wire = cas.encode_sinusoid_isolation(q, proposal, ledger)?;
+        Ok(cas.decode_sinusoid_isolation_measured(q, &wire, ledger)?.1)
+    };
+    let small = measure(forest, b)?;
+    let borrowed = forest.backing_bytes(b)?;
+    let wide =
+        value("340282366920938463463374607431768211457/340282366920938463463374607431768211459")?;
+    assert_eq!(wide.limb_bytes(), 48);
+    assert_eq!(Rational::zero().limb_bytes(), 8);
+    let node = forest.nodes.first_mut().ok_or("missing bracket")?;
+    let old = std::mem::replace(&mut node.window.lower.a, wide.clone());
+    let face_delta = wide.limb_bytes() - old.limb_bytes();
+    assert_eq!(measure(forest, b)?, small + face_delta);
+    let node = forest.nodes.first_mut().ok_or("missing bracket")?;
+    node.window.lower.a = old;
+    let Status::Terminal(leaf) = &mut node.status else {
+        return Err("missing terminal".into());
+    };
+    let Leaf::Isolated(recipes, _) = leaf.as_mut() else {
+        return Err("missing recipe".into());
+    };
+    let Some(Reduction::Taylor(_, claim)) = recipes[0].reductions.first_mut() else {
+        return Err("missing reduction".into());
+    };
+    let delta = wide.limb_bytes() - claim.radius.limb_bytes();
+    claim.radius = wide;
+    assert_eq!(measure(forest, b)?, small + delta);
+    assert_eq!(forest.backing_bytes(b)?, borrowed + delta);
+    Ok(())
+}
+
 /// ´test:unit:sinusoid-isolation-replay´
 #[test]
 fn sinusoid_isolation_replay() -> TestResult {
@@ -896,28 +968,7 @@ fn sinusoid_isolation_replay() -> TestResult {
             versions: &[1, 1],
         };
         let mut budget = Budget::new(cas.limits.clone())?;
-        let mut forest = Certificate {
-            pi: pi()?,
-            derivatives: [
-                cas.prove_sinusoid_derivative(&q.first, &mut budget)?,
-                cas.prove_sinusoid_derivative(
-                    &Derivative {
-                        order: Order::Second,
-                        target: q.second,
-                        ..q.first
-                    },
-                    &mut budget,
-                )?,
-            ],
-            parameters: vec![(0..9).map(|_| ValueEvidence::Literal).collect()],
-            nodes: vec![Node {
-                parent: None,
-                depth: 0,
-                window: q.window.clone(),
-                status: Status::Terminal(Box::new(bracket(false)?)),
-            }],
-            complete: true,
-        };
+        let mut forest = receiving_bracket(&mut cas, &q, &mut budget)?;
         let bytes = cas.encode_sinusoid_isolation(&q, &forest, &mut budget)?;
         if let Some(original) = &portable {
             assert_eq!(original, &bytes);
@@ -961,7 +1012,7 @@ fn controls(
     let limits = cas.limits.clone();
     let ledger = || Budget::new(limits.clone());
     let before = snapshot(cas);
-    stage_limit(cas, q, bytes, if reordered { 1_360_826 } else { 1_360_380 })?;
+    stage_limit(cas, q, bytes, if reordered { 1_361_322 } else { 1_360_876 })?;
     for (work, witness, output, ceiling) in [
         (10_951_020, 83_432, 160_866, Work),
         (10_951_021, 83_431, 160_866, WitnessBytes),
@@ -994,7 +1045,7 @@ fn controls(
         cas.replay_sinusoid_isolation(q, bytes, &mut baseline)
     })?;
     let spent = baseline.usage().work;
-    stage_limit(cas, q, bytes, if reordered { 1_630_092 } else { 1_629_646 })?;
+    stage_limit(cas, q, bytes, if reordered { 1_630_588 } else { 1_630_142 })?;
     let length = u64::try_from(bytes.len())?;
     assert_eq!(
         (budget.usage().work, spent, length),
@@ -1225,7 +1276,7 @@ fn boundaries(
         let mut baseline = Budget::new(cas.limits.clone())?;
         run(&mut baseline)?;
         let cost = baseline.usage().work;
-        let (expected, high) = [(251_468, 83_432), (761_952, 298_140), (334_906, 217_392)][action];
+        let (expected, high) = [(251_468, 83_432), (761_952, 298_636), (334_906, 217_392)][action];
         assert_eq!(cost, expected);
         adjacent(&cas.limits, run, cost, Some(n), high, Some(n))?;
     }

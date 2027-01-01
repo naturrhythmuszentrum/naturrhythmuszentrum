@@ -421,7 +421,7 @@ pub struct OwnedSinusoidIsolation {
     versions: Vec<u64>,
     /// Ordered original source expectations.
     sources: Vec<SinusoidIsolationSource>,
-    /// Conservative resident allowance for the moved evidence.
+    /// Measured resident backing and inline storage for the moved evidence.
     retained: u64,
 }
 
@@ -436,6 +436,58 @@ type AttachmentRefusal = (
 /// Direct allocation including spare slots.
 const fn backing<T>(items: &Vec<T>) -> u64 {
     (items.capacity() as u64).saturating_mul(size_of::<T>() as u64)
+}
+
+/// Return simultaneous input backing and the part that moves into the owner.
+fn inventory(
+    request: &SinusoidIsolationRequest<'_>,
+    cells: &Vec<Cell>,
+    forest: &Certificate,
+    sources: &Vec<SinusoidIsolationSource>,
+    budget: &mut Budget,
+) -> Result<(u64, u64), AdmissionError> {
+    let borrowed = forest.backing_bytes(budget)?;
+    let mut fixed = size_of::<OwnedSinusoidIsolation>() as u64;
+    let mut add = |bytes| -> Result<(), AdmissionError> {
+        fixed = fixed
+            .checked_add(bytes)
+            .ok_or(AdmissionError::ResourceLimit)?;
+        Ok(())
+    };
+    add(backing(sources))?;
+    add(backing(cells))?;
+    for value in [
+        &request.window.lower.a,
+        &request.window.lower.b,
+        &request.window.upper.a,
+        &request.window.upper.b,
+        &request.tau,
+        &request.epsilon,
+    ] {
+        add(value.limb_bytes())?;
+    }
+    for cell in cells {
+        budget.work(1, AT)?;
+        add(backing::<CoordinateBound>(&cell.bounds))?;
+        budget.work(cell.bounds.len() as u64, AT)?;
+        for bound in &cell.bounds {
+            add(bound.interval.lower().limb_bytes())?;
+            add(bound.interval.upper().limb_bytes())?;
+        }
+        if let Some(point) = &cell.point {
+            budget.work(point.len() as u64, AT)?;
+            add(backing(point))?;
+            for value in point {
+                add(value.limb_bytes())?;
+            }
+        }
+    }
+    Ok((
+        fixed
+            .checked_add(borrowed)
+            .ok_or(AdmissionError::ResourceLimit)?,
+        fixed,
+    ))
 }
 
 impl OwnedSinusoidIsolation {
@@ -455,7 +507,13 @@ impl OwnedSinusoidIsolation {
         sources: Vec<SinusoidIsolationSource>,
         budget: &mut Budget,
     ) -> Result<Self, AttachmentRefusal> {
-        match Self::prepare(request, &cells, evidence, &forest, &sources, budget) {
+        let prepared =
+            inventory(&request, &cells, &forest, &sources, budget).and_then(|(original, fixed)| {
+                budget.with_retained_payload(original, AT, |b| {
+                    Self::prepare(request, &cells, evidence, &forest, &sources, fixed, b)
+                })
+            });
+        match prepared {
             Ok(prepared) => Ok(Self {
                 cells,
                 sources,
@@ -468,10 +526,11 @@ impl OwnedSinusoidIsolation {
     /// Keep the caller's allocations borrowed through the last fallible debit.
     fn prepare(
         request: SinusoidIsolationRequest<'_>,
-        cells: &Vec<Cell>,
+        cells: &[Cell],
         evidence: &Handle,
         forest: &Certificate,
-        sources: &Vec<SinusoidIsolationSource>,
+        sources: &[SinusoidIsolationSource],
+        fixed: u64,
         budget: &mut Budget,
     ) -> Result<Self, AdmissionError> {
         budget.work(1, AT)?;
@@ -516,30 +575,30 @@ impl OwnedSinusoidIsolation {
         let authority = original.token.share(budget)?;
         let owner = Rc::clone(original.owner);
         let wire = CheckedSinusoidIsolation::encode(&physical, forest, budget)?;
-        let cell_bytes = cells.iter().fold(backing(cells), |total, cell| {
-            total
-                .saturating_add(backing::<CoordinateBound>(&cell.bounds))
-                .saturating_add(cell.point.as_ref().map_or(0, backing))
-        });
-        let (forest, measured) = budget.with_retained_payload(backing(&wire), AT, |b| {
+        // Canonical comparison already reserves the input length. Carry its slack
+        // through that phase and check the whole wire during reconstruction.
+        budget.check(BudgetKind::StagedPayloadBytes, backing(&wire), AT)?;
+        let slack = backing(&wire).checked_sub(wire.len() as u64).ok_or(BAD)?;
+        let forest = budget.with_retained_payload(slack, AT, |b| {
             physical.run("retain", size_of::<Self>(), b, |cas, q, b| {
-                Ok(cas.decode_sinusoid_isolation_measured(q, &wire, b)?)
+                Ok(cas.decode_sinusoid_isolation(q, &wire, b)?)
             })
         })?;
-        let retained = measured
-            .saturating_add(size_of::<Self>() as u64)
-            .saturating_add(backing(sources))
-            .saturating_add(cell_bytes)
-            .saturating_add((physical.versions.len() as u64).saturating_mul(8));
+        drop(wire);
+        let measured = forest.backing_bytes(budget)?;
+        let version_bytes = (physical.versions.len() as u64)
+            .checked_mul(8)
+            .ok_or(AdmissionError::ResourceLimit)?;
+        let retained = fixed
+            .checked_add(measured)
+            .and_then(|n| n.checked_add(version_bytes))
+            .ok_or(AdmissionError::ResourceLimit)?;
         budget.check(BudgetKind::OutputBytes, retained, AT)?;
         budget.check(
             BudgetKind::StagedPayloadBytes,
-            // Decode does not reserve the original forest separately. The wire is
-            // also reserved by wire::compare, so the decode peak for dense forests
-            // is approximate. Both forests remain live through the version copy.
-            retained
-                .saturating_add(measured)
-                .saturating_add(backing(&wire)),
+            measured
+                .checked_add(version_bytes)
+                .ok_or(AdmissionError::ResourceLimit)?,
             AT,
         )?;
         budget.work(physical.versions.len() as u64, AT)?;

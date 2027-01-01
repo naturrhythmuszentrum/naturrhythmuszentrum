@@ -553,11 +553,36 @@ pub(super) struct Original([Physical; 2]);
 
 /// Return the producer inputs alongside the sealed publication.
 pub(super) fn publication(
+    publish: impl FnMut(usize, ManagedSymbol, usize) -> TestResult<[u64; 5]>,
+    narrow: bool,
+    pending: bool,
+    offset: usize,
+    substitute: impl FnOnce(&mut Vec<SinusoidIsolationSource>) -> TestResult,
+) -> TestResult<(OwnedSinusoidIsolation, Original)> {
+    funded(publish, narrow, pending, offset, substitute, None)
+}
+
+/// Exercise capacity independent of the mathematical proposal.
+pub(super) fn capacity_control(spare: usize, limits: Limits) -> TestResult<OwnedSinusoidIsolation> {
+    Ok(funded(
+        |i, _, _| Ok([u64::try_from(i)? + 1, 1, 1, 2, 1]),
+        false,
+        false,
+        0,
+        |_| Ok(()),
+        Some((spare, limits)),
+    )?
+    .0)
+}
+
+/// Retain refused inputs through a separately limited attachment.
+fn funded(
     mut publish: impl FnMut(usize, ManagedSymbol, usize) -> TestResult<[u64; 5]>,
     narrow: bool,
     pending: bool,
     offset: usize,
     substitute: impl FnOnce(&mut Vec<SinusoidIsolationSource>) -> TestResult,
+    control: Option<(usize, Limits)>,
 ) -> TestResult<(OwnedSinusoidIsolation, Original)> {
     let (pair, environment) = circuit()?;
     let [x, y] = &pair;
@@ -599,23 +624,7 @@ pub(super) fn publication(
                 q.epsilon = Rational::from_ratio(1, 2, &mut b)?.pow(120, &mut b)?;
             }
             let mut proposal = plan(first, second, environment, &mut b)?;
-            let tail = Rational::parse("1/1000000", &mut b)?;
-            proposal.nodes = 3;
-            proposal.depth = 1;
-            proposal.attempts = 1;
-            proposal.evidence = 3;
-            proposal.schedule.push(SincosTaylorClaim {
-                degree: 4,
-                radius: Rational::parse("9/10", &mut b)?,
-                sine_tail: tail.clone(),
-                cosine_tail: tail,
-            });
-            if pending {
-                proposal.schedule.clear();
-                proposal.attempts = 0;
-                proposal.depth = 0;
-                proposal.nodes = 1;
-            }
+            configure(&mut proposal, pending, &mut b)?;
             let forest = Isolation::propose(&q, proposal, &mut b)?.certificate;
             let bytes = Isolation::encode(&q, &forest, &mut b)?;
             let checked = Isolation::replay(&q, &bytes, &mut b)?;
@@ -646,6 +655,30 @@ pub(super) fn publication(
             assert!(matches!(reason, AdmissionError::Algebra(_)));
             assert!(short.usage().work > before);
             substitute(&mut sources)?;
+            let mut forest = forest;
+            if let Some((spare, limits)) = control {
+                forest.derivatives[0].try_reserve_exact(spare)?;
+                let capacity = forest.derivatives[0].capacity();
+                let count = (cells.len(), sources.len());
+                let mut attempt = ledger(limits)?;
+                let prior = attempt.usage().work;
+                return match OwnedSinusoidIsolation::attach(
+                    moved(),
+                    cells,
+                    &handle,
+                    forest,
+                    sources,
+                    &mut attempt,
+                ) {
+                    Ok(owner) => Ok(owner),
+                    Err((reason, returned, guards, inputs)) => {
+                        assert_eq!(returned.derivatives[0].capacity(), capacity);
+                        assert_eq!((guards.len(), inputs.len()), count);
+                        assert!(attempt.usage().work > prior);
+                        Err(reason.into())
+                    }
+                };
+            }
             OwnedSinusoidIsolation::attach(moved(), cells, &handle, forest, sources, &mut b)
                 .map_err(|(reason, ..)| reason.into())
         })
@@ -704,4 +737,26 @@ pub(super) fn receive(
             action(&mut q, &mut b)
         })
     })
+}
+
+/// Select a complete attempt or an empty schedule with a retained obligation.
+fn configure(proposal: &mut IsolationPlan, pending: bool, b: &mut Budget) -> TestResult {
+    let tail = Rational::parse("1/1000000", b)?;
+    proposal.nodes = 3;
+    proposal.depth = 1;
+    proposal.attempts = 1;
+    proposal.evidence = 3;
+    proposal.schedule.push(SincosTaylorClaim {
+        degree: 4,
+        radius: Rational::parse("9/10", b)?,
+        sine_tail: tail.clone(),
+        cosine_tail: tail,
+    });
+    if pending {
+        proposal.schedule.clear();
+        proposal.attempts = 0;
+        proposal.depth = 0;
+        proposal.nodes = 1;
+    }
+    Ok(())
 }
