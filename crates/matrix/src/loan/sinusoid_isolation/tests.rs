@@ -213,7 +213,12 @@ fn publication<P: Scalar + 'static>(
 ) -> TestResult<(GeneralNativeRequest, Vec<ReplayInput>)> {
     let mut uses = Vec::new();
     let mut revisions = Vec::new();
-    let (question, original) = physical::publication(
+    let attach = if profile == Profile::Partial {
+        physical::publication
+    } else {
+        physical::ordinary
+    };
+    let (question, original) = attach(
         |index, symbol, entry| {
             let tile = publish::<P>(heap, account, format, symbol, entry)?;
             assert_eq!(uses.len(), index);
@@ -225,7 +230,7 @@ fn publication<P: Scalar + 'static>(
         tight,
         false,
         0,
-        |_| Ok(()),
+        |_: &mut Vec<nrz_bindings::SinusoidIsolationSource>| Ok(()),
     )?;
     let mut originals = vec![(original, revisions)];
     let question_count = uses.len();
@@ -600,8 +605,8 @@ fn admit_limit<P: Scalar + 'static>(
 fn ceilings<P: Scalar + 'static>(format: GeneralScalarFormat) -> TestResult {
     let exact = Limits {
         work: 332,
-        output_bytes: 124_415,
-        staged_payload_bytes: 238_219,
+        output_bytes: 124_431,
+        staged_payload_bytes: 238_235,
         ..Limits::default()
     };
     assert_eq!(admit_limit::<P>(format, &exact)?, (exact.work, true));
@@ -628,7 +633,7 @@ fn ceilings<P: Scalar + 'static>(format: GeneralScalarFormat) -> TestResult {
 #[test]
 fn isolation_funded_limits() -> TestResult {
     let publication = physical::capacity_control(131_072, physical::allowance())?;
-    assert_eq!(publication.retained_payload_bytes(), 97_687);
+    assert_eq!(publication.retained_payload_bytes(), 97_703);
     ceilings::<f32>(GeneralScalarFormat::Binary32)?;
     ceilings::<f64>(GeneralScalarFormat::Binary64)
 }
@@ -682,9 +687,9 @@ fn isolation_partial_publication() -> TestResult {
 
 /// Check both the current mixed cover and its retained historical proof.
 fn portable<P: Scalar + 'static>(format: GeneralScalarFormat) -> TestResult {
-    let mut heap = Heap::new(HeapLimits::default())?;
-    let mut account = ExecutionAccount::new(owner_budget()?)?;
     for tight in [false, true] {
+        let mut heap = Heap::new(HeapLimits::default())?;
+        let mut account = ExecutionAccount::new(owner_budget()?)?;
         let (request, originals) =
             publication::<P>(&mut heap, &mut account, format, tight, Profile::Partial)?;
         let GeneralInputUse::General(first) = &request.external[0] else {
@@ -704,6 +709,7 @@ fn portable<P: Scalar + 'static>(format: GeneralScalarFormat) -> TestResult {
         };
         let historical = tile.into_pin();
         let mut packets = Vec::new();
+        let mut frames = Vec::new();
         for retired in [false, true] {
             if retired {
                 heap.supersede_horizon_source(&funded, &mut account)?;
@@ -719,9 +725,12 @@ fn portable<P: Scalar + 'static>(format: GeneralScalarFormat) -> TestResult {
                     index == 0 && !tight
                 );
                 let bytes = original.export(proof)?;
+                let frame = proof.export_snapshot(&mut owner_budget()?)?;
                 if retired {
+                    assert_eq!(frames[index], frame);
                     assert_eq!(packets[index], bytes);
                 } else {
+                    frames.push(frame);
                     packets.push(bytes.clone());
                 }
                 physical::receive(revisions, tight && index == 0, |q, b| {
@@ -730,6 +739,17 @@ fn portable<P: Scalar + 'static>(format: GeneralScalarFormat) -> TestResult {
                 })?;
             }
         }
+        let originals_versions = originals
+            .iter()
+            .map(|(_, versions)| versions.clone())
+            .collect::<Vec<_>>();
+        drop((originals, historical, funded, heap, account));
+        for (index, frame) in frames.iter().enumerate() {
+            let mut b = physical::ledger(physical::allowance())?;
+            let history = nrz_bindings::CheckedSinusoidIsolation::replay_snapshot(frame, &mut b)?;
+            assert_eq!(history.certificate().complete, index == 0);
+            assert_eq!(history.question().versions(), originals_versions[index]);
+        }
     }
     Ok(())
 }
@@ -737,6 +757,15 @@ fn portable<P: Scalar + 'static>(format: GeneralScalarFormat) -> TestResult {
 /// ´test:unit:isolation-portable-replay´
 #[test]
 fn isolation_portable_replay() -> TestResult {
+    assert!(physical::detached_variant(true).is_err());
+    physical::incompatible(physical::Change::Unused)?;
+    physical::incompatible(physical::Change::Display)?;
+    let owner = physical::portable_control(physical::allowance())?;
+    let bytes = owner.export_snapshot(&mut owner_budget()?)?;
+    drop(owner);
+    let mut budget = physical::ledger(physical::allowance())?;
+    let result = nrz_bindings::CheckedSinusoidIsolation::replay_snapshot(&bytes, &mut budget)?;
+    assert!(!result.certificate().complete);
     portable::<f32>(GeneralScalarFormat::Binary32)?;
     portable::<f64>(GeneralScalarFormat::Binary64)
 }

@@ -71,8 +71,19 @@ impl Context {
     pub fn with_cas_limits(
         registry: Registry,
         limits: Limits,
+        environment: Environment,
+        cas_limits: Limits,
+    ) -> Result<Self, Fault> {
+        Self::with_cas_limits_cumulative(registry, limits, environment, cas_limits, &mut budget()?)
+    }
+
+    /// Admit the builtins and original semantic context on the enclosing ledger.
+    pub(crate) fn with_cas_limits_cumulative(
+        registry: Registry,
+        limits: Limits,
         mut environment: Environment,
         cas_limits: Limits,
+        ledger: &mut Budget,
     ) -> Result<Self, Fault> {
         limits.validate()?;
         for (key, arity) in [
@@ -97,7 +108,7 @@ impl Context {
             });
         }
         let mut cas = Cas::new(cas_limits.clone())?;
-        let semantic = semantic_context(&mut cas, environment, &mut budget()?)?;
+        let semantic = semantic_context(&mut cas, environment, ledger)?;
         Ok(Self {
             cas: RefCell::new(cas),
             semantic,

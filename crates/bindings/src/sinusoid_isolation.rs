@@ -10,6 +10,8 @@ use nrz_cas::limits::BudgetKind;
 use nrz_cas::{Cas, Handle, Location};
 use std::rc::Rc;
 
+mod snapshot;
+pub use snapshot::{HistoricalQuestion, HistoricalSinusoidIsolation};
 #[cfg(test)]
 mod tests;
 
@@ -423,6 +425,8 @@ pub struct OwnedSinusoidIsolation {
     sources: Vec<SinusoidIsolationSource>,
     /// Measured resident backing and inline storage for the moved evidence.
     retained: u64,
+    /// Optional owned versioned frame captured before the two requests expire.
+    frame: Option<Box<[u8]>>,
 }
 
 /// Refusal keeps all three transferred owners available for retry.
@@ -447,14 +451,31 @@ fn inventory(
     budget: &mut Budget,
 ) -> Result<(u64, u64), AdmissionError> {
     let borrowed = forest.backing_bytes(budget)?;
-    let mut fixed = size_of::<OwnedSinusoidIsolation>() as u64;
+    let fixed = question_backing(request, cells, budget)?
+        .checked_add(size_of::<OwnedSinusoidIsolation>() as u64)
+        .and_then(|n| n.checked_add(backing(sources)))
+        .ok_or(AdmissionError::ResourceLimit)?;
+    Ok((
+        fixed
+            .checked_add(borrowed)
+            .ok_or(AdmissionError::ResourceLimit)?,
+        fixed,
+    ))
+}
+
+/// Shared question backing excluding the inline shell and separately held versions.
+fn question_backing(
+    request: &SinusoidIsolationRequest<'_>,
+    cells: &Vec<Cell>,
+    budget: &mut Budget,
+) -> Result<u64, AdmissionError> {
+    let mut fixed = 0_u64;
     let mut add = |bytes| -> Result<(), AdmissionError> {
         fixed = fixed
             .checked_add(bytes)
             .ok_or(AdmissionError::ResourceLimit)?;
         Ok(())
     };
-    add(backing(sources))?;
     add(backing(cells))?;
     for value in [
         &request.window.lower.a,
@@ -482,12 +503,7 @@ fn inventory(
             }
         }
     }
-    Ok((
-        fixed
-            .checked_add(borrowed)
-            .ok_or(AdmissionError::ResourceLimit)?,
-        fixed,
-    ))
+    Ok(fixed)
 }
 
 impl OwnedSinusoidIsolation {
@@ -507,10 +523,53 @@ impl OwnedSinusoidIsolation {
         sources: Vec<SinusoidIsolationSource>,
         budget: &mut Budget,
     ) -> Result<Self, AttachmentRefusal> {
+        Self::retain(request, cells, evidence, forest, sources, false, budget)
+    }
+
+    /// Authenticate and capture the physical declaration for detached replay.
+    /// # Errors
+    /// Returns the original allocations and reason on every refusal.
+    #[expect(
+        clippy::result_large_err,
+        reason = "return the moved allocations intact"
+    )]
+    pub fn attach_portable(
+        request: SinusoidIsolationRequest<'_>,
+        cells: Vec<Cell>,
+        evidence: &Handle,
+        forest: Certificate,
+        sources: Vec<SinusoidIsolationSource>,
+        budget: &mut Budget,
+    ) -> Result<Self, AttachmentRefusal> {
+        Self::retain(request, cells, evidence, forest, sources, true, budget)
+    }
+
+    /// Transfer the three caller allocations together after the final check.
+    #[expect(
+        clippy::result_large_err,
+        reason = "return the moved allocations intact"
+    )]
+    fn retain(
+        request: SinusoidIsolationRequest<'_>,
+        cells: Vec<Cell>,
+        evidence: &Handle,
+        forest: Certificate,
+        sources: Vec<SinusoidIsolationSource>,
+        portable: bool,
+        budget: &mut Budget,
+    ) -> Result<Self, AttachmentRefusal> {
         let prepared =
             inventory(&request, &cells, &forest, &sources, budget).and_then(|(original, fixed)| {
                 budget.with_retained_payload(original, AT, |b| {
-                    Self::prepare(request, &cells, evidence, &forest, &sources, fixed, b)
+                    Self::prepare(
+                        request,
+                        &cells,
+                        evidence,
+                        &forest,
+                        &sources,
+                        (fixed, portable),
+                        b,
+                    )
                 })
             });
         match prepared {
@@ -524,13 +583,17 @@ impl OwnedSinusoidIsolation {
     }
 
     /// Keep the caller's allocations borrowed through the last fallible debit.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one transfer boundary holds every moved input through the last refusal"
+    )]
     fn prepare(
         request: SinusoidIsolationRequest<'_>,
         cells: &[Cell],
         evidence: &Handle,
         forest: &Certificate,
         sources: &[SinusoidIsolationSource],
-        fixed: u64,
+        (fixed, portable): (u64, bool),
         budget: &mut Budget,
     ) -> Result<Self, AdmissionError> {
         budget.work(1, AT)?;
@@ -584,20 +647,40 @@ impl OwnedSinusoidIsolation {
                 Ok(cas.decode_sinusoid_isolation(q, &wire, b)?)
             })
         })?;
+        let frame =
+            if portable {
+                budget.work(1, AT)?;
+                let overlap = backing(&wire)
+                    .checked_add(forest.backing_bytes(budget)?)
+                    .ok_or(AdmissionError::ResourceLimit)?;
+                Some(budget.with_retained_payload(overlap, AT, |b| {
+                    snapshot::capture(&physical, &wire, b)
+                })?)
+            } else {
+                None
+            };
         drop(wire);
+        let captured = if let Some(bytes) = &frame {
+            budget.work(1, AT)?;
+            bytes.len() as u64
+        } else {
+            0
+        };
         let measured = forest.backing_bytes(budget)?;
         let version_bytes = (physical.versions.len() as u64)
             .checked_mul(8)
             .ok_or(AdmissionError::ResourceLimit)?;
         let retained = fixed
-            .checked_add(measured)
+            .checked_add(captured)
+            .and_then(|n| n.checked_add(measured))
             .and_then(|n| n.checked_add(version_bytes))
             .ok_or(AdmissionError::ResourceLimit)?;
         budget.check(BudgetKind::OutputBytes, retained, AT)?;
         budget.check(
             BudgetKind::StagedPayloadBytes,
             measured
-                .checked_add(version_bytes)
+                .checked_add(captured)
+                .and_then(|n| n.checked_add(version_bytes))
                 .ok_or(AdmissionError::ResourceLimit)?,
             AT,
         )?;
@@ -627,6 +710,7 @@ impl OwnedSinusoidIsolation {
             versions,
             sources: Vec::new(),
             retained,
+            frame,
         })
     }
 

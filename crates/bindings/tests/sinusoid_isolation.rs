@@ -19,6 +19,355 @@ use nrz_cas::limits::{BudgetKind, Limits};
 use nrz_cas::{FaultKind, SincosTaylorClaim};
 use physical::*;
 
+/// Discard the original pair before asking the sealed owner for transport bytes.
+fn detached(tight: bool, pending: bool) -> TestResult<Vec<u8>> {
+    let (owner, original) = publication(
+        |i, _, _| Ok([u64::try_from(i)? + 1, 1, 1, 2, 1]),
+        tight,
+        pending,
+        0,
+        |_| Ok(()),
+    )?;
+    drop(original);
+    Ok(owner.export_snapshot(&mut ledger(allowance())?)?)
+}
+
+/// ´test:integration:snapshot-detached-round-trip´
+#[test]
+fn snapshot_detached_round_trip() -> TestResult {
+    for (tight, pending) in [(false, false), (true, false), (false, true)] {
+        let bytes = detached(tight, pending)?;
+        let result = Isolation::replay_snapshot(&bytes, &mut ledger(allowance())?)?;
+        drop(bytes);
+        assert_eq!(result.certificate().complete, !pending);
+        assert_eq!(result.question().cells().len(), 1);
+        assert_eq!(result.question().versions()[0], 1);
+    }
+    Ok(())
+}
+
+/// ´test:integration:snapshot-distinct-declarations´
+#[test]
+fn snapshot_distinct_declarations() -> TestResult {
+    let standard = detached(false, false)?;
+    let other = detached_variant(false)?.export_snapshot(&mut ledger(allowance())?)?;
+    assert_ne!(standard, other);
+    for frame in [standard, other] {
+        let historical = Isolation::replay_snapshot(&frame, &mut ledger(allowance())?)?;
+        assert!(historical.certificate().complete);
+    }
+    assert!(detached_variant(true).is_err());
+    Ok(())
+}
+
+/// ´test:integration:snapshot-rejects-malformed-fields´
+#[test]
+fn snapshot_rejects_malformed_fields() -> TestResult {
+    let mut frame = detached(false, true)?;
+    let mut ends = vec![34_usize];
+    for offset in [10, 18, 26] {
+        let extent = usize::try_from(u64::from_be_bytes(frame[offset..offset + 8].try_into()?))?;
+        ends.push(
+            ends.last()
+                .ok_or("missing extent")?
+                .checked_add(extent)
+                .ok_or("extent")?,
+        );
+    }
+    assert_eq!(ends[3], frame.len());
+    for i in (0..34).chain([
+        34,
+        59,
+        ends[1] - 1,
+        ends[1],
+        ends[2] - 1,
+        ends[2],
+        ends[3] - 1,
+    ]) {
+        frame[i] ^= 128;
+        assert!(
+            Isolation::replay_snapshot(&frame, &mut ledger(allowance())?).is_err(),
+            "offset {i}"
+        );
+        frame[i] ^= 128;
+    }
+    semantic_changes(&frame, ends[1], ends[2])?;
+    for end in ends {
+        assert!(Isolation::replay_snapshot(&frame[..end - 1], &mut ledger(allowance())?).is_err());
+    }
+    frame.push(0);
+    assert!(Isolation::replay_snapshot(&frame, &mut ledger(allowance())?).is_err());
+    Ok(())
+}
+
+/// Independent bitwise CRC for deliberately resealed frames.
+fn checksum(parts: [&[u8]; 3]) -> [u8; 8] {
+    let mut value = 0_u64;
+    for part in parts {
+        for byte in (part.len() as u64).to_be_bytes().iter().chain(part) {
+            for bit in (0..8).rev() {
+                let feedback = (value >> 63) ^ u64::from((byte >> bit) & 1);
+                value <<= 1;
+                if feedback != 0 {
+                    value ^= 0x42f0_e1eb_a9ea_3693;
+                }
+            }
+        }
+    }
+    value.to_be_bytes()
+}
+
+/// Change well-framed claim inputs independently of transport integrity.
+fn semantic_changes(frame: &[u8], question: usize, wire: usize) -> TestResult {
+    let seal = question - 8;
+    let check = |data: &[u8]| checksum([&data[34..seal], &data[question..wire], &data[wire..]]);
+    assert_eq!(frame[seal..question], check(frame));
+    let length = |offset: usize| -> TestResult<usize> {
+        Ok(usize::try_from(u64::from_be_bytes(
+            frame[offset..offset + 8].try_into()?,
+        ))?)
+    };
+    let mut pos = 34 + 25 + 4 * length(34 + 17)?;
+    pos += 8 + length(pos)?;
+    let rows = length(pos)?;
+    pos += 8;
+    for _ in 0..rows {
+        pos += 1;
+        for _ in 0..4 {
+            pos += 8 + length(pos)?;
+        }
+    }
+    pos += 9;
+    pos += 8 + length(pos)?;
+    let operand = pos + 8 + 1 + 7;
+    let upper = question + 24 + 8 + length(question + 24)?;
+    let count = length(question + 8)?;
+    let mut face = question + 16;
+    for _ in 0..count {
+        face += 8;
+        for _ in 0..2 {
+            face += 8 + length(face)?;
+        }
+    }
+    if frame[face] == 1 {
+        face += 1;
+        let points = length(face)?;
+        face += 8;
+        for _ in 0..points {
+            face += 8 + length(face)?;
+        }
+    } else {
+        face += 1;
+    }
+    for _ in 0..4 {
+        face += 8 + length(face)?;
+    }
+    for index in [wire - 1, face, upper + 8, operand] {
+        let mut changed = frame.to_vec();
+        changed[index] ^= 1;
+        let crc = check(&changed);
+        changed[seal..question].copy_from_slice(&crc);
+        assert!(
+            Isolation::replay_snapshot(&changed, &mut ledger(allowance())?).is_err(),
+            "offset {index}"
+        );
+    }
+    Ok(())
+}
+
+/// ´test:integration:snapshot-unused-symbol´
+#[test]
+fn snapshot_unused_symbol() -> TestResult {
+    incompatible(Change::Unused)
+}
+
+/// ´test:integration:snapshot-display-name´
+#[test]
+fn snapshot_display_name() -> TestResult {
+    incompatible(Change::Display)
+}
+
+/// ´test:integration:snapshot-expression-work´
+#[test]
+fn snapshot_expression_work() -> TestResult {
+    let frame = detached(false, true)?;
+    let mut budget = ledger(Limits {
+        work: 135_000,
+        ..allowance()
+    })?;
+    let result = Isolation::replay_snapshot(&frame, &mut budget);
+    if let Err(AdmissionError::Algebra(fault)) = &result {
+        assert_eq!(fault.location.operation, "original expression parsing");
+    }
+    exhausted(result, BudgetKind::Work)
+}
+
+/// Admit portable attachment with each storage ceiling shortened independently.
+fn capture_limits() -> TestResult {
+    let capture = Limits {
+        work: 4_405_525,
+        witness_bytes: 102_396,
+        output_bytes: 199_139,
+        staged_payload_bytes: 1_005_108,
+        payload_bytes: 57_494,
+        ..allowance()
+    };
+    portable_control(capture.clone())?;
+    for (short, kind) in [
+        (
+            Limits {
+                work: capture.work - 1,
+                ..capture
+            },
+            BudgetKind::Work,
+        ),
+        (
+            Limits {
+                witness_bytes: capture.witness_bytes - 1,
+                ..capture
+            },
+            BudgetKind::WitnessBytes,
+        ),
+        (
+            Limits {
+                output_bytes: capture.output_bytes - 1,
+                ..capture
+            },
+            BudgetKind::OutputBytes,
+        ),
+        (
+            Limits {
+                staged_payload_bytes: capture.staged_payload_bytes - 1,
+                ..capture
+            },
+            BudgetKind::StagedPayloadBytes,
+        ),
+        (
+            Limits {
+                payload_bytes: capture.payload_bytes - 1,
+                ..capture
+            },
+            BudgetKind::PayloadBytes,
+        ),
+    ] {
+        let Err(error) = portable_control(short) else {
+            return Err("short capture".into());
+        };
+        exhausted::<()>(Err(*error.downcast::<AdmissionError>()?), kind)?;
+    }
+    Ok(())
+}
+
+/// Check the limiting resource even through nested admission.
+fn exhausted<T>(result: Result<T, AdmissionError>, expected: BudgetKind) -> TestResult {
+    let Err(AdmissionError::Algebra(fault)) = result else {
+        return Err("missing exhaustion".into());
+    };
+    let FaultKind::Exhausted { budget, .. } = fault.kind else {
+        return Err("missing resource".into());
+    };
+    assert_eq!(budget, expected);
+    Ok(())
+}
+
+/// ´test:integration:snapshot-admission-boundaries´
+#[test]
+fn snapshot_admission_boundaries() -> TestResult {
+    capture_limits()?;
+    let owner = checked_snapshot(
+        |i, _, _| Ok([u64::try_from(i)? + 1, 1, 1, 2, 1]),
+        false,
+        true,
+        0,
+        |_| Ok(()),
+    )?;
+    let frame = owner.export_snapshot(&mut ledger(allowance())?)?;
+    let n = frame.len() as u64;
+    let copy = Limits {
+        work: 17 + 3 + n,
+        witness_bytes: n,
+        output_bytes: n,
+        staged_payload_bytes: owner.retained_payload_bytes() + n,
+        ..allowance()
+    };
+    for (short, kind) in [
+        Limits {
+            work: copy.work - 1,
+            ..copy
+        },
+        Limits {
+            witness_bytes: n - 1,
+            ..copy
+        },
+        Limits {
+            output_bytes: n - 1,
+            ..copy
+        },
+        Limits {
+            staged_payload_bytes: copy.staged_payload_bytes - 1,
+            ..copy
+        },
+    ]
+    .into_iter()
+    .zip([
+        BudgetKind::Work,
+        BudgetKind::WitnessBytes,
+        BudgetKind::OutputBytes,
+        BudgetKind::StagedPayloadBytes,
+    ]) {
+        let mut b = ledger(short)?;
+        exhausted(owner.export_snapshot(&mut b), kind)?;
+        assert!(b.usage().work > 17);
+    }
+    let mut copy_budget = ledger(copy)?;
+    assert_eq!(frame, owner.export_snapshot(&mut copy_budget)?);
+    assert_eq!(copy_budget.usage().work, 20 + n);
+    let exact = Limits {
+        work: 15_241_922,
+        witness_bytes: n,
+        output_bytes: 241_925,
+        staged_payload_bytes: 804_208,
+        payload_bytes: 629_069,
+        ..allowance()
+    };
+    Isolation::replay_snapshot(&frame, &mut ledger(exact.clone())?)?;
+    for (short, kind) in [
+        Limits {
+            work: exact.work - 1,
+            ..exact
+        },
+        Limits {
+            witness_bytes: n - 1,
+            ..exact
+        },
+        Limits {
+            output_bytes: exact.output_bytes - 1,
+            ..exact
+        },
+        Limits {
+            staged_payload_bytes: exact.staged_payload_bytes - 1,
+            ..exact
+        },
+        Limits {
+            payload_bytes: exact.payload_bytes - 1,
+            ..exact
+        },
+    ]
+    .into_iter()
+    .zip([
+        BudgetKind::Work,
+        BudgetKind::WitnessBytes,
+        BudgetKind::OutputBytes,
+        BudgetKind::StagedPayloadBytes,
+        BudgetKind::PayloadBytes,
+    ]) {
+        let mut b = ledger(short)?;
+        exhausted(Isolation::replay_snapshot(&frame, &mut b), kind)?;
+        assert!(b.usage().work > 17);
+    }
+    Ok(())
+}
+
 /// Independent thresholds with identical fresh receiving stores.
 fn boundaries(bytes: &[u8]) -> TestResult {
     let run = |limits: Limits| -> TestResult<(bool, u64)> {
@@ -262,7 +611,6 @@ fn sinusoid_physical_isolation() -> TestResult {
 /// ´test:integration:sinusoid-owned-publications´
 #[test]
 fn sinusoid_owned_publications() -> TestResult {
-    attachment_storage()?;
     let result = checked_snapshot(
         |i, _, _| Ok([u64::try_from(i)? + 1, 1, 1, 2, 1]),
         false,
@@ -308,7 +656,7 @@ fn refuse_replay(q: &SinusoidIsolationRequest<'_>, bytes: &[u8], b: &mut Budget)
 #[test]
 fn sinusoid_independent_replay() -> TestResult {
     let (bytes, mut versions) = {
-        let (proof, original) = publication(
+        let (proof, original) = ordinary(
             |i, _, _| Ok([u64::try_from(i)? + 1, 1, 1, 2, 1]),
             false,
             false,
@@ -385,15 +733,17 @@ fn sinusoid_independent_replay() -> TestResult {
 }
 
 /// Determine the staged ceiling independently for identical logical publications.
+/// ´test:integration:attachment-storage´
+#[test]
 fn attachment_storage() -> TestResult {
-    for (spare, peak) in [(0, 1_007_012), (131_072, 1_134_692)] {
+    for (spare, peak) in [(0, 1_007_028), (131_072, 1_134_708)] {
         let exact = Limits {
             staged_payload_bytes: peak,
             work: 2_162_454,
             ..allowance()
         };
         let owner = capacity_control(spare, exact.clone())?;
-        assert_eq!(owner.retained_payload_bytes(), 97_687);
+        assert_eq!(owner.retained_payload_bytes(), 97_703);
         for short in [
             Limits {
                 staged_payload_bytes: peak - 1,

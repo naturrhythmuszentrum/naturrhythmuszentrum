@@ -83,6 +83,18 @@ pub(super) fn circuit() -> TestResult<([Physical; 2], Environment)> {
 /// Change one independent source of physical authority.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Change {
+    /// Ordinary owner with the same declaration.
+    Ordinary,
+    /// Freeze transport bytes for independent readers.
+    Portable,
+    /// Distinct original time symbol in the same dimension.
+    Alternate,
+    /// Additional reporting rule outside the transport vocabulary.
+    Extended,
+    /// Unbound scalar in the mathematical environment.
+    Unused,
+    /// Separate label for the initial voltage.
+    Display,
     /// Matched originals.
     None,
     /// Another sine expression.
@@ -120,9 +132,17 @@ pub(super) fn variant(change: Change) -> TestResult<([Physical; 2], Environment)
             result.clone(),
         )?;
     }
-    let names = ["t", "t0", "v0", "h", "a", "r", "i0"];
+    if change == Change::Extended {
+        registry.register_measure("extra", &time)?;
+    }
+    let variable = if change == Change::Alternate {
+        "clock"
+    } else {
+        "t"
+    };
+    let names = [variable, "t0", "v0", "h", "a", "r", "i0"];
 
-    let environment = Environment {
+    let mut environment = Environment {
         declarations: names
             .iter()
             .map(|name| Symbol {
@@ -133,6 +153,15 @@ pub(super) fn variant(change: Change) -> TestResult<([Physical; 2], Environment)
             .collect(),
         ..Environment::default()
     };
+    if change == Change::Unused {
+        let mut extra = environment.declarations[0].clone();
+        extra.key = "unused".into();
+        extra.display_name.clone_from(&extra.key);
+        environment.declarations.push(extra);
+    }
+    if change == Change::Display {
+        environment.declarations[2].display_name = "initial voltage".into();
+    }
     let mut context = Context::with_cas_limits(
         registry,
         Limits::default(),
@@ -216,7 +245,7 @@ pub(super) fn variant(change: Change) -> TestResult<([Physical; 2], Environment)
     } else {
         "-(r*i0)"
     };
-    let texts = ["t", "t0", "v0", "h", "a", "v0", sine];
+    let texts = [variable, "t0", "v0", "h", "a", "v0", sine];
     let nodes = vec![
         vec![Node::Leaf(0)],
         vec![Node::Leaf(1)],
@@ -551,6 +580,25 @@ pub(super) fn checked_snapshot(
 /// Retain the original requests independently of the sealed result.
 pub(super) struct Original([Physical; 2]);
 
+/// Keep the ordinary inventory independent of optional exported bytes.
+pub(super) fn ordinary(
+    publish: impl FnMut(usize, ManagedSymbol, usize) -> TestResult<[u64; 5]>,
+    narrow: bool,
+    pending: bool,
+    offset: usize,
+    substitute: impl FnOnce(&mut Vec<SinusoidIsolationSource>) -> TestResult,
+) -> TestResult<(OwnedSinusoidIsolation, Original)> {
+    funded(
+        publish,
+        narrow,
+        pending,
+        offset,
+        substitute,
+        None,
+        Change::Ordinary,
+    )
+}
+
 /// Return the producer inputs alongside the sealed publication.
 pub(super) fn publication(
     publish: impl FnMut(usize, ManagedSymbol, usize) -> TestResult<[u64; 5]>,
@@ -559,7 +607,65 @@ pub(super) fn publication(
     offset: usize,
     substitute: impl FnOnce(&mut Vec<SinusoidIsolationSource>) -> TestResult,
 ) -> TestResult<(OwnedSinusoidIsolation, Original)> {
-    funded(publish, narrow, pending, offset, substitute, None)
+    funded(
+        publish,
+        narrow,
+        pending,
+        offset,
+        substitute,
+        None,
+        Change::Portable,
+    )
+}
+
+/// Use a second valid original waveform or an unsupported extra catalog.
+pub(super) fn detached_variant(unsupported: bool) -> TestResult<OwnedSinusoidIsolation> {
+    Ok(funded(
+        |i, _, _| Ok([u64::try_from(i)? + 1, 1, 1, 2, 1]),
+        false,
+        false,
+        0,
+        |_| Ok(()),
+        None,
+        if unsupported {
+            Change::Extended
+        } else {
+            Change::Alternate
+        },
+    )?
+    .0)
+}
+
+/// Measure capture independently of local proposal construction.
+pub(super) fn portable_control(limits: Limits) -> TestResult<OwnedSinusoidIsolation> {
+    Ok(funded(
+        |i, _, _| Ok([u64::try_from(i)? + 1, 1, 1, 2, 1]),
+        false,
+        true,
+        0,
+        |_| Ok(()),
+        Some((0, limits)),
+        Change::Portable,
+    )?
+    .0)
+}
+
+/// Reach capture after successful local replay of a richer context.
+pub(super) fn incompatible(change: Change) -> TestResult {
+    let result = funded(
+        |i, _, _| Ok([u64::try_from(i)? + 1, 1, 1, 2, 1]),
+        false,
+        false,
+        0,
+        |_| Ok(()),
+        None,
+        change,
+    );
+    let Err(error) = result else {
+        return Err("unsupported capture accepted".into());
+    };
+    assert!(error.downcast_ref::<AdmissionError>().is_some(), "{error}");
+    Ok(())
 }
 
 /// Exercise capacity independent of the mathematical proposal.
@@ -571,11 +677,16 @@ pub(super) fn capacity_control(spare: usize, limits: Limits) -> TestResult<Owned
         0,
         |_| Ok(()),
         Some((spare, limits)),
+        Change::Ordinary,
     )?
     .0)
 }
 
 /// Retain refused inputs through a separately limited attachment.
+#[expect(
+    clippy::too_many_lines,
+    reason = "all attachment refusals use the same borrowed physical requests"
+)]
 fn funded(
     mut publish: impl FnMut(usize, ManagedSymbol, usize) -> TestResult<[u64; 5]>,
     narrow: bool,
@@ -583,8 +694,9 @@ fn funded(
     offset: usize,
     substitute: impl FnOnce(&mut Vec<SinusoidIsolationSource>) -> TestResult,
     control: Option<(usize, Limits)>,
+    change: Change,
 ) -> TestResult<(OwnedSinusoidIsolation, Original)> {
-    let (pair, environment) = circuit()?;
+    let (pair, environment) = variant(change)?;
     let [x, y] = &pair;
     let result = x.with_request(Order::First, |first| {
         y.with_request(Order::Second, |second| {
@@ -656,20 +768,18 @@ fn funded(
             assert!(short.usage().work > before);
             substitute(&mut sources)?;
             let mut forest = forest;
+            let attach = if change == Change::Ordinary {
+                OwnedSinusoidIsolation::attach
+            } else {
+                OwnedSinusoidIsolation::attach_portable
+            };
             if let Some((spare, limits)) = control {
                 forest.derivatives[0].try_reserve_exact(spare)?;
                 let capacity = forest.derivatives[0].capacity();
                 let count = (cells.len(), sources.len());
                 let mut attempt = ledger(limits)?;
                 let prior = attempt.usage().work;
-                return match OwnedSinusoidIsolation::attach(
-                    moved(),
-                    cells,
-                    &handle,
-                    forest,
-                    sources,
-                    &mut attempt,
-                ) {
+                return match attach(moved(), cells, &handle, forest, sources, &mut attempt) {
                     Ok(owner) => Ok(owner),
                     Err((reason, returned, guards, inputs)) => {
                         assert_eq!(returned.derivatives[0].capacity(), capacity);
@@ -679,8 +789,24 @@ fn funded(
                     }
                 };
             }
-            OwnedSinusoidIsolation::attach(moved(), cells, &handle, forest, sources, &mut b)
-                .map_err(|(reason, ..)| reason.into())
+            let identity = (
+                cells.as_ptr(),
+                sources.as_ptr(),
+                forest.derivatives[0].as_ptr(),
+            );
+            attach(moved(), cells, &handle, forest, sources, &mut b).map_err(
+                |(reason, proof, rows, bindings)| {
+                    assert_eq!(
+                        identity,
+                        (
+                            rows.as_ptr(),
+                            bindings.as_ptr(),
+                            proof.derivatives[0].as_ptr()
+                        )
+                    );
+                    reason.into()
+                },
+            )
         })
     })?;
     Ok((result, Original(pair)))

@@ -81,8 +81,8 @@ mod sinusoid_isolation;
 pub use nrz_cas::enclosure::sinusoid_derivative::Order as SinusoidOrder;
 pub use sinusoid_derivative::{CheckedSinusoidDerivative, SinusoidRequest};
 pub use sinusoid_isolation::{
-    CheckedSinusoidIsolation, OwnedSinusoidIsolation, SinusoidIsolationRequest,
-    SinusoidIsolationSource,
+    CheckedSinusoidIsolation, HistoricalQuestion, HistoricalSinusoidIsolation,
+    OwnedSinusoidIsolation, SinusoidIsolationRequest, SinusoidIsolationSource,
 };
 pub mod readings;
 mod registry;

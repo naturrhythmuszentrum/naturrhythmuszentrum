@@ -63,6 +63,25 @@ pub struct Registry {
 }
 
 impl Registry {
+    /// Dimension policy used to reconstruct physical declarations.
+    pub(crate) const fn exponent_policy(&self) -> ExponentPolicy {
+        self.policy
+    }
+
+    /// Original admission order, including operand order.
+    pub(crate) fn binary_rules(&self) -> &[((BinaryOp, Kind, Kind), Kind)] {
+        &self.binary
+    }
+
+    /// Compare the remaining inventories with a reconstructed waveform catalog.
+    /// Like cloning, snapshot replay starts with an empty operational `scale_roots` cache.
+    pub(crate) fn matches_waveform_inventory(&self, rebuilt: &Self) -> bool {
+        self.powers.is_empty()
+            && self.full_cycle.is_none()
+            && self.measures == rebuilt.measures
+            && self.names == rebuilt.names
+    }
+
     /// Create an empty registry with the standard ratio, affine and uncertainty rules.
     #[must_use]
     pub const fn new(policy: ExponentPolicy) -> Self {
