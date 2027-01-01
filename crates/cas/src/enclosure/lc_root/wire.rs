@@ -272,11 +272,7 @@ fn decode_inner(
     if supplied_scope != scope {
         return Err(invalid());
     }
-    let count = reader.count(
-        BudgetKind::MatrixEntries,
-        4,
-        size_of::<crate::Handle>() as u64,
-    )?;
+    let count = reader.records::<crate::Handle>(BudgetKind::MatrixEntries, 4)?;
     let mut universal = Vec::new();
     universal
         .try_reserve_exact(count)

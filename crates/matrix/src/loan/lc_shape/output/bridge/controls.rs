@@ -460,3 +460,47 @@ fn empty_certificate(account: &mut ExecutionAccount) -> Result<(), Box<dyn std::
     assert!(!observation.same_allocation(&Observation::certificate(&second), &mut account.ledger)?);
     Ok(())
 }
+
+/// Exercise correspondence alone with the earlier owners still registered.
+pub(in crate::loan::lc_shape) fn replay_staged<P: Scalar, const N: usize>(
+    output: &LcOmegaOutput<'_, P, N>,
+    registry: &nrz_bindings::Registry,
+    certificate: &nrz_bindings::readings::algebra::enclosure::lc_root::Certificate,
+    account: &mut ExecutionAccount,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use super::prepare_on;
+    use crate::LoanError;
+    use nrz_bindings::AdmissionError;
+    use nrz_bindings::readings::algebra::limits::BudgetKind;
+
+    let identity = account.identity;
+    let available = available_staged(account);
+    for limit in [77_349, 77_350] {
+        // The captured token and its owner coexist with the correspondence service.
+        let caller = available - 424 - 128 - limit;
+        let result = account
+            .ledger
+            .with_retained_payload(caller, crate::loan::AT, |budget| {
+                Ok::<_, LoanError>(prepare_on(
+                    output,
+                    registry,
+                    Some(certificate),
+                    identity,
+                    budget,
+                ))
+            })?;
+        if limit == 77_350 {
+            drop(result?);
+        } else {
+            assert!(matches!(
+                result,
+                Err(crate::LcShapeError::Declaration(AdmissionError::Algebra(fault)))
+                    if matches!(fault.kind, nrz_bindings::readings::algebra::FaultKind::Exhausted {
+                        budget: BudgetKind::StagedPayloadBytes, ..
+                    })
+            ));
+            assert_eq!(available_staged(account), available);
+        }
+    }
+    Ok(())
+}

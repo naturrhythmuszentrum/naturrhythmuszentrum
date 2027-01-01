@@ -90,13 +90,13 @@ pub(super) fn work(replay: bool) -> u64 {
     let b = 16; // Canonical magnitudes of the distinct original rational records.
     assert_eq!((n, i, b), (44, 141, 16));
     let registered =
-        1 + n + i + b + u64::from(replay) * (2 * wire + 296) + syntax + (wire + 3) + 256 + 5 + 1;
+        1 + n + i + b + u64::from(replay) * (2 * wire + 66) + syntax + (wire + 3) + 256 + 5 + 1;
     // The supplied-header charge is 102 for construction and 103 for replay.
     // Charged rational, CAS admission and registered-service children remain separate.
     // Three ledger owner registration visits complete this bridge boundary.
     let total =
         104 + u64::from(replay) + rational_pool + rational_match + admission() + registered + 3;
-    assert_eq!(total, if replay { 311_735 } else { 290_754 });
+    assert_eq!(total, if replay { 311_505 } else { 290_754 });
     total
 }
 

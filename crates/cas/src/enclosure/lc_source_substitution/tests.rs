@@ -2748,8 +2748,8 @@ fn lc_source_substitution_resource_boundaries() -> TestResult {
         let receipt = cas.construct_lc_source_substitution(&request, &root, &mut measured)?;
         let work = measured.usage().work;
         let expected = match tag {
-            Tag::Box => (151_982, 329_864),
-            Tag::MappedCover => (169_428, 348_374),
+            Tag::Box => (151_982, 329_657),
+            Tag::MappedCover => (169_428, 348_167),
         };
         assert_eq!(work, expected.0);
         let bytes = receipt.retained_bytes();

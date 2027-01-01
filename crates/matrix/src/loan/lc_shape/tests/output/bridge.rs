@@ -51,6 +51,12 @@ fn originals<P: Scalar + 'static>() -> TestResult {
     assert_eq!(replay.retained_bytes()?, 424 + oracle::retained(true));
     // The supplied 10,366-byte certificate overlaps a candidate smaller by one handle.
     assert_eq!(oracle::staged(true), 77_350);
+    crate::loan::lc_shape::output::bridge::controls::replay_staged(
+        &output,
+        &s.registry,
+        &certificate,
+        &mut s.account,
+    )?;
     let before = s.account.usage().work;
     replay.authenticate(&output, &s.registry, &mut s.account.ledger)?;
     assert_eq!(s.account.usage().work - before, 180);
@@ -1006,7 +1012,7 @@ fn work_cases(growing: bool, replay: bool) -> (u64, u64, [(u64, u64); 9]) {
     let join = planning + 33 * 5 + 31 + current + 2 + 137;
     assert_eq!(join, 537);
     let exact = 1_626 + binding + join;
-    assert_eq!(exact, if replay { 313_898 } else { 292_917 });
+    assert_eq!(exact, if replay { 313_668 } else { 292_917 });
     let constructed = 2 + 1_626 + binding;
     let native = 1_626 + binding + 442;
     // Ceiling and completed prefix: cheap prepayment, token, CAS, sealed auth,

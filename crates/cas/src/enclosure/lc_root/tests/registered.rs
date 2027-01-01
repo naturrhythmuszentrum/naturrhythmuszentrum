@@ -279,7 +279,7 @@ fn lc_root_registered_boundaries() -> TestResult {
     assert_eq!(receiver.cas.retained_judgment_bytes(), 8086);
     assert_eq!(
         (build.usage().work, replay.usage().work),
-        (150_865, 165_209)
+        (150_865, 165_002)
     );
     let events = |rows: Vec<crate::testing::work_trace::Row>| {
         rows.into_iter()
@@ -313,7 +313,7 @@ fn lc_root_registered_boundaries() -> TestResult {
             ("rational encoding", 128),
             ("typed witness DAG", 137_965),
             ("typed witness record", 5366),
-            ("witness decoding", 7308),
+            ("witness decoding", 7101),
         ])
     );
     // G=11_981, checkpoint=5*64, request=504, wire=13_794+24, receipt=32.
@@ -330,7 +330,7 @@ fn lc_root_registered_boundaries() -> TestResult {
         build_bytes + certificate.retained_bytes() - size_of::<Handle>() as u64,
         replay_bytes
     );
-    boundaries(&certificate, 1, 165_209, replay_bytes)?;
+    boundaries(&certificate, 1, 165_002, replay_bytes)?;
     rollback()?;
     shared_ledger()?;
     Ok(())
@@ -465,6 +465,69 @@ fn shared_ledger() -> TestResult {
         budget.checked_records.bytes,
         f.cas.retained_judgment_bytes() + 128
     );
+    Ok(())
+}
+
+/// The receiving reader pays for the declared handles before resolving any index.
+#[test]
+fn lc_root_direct_decode_boundaries() -> TestResult {
+    use super::super::wire;
+
+    let mut f = fixture()?;
+    let scope = wire::scope_prepaid(&f.cas, &f.request, &mut ledger()?, "root")?;
+    let bytes = wire::encode(&proposed(&f)?, &scope, &mut ledger()?)?;
+    golden(&bytes);
+    let before = f.cas.canonical_snapshot(&mut ledger()?)?;
+    let attempt = |input: &[u8], work, staged_payload_bytes, spent, accepted| -> TestResult {
+        let mut budget = Budget::new(Limits {
+            work,
+            staged_payload_bytes,
+            matrix_entries: 9,
+            ..Limits::default()
+        })?;
+        budget.work(7, AT)?;
+        let result = wire::decode(&f.request, &scope, input, &mut budget);
+        assert_eq!(budget.usage().work, spent);
+        assert_eq!(result.is_ok(), accepted);
+        Ok(())
+    };
+    let mut changed = bytes.clone();
+    changed[60] ^= 1;
+    attempt(&changed, 7108, 272, 6960, false)?;
+    let mut oversized = bytes.clone();
+    oversized[6897..6901].copy_from_slice(&10_u32.to_le_bytes());
+    attempt(&oversized, 7108, 296, 6964, false)?;
+    attempt(&bytes[..6936], 7108, 272, 6964, false)?;
+    attempt(&bytes, 7108, 271, 6964, false)?;
+    attempt(&bytes, 6972, 272, 6964, false)?;
+    attempt(&bytes, 6973, 272, 6973, false)?;
+    let mut missing = bytes.clone();
+    missing[6901..6905].copy_from_slice(&u32::MAX.to_le_bytes());
+    attempt(&missing, 7108, 272, 6977, false)?;
+    attempt(&bytes[..6937], 7108, 272, 7009, false)?;
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    attempt(&trailing, 7108, 272, 7108, false)?;
+    attempt(&bytes, 7107, 272, 7107, false)?;
+    attempt(&bytes, 7108, 272, 7108, true)?;
+
+    let mut empty = bytes.clone();
+    empty[6897..6901].fill(0);
+    empty.drain(6901..6937);
+    attempt(&empty, 7108, 56, 7063, true)?;
+    let mut repeated = bytes.clone();
+    repeated[6905..6909].copy_from_slice(&1_u32.to_le_bytes());
+    let mut reordered = bytes;
+    reordered[6901..6909].rotate_left(4);
+    for input in [empty, repeated, reordered] {
+        let certificate = Certificate::from_bytes(&input, &mut ledger()?)?;
+        assert!(
+            f.cas
+                .check_lc_root(&f.request, &certificate, &mut ledger()?)
+                .is_err()
+        );
+        assert_eq!(f.cas.canonical_snapshot(&mut ledger()?)?, before);
+    }
     Ok(())
 }
 

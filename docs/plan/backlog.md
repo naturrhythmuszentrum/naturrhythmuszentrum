@@ -642,7 +642,7 @@ Use the census in (`sec:nrz:work-observation-wire-decoders`) in the order below.
 2. Completed: Paths, steps, premises and boxed linear orders pay one Work per record under (`dec:nrz:work-observation-fibre-map-path-tariff`). Measured widths and admissions match the predictions in (`req:nrz:work-observation-fibre-map-path-evidence`).
 3. Completed: Original branches, certificate branches, vertices and comparison rows pay one Work per declared record under (`dec:nrz:work-observation-future-ray-tariff`). Hull indices retain four Work each. Measured layouts and admissions match the forecasts in (`req:nrz:work-observation-future-ray-evidence`).
 4. Completed: Each declared joint form pays one Work under (`dec:nrz:work-observation-joint-wire-tariff`). Individual indices and shared pairs retain four and eight Work respectively. The measured width and both whole-call savings appear in (`req:nrz:work-observation-joint-wire-evidence`).
-5. Implement one Work per declared universal handle in lc_root/wire.rs under (`dec:nrz:work-observation-root-handle-tariff`) and measure the admission changes against (`req:nrz:work-observation-root-handle-evidence`).
+5. Completed: Each declared universal handle pays one Work under (`dec:nrz:work-observation-root-handle-tariff`). The direct reader and replay admissions are reconciled in (`req:nrz:work-observation-root-handle-evidence`).
 6. Cover lc_affine_fibre/wire.rs ranges, observations, values, versioned slots and topology.
 7. Apply the same analysis to lc_affine_fibre/clock_phase/wire.rs.
 8. Finish with lc_affine_fibre/timing_clock_phase/wire.rs and reconcile all nine files.
