@@ -644,7 +644,7 @@ Use the census in (`sec:nrz:work-observation-wire-decoders`) in the order below.
 4. Completed: Each declared joint form pays one Work under (`dec:nrz:work-observation-joint-wire-tariff`). Individual indices and shared pairs retain four and eight Work respectively. The measured width and both whole-call savings appear in (`req:nrz:work-observation-joint-wire-evidence`).
 5. Completed: Each declared universal handle pays one Work under (`dec:nrz:work-observation-root-handle-tariff`). The direct reader and replay admissions are reconciled in (`req:nrz:work-observation-root-handle-evidence`).
 6. Completed: Each affine fibre range, observation, nominal, versioned slot, vertex and edge pays one Work under (`dec:nrz:work-observation-affine-fibre-wire-tariff`). Active and supporting indices retain four Work each. See (`req:nrz:work-observation-affine-fibre-wire-evidence`) for storage limits and admissions.
-7. Apply the same analysis to lc_affine_fibre/clock_phase/wire.rs.
+7. Implement (`dec:nrz:work-observation-clock-phase-wire-tariff`) in lc_affine_fibre/clock_phase/wire.rs and confirm the forecasts under (`req:nrz:work-observation-clock-phase-wire-evidence`).
 8. Finish with lc_affine_fibre/timing_clock_phase/wire.rs and reconcile all nine files.
 
 **Step (Establish the checker memo migration envelope)** · `step:nrz:backlog-work-checker-memo-envelope`

@@ -2613,6 +2613,77 @@ For two source slots with P Work immediately before the count, supply 64 additio
 
 Physical ray checking replays the clipped inventory once, saving 11,544 Work. The leaf bridge and portable byte copies retain their admissions. Earlier measurement reports retain their original revision and scope.
 
+**Decision (Prepay clock-phase wire records)** · `dec:nrz:work-observation-clock-phase-wire-tariff`
+
+In crates/cas/src/enclosure/lc_affine_fibre/clock_phase/wire.rs at 1cc3744f499b60214ad0b3f6058e51586c64c03a, replace the storage-based Work of four vectors with one Work per declared record under (`prin:nrz:work-symbolic-abstraction`). This change proceeds alongside LC closing and adds no closing prerequisite. All six direct counts and all seven calls to read_ranges use `BudgetKind::MatrixEntries`. There is no direct Reader allocation call. Keep the existing weak minimum frame tests in bytes per item because stronger tests could change which refusal occurs first. Storage widths and Work transitions are x86_64 forecasts for implementation.
+
+|Base lines|Declared item|Minimum|Storage bytes each|Work each before → after|
+|----------|-------------|-------|------------------|------------------------|
+|41–44|Rate, initial, clock and offset ranges|2|144|1 → 1|
+|45–49|ClockPhaseObservation|1|168|168 → 1|
+|57–59|Time, measured and physical ranges per observation|2|144|1 → 1|
+|65–69|ClockPhaseSourceSlot and u64 version|1|24 + 8|32 → 1|
+|244–248|ClockPhaseVertex|1|600|600 → 1|
+|262|Active row index|1|4|4 → 4|
+|272–276|ClockPhaseEdge|1|32|32 → 1|
+|283|Supporting row index|1|4|4 → 4|
+
+Use `Reader::records<T>` for observations, vertices and edges. For one count governing two parallel vectors use `Reader::records_with_width` with the sum of the separate slot and version widths, without tuple padding. Reserve source order then versions before filling either. Each tag and kind index is validated as a pair before reading the declaration index and version. One admitted record funds both placements. Keep the literal four Work per declared active or supporting index and four more per successful index read.
+
+Under (`rule:nrz:work-bounded-effort`) each declared record bounds placement and release even on partial fill. An observation contains one reported rational, three independently admitted lists and three signed lift words. A vertex contains four affine coordinates with eight rationals altogether and a separately admitted active list. An edge contains two endpoint indices and a separately admitted support list. Preserve child charges for reads, magnitudes, rational construction and canonical encoding, epoch, pi bounds and exact verification.
+
+Follow wire_read.rs at the stated base. Check WitnessBytes before decoding. In vector_count read and pay the four-byte count, widen to u64 and check MatrixEntries per vector. Checked-multiply by the minimum, checked-subtract the cursor from frame length and compare with the converted remainder. Invalid arithmetic or insufficient input refuses as invalid encoding. Checked-multiply by the storage width and checked-add to cumulative decoded storage. Either overflow gives StagedPayloadBytes capacity failure. Store the sum, check StagedPayloadBytes, pay the applicable tariff once including zero, convert to usize with invalid encoding on failure and reserve exactly with the existing allocation fault. Preserve the shared observation boundary.
+
+A short count retains earlier spend. Semantic, frame, storage or Work refusal retains the paid count read and earlier spend. Conversion failure, either failed reservation, malformed children, trailing bytes and later verification failure retain every successful prepayment and read. Scope mismatch and invalid dimension precede vertex admission. Roll back partial publication while retaining caller spend.
+
+**Requirement (Reconcile clock-phase wire admissions)** · `req:nrz:work-observation-clock-phase-wire-evidence`
+
+Confirm all forecasts by measurement during implementation under (`rule:nrz:reviewed-figure-changes`). Check the concrete x86_64 widths in (`dec:nrz:work-observation-clock-phase-wire-tariff`). A 72-byte Rational, three 24-byte vector headers and three eight-byte signed words give 168 bytes. A 16-byte source kind and an eight-byte declaration index give 24 bytes beside an eight-byte version. Four 144-byte PiAffine values and one header give 600 bytes. Two four-byte endpoints and one header give 32 bytes.
+
+Sum declared observations O, versioned slots S, vertices V and edges E at successful admissions, including partial fills. Replacing `168O + 32S + 600V + 32E` by `O + S + V + E` saves `167O + 31S + 599V + 31E` Work. The shared read_ranges change in 1cc3744f4 already saved 143D for D ranges under (`dec:nrz:work-observation-affine-fibre-wire-tariff`), including 1,001 for seven clock ranges and 1,144 for eight timing-clock ranges. Do not subtract these again. Forecast zero byte change on identical paths for concrete storage, wire, witness, staged payload, output and retention.
+
+|Direct control|Forecast Work before → after or change|
+|--------------|--------------------------------------|
+|Original scope with one observation and seven slots|−384|
+|Original scope with two observations and nine slots|−613|
+|Empty, point and single-edge segment topology|0 / −599 / −1,229|
+|Sign fixture with 16 vertices and 32 edges|−10,576|
+|Sign fixture decoding|35,912 → 25,336|
+|Receiving replay|281,169,654 → 281,159,078|
+|Construction and unchanged apply|482,464,271 and 2,925 unchanged|
+
+Direct replay encodes the expected scope and decodes topology. Check the forecast sum of 1,390 scope, 25,336 decoding, 36,765,184 verification, 244,363,853 predicate inventory and 3,315 request, witness and transaction Work. Confirm unchanged retention of 1,100,601 bytes. Under the default ceiling confirm construction refusal during proposal and replay refusal during verification. Measure the newly reached verification prefix after the cheaper decode.
+
+|Nested control|Forecast Work change|
+|--------------|--------------------|
+|CAS plain clock ray construction, separate source extraction and changed-reference construction reaching source checks|−10,576 each|
+|CAS narrow clock ray construction and replay|−10,576 each|
+|Paired original and certificate scopes with one observation and seven slots|−384 since the certificate is copied|
+|Checked portable clock ray through ordinary and typed roots with that original and sign topology|−10,960 each, −21,920 combined|
+|Bindings lc_future_ray_binding_cheapest|2,849,627,506 → 2,849,616,930 only if the source has 16 vertices and 32 edges|
+|Portable import of the two-observation, nine-slot original with that topology|−11,189|
+
+Confirm the bindings source topology before accepting the conditional forecast. Count the original certificate's vertices and edges independently of the projected polygon. The retained request skips original decoding. Check the default refusal and the approximate multiple of the default allowance again.
+
+For each future-union inventory sum `167O + 31S` over clock original reads and `599V + 31E` over independently checked clock certificates. wire_decode.rs reads the root original for binding cardinality and lc_future_union/dependencies.rs reads it again to reconstruct sources. Count each distinct child's original and topology, plus each separately checked root topology. Matched roots can reuse child evidence. Two root branches with separate certificates and two distinct children would give six original reads and four topology checks. With the single-observation sign fixture this forecasts `6 × 384 + 4 × 10,576 = 44,608` Work saved per inventory. Repeat for each inventory actually replayed, including nested windows and reception.
+
+With seven prior Work and empty expected scope, magic, length, dimension and vertex count reach 24. Semantic excess, short frame, 599 available staged bytes for one vertex or refused vertex Work retains 24. With 600 bytes and 25 Work the vertex is paid. An invalid first rational sign retains 26. An empty vertex vector followed by one edge reaches 28 through the edge count, 29 after admission and 37 after both endpoints. For two source slots with P Work before the count, supply 64 additional staged bytes and P+6 Work. A 63-byte allowance or P+5 ceiling retains P+4. An invalid first tag and index retains P+11 and a complete first pair retains P+23.
+
+Check exact and one-below Work and byte ceilings independently with prior reservations. Preserve 17 prior Work wherever supplied. Cover zero counts, semantic limits and successors, truncation around each count, cumulative storage overflow, either source reservation failure, malformed source pairs and versions, nested range refusal, malformed rationals, changed scope, invalid dimension, trailing bytes, missing dependencies, rollback and retry. Compare outcomes, cumulative admission and rollback with observation enabled and disabled under (`rule:nrz:diagnostic-observation-no-pins`).
+
+Confirm zero Work change for topology copying, restoration, unchanged apply, proposal decoding alone, early lift refusals, plain timing and timing-clock-phase routes, independent joint-original preparation and existing plain future-union inventories. Check retained fibre-map encoding, comparison and publication, matrix finite-union projection, native pre-admission and publication separately. Attribute checked portable imports to their decoding children.
+
+|Maintained document and corresponding template|Reconciliation at implementation|
+|----------------------------------------------|--------------------------------|
+|docs/design/work-observation-design.md|Update the inventory and current bindings clock total at base line 2597. Preserve the scope of earlier migration comparisons.|
+|docs/design/cas-enclosures-design.md|Reconcile bindings at 630 and sign decoding and replay at 636. Verify unchanged construction, retention and apply.|
+|crates/bindings/README.md|Reconcile the cheapest request and default comparison at 596.|
+|docs/design/abstract-work-concept.md|Audit symbolic tariff references and inherited evidence.|
+|docs/design/lc-work-charges.md|Audit delegated affine and finite-union schedules and totals.|
+|crates/cas/README.md|Audit certificate and replay descriptions.|
+|crates/matrix/README.md|Audit projection and publication descriptions.|
+|docs/plan/backlog.md|Record implementation evidence for item 7 separately from item 8.|
+
 ## Matrix numerical LC relations · `sec:nrz:work-observation-matrix-lc-relation`
 
 **Decision (Numerical LC relation debit ownership)** · `dec:nrz:work-observation-matrix-lc-relation-ownership`
