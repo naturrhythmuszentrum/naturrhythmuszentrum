@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Physical correspondence for finite event covers.
 use crate::{AdmissionError, Budget, LcWaveformBinding, Rational, SinusoidOrder, SinusoidRequest};
-use nrz_cas::enclosure::Interval;
 use nrz_cas::enclosure::sinusoid_isolation::{
     Cell, Certificate, IsolationPlan, IsolationProposal, Predicate, Quantifier, Question, Window,
 };
+use nrz_cas::enclosure::{CoordinateBound, Interval};
 
 use nrz_cas::limits::BudgetKind;
 use nrz_cas::{Cas, Handle, Location};
@@ -425,11 +425,28 @@ pub struct OwnedSinusoidIsolation {
     retained: u64,
 }
 
+/// Refusal keeps all three transferred owners available for retry.
+type AttachmentRefusal = (
+    AdmissionError,
+    Certificate,
+    Vec<Cell>,
+    Vec<SinusoidIsolationSource>,
+);
+
+/// Direct allocation including spare slots.
+const fn backing<T>(items: &Vec<T>) -> u64 {
+    (items.capacity() as u64).saturating_mul(size_of::<T>() as u64)
+}
+
 impl OwnedSinusoidIsolation {
     /// Authenticate a moved certificate against independently supplied physical originals.
     /// The moved cells are the original guards used during attachment.
     /// # Errors
-    /// Refuses a substituted citation, box, ordered source or revision, and resource exhaustion.
+    /// Returns the reason, original forest, cells and sources on any refusal.
+    #[expect(
+        clippy::result_large_err,
+        reason = "refusal must work without allocation"
+    )]
     pub fn attach(
         request: SinusoidIsolationRequest<'_>,
         cells: Vec<Cell>,
@@ -437,16 +454,32 @@ impl OwnedSinusoidIsolation {
         forest: Certificate,
         sources: Vec<SinusoidIsolationSource>,
         budget: &mut Budget,
+    ) -> Result<Self, AttachmentRefusal> {
+        match Self::prepare(request, &cells, evidence, &forest, &sources, budget) {
+            Ok(prepared) => Ok(Self {
+                cells,
+                sources,
+                ..prepared
+            }),
+            Err(error) => Err((error, forest, cells, sources)),
+        }
+    }
+
+    /// Keep the caller's allocations borrowed through the last fallible debit.
+    fn prepare(
+        request: SinusoidIsolationRequest<'_>,
+        cells: &Vec<Cell>,
+        evidence: &Handle,
+        forest: &Certificate,
+        sources: &Vec<SinusoidIsolationSource>,
+        budget: &mut Budget,
     ) -> Result<Self, AdmissionError> {
         budget.work(1, AT)?;
         if sources.len().checked_mul(5) != Some(request.versions.len()) || sources.is_empty() {
             return Err(BAD);
         }
-        let physical = SinusoidIsolationRequest {
-            cells: &cells,
-            ..request
-        };
-        let checked = CheckedSinusoidIsolation::attach(&physical, evidence, &forest, budget)?;
+        let physical = SinusoidIsolationRequest { cells, ..request };
+        let checked = CheckedSinusoidIsolation::attach(&physical, evidence, forest, budget)?;
         let original = physical.first;
         let mut ordered = sources.iter().zip(physical.versions.as_chunks::<5>().0);
         for binding in original.bindings {
@@ -482,24 +515,31 @@ impl OwnedSinusoidIsolation {
         ];
         let authority = original.token.share(budget)?;
         let owner = Rc::clone(original.owner);
-        let wire = CheckedSinusoidIsolation::encode(&physical, &forest, budget)?;
-        drop(forest);
-        let (forest, measured) =
-            physical.run("retain", size_of::<Self>(), budget, |cas, q, b| {
+        let wire = CheckedSinusoidIsolation::encode(&physical, forest, budget)?;
+        let cell_bytes = cells.iter().fold(backing(cells), |total, cell| {
+            total
+                .saturating_add(backing::<CoordinateBound>(&cell.bounds))
+                .saturating_add(cell.point.as_ref().map_or(0, backing))
+        });
+        let (forest, measured) = budget.with_retained_payload(backing(&wire), AT, |b| {
+            physical.run("retain", size_of::<Self>(), b, |cas, q, b| {
                 Ok(cas.decode_sinusoid_isolation_measured(q, &wire, b)?)
-            })?;
+            })
+        })?;
         let retained = measured
             .saturating_add(size_of::<Self>() as u64)
-            .saturating_add(
-                (sources.capacity() as u64)
-                    .saturating_mul(size_of::<SinusoidIsolationSource>() as u64),
-            )
-            .saturating_add((cells.capacity() as u64).saturating_mul(size_of::<Cell>() as u64))
+            .saturating_add(backing(sources))
+            .saturating_add(cell_bytes)
             .saturating_add((physical.versions.len() as u64).saturating_mul(8));
         budget.check(BudgetKind::OutputBytes, retained, AT)?;
         budget.check(
             BudgetKind::StagedPayloadBytes,
-            retained.saturating_add(wire.capacity() as u64),
+            // Decode does not reserve the original forest separately. The wire is
+            // also reserved by wire::compare, so the decode peak for dense forests
+            // is approximate. Both forests remain live through the version copy.
+            retained
+                .saturating_add(measured)
+                .saturating_add(backing(&wire)),
             AT,
         )?;
         budget.work(physical.versions.len() as u64, AT)?;
@@ -520,13 +560,13 @@ impl OwnedSinusoidIsolation {
             _owner: owner,
             _authority: authority,
             handles,
-            cells,
+            cells: Vec::new(),
             window,
             selection: (predicate, quantifier),
             limits: [tau, epsilon],
             forest,
             versions,
-            sources,
+            sources: Vec::new(),
             retained,
         })
     }

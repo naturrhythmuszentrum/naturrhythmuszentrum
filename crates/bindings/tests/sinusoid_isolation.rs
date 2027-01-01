@@ -316,11 +316,42 @@ fn sinusoid_independent_replay() -> TestResult {
         )?;
         (original.export(&proof)?, proof.versions().to_vec())
     };
-    for word in [0, 4] {
+    for word in 0..5 {
         versions[word] += 1;
         receive(&versions, false, |q, b| refuse_replay(q, &bytes, b))?;
         versions[word] -= 1;
     }
+    // Each original coefficient must still have its full checking allowance.
+    let ceiling = 13_384_581;
+    receive(&versions, false, |q, _| {
+        let mut full = ledger(Limits {
+            work: ceiling,
+            ..allowance()
+        })?;
+        Isolation::replay(q, &bytes, &mut full)?;
+        Ok(())
+    })?;
+    receive(&versions, false, |q, _| {
+        let mut short = ledger(Limits {
+            work: ceiling - 1,
+            ..allowance()
+        })?;
+        let count = q.first.owner.cas()?.retained_judgment_count();
+        let prior = short.usage().work;
+        let Err(AdmissionError::Algebra(fault)) = Isolation::replay(q, &bytes, &mut short) else {
+            return Err("expected a Work refusal".into());
+        };
+        assert!(matches!(
+            fault.kind,
+            FaultKind::Exhausted {
+                budget: BudgetKind::Work,
+                ..
+            }
+        ));
+        assert!(short.usage().work > prior);
+        assert_eq!(count, q.first.owner.cas()?.retained_judgment_count());
+        Ok(())
+    })?;
     receive(&versions, false, |q, b| {
         q.window.owned[1] = false;
         refuse_replay(q, &bytes, b)?;

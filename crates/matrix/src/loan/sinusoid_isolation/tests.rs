@@ -200,6 +200,9 @@ fn profile<P: Scalar + 'static>(
     Ok(publication::<P>(heap, account, format, tight, profile)?.0)
 }
 
+/// Pair the original graph with the revisions captured at publication.
+type ReplayInput = (physical::Original, Vec<u64>);
+
 /// Keep each producer graph alive until its reader exports the exact result.
 fn publication<P: Scalar + 'static>(
     heap: &mut Heap,
@@ -207,13 +210,15 @@ fn publication<P: Scalar + 'static>(
     format: GeneralScalarFormat,
     tight: bool,
     profile: Profile,
-) -> TestResult<(GeneralNativeRequest, Vec<physical::Original>)> {
+) -> TestResult<(GeneralNativeRequest, Vec<ReplayInput>)> {
     let mut uses = Vec::new();
+    let mut revisions = Vec::new();
     let (question, original) = physical::publication(
         |index, symbol, entry| {
             let tile = publish::<P>(heap, account, format, symbol, entry)?;
             assert_eq!(uses.len(), index);
             let identity = tile.channel_identity(0)?;
+            revisions.extend(identity);
             uses.push(GeneralInputUse::General(tile.into_pin()));
             Ok(identity)
         },
@@ -222,15 +227,17 @@ fn publication<P: Scalar + 'static>(
         0,
         |_| Ok(()),
     )?;
-    let mut originals = vec![original];
+    let mut originals = vec![(original, revisions)];
     let question_count = uses.len();
     let mut questions = vec![question];
     if profile == Profile::Partial {
+        let mut revisions = Vec::new();
         let (pending, original) = physical::publication(
             |ordinal, symbol, entry| {
                 assert_eq!(uses.len(), ordinal);
                 let tile = publish::<P>(heap, account, format, symbol, entry)?;
                 let identity = tile.channel_identity(0)?;
+                revisions.extend(identity);
                 uses.push(GeneralInputUse::General(tile.into_pin()));
                 Ok(identity)
             },
@@ -240,7 +247,7 @@ fn publication<P: Scalar + 'static>(
             |_| Ok(()),
         )?;
         questions.push(pending);
-        originals.push(original);
+        originals.push((original, revisions));
     }
     let parents = uses.len();
     let mut channels = Vec::new();
@@ -548,10 +555,10 @@ fn isolation_smallest_face() -> Result<(), Box<dyn std::error::Error>> {
 /// Price a fresh graph for each point so a successful consumption never funds a retry.
 fn admit_limit<P: Scalar + 'static>(
     format: GeneralScalarFormat,
-    limits: Limits,
+    limits: &Limits,
 ) -> TestResult<(u64, bool)> {
     let mut heap = Heap::new(HeapLimits::default())?;
-    let mut account = ExecutionAccount::new(Budget::new(limits)?)?;
+    let mut account = ExecutionAccount::new(Budget::new(limits.clone())?)?;
     let request = snapshot::<P>(&mut heap, &mut account, format, false)?;
     let granted = match heap.request_general_loan(request, &mut account) {
         GeneralLoanRequest::Granted(loan) => {
@@ -563,7 +570,27 @@ fn admit_limit<P: Scalar + 'static>(
             assert_eq!(account.usage().work, used);
             true
         }
-        GeneralLoanRequest::Refused(LoanError::Budget(_), _) => false,
+        GeneralLoanRequest::Refused(LoanError::Budget(_), _) => {
+            assert_eq!(limits.work, 331);
+            false
+        }
+        GeneralLoanRequest::Refused(
+            LoanError::Heap(crate::HeapError::ResourceBytes {
+                staged,
+                used,
+                limit,
+            }),
+            _,
+        ) => {
+            assert_eq!(used, limit + 1);
+            let ceiling = if staged {
+                limits.staged_payload_bytes
+            } else {
+                limits.output_bytes
+            };
+            assert_eq!(limit, ceiling);
+            false
+        }
         GeneralLoanRequest::Refused(reason, _) => return Err(reason.into()),
     };
     Ok((account.usage().work, granted))
@@ -571,42 +598,28 @@ fn admit_limit<P: Scalar + 'static>(
 
 /// Admit exactly on the ledger frontier and refuse the immediately preceding point.
 fn ceilings<P: Scalar + 'static>(format: GeneralScalarFormat) -> TestResult {
-    let generous = Limits {
-        work: 100_000_000,
+    let exact = Limits {
+        work: 332,
+        output_bytes: 126_693,
+        staged_payload_bytes: 240_497,
         ..Limits::default()
     };
-    let (work, ok) = admit_limit::<P>(format, generous.clone())?;
-    assert!(ok);
-    let mut limits = Limits { work, ..generous };
-    assert_eq!(admit_limit::<P>(format, limits.clone())?, (work, true));
-    limits.work -= 1;
-    assert!(!admit_limit::<P>(format, limits.clone())?.1);
-    limits.work = work;
-    for (index, ceiling) in [limits.output_bytes, limits.staged_payload_bytes]
-        .into_iter()
-        .enumerate()
-    {
-        let mut low = 0;
-        let mut high = ceiling;
-        let probe = |limit| {
-            let mut attempt = limits.clone();
-            if index == 0 {
-                attempt.output_bytes = limit;
-            } else {
-                attempt.staged_payload_bytes = limit;
-            }
-            admit_limit::<P>(format, attempt).is_ok_and(|(_, success)| success)
-        };
-        while high - low > 1 {
-            let mid = low + (high - low) / 2;
-            if probe(mid) {
-                high = mid;
-            } else {
-                low = mid;
-            }
-        }
-        assert!(probe(high));
-        assert!(!probe(high - 1));
+    assert_eq!(admit_limit::<P>(format, &exact)?, (exact.work, true));
+    for short in [
+        Limits {
+            work: exact.work - 1,
+            ..exact.clone()
+        },
+        Limits {
+            output_bytes: exact.output_bytes - 1,
+            ..exact.clone()
+        },
+        Limits {
+            staged_payload_bytes: exact.staged_payload_bytes - 1,
+            ..exact
+        },
+    ] {
+        assert!(!admit_limit::<P>(format, &short)?.1);
     }
     Ok(())
 }
@@ -622,21 +635,16 @@ fn isolation_funded_limits() -> TestResult {
 fn partition<P: Scalar + 'static>(format: GeneralScalarFormat) -> TestResult {
     let mut heap = Heap::new(HeapLimits::default())?;
     let mut account = ExecutionAccount::new(owner_budget()?)?;
-    for invalid in [Profile::Voltage, Profile::Repeated] {
-        match profile::<P>(&mut heap, &mut account, format, false, invalid) {
-            Ok(request) => assert!(matches!(
-                heap.request_general_loan(request, &mut account),
-                GeneralLoanRequest::Refused(_, _)
-            )),
-            Err(error) if invalid == Profile::Repeated => assert!(
-                error.downcast_ref::<LoanError>().is_some()
-                    || error
-                        .downcast_ref::<nrz_bindings::AdmissionError>()
-                        .is_some()
-            ),
-            Err(error) => return Err(error),
-        }
-    }
+    let voltage = profile::<P>(&mut heap, &mut account, format, false, Profile::Voltage)?;
+    assert!(matches!(
+        heap.request_general_loan(voltage, &mut account),
+        GeneralLoanRequest::Refused(LoanError::TargetMismatch, _)
+    ));
+    let repeated = profile::<P>(&mut heap, &mut account, format, false, Profile::Repeated)?;
+    assert!(matches!(
+        repeated.isolation[0].validate_layout(&repeated, &mut owner_budget()?),
+        Err(LoanError::TargetMismatch)
+    ));
     let request = profile::<P>(&mut heap, &mut account, format, false, Profile::Partial)?;
     let GeneralLoanRequest::Granted(mut loan) = heap.request_general_loan(request, &mut account)
     else {
@@ -700,7 +708,7 @@ fn portable<P: Scalar + 'static>(format: GeneralScalarFormat) -> TestResult {
             }
             let checked = historical.historical_reader(&mut account)?;
             let reader = checked.isolation()?;
-            for (index, original) in originals.iter().enumerate() {
+            for (index, (original, revisions)) in originals.iter().enumerate() {
                 let (proof, conclusion) = reader.outcome(index).ok_or("missing proof")?;
                 assert_eq!(conclusion.complete, index == 0);
                 assert_eq!(proof.certificate().complete, conclusion.complete);
@@ -714,7 +722,7 @@ fn portable<P: Scalar + 'static>(format: GeneralScalarFormat) -> TestResult {
                 } else {
                     packets.push(bytes.clone());
                 }
-                physical::receive(proof.versions(), tight && index == 0, |q, b| {
+                physical::receive(revisions, tight && index == 0, |q, b| {
                     nrz_bindings::CheckedSinusoidIsolation::replay(q, &bytes, b)?;
                     Ok(())
                 })?;

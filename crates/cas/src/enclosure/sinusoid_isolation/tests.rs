@@ -1742,6 +1742,43 @@ fn cell_header(
 /// A box level changes only the original level and its ordered witness slots.
 #[test]
 fn sinusoid_isolation_level_cell() -> TestResult {
+    level_example(|cas, q, forest, n, budget| {
+        cell_controls(cas, q, forest, n, budget)?;
+        varying_level(cas, q, forest, budget)
+    })
+}
+
+/// A valid level proof needs its full checking allowance after prior replay debits.
+/// ´test:unit:sinusoid-isolation-coefficient-work´
+#[test]
+fn sinusoid_isolation_coefficient_work() -> TestResult {
+    level_example(|cas, q, forest, _, budget| {
+        let ValueEvidence::OriginalEnclosure(policy, _) = &mut forest.parameters[0][2] else {
+            return Err("missing level evidence".into());
+        };
+        policy.checking_work = budget.limits().work;
+        let bytes = cas.encode_sinusoid_isolation(q, forest, budget)?;
+        let mut short = Budget::new(budget.limits().clone())?;
+        let before = cas.retained_judgment_count();
+        limited(
+            cas.replay_sinusoid_isolation(q, &bytes, &mut short),
+            super::BudgetKind::Work,
+        );
+        assert_eq!(before, cas.retained_judgment_count());
+        Ok(())
+    })
+}
+
+/// Build a checked original level enclosure shared by the replay controls.
+fn level_example(
+    check: impl FnOnce(
+        &mut Cas,
+        &Question<'_>,
+        &mut Certificate,
+        crate::Handle,
+        &mut Budget,
+    ) -> TestResult,
+) -> TestResult {
     let mut limits = default_budget()?.limits().clone();
     limits.work = 1_000_000_000;
     limits.arithmetic_steps = 10_000_000;
@@ -1805,9 +1842,7 @@ fn sinusoid_isolation_level_cell() -> TestResult {
         complete: true,
     };
     level_proof(&mut cas, &q, &mut forest, &mut budget)?;
-    cell_controls(&mut cas, &q, &forest, n, &mut budget)?;
-    varying_level(&mut cas, &q, &forest, &mut budget)?;
-    Ok(())
+    check(&mut cas, &q, &mut forest, n, &mut budget)
 }
 
 /// Reuse the same box and original coefficient evidence across independent requests.

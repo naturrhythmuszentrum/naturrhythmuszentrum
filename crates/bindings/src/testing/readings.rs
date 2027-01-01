@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Public physical-reading fixtures compiled by the public test target.
 
+use nrz_bindings::readings::algebra as nrz_cas;
 use nrz_bindings::readings::{CoordinateFamily, EntryMeaning, PhysicalReading, ReadingDefinition};
 use nrz_bindings::{
     Budget, Descriptor, Dimension, Kind, Limits, Measure, ReferenceDefinition, Role,

@@ -16,15 +16,11 @@ use nrz_bindings::{
 };
 use nrz_cas::limits::Limits;
 
-#[path = "../../../matrix/src/testing/readings.rs"]
+#[path = "../../src/testing/readings.rs"]
 #[expect(
     dead_code,
     clippy::redundant_pub_crate,
     reason = "only the physical input subset is needed"
-)]
-#[allow(
-    clippy::duplicate_mod,
-    reason = "both public and heap fixtures use the same physical declarations"
 )]
 mod fixture;
 pub(super) type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -567,12 +563,7 @@ pub(super) fn publication(
     let [x, y] = &pair;
     let result = x.with_request(Order::First, |first| {
         y.with_request(Order::Second, |second| {
-            let mut b = ledger(Limits {
-                work: 1_000_000_000,
-                condition_steps: 10_000_000,
-                replay_work: 1_000_000_000,
-                ..Limits::default()
-            })?;
+            let mut b = ledger(allowance())?;
             let mut sources = Vec::new();
             let mut versions = Vec::new();
             for row in first.bindings {
@@ -629,24 +620,41 @@ pub(super) fn publication(
             let bytes = Isolation::encode(&q, &forest, &mut b)?;
             let checked = Isolation::replay(&q, &bytes, &mut b)?;
             let handle = checked.evidence().clone();
-            let moved = SinusoidIsolationRequest {
+            let moved = || SinusoidIsolationRequest {
                 cells: &[],
-                window: q.window,
-                tau: q.tau,
-                epsilon: q.epsilon,
+                window: q.window.clone(),
+                tau: q.tau.clone(),
+                epsilon: q.epsilon.clone(),
                 versions: &versions,
                 ..question(first, second, &[])
             };
+            let mut short = ledger(Limits {
+                work: 18,
+                ..allowance()
+            })?;
+            let before = short.usage().work;
+            let Err((reason, forest, cells, mut sources)) = OwnedSinusoidIsolation::attach(
+                moved(),
+                cells,
+                &handle,
+                forest,
+                sources,
+                &mut short,
+            ) else {
+                return Err("unfunded attachment".into());
+            };
+            assert!(matches!(reason, AdmissionError::Algebra(_)));
+            assert!(short.usage().work > before);
             substitute(&mut sources)?;
-            Ok(OwnedSinusoidIsolation::attach(
-                moved, cells, &handle, forest, sources, &mut b,
-            )?)
+            OwnedSinusoidIsolation::attach(moved(), cells, &handle, forest, sources, &mut b)
+                .map_err(|(reason, ..)| reason.into())
         })
     })?;
     Ok((result, Original(pair)))
 }
 
-fn allowance() -> Limits {
+/// Cover full proposal, replay and attachment with independent replay headroom.
+pub(super) fn allowance() -> Limits {
     Limits {
         work: 1_000_000_000,
         condition_steps: 10_000_000,

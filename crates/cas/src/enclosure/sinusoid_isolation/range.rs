@@ -111,6 +111,9 @@ pub(super) fn value(
                 goal: EnclosureGoal::Width,
             };
             let report = cas.check_enclosure(&request, *policy, proof, b, &mut |_| false)?;
+            if let Some(fault) = report.resource_fault {
+                return Err(fault);
+            }
             report.checked.ok_or_else(invalid)?.interval().copied(b)
         }
     }
