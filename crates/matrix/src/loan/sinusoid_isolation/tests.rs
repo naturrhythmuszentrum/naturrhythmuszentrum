@@ -1,0 +1,653 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Independent snapshot layout controls.
+use super::*;
+
+/// Check measured outcome and status widths separately from common loan shells.
+/// ´test:unit:isolation-native-widths´
+#[test]
+fn isolation_native_widths() {
+    assert_eq!(size_of::<IsolationStatus>(), 32);
+    assert_eq!(size_of::<IsolationOutcome>(), 24);
+    assert_eq!(
+        size_of::<IsolationRetained<f32>>(),
+        size_of::<IsolationRetained<f64>>()
+    );
+}
+
+/// Check both directions with independent exact thirds, including the refusal boundary.
+fn directions<P: nrz_scalar::Scalar>() -> Result<(), Box<dyn std::error::Error>> {
+    use nrz_bindings::{Budget, IsolationFace, Limits, Rational};
+    let mut budget = Budget::new(Limits::default())?;
+    let context = nrz_scalar::ArithmeticContext::new()?;
+    let bounds = [
+        &Rational::from_ratio(3, 1, &mut budget)?,
+        &Rational::from_ratio(4, 1, &mut budget)?,
+    ];
+    let third = Rational::from_ratio(1, 3, &mut budget)?;
+    let tiny = Rational::from_ratio(1, 2, &mut budget)?.pow(100, &mut budget)?;
+    let z = IsolationFace {
+        a: third.clone(),
+        b: Rational::zero(),
+    };
+    for upper in [false, true] {
+        let (point, error) =
+            export::directed::<P>(bounds, &Rational::one(), &z, upper, &context, &mut budget)?
+                .ok_or(LoanError::WrongLoan)?;
+        let actual = export::exact(nrz_scalar::Finite::new(point)?, &mut budget)?;
+        let deviation = if upper {
+            actual.sub(&third, &mut budget)?
+        } else {
+            third.sub(&actual, &mut budget)?
+        };
+        assert!(!deviation.is_negative());
+        assert!(!deviation.is_zero());
+        let target = export::exact(nrz_scalar::Finite::new(error)?, &mut budget)?;
+        assert!(!deviation.compare(&target, &mut budget)?.is_gt());
+        assert!(
+            export::directed::<P>(bounds, &target, &z, upper, &context, &mut budget)?.is_some()
+        );
+        assert!(export::directed::<P>(bounds, &tiny, &z, upper, &context, &mut budget)?.is_none());
+    }
+    let negative = IsolationFace {
+        a: Rational::zero(),
+        b: Rational::from_ratio(-1, 1, &mut budget)?,
+    };
+    let left = export::directed::<P>(
+        bounds,
+        &Rational::one(),
+        &negative,
+        false,
+        &context,
+        &mut budget,
+    )?;
+    let right = export::directed::<P>(
+        bounds,
+        &Rational::one(),
+        &negative,
+        true,
+        &context,
+        &mut budget,
+    )?;
+    assert_eq!(left, Some((P::from_f64_nearest(-4.0), P::ONE)));
+    assert_eq!(right, Some((P::from_f64_nearest(-3.0), P::ONE)));
+    Ok(())
+}
+
+#[path = "../../../../bindings/tests/sinusoid_isolation.rs"]
+mod physical;
+
+use crate::loan::{GeneralHandbackOutcome, GeneralLoanRequest};
+use crate::{
+    Extent, GeneralChannelGeometry, GeneralScalarFormat, GeneralTileDeclaration, HeapLimits,
+    Layout, ManagedMembershipOutcome, ManagedMembershipRequest,
+};
+use nrz_bindings::{BindingSymbols, Budget, Limits, ManagedChannel, ManagedInventory};
+use nrz_scalar::{ArithmeticContext, Scalar};
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+/// Each run has an independent admission account.
+fn owner_budget() -> TestResult<Budget> {
+    Ok(Budget::new(Limits {
+        work: 100_000_000,
+        ..Limits::default()
+    })?)
+}
+
+/// Instantiate the four channels in the checked heap.
+fn native(
+    heap: &Heap,
+    account: &mut ExecutionAccount,
+    channels: Vec<ManagedChannel>,
+    format: GeneralScalarFormat,
+    uses: Vec<GeneralInputUse>,
+    roots: Vec<bool>,
+) -> TestResult<GeneralNativeRequest> {
+    let mut budget = owner_budget()?;
+    let selected: Vec<_> = channels.iter().map(|item| item.symbol().clone()).collect();
+    let inventory = ManagedInventory::check(channels, &mut budget)?;
+    let membership = match heap.prepare_managed_membership(
+        ManagedMembershipRequest::new(selected.clone(), inventory),
+        account,
+    ) {
+        ManagedMembershipOutcome::Prepared(checked) => checked,
+        ManagedMembershipOutcome::Refused(error, _) => return Err(error.into()),
+    };
+    let rows = roots.len() / selected.len();
+    let axis = heap.create_cell_axis(rows, &mut budget)?;
+    let geometry = (0..selected.len())
+        .map(|_| {
+            Ok(GeneralChannelGeometry::new(
+                axis,
+                Layout::contiguous(Extent::new(rows, 1)?)?,
+                format,
+            ))
+        })
+        .collect::<Result<Vec<_>, LoanError>>()?;
+    Ok(GeneralNativeRequest::new(
+        GeneralTileDeclaration::from_membership(membership),
+        selected,
+        geometry,
+        roots,
+        uses,
+        Vec::new(),
+    ))
+}
+
+/// Independent funded publication carrying the exact selected graph symbol.
+fn publish<P: Scalar + 'static>(
+    heap: &mut Heap,
+    account: &mut ExecutionAccount,
+    format: GeneralScalarFormat,
+    symbol: ManagedSymbol,
+    entry: usize,
+) -> TestResult<crate::loan::GeneralPublishedTile> {
+    let request = native(
+        heap,
+        account,
+        vec![ManagedChannel::new(
+            symbol,
+            ManagedRole::Value,
+            vec![vec![]],
+        )],
+        format,
+        vec![],
+        vec![true],
+    )?;
+    let mut loan = match heap.request_general_loan(request, account) {
+        GeneralLoanRequest::Granted(loan) => loan,
+        GeneralLoanRequest::Refused(error, _) => return Err(error.into()),
+    };
+    loan.write(0, entry, 0, P::ZERO, account)?;
+    let tile = match heap.handback_general_loan(loan, account) {
+        GeneralHandbackOutcome::Published(tile) => tile,
+        GeneralHandbackOutcome::Repair(error, _) => return Err(error.into()),
+    };
+
+    Ok(tile)
+}
+
+/// Publish each original coordinate before requesting the physical receipt.
+fn snapshot<P: Scalar + 'static>(
+    heap: &mut Heap,
+    account: &mut ExecutionAccount,
+    format: GeneralScalarFormat,
+    tight: bool,
+) -> TestResult<GeneralNativeRequest> {
+    profile::<P>(heap, account, format, tight, Profile::Active)
+}
+
+/// Keep one deliberate declaration change per counterexample.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Profile {
+    /// Original bracket.
+    Active,
+    /// Unsettled second terminal.
+    Partial,
+    /// Foreign output dimension.
+    Voltage,
+    /// Duplicate output graph occupations.
+    Repeated,
+}
+
+/// Supply a checked declaration even when the member must reject its interpretation.
+fn profile<P: Scalar + 'static>(
+    heap: &mut Heap,
+    account: &mut ExecutionAccount,
+    format: GeneralScalarFormat,
+    tight: bool,
+    profile: Profile,
+) -> TestResult<GeneralNativeRequest> {
+    let mut uses = Vec::new();
+    let question = physical::snapshot(
+        |index, symbol, entry| {
+            let tile = publish::<P>(heap, account, format, symbol, entry)?;
+            assert_eq!(uses.len(), index);
+            let identity = tile.channel_identity(0)?;
+            uses.push(GeneralInputUse::General(tile.into_pin()));
+            Ok(identity)
+        },
+        tight,
+    )?;
+    let question_count = uses.len();
+    let mut questions = vec![question];
+    if profile == Profile::Partial {
+        questions.push(physical::checked_snapshot(
+            |ordinal, symbol, entry| {
+                assert_eq!(uses.len(), ordinal);
+                let tile = publish::<P>(heap, account, format, symbol, entry)?;
+                let identity = tile.channel_identity(0)?;
+                uses.push(GeneralInputUse::General(tile.into_pin()));
+                Ok(identity)
+            },
+            false,
+            true,
+            question_count,
+            |_| Ok(()),
+        )?);
+    }
+    let parents = uses.len();
+    let mut channels = Vec::new();
+    let mut errors = Vec::new();
+    let descriptor = if profile == Profile::Voltage {
+        nrz_bindings::LcQuantity::VoltageAmplitude
+    } else {
+        nrz_bindings::LcQuantity::NaturalTime
+    }
+    .descriptor()?;
+    let first = BindingSymbols::declare(&descriptor, [3, 1], [true, true], &mut owner_budget()?)?;
+    for channel in 0..2 {
+        let next =
+            BindingSymbols::declare(&descriptor, [3, 1], [true, true], &mut owner_budget()?)?;
+        let pair = if channel == 0 || profile == Profile::Repeated {
+            &first
+        } else {
+            &next
+        };
+        channels.push(ManagedChannel::new(
+            ManagedSymbol::Quantity(pair.value().clone()),
+            ManagedRole::Value,
+            vec![vec![]; 3],
+        ));
+        errors.push(ManagedChannel::new(
+            ManagedSymbol::Quantity(pair.error().ok_or("companion")?.clone()),
+            ManagedRole::NumericalError,
+            (0..3)
+                .map(|entry| vec![ManagedTarget::Local { channel, entry }])
+                .collect(),
+        ));
+    }
+    channels.extend(errors);
+    Ok(
+        native(heap, account, channels, format, uses, vec![true; 12])?.with_isolation(
+            SinusoidIsolationApplicationRequest::new(
+                questions,
+                3,
+                format,
+                IsolationAncestryAllowance {
+                    nodes: parents,
+                    edges: 0,
+                },
+            ),
+        ),
+    )
+}
+
+/// Repair and then retire a live parent while reading the original publication.
+fn replaced<P: Scalar + 'static>(format: GeneralScalarFormat) -> TestResult {
+    let mut heap = Heap::new(HeapLimits::default())?;
+    let mut account = ExecutionAccount::new(owner_budget()?)?;
+    let mut originals = Vec::new();
+    let heap_cell = std::cell::RefCell::new((&mut heap, &mut account));
+    let mut swapped = false;
+    let refused = physical::checked_snapshot(
+        |_, symbol, entry| {
+            let (store, ledger) = &mut *heap_cell.borrow_mut();
+            let tile = publish::<P>(store, ledger, format, symbol, entry)?;
+            let id = tile.channel_identity(0)?;
+            originals.push(tile.into_pin());
+            Ok(id)
+        },
+        false,
+        false,
+        0,
+        |sources| {
+            let first = &mut sources[0];
+            let (store, ledger) = &mut *heap_cell.borrow_mut();
+            let replacement =
+                publish::<P>(store, ledger, format, first.symbol.clone(), first.entry)?;
+            let fresh = replacement.channel_identity(0)?;
+            assert_eq!(fresh[4], first.publication[4]);
+            assert_ne!(fresh[3], first.publication[3]);
+            assert_ne!(fresh[0], first.publication[0]);
+            first.publication = fresh;
+            swapped = true;
+            Ok(())
+        },
+    );
+    assert!(swapped && refused.is_err());
+    assert!(!originals.is_empty());
+    Ok(())
+}
+
+/// Repair a premature handback, then compare views across retirement.
+fn historical<P: Scalar + 'static>(format: GeneralScalarFormat) -> TestResult {
+    let mut heap = Heap::new(HeapLimits::default())?;
+    let mut account = ExecutionAccount::new(owner_budget()?)?;
+    let context = ArithmeticContext::new()?;
+    for tight in [false, true] {
+        let mut request = snapshot::<P>(&mut heap, &mut account, format, tight)?;
+        let GeneralInputUse::General(first) = &request.external[0] else {
+            return Err("source".into());
+        };
+        let funded = heap.retain_general_pin(first, &mut account)?;
+        let inventory = request.isolation[0].inventory()?;
+        let backing = request.isolation[0].queries[0].retained_payload_bytes();
+        assert_eq!(
+            inventory.bundle_bytes,
+            size_of::<RetainedPayload>()
+                + 16
+                + size_of::<IsolationRetained::<P>>()
+                + 24
+                + 3 * 32
+                + usize::try_from(backing)?
+        );
+        let source = &request.isolation[0].queries[0].sources()[0];
+        let replacement = publish::<P>(
+            &mut heap,
+            &mut account,
+            format,
+            source.symbol.clone(),
+            source.entry,
+        )?;
+        assert_eq!(replacement.channel_version(0)?, source.publication[4]);
+        let old = std::mem::replace(
+            &mut request.external[0],
+            GeneralInputUse::General(replacement.into_pin()),
+        );
+        let GeneralLoanRequest::Refused(LoanError::TargetMismatch, mut request) =
+            heap.request_general_loan(request, &mut account)
+        else {
+            return Err("fresh occupation".into());
+        };
+        request.external[0] = old;
+        request.external.swap(0, 1);
+        let GeneralLoanRequest::Refused(LoanError::TargetMismatch, mut request) =
+            heap.request_general_loan(request, &mut account)
+        else {
+            return Err("swapped pins".into());
+        };
+        request.external.swap(0, 1);
+        let GeneralLoanRequest::Granted(loan) = heap.request_general_loan(request, &mut account)
+        else {
+            return Err("admission".into());
+        };
+        let (debits, _, _, bytes) = loan.sincos_debit(&heap)?;
+        assert_eq!(debits, 41);
+        let (_, _, _, core) =
+            loan.member_debit(&heap, crate::loan::registry::GeneralHeaderDebit::Core)?;
+        assert_eq!(core, 616 + 16);
+        assert_eq!(
+            bytes,
+            inventory.bundle_bytes + size_of::<super::super::registry::GeneralBundleOwner>() + 16
+        );
+
+        let GeneralHandbackOutcome::Repair(LoanError::CoverageMismatch, mut loan) =
+            heap.handback_general_loan(loan, &mut account)
+        else {
+            return Err("premature publication".into());
+        };
+        loan.export_isolation(&context, &mut account)?;
+        let GeneralHandbackOutcome::Published(tile) =
+            heap.handback_general_loan(loan, &mut account)
+        else {
+            return Err("publication".into());
+        };
+        let historical = tile.into_pin();
+        let checked = historical.historical_reader(&mut account)?;
+        let reader = checked.isolation()?;
+        let (proof, conclusion) = reader.outcome(0).ok_or("missing proof")?;
+        assert_eq!(conclusion.complete, proof.certificate().complete);
+        assert_eq!(reader.status(0).ok_or("lost slot")?.numerical, !tight);
+        let event = reader.event::<P>(0, &mut account)?;
+        if let Some([l, u, ..]) = event {
+            assert!(!tight);
+            let root = 1.0 + std::f64::consts::FRAC_PI_4;
+            assert!(l.to_f64() <= root && u.to_f64() >= root);
+        } else {
+            assert!(tight);
+        }
+
+        heap.supersede_horizon_source(&funded, &mut account)?;
+        let past = historical.historical_reader(&mut account)?;
+        assert_eq!(past.isolation()?.event::<P>(0, &mut account)?, event);
+    }
+    Ok(())
+}
+
+/// Stale receipt repair still owns all prepaid cancellation fuel.
+fn stale<P: Scalar + 'static>(format: GeneralScalarFormat) -> TestResult {
+    let mut heap = Heap::new(HeapLimits::default())?;
+    let mut account = ExecutionAccount::new(owner_budget()?)?;
+    let context = ArithmeticContext::new()?;
+    let request = snapshot::<P>(&mut heap, &mut account, format, false)?;
+    let GeneralInputUse::General(first) = &request.external[0] else {
+        return Err("source".into());
+    };
+    let funded = heap.retain_general_pin(first, &mut account)?;
+    let GeneralLoanRequest::Granted(mut loan) = heap.request_general_loan(request, &mut account)
+    else {
+        return Err("second admission".into());
+    };
+    loan.export_isolation(&context, &mut account)?;
+    heap.supersede_horizon_source(&funded, &mut account)?;
+    let GeneralHandbackOutcome::Repair(LoanError::StaleOccupation, loan) =
+        heap.handback_general_loan(loan, &mut account)
+    else {
+        return Err("retired source".into());
+    };
+    let remaining = account.limits().work - account.usage().work;
+    account.ledger.work(remaining, super::super::AT)?;
+    let before = account.usage().work;
+    assert!(matches!(
+        heap.cancel_general_loan(loan, &mut account),
+        crate::loan::GeneralCancelOutcome::Cancelled(_)
+    ));
+    assert_eq!(before, account.usage().work);
+    Ok(())
+}
+
+/// ´test:unit:isolation-live-cover´
+#[test]
+fn isolation_live_cover() -> TestResult {
+    replaced::<f32>(GeneralScalarFormat::Binary32)?;
+    replaced::<f64>(GeneralScalarFormat::Binary64)?;
+    stale::<f32>(GeneralScalarFormat::Binary32)?;
+    stale::<f64>(GeneralScalarFormat::Binary64)?;
+    historical::<f32>(GeneralScalarFormat::Binary32)?;
+    historical::<f64>(GeneralScalarFormat::Binary64)
+}
+
+/// ´test:unit:isolation-directed-export´
+#[test]
+fn isolation_directed_export() -> Result<(), Box<dyn std::error::Error>> {
+    for upper in [false, true] {
+        for owned in [false, true] {
+            let mut endpoint = IsolationStatus {
+                numerical: true,
+                kind: IsolationKind::Endpoint(upper, owned, Disposition::Emit),
+                ..EMPTY
+            };
+            assert_eq!(endpoint.emits(), owned);
+            endpoint.numerical = false;
+            assert!(!endpoint.emits());
+            endpoint.kind = IsolationKind::Endpoint(upper, owned, Disposition::Excluded);
+            endpoint.numerical = true;
+            assert!(!endpoint.emits());
+        }
+    }
+    directions::<f32>()?;
+    directions::<f64>()
+}
+
+/// Independent mask boundaries and exact owner payload for two parent words.
+/// ´test:unit:isolation-parent-boundaries´
+#[test]
+fn isolation_parent_boundaries() -> Result<(), LoanError> {
+    for (parents, words) in [(1, 1), (64, 1), (65, 2), (129, 3)] {
+        let slots = parents * 3;
+        let inventory =
+            SinusoidIsolationApplicationRequest::snapshot_inventory(parents, slots, parents)?;
+        assert_eq!(inventory.core_bytes, 16 * words);
+        assert_eq!(inventory.initialization, 2 * words + parents + slots);
+        assert_eq!(inventory.elements, 0);
+        assert_eq!(
+            inventory.bundle_bytes,
+            size_of::<RetainedPayload>()
+                + 16
+                + size_of::<IsolationRetained<f32>>()
+                + parents * (size_of::<OwnedSinusoidIsolation>() + 24)
+                + slots * 32
+        );
+        assert_eq!(super::super::registry::GeneralHeaderDebit::total(4)?, 41);
+    }
+    assert!(SinusoidIsolationApplicationRequest::snapshot_inventory(1, usize::MAX, 1).is_err());
+    Ok(())
+}
+
+/// Fresh descriptor and mask generations can match on different occupations.
+/// ´test:unit:isolation-ordered-occupations´
+#[test]
+fn isolation_ordered_occupations() {
+    let sealed = [19, 3, 1, 5, 1];
+    assert!(matches_source(1, sealed, 1, sealed));
+    assert!(!matches_source(0, sealed, 1, sealed));
+    for changed in [
+        [20, 3, 1, 5, 1],
+        [19, 4, 1, 5, 1],
+        [19, 3, 2, 5, 1],
+        [19, 3, 1, 6, 1],
+        [19, 3, 1, 5, 2],
+    ] {
+        assert!(!matches_source(1, changed, 1, sealed));
+    }
+}
+
+/// The smallest binary64 subnormal needs four full exponent chunks and a remainder.
+/// ´test:unit:isolation-smallest-face´
+#[test]
+fn isolation_smallest_face() -> Result<(), Box<dyn std::error::Error>> {
+    let mut budget = nrz_bindings::Budget::new(nrz_bindings::Limits::default())?;
+    let lifted = export::exact(nrz_scalar::Finite::new(f64::from_bits(1))?, &mut budget)?;
+    let mut recovered = lifted;
+    let two = nrz_bindings::Rational::from_ratio(2, 1, &mut budget)?;
+    for shift in [200, 200, 200, 200, 200, 74] {
+        recovered = recovered.mul(&two.pow(shift, &mut budget)?, &mut budget)?;
+    }
+    assert_eq!(recovered, nrz_bindings::Rational::one());
+    Ok(())
+}
+
+/// Price a fresh graph for each point so a successful consumption never funds a retry.
+fn admit_limit<P: Scalar + 'static>(
+    format: GeneralScalarFormat,
+    limits: Limits,
+) -> TestResult<(u64, bool)> {
+    let mut heap = Heap::new(HeapLimits::default())?;
+    let mut account = ExecutionAccount::new(Budget::new(limits)?)?;
+    let request = snapshot::<P>(&mut heap, &mut account, format, false)?;
+    let granted = match heap.request_general_loan(request, &mut account) {
+        GeneralLoanRequest::Granted(loan) => {
+            let used = account.usage().work;
+            assert!(matches!(
+                heap.cancel_general_loan(loan, &mut account),
+                crate::loan::GeneralCancelOutcome::Cancelled(_)
+            ));
+            assert_eq!(account.usage().work, used);
+            true
+        }
+        GeneralLoanRequest::Refused(LoanError::Budget(_), _) => false,
+        GeneralLoanRequest::Refused(reason, _) => return Err(reason.into()),
+    };
+    Ok((account.usage().work, granted))
+}
+
+/// Admit exactly on the ledger frontier and refuse the immediately preceding point.
+fn ceilings<P: Scalar + 'static>(format: GeneralScalarFormat) -> TestResult {
+    let generous = Limits {
+        work: 100_000_000,
+        ..Limits::default()
+    };
+    let (work, ok) = admit_limit::<P>(format, generous.clone())?;
+    assert!(ok);
+    let mut limits = Limits { work, ..generous };
+    assert_eq!(admit_limit::<P>(format, limits.clone())?, (work, true));
+    limits.work -= 1;
+    assert!(!admit_limit::<P>(format, limits.clone())?.1);
+    limits.work = work;
+    for (index, ceiling) in [limits.output_bytes, limits.staged_payload_bytes]
+        .into_iter()
+        .enumerate()
+    {
+        let mut low = 0;
+        let mut high = ceiling;
+        let probe = |limit| {
+            let mut attempt = limits.clone();
+            if index == 0 {
+                attempt.output_bytes = limit;
+            } else {
+                attempt.staged_payload_bytes = limit;
+            }
+            admit_limit::<P>(format, attempt).is_ok_and(|(_, success)| success)
+        };
+        while high - low > 1 {
+            let mid = low + (high - low) / 2;
+            if probe(mid) {
+                high = mid;
+            } else {
+                low = mid;
+            }
+        }
+        assert!(probe(high));
+        assert!(!probe(high - 1));
+    }
+    Ok(())
+}
+
+/// ´test:unit:isolation-funded-limits´
+#[test]
+fn isolation_funded_limits() -> TestResult {
+    ceilings::<f32>(GeneralScalarFormat::Binary32)?;
+    ceilings::<f64>(GeneralScalarFormat::Binary64)
+}
+
+/// Reject nonphysical targets and retain a later unresolved original.
+fn partition<P: Scalar + 'static>(format: GeneralScalarFormat) -> TestResult {
+    let mut heap = Heap::new(HeapLimits::default())?;
+    let mut account = ExecutionAccount::new(owner_budget()?)?;
+    for invalid in [Profile::Voltage, Profile::Repeated] {
+        match profile::<P>(&mut heap, &mut account, format, false, invalid) {
+            Ok(request) => assert!(matches!(
+                heap.request_general_loan(request, &mut account),
+                GeneralLoanRequest::Refused(_, _)
+            )),
+            Err(error) if invalid == Profile::Repeated => assert!(
+                error.downcast_ref::<LoanError>().is_some()
+                    || error
+                        .downcast_ref::<nrz_bindings::AdmissionError>()
+                        .is_some()
+            ),
+            Err(error) => return Err(error),
+        }
+    }
+    let request = profile::<P>(&mut heap, &mut account, format, false, Profile::Partial)?;
+    let GeneralLoanRequest::Granted(mut loan) = heap.request_general_loan(request, &mut account)
+    else {
+        return Err("partial admission".into());
+    };
+    loan.export_isolation(&ArithmeticContext::new()?, &mut account)?;
+    let GeneralHandbackOutcome::Published(tile) = heap.handback_general_loan(loan, &mut account)
+    else {
+        return Err("partial publication".into());
+    };
+    let view = tile.reader(&heap, &mut account)?;
+    let exact = view.isolation()?;
+    assert!(exact.event::<P>(0, &mut account)?.is_some());
+    assert!(!exact.outcome(1).ok_or("lost parent")?.1.complete);
+    assert_eq!(
+        exact.status(1).ok_or("lost terminal")?.kind,
+        IsolationKind::Unresolved
+    );
+    assert_eq!(exact.event::<P>(1, &mut account)?, None);
+    assert_eq!(
+        exact.status(2).ok_or("lost spare")?.kind,
+        IsolationKind::Inactive
+    );
+    Ok(())
+}
+
+/// ´test:unit:isolation-partial-publication´
+#[test]
+fn isolation_partial_publication() -> TestResult {
+    partition::<f32>(GeneralScalarFormat::Binary32)?;
+    partition::<f64>(GeneralScalarFormat::Binary64)
+}

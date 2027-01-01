@@ -80,7 +80,10 @@ mod sinusoid_derivative;
 mod sinusoid_isolation;
 pub use nrz_cas::enclosure::sinusoid_derivative::Order as SinusoidOrder;
 pub use sinusoid_derivative::{CheckedSinusoidDerivative, SinusoidRequest};
-pub use sinusoid_isolation::{CheckedSinusoidIsolation, SinusoidIsolationRequest};
+pub use sinusoid_isolation::{
+    CheckedSinusoidIsolation, OwnedSinusoidIsolation, SinusoidIsolationRequest,
+    SinusoidIsolationSource,
+};
 pub mod readings;
 mod registry;
 #[expect(
@@ -198,3 +201,9 @@ pub use trig_lowering::{
 
 #[cfg(test)]
 mod tests;
+
+/// Checked exact time faces and terminal event classifications.
+pub use nrz_cas::enclosure::sinusoid_isolation::{
+    Disposition as IsolationDisposition, Face as IsolationFace, Leaf as IsolationLeaf,
+    Node as IsolationNode, Status as IsolationNodeStatus,
+};

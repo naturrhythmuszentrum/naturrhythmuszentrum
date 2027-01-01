@@ -382,3 +382,206 @@ fn validate_window(w: &Window, b: &mut Budget) -> Result<(), AdmissionError> {
     }
     Err(AdmissionError::ResourceLimit)
 }
+
+/// Ordered physical source and exact publication selected before authentication.
+#[derive(Debug)]
+pub struct SinusoidIsolationSource {
+    /// Original funded input ordinal.
+    pub use_ordinal: usize,
+    /// Original channel ordinal.
+    pub channel: usize,
+    /// Original graph symbol including its companion role.
+    pub symbol: crate::ManagedSymbol,
+    /// Original selected coordinate.
+    pub entry: usize,
+    /// Publication nonce, descriptor slot and generation, mask slot and generation.
+    pub publication: [u64; 5],
+}
+
+/// Sealed local forest retaining the physical authority independently of request borrows.
+#[derive(Debug)]
+pub struct OwnedSinusoidIsolation {
+    /// Physical graph owner with immutable original declaration rows.
+    _owner: Rc<crate::CheckedDeclarations>,
+    /// Complete original correspondence.
+    _authority: crate::LcWaveformDeclarationToken,
+    /// Ordered sum, slope, curvature and local receipt.
+    handles: [Handle; 4],
+    /// Original boxes in root order.
+    cells: Vec<Cell>,
+    /// Original question fields.
+    window: Window,
+    /// Event class and scope.
+    selection: (Predicate, Quantifier),
+    /// Maximum width and face error.
+    limits: [Rational; 2],
+    /// Authenticated terminal and split evidence.
+    forest: Certificate,
+    /// Ordered original versions carried by the claim.
+    versions: Vec<u64>,
+    /// Ordered original source expectations.
+    sources: Vec<SinusoidIsolationSource>,
+    /// Conservative resident allowance for the moved evidence.
+    retained: u64,
+}
+
+impl OwnedSinusoidIsolation {
+    /// Authenticate a moved certificate against independently supplied physical originals.
+    /// The moved cells are the original guards used during attachment.
+    /// # Errors
+    /// Refuses a substituted citation, box, ordered source or revision, and resource exhaustion.
+    pub fn attach(
+        request: SinusoidIsolationRequest<'_>,
+        cells: Vec<Cell>,
+        evidence: &Handle,
+        forest: Certificate,
+        sources: Vec<SinusoidIsolationSource>,
+        budget: &mut Budget,
+    ) -> Result<Self, AdmissionError> {
+        budget.work(1, AT)?;
+        if sources.len().checked_mul(5) != Some(request.versions.len()) || sources.is_empty() {
+            return Err(BAD);
+        }
+        let physical = SinusoidIsolationRequest {
+            cells: &cells,
+            ..request
+        };
+        let checked = CheckedSinusoidIsolation::attach(&physical, evidence, &forest, budget)?;
+        let original = physical.first;
+        let mut ordered = sources.iter().zip(physical.versions.as_chunks::<5>().0);
+        for binding in original.bindings {
+            budget.work(1, AT)?;
+            for symbol in [
+                Some(binding.symbols.value()),
+                binding.symbols.bound(),
+                binding.symbols.error(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                budget.work(1, AT)?;
+                let (source, version) = ordered.next().ok_or(BAD)?;
+                if source.symbol.node() != symbol.node()
+                    || source.entry != binding.selection
+                    || &source.publication != version
+                    || source.publication[0] == 0
+                {
+                    return Err(BAD);
+                }
+            }
+        }
+        if ordered.next().is_some() {
+            return Err(BAD);
+        }
+        budget.work(5, AT)?;
+        let handles = [
+            checked.expressions[0].clone(),
+            checked.expressions[1].clone(),
+            checked.expressions[2].clone(),
+            checked.evidence,
+        ];
+        let authority = original.token.share(budget)?;
+        let owner = Rc::clone(original.owner);
+        let wire = CheckedSinusoidIsolation::encode(&physical, &forest, budget)?;
+        drop(forest);
+        let (forest, measured) =
+            physical.run("retain", size_of::<Self>(), budget, |cas, q, b| {
+                Ok(cas.decode_sinusoid_isolation_measured(q, &wire, b)?)
+            })?;
+        let retained = measured
+            .saturating_add(size_of::<Self>() as u64)
+            .saturating_add(
+                (sources.capacity() as u64)
+                    .saturating_mul(size_of::<SinusoidIsolationSource>() as u64),
+            )
+            .saturating_add((cells.capacity() as u64).saturating_mul(size_of::<Cell>() as u64))
+            .saturating_add((physical.versions.len() as u64).saturating_mul(8));
+        budget.check(BudgetKind::OutputBytes, retained, AT)?;
+        budget.check(
+            BudgetKind::StagedPayloadBytes,
+            retained.saturating_add(wire.capacity() as u64),
+            AT,
+        )?;
+        budget.work(physical.versions.len() as u64, AT)?;
+        let mut versions = Vec::new();
+        versions
+            .try_reserve_exact(physical.versions.len())
+            .map_err(|_| AdmissionError::ResourceLimit)?;
+        versions.extend_from_slice(physical.versions);
+        let SinusoidIsolationRequest {
+            window,
+            predicate,
+            quantifier,
+            tau,
+            epsilon,
+            ..
+        } = physical;
+        Ok(Self {
+            _owner: owner,
+            _authority: authority,
+            handles,
+            cells,
+            window,
+            selection: (predicate, quantifier),
+            limits: [tau, epsilon],
+            forest,
+            versions,
+            sources,
+            retained,
+        })
+    }
+
+    /// Whole checked covering forest.
+    #[must_use]
+    pub const fn certificate(&self) -> &Certificate {
+        &self.forest
+    }
+
+    /// Original guards.
+    #[must_use]
+    pub fn cells(&self) -> &[Cell] {
+        &self.cells
+    }
+
+    /// Exact time region.
+    #[must_use]
+    pub const fn window(&self) -> &Window {
+        &self.window
+    }
+
+    /// Requested event class and scope.
+    #[must_use]
+    pub const fn selection(&self) -> (Predicate, Quantifier) {
+        self.selection
+    }
+
+    /// Maximum width and export precision in order.
+    #[must_use]
+    pub const fn limits(&self) -> &[Rational; 2] {
+        &self.limits
+    }
+
+    /// Original dependencies in evidence order.
+    #[must_use]
+    pub fn sources(&self) -> &[SinusoidIsolationSource] {
+        &self.sources
+    }
+
+    /// Original revisions.
+    #[must_use]
+    pub fn versions(&self) -> &[u64] {
+        &self.versions
+    }
+
+    /// Original ordered expressions and covering judgment.
+    #[must_use]
+    pub const fn handles(&self) -> &[Handle; 4] {
+        &self.handles
+    }
+
+    /// Evidence residence allowance including the inline record.
+    #[must_use]
+    pub const fn retained_payload_bytes(&self) -> u64 {
+        self.retained
+    }
+}

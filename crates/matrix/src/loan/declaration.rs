@@ -203,6 +203,8 @@ pub struct GeneralNativeRequest {
     pub(super) selections: Vec<ExternalPinSelection>,
     /// Optional closed masked member, inventoried by the same general admission.
     pub(super) sincos: Option<super::retained_sincos::payload::MemberRequest>,
+    /// Keep every supplied covering owner until exclusive admission succeeds.
+    pub(super) isolation: Vec<super::sinusoid_isolation::SinusoidIsolationApplicationRequest>,
     /// Original phase requests remain owned until native admission returns or installs them.
     pub(super) phase: Vec<super::retained_phase::PhaseApplicationRequest>,
 }
@@ -226,6 +228,7 @@ impl GeneralNativeRequest {
             selections,
             sincos: None,
             phase: Vec::new(),
+            isolation: Vec::new(),
         }
     }
 
@@ -242,6 +245,14 @@ impl GeneralNativeRequest {
         member: super::retained_sincos::payload::MemberRequest,
     ) -> Self {
         self.sincos = Some(member);
+        self
+    }
+
+    /// Move an exact covering member into the request. Admission returns the
+    /// entire request on mixed or duplicate membership.
+    #[must_use]
+    pub fn with_isolation(mut self, member: super::SinusoidIsolationApplicationRequest) -> Self {
+        self.isolation.push(member);
         self
     }
 

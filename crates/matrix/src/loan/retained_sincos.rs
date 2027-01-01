@@ -64,6 +64,9 @@ pub(in crate::loan) fn validate_named_point_publication(
         .try_borrow()
         .map_err(|_| LoanError::WrongLoan)?;
     match &*records {
+        payload::NativeRecords::Isolation32(_) | payload::NativeRecords::Isolation64(_) => {
+            return payload.law.require_empty();
+        }
         payload::NativeRecords::Entry32(tile) => {
             return validate_entry_publication(
                 tile, external, inventory, selected, account, budget,
@@ -124,6 +127,8 @@ pub(in crate::loan) fn validate_named_point_publication(
         payload::NativeRecords::Entry32(_)
         | payload::NativeRecords::Entry64(_)
         | payload::NativeRecords::Phase32(_)
+        | payload::NativeRecords::Isolation32(_)
+        | payload::NativeRecords::Isolation64(_)
         | payload::NativeRecords::Phase64(_) => false,
     };
     if !completed {

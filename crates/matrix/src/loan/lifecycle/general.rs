@@ -2,6 +2,8 @@
 //! Detached general channels keep one writable owner and independently typed native slabs.
 
 use super::publication::closure::{ExternalPinSelection, ForwardIncidence};
+use crate::loan::retained_sincos::payload::Detached;
+use crate::loan::sinusoid_isolation::{IsolationKind, IsolationRetained};
 use crate::{
     CellAxis, Extent, Heap,
     loan::{
@@ -63,7 +65,7 @@ pub struct OwnedGeneralLoan {
 }
 /// One original channel's separate mutable slab, flags, layout and prospective mask.
 #[derive(Debug)]
-pub(super) struct GeneralLoanChannel {
+pub(in crate::loan) struct GeneralLoanChannel {
     /// Exact descriptor, layout and mask occupations.
     pub(super) occupation: GeneralChannelOccupation,
     /// Original heap-scoped cell identity.
@@ -77,7 +79,7 @@ pub(super) struct GeneralLoanChannel {
     /// Private word owner becomes filled only after checked publication.
     pub(super) mask: Rc<MaskRecord>,
     /// Sole writable numerical and initialization owners.
-    pub(super) payload: LoanChannel,
+    pub(in crate::loan) payload: LoanChannel,
 }
 /// Destruction drops numerical and external use owners before the final liveness witness.
 #[derive(Debug)]
@@ -118,6 +120,75 @@ pub(in crate::loan) struct GeneralCore {
     pub(super) witness: Rc<GeneralLiveness>,
 }
 impl OwnedGeneralLoan {
+    /// Recheck live sources and every detached covering row before the general move.
+    fn validate_isolation(
+        &self,
+        heap: &Heap,
+        account: &mut ExecutionAccount,
+    ) -> Result<(), LoanError> {
+        use crate::loan::retained_sincos::payload::NativeRecords;
+        let Some(detached) = &self.sincos else {
+            return Ok(());
+        };
+        let payload = self.core.bundle.sincos.get().ok_or(LoanError::WrongLoan)?;
+        let records = payload
+            .records
+            .try_borrow()
+            .map_err(|_| LoanError::WrongLoan)?;
+        match &*records {
+            NativeRecords::Isolation32(rows) => rows.validate_publication(
+                &self.core.external,
+                &self.core.channels,
+                detached,
+                heap,
+                account,
+            )?,
+            NativeRecords::Isolation64(rows) => rows.validate_publication(
+                &self.core.external,
+                &self.core.channels,
+                detached,
+                heap,
+                account,
+            )?,
+            _ => return Ok(()),
+        }
+
+        Ok(())
+    }
+
+    /// Export the complete admitted covering forest in its admitted precision.
+    /// # Errors
+    /// Resource failures keep the checked attachment and spent prefix for retry.
+    pub fn export_isolation(
+        &mut self,
+        context: &ArithmeticContext,
+        account: &mut ExecutionAccount,
+    ) -> Result<(), LoanError> {
+        use crate::loan::retained_sincos::payload::NativeRecords;
+        account.authenticate(self.core.identity.account)?;
+        let payload = self.core.bundle.sincos.get().ok_or(LoanError::WrongLoan)?;
+        let mut records = payload
+            .records
+            .try_borrow_mut()
+            .map_err(|_| LoanError::WrongLoan)?;
+        let detached = self.sincos.as_mut().ok_or(LoanError::WrongLoan)?;
+        account
+            .ledger
+            .with_work_phase(
+                crate::loan::FAMILY,
+                "cover export",
+                |budget| match &mut *records {
+                    NativeRecords::Isolation32(rows) => {
+                        rows.render(&mut self.core.channels, detached, context, budget)
+                    }
+                    NativeRecords::Isolation64(rows) => {
+                        rows.render(&mut self.core.channels, detached, context, budget)
+                    }
+                    _ => Err(LoanError::WrongLoan),
+                },
+            )
+    }
+
     /// Evaluate the checked singleton published sine/cosine member in place.
     ///
     /// A refused numerical point records its cell outcome and leaves the owner
@@ -217,7 +288,10 @@ impl OwnedGeneralLoan {
                 NativeRecords::Entry32(_) | NativeRecords::Entry64(_) => {
                     return Err(LoanError::UnsupportedContract);
                 }
-                NativeRecords::Phase32(_) | NativeRecords::Phase64(_) => {
+                NativeRecords::Isolation32(_)
+                | NativeRecords::Isolation64(_)
+                | NativeRecords::Phase32(_)
+                | NativeRecords::Phase64(_) => {
                     return Err(LoanError::WrongLoan);
                 }
             };
@@ -990,7 +1064,9 @@ impl OwnedGeneralLoan {
         let outcomes = match &*records {
             NativeRecords::Entry32(tile) => &tile.native.outcomes,
             NativeRecords::Entry64(tile) => &tile.native.outcomes,
-            NativeRecords::Binary32(_)
+            NativeRecords::Isolation32(_)
+            | NativeRecords::Isolation64(_)
+            | NativeRecords::Binary32(_)
             | NativeRecords::Binary64(_)
             | NativeRecords::Phase32(_)
             | NativeRecords::Phase64(_) => return Ok(()),
@@ -1056,10 +1132,19 @@ impl OwnedGeneralLoan {
         &self,
         heap: &Heap,
     ) -> Result<(usize, Option<Format>, usize, usize), LoanError> {
-        use crate::loan::registry::{DebitOwner, GeneralHeaderDebit};
+        self.member_debit(heap, crate::loan::registry::GeneralHeaderDebit::Bundle)
+    }
 
+    /// Read either real side of the admitted cleanup inventory.
+    #[cfg(test)]
+    pub(in crate::loan) fn member_debit(
+        &self,
+        heap: &Heap,
+        header: crate::loan::registry::GeneralHeaderDebit,
+    ) -> Result<(usize, Option<Format>, usize, usize), LoanError> {
+        use crate::loan::registry::DebitOwner;
         let group = heap.loans.general_group(self.core.identity)?;
-        let index = GeneralHeaderDebit::Bundle.index(self.core.channels.len())?;
+        let index = header.index(self.core.channels.len())?;
         let (slot, key) = *group.debits.get(index).ok_or(LoanError::WrongLoan)?;
         let debit = heap
             .loans
@@ -1256,7 +1341,13 @@ impl Heap {
         loan: OwnedGeneralLoan,
         account: &mut ExecutionAccount,
     ) -> GeneralHandbackOutcome {
-        if let Err(error) = loan.validate_entry_cells(account) {
+        if let Err(error) = account.authenticate(loan.core.identity.account) {
+            return GeneralHandbackOutcome::Repair(error, loan);
+        }
+        if let Err(error) = loan
+            .validate_isolation(self, account)
+            .and_then(|()| loan.validate_entry_cells(account))
+        {
             return GeneralHandbackOutcome::Repair(error, loan);
         }
         super::publication::general::handback(self, loan, account)
@@ -1318,7 +1409,7 @@ fn store_named_point<P: Scalar + 'static>(
 }
 
 /// Store one already prepaid tile role at its checked cell and component.
-pub(super) fn store_entry_named_point<P: Scalar + 'static>(
+pub(in crate::loan) fn store_entry_named_point<P: Scalar + 'static>(
     channel: &mut GeneralLoanChannel,
     cell: usize,
     component: usize,
@@ -1341,7 +1432,7 @@ pub(super) fn store_entry_named_point<P: Scalar + 'static>(
 }
 
 /// Clear one failed tile cell's prospective mask across every output role.
-pub(super) fn clear_entry_cell(
+pub(in crate::loan) fn clear_entry_cell(
     channels: &mut [GeneralLoanChannel],
     cell: usize,
     components: usize,
@@ -1362,4 +1453,110 @@ pub(super) fn clear_entry_cell(
 #[test]
 fn loan_general_core_layout() {
     assert_eq!(size_of::<GeneralCore>(), 616);
+}
+impl<P: Scalar + 'static> IsolationRetained<P> {
+    /// Only the checked export path has write access to the four slabs.
+    fn render(
+        &mut self,
+        channels: &mut [GeneralLoanChannel],
+        detached: &mut Detached,
+        context: &ArithmeticContext,
+        budget: &mut nrz_bindings::Budget,
+    ) -> Result<(), LoanError> {
+        charge(budget, self.outcomes.len() + self.rows.len())?;
+        for (index, row) in self.rows.iter_mut().enumerate() {
+            if row.kind == IsolationKind::Inactive || row.numerical {
+                continue;
+            }
+            clear_entry_cell(channels, index, 1);
+            let question = &self.request.queries[row.query];
+            if let Some(values) =
+                crate::loan::sinusoid_isolation::export::faces::<P>(question, row, context, budget)?
+            {
+                charge(budget, 4)?;
+                for (channel, value) in channels.iter_mut().zip(values) {
+                    store_entry_named_point(channel, index, 0, value)?;
+                }
+                row.numerical = true;
+            }
+        }
+        detached.ready.copy_from_slice(&detached.demand);
+        Ok(())
+    }
+
+    /// Check the entire association and all completion bits before ownership moves.
+    fn validate_publication(
+        &self,
+        external: &[GeneralExternalUse],
+        channels: &[GeneralLoanChannel],
+        detached: &Detached,
+        heap: &Heap,
+        account: &mut ExecutionAccount,
+    ) -> Result<(), LoanError> {
+        let n = self.rows.len();
+        let c = self.outcomes.len();
+        let visits = n
+            .checked_add(n.div_ceil(64))
+            .and_then(|v| v.checked_mul(4))
+            .and_then(|v| v.checked_add(c))
+            .and_then(|v| v.checked_add(n))
+            .ok_or(LoanError::CountOverflow)?;
+        account.ledger.with_work_phase(
+            crate::loan::FAMILY,
+            "cover handback validation",
+            |ledger| charge(ledger, visits),
+        )?;
+        self.request.authenticate(
+            heap,
+            external.iter().map(|source| match source {
+                GeneralExternalUse::General(pin) => Ok(pin.as_ref()),
+                GeneralExternalUse::Fixed(_) => Err(LoanError::WrongLoan),
+            }),
+            account,
+        )?;
+        if c != self.request.queries.len()
+            || n != self.request.capacity
+            || channels.len() != 4
+            || detached.demand != detached.ready
+        {
+            return Err(LoanError::CoverageMismatch);
+        }
+        let mut start = 0;
+        for (query, (item, outcome)) in self.request.queries.iter().zip(&self.outcomes).enumerate()
+        {
+            let forest = item.certificate();
+            if !bit(&detached.ready, query)
+                || outcome.start != start
+                || outcome.complete != forest.complete
+                || outcome.count != forest.nodes.len()
+            {
+                return Err(LoanError::CoverageMismatch);
+            }
+            for (node, original) in forest.nodes.iter().enumerate() {
+                let row = self.rows[start + node];
+                let parameter = original
+                    .parent
+                    .map_or(node, |p| self.rows[start + p].parameter);
+                if row.query != query
+                    || row.node != node
+                    || row.parameter != parameter
+                    || row.kind != crate::loan::sinusoid_isolation::classify(original)
+                {
+                    return Err(LoanError::CoverageMismatch);
+                }
+            }
+            start += outcome.count;
+        }
+        for (cell, row) in self.rows.iter().enumerate() {
+            if (cell >= start && row.kind != IsolationKind::Inactive)
+                || (row.kind == IsolationKind::Inactive && row.numerical)
+                || channels
+                    .iter()
+                    .any(|channel| bit(&channel.payload.components, cell) != row.numerical)
+            {
+                return Err(LoanError::CoverageMismatch);
+            }
+        }
+        Ok(())
+    }
 }

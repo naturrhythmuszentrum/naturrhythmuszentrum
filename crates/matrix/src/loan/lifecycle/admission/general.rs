@@ -471,7 +471,9 @@ impl Plan {
             .and_then(|total| total.checked_add(1))
             .ok_or(LoanError::CountOverflow)?;
         let debit_count = GeneralHeaderDebit::total(channels)?;
-        let member = if let Some(sincos) = request.sincos.as_ref() {
+        let member = if let Some(cover) = request.isolation.first() {
+            Some(cover.inventory()?)
+        } else if let Some(sincos) = request.sincos.as_ref() {
             Some(sincos.inventory()?)
         } else {
             request
@@ -595,7 +597,7 @@ impl Plan {
             retained = add(retained, member.core_bytes)?;
             retained = add(retained, member.bundle_bytes)?;
             let index = request.sincos.as_ref().map_or_else(
-                || request.phase[0].format().index(),
+                || request.geometry[0].format.index(),
                 |requested| requested.format.index(),
             );
             elements[index] = add(elements[index], member.elements)?;
@@ -759,6 +761,13 @@ fn try_request(
 ) -> Result<Prepared, LoanError> {
     let borrowed = request.as_ref().ok_or(LoanError::WrongLoan)?;
     let counts = native_metadata(borrowed, account)?;
+    if let Some(cover) = borrowed.isolation.first() {
+        if borrowed.isolation.len() != 1 || borrowed.sincos.is_some() || !borrowed.phase.is_empty()
+        {
+            return Err(LoanError::WrongLoan);
+        }
+        cover.validate(borrowed, heap, account)?;
+    }
     if borrowed.phase.len() > 1 || (borrowed.sincos.is_some() && !borrowed.phase.is_empty()) {
         return Err(LoanError::WrongLoan);
     }
@@ -1385,7 +1394,10 @@ fn prepare(
                     NativeRecords::Entry32(_) | NativeRecords::Entry64(_) => {
                         return Err(LoanError::UnsupportedContract);
                     }
-                    NativeRecords::Phase32(_) | NativeRecords::Phase64(_) => {
+                    NativeRecords::Isolation32(_)
+                    | NativeRecords::Isolation64(_)
+                    | NativeRecords::Phase32(_)
+                    | NativeRecords::Phase64(_) => {
                         return Err(LoanError::WrongLoan);
                     }
                 };
@@ -1442,6 +1454,25 @@ fn prepare(
     } else {
         None
     };
+    let isolation =
+        if let (Some(member), Some(inventory)) = (request.isolation.first(), plan.member) {
+            crate::loan::charge(budget, inventory.initialization)?;
+            let mut detached = Detached::new(member.queries.len(), 0, member.format, &mut guard)?;
+            for index in 0..member.queries.len() {
+                detached.demand[index / 64] |= 1_u64 << (index % 64);
+            }
+            let outcomes = vector(member.queries.len())?;
+            guard.acquired(false)?;
+            let status = vector(member.capacity)?;
+            guard.acquired(false)?;
+            guard.acquired(false)?;
+            guard.acquired(false)?;
+            guard.acquired(false)?;
+            guard.acquired(false)?;
+            Some((detached, outcomes, status))
+        } else {
+            None
+        };
     let mut phase = if let (Some(member), Some(inventory)) = (request.phase.first(), plan.member) {
         crate::loan::charge(budget, inventory.initialization)?;
         let phase_plan = member.plan()?;
@@ -1510,6 +1541,7 @@ fn prepare(
                     .phase
                     .first()
                     .map(crate::loan::retained_phase::PhaseApplicationRequest::format)
+                    .or_else(|| request.isolation.first().map(|member| member.format))
             },
             |member| Some(member.format),
         ),
@@ -1855,6 +1887,27 @@ fn prepare(
     } else {
         sincos
     };
+    let sincos = request
+        .isolation
+        .into_iter()
+        .next()
+        .map_or(sincos, |member| {
+            let (detached, outcomes, status) = isolation.expect("checked cover preflight");
+            let records = member.install(outcomes, status);
+            let retained = Box::new(RetainedPayload {
+                plan: crate::loan::retained_sincos::stages::StagePlan::phase_shell(),
+                operation: None,
+                law: Box::new(crate::loan::retained_law::RetainedLawAttachment::empty()),
+                records: std::cell::RefCell::new(records),
+                mapped: Vec::new(),
+                dependencies: Vec::new(),
+            });
+            bundle
+                .sincos
+                .set(retained)
+                .expect("private member destination is empty");
+            Some(detached)
+        });
     external.extend(
         request
             .external

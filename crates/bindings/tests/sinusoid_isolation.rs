@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Physical sinusoid isolation over paired frozen requests.
 
+use nrz_bindings::readings::algebra as nrz_cas;
 use nrz_cas::syntax::{AtomicSort, Declaration as Symbol, Environment, Field, Sort};
 use std::rc::Rc;
 
@@ -15,11 +16,15 @@ use nrz_bindings::{
 };
 use nrz_cas::limits::Limits;
 
-#[path = "../src/testing/readings.rs"]
+#[path = "../../matrix/src/testing/readings.rs"]
 #[expect(
     dead_code,
     clippy::redundant_pub_crate,
     reason = "only the physical input subset is needed"
+)]
+#[allow(
+    clippy::duplicate_mod,
+    reason = "both public and heap fixtures use the same physical declarations"
 )]
 mod fixture;
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -774,4 +779,134 @@ fn sinusoid_physical_isolation() -> TestResult {
             Ok(())
         })
     })
+}
+
+#[allow(
+    clippy::redundant_pub_crate,
+    reason = "also consumed from an embedded fixture module"
+)]
+/// Share the same checked physical circuit with native owner controls.
+pub(crate) fn snapshot(
+    publish: impl FnMut(usize, ManagedSymbol, usize) -> TestResult<[u64; 5]>,
+    narrow: bool,
+) -> TestResult<OwnedSinusoidIsolation> {
+    checked_snapshot(publish, narrow, false, 0, |_| Ok(()))
+}
+
+/// An empty application schedule preserves the complete initial obligation.
+pub(crate) fn checked_snapshot(
+    mut publish: impl FnMut(usize, ManagedSymbol, usize) -> TestResult<[u64; 5]>,
+    narrow: bool,
+    pending: bool,
+    offset: usize,
+    substitute: impl FnOnce(&mut Vec<SinusoidIsolationSource>) -> TestResult,
+) -> TestResult<OwnedSinusoidIsolation> {
+    let ([x, y], environment) = circuit()?;
+    x.with_request(Order::First, |first| {
+        y.with_request(Order::Second, |second| {
+            let mut b = ledger(Limits {
+                work: 1_000_000_000,
+                condition_steps: 10_000_000,
+                replay_work: 1_000_000_000,
+                ..Limits::default()
+            })?;
+            let mut sources = Vec::new();
+            let mut versions = Vec::new();
+            for row in first.bindings {
+                for symbol in [
+                    Some(row.symbols.value()),
+                    row.symbols.bound(),
+                    row.symbols.error(),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    let symbol = ManagedSymbol::Quantity(symbol.clone());
+                    let use_ordinal = offset + sources.len();
+                    let publication = publish(use_ordinal, symbol.clone(), row.selection)?;
+                    versions.extend_from_slice(&publication);
+                    sources.push(SinusoidIsolationSource {
+                        use_ordinal,
+                        channel: 0,
+                        symbol,
+                        entry: row.selection,
+                        publication,
+                    });
+                }
+            }
+            let cells = boxes(first);
+            let mut q = question(first, second, &cells);
+            q.versions = &versions;
+            q.window.lower.a = Rational::parse("3/2", &mut b)?;
+            q.window.upper.a = Rational::parse("15/8", &mut b)?;
+            q.window.owned = [true, true];
+            if narrow {
+                q.window.upper.a = Rational::parse("187/100", &mut b)?;
+                q.epsilon = Rational::from_ratio(1, 2, &mut b)?.pow(120, &mut b)?;
+            }
+            let mut proposal = plan(first, second, environment, &mut b)?;
+            let tail = Rational::parse("1/1000000", &mut b)?;
+            proposal.nodes = 3;
+            proposal.depth = 1;
+            proposal.attempts = 1;
+            proposal.evidence = 3;
+            proposal.schedule.push(SincosTaylorClaim {
+                degree: 4,
+                radius: Rational::parse("9/10", &mut b)?,
+                sine_tail: tail.clone(),
+                cosine_tail: tail,
+            });
+            if pending {
+                proposal.schedule.clear();
+                proposal.attempts = 0;
+                proposal.depth = 0;
+                proposal.nodes = 1;
+            }
+            let forest = Isolation::propose(&q, proposal, &mut b)?.certificate;
+            let bytes = Isolation::encode(&q, &forest, &mut b)?;
+            let checked = Isolation::replay(&q, &bytes, &mut b)?;
+            let handle = checked.evidence().clone();
+            let moved = SinusoidIsolationRequest {
+                cells: &[],
+                window: q.window,
+                tau: q.tau,
+                epsilon: q.epsilon,
+                versions: &versions,
+                ..question(first, second, &[])
+            };
+            substitute(&mut sources)?;
+            Ok(OwnedSinusoidIsolation::attach(
+                moved, cells, &handle, forest, sources, &mut b,
+            )?)
+        })
+    })
+}
+
+/// Independent live publication words seal before the request borrows expire.
+/// ´test:integration:sinusoid-owned-publications´
+#[test]
+fn sinusoid_owned_publications() -> TestResult {
+    let result = snapshot(|i, _, _| Ok([u64::try_from(i)? + 1, 1, 1, 2, 1]), false)?;
+    for index in 0..7 {
+        let refused = checked_snapshot(
+            |i, _, _| Ok([u64::try_from(i)? + 1, 1, 1, 2, 1]),
+            false,
+            false,
+            0,
+            |sources| {
+                match index {
+                    5 => sources.swap(0, 1),
+                    6 => {
+                        sources.pop();
+                    }
+                    word => sources[0].publication[word] += 1,
+                }
+                Ok(())
+            },
+        );
+        assert!(refused.is_err());
+    }
+    assert_eq!(result.versions().len(), result.sources().len() * 5);
+    assert!(result.certificate().complete);
+    Ok(())
 }

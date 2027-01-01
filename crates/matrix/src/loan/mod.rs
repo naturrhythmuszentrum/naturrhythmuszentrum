@@ -11,6 +11,11 @@ mod error;
 #[cfg(test)]
 pub(crate) mod fault;
 pub(crate) mod graph;
+mod sinusoid_isolation;
+pub use sinusoid_isolation::{
+    IsolationAncestryAllowance, IsolationKind, IsolationOutcome, IsolationReader, IsolationStatus,
+    SinusoidIsolationApplicationRequest,
+};
 mod horizon_union;
 mod inventory;
 pub use horizon_union::{

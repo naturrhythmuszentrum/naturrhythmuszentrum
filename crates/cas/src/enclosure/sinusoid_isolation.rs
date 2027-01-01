@@ -253,6 +253,20 @@ impl Cas {
         })
     }
 
+    /// Decode with the live forest storage counted by the canonical reader.
+    /// # Errors
+    /// Refuses malformed frames, substituted questions and exhausted limits.
+    pub fn decode_sinusoid_isolation_measured(
+        &self,
+        q: &Question<'_>,
+        bytes: &[u8],
+        budget: &mut Budget,
+    ) -> Result<(Certificate, u64), Fault> {
+        budget.with_work_phase("sinusoid isolation", "decode", |b| {
+            decode::read(self, q, bytes, b)
+        })
+    }
+
     /// Encode a supplied proposal for independent expected replay.
     /// # Errors
     /// Refuses foreign syntax and resource exhaustion.

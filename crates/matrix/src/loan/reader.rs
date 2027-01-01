@@ -1325,3 +1325,63 @@ fn pin_plan(heap: &Heap, budget: &mut nrz_bindings::Budget) -> Result<PinPlan, L
         allocations,
     })
 }
+
+impl GeneralBundlePin {
+    /// Immutable publication and descriptor/mask occupations in original order.
+    /// # Errors
+    /// Refuses a foreign use or missing channel.
+    pub fn channel_identity(&self, channel: usize) -> Result<[u64; 5], LoanError> {
+        self.checked_reader()?;
+        self.record.channel_identity(channel)
+    }
+
+    /// Original filled mask generation, scoped by the full channel identity.
+    /// # Errors
+    /// Refuses a substituted pin or missing channel.
+    pub fn channel_version(&self, channel: usize) -> Result<u64, LoanError> {
+        Ok(self.channel_identity(channel)?[4])
+    }
+}
+
+impl super::registry::GeneralUseRecord {
+    /// Identify the original occupation even after retirement.
+    pub(super) fn channel_identity(&self, channel: usize) -> Result<[u64; 5], LoanError> {
+        let bundle = self.bundle.payload.get().ok_or(LoanError::WrongLoan)?;
+        let occupation = bundle
+            .channels
+            .get(channel)
+            .ok_or(LoanError::TargetMismatch)?
+            .occupation;
+        Ok([
+            self.group.nonce,
+            u64::try_from(occupation.channel.slot).map_err(|_| LoanError::CountOverflow)?,
+            occupation.channel.generation,
+            u64::try_from(occupation.mask.key.slot).map_err(|_| LoanError::CountOverflow)?,
+            occupation.mask.key.generation,
+        ])
+    }
+}
+
+impl GeneralPublishedTile {
+    /// Return the immutable source occupation for an original channel.
+    /// # Errors
+    /// Refuses a missing channel or invalid publication.
+    pub fn channel_identity(&self, channel: usize) -> Result<[u64; 5], LoanError> {
+        self.pin.channel_identity(channel)
+    }
+
+    /// Return the original mask generation.
+    /// # Errors
+    /// Refuses a missing channel or invalid publication.
+    pub fn channel_version(&self, channel: usize) -> Result<u64, LoanError> {
+        self.pin.channel_version(channel)
+    }
+}
+impl GeneralTileReader<'_> {
+    /// Borrow original exact associations from this qualified use.
+    /// # Errors
+    /// Refuses another publication family.
+    pub fn isolation(&self) -> Result<super::IsolationReader<'_>, LoanError> {
+        super::IsolationReader::new(&self.record.bundle, self.account)
+    }
+}

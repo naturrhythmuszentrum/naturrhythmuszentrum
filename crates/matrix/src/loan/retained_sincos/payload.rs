@@ -431,6 +431,10 @@ pub(in crate::loan) struct Retained<P: Scalar> {
 /// The format is sealed beside the retained native record array.
 #[derive(Debug)]
 pub(in crate::loan) enum NativeRecords {
+    /// Frozen binary32 cover.
+    Isolation32(Box<crate::loan::sinusoid_isolation::IsolationRetained<f32>>),
+    /// Frozen binary64 cover.
+    Isolation64(Box<crate::loan::sinusoid_isolation::IsolationRetained<f64>>),
     /// Binary32 sidecars.
     Binary32(Retained<f32>),
     /// Binary64 sidecars.
