@@ -128,6 +128,15 @@ impl<'a, 'b> Reader<'a, 'b> {
         )
     }
 
+    /// Prepay records after the caller has consumed the count.
+    pub(crate) fn admit_records<T>(&mut self, count: usize) -> Result<(), Fault> {
+        let overflow = || Fault::capacity(BudgetKind::StagedPayloadBytes, AT);
+        let count = u64::try_from(count).map_err(|_| overflow())?;
+        let width = std::mem::size_of::<T>() as u64;
+        let bytes = count.checked_mul(width).ok_or_else(overflow)?;
+        self.admit(bytes, count)
+    }
+
     /// Admit one completed record before boxing it on the shared ledger.
     pub(crate) fn record<T>(&mut self) -> Result<(), Fault> {
         self.admit(std::mem::size_of::<T>() as u64, 1)
@@ -591,6 +600,37 @@ mod tests {
 
         let staged = BudgetKind::StagedPayloadBytes;
         let overflow = Fault::capacity(staged, AT).kind;
+        empty.admit_records::<u16>(0)?;
+        assert_eq!(empty.allocated, 0);
+        assert_eq!(empty.budget.usage().work, 4);
+        assert_eq!(
+            empty
+                .admit_records::<u16>(usize::MAX)
+                .expect_err("product")
+                .kind,
+            overflow
+        );
+        empty.allocated = u64::MAX;
+        assert_eq!(
+            empty.admit_records::<u16>(1).expect_err("sum").kind,
+            overflow
+        );
+        assert_eq!(empty.budget.usage().work, 4);
+        for (bytes, work, expected) in [
+            (3, 1, Fault::exhausted(staged, 3, 4, AT).kind),
+            (4, 1, Fault::exhausted(BudgetKind::Work, 1, 2, AT).kind),
+        ] {
+            let mut budget = Budget::new(Limits {
+                staged_payload_bytes: bytes,
+                work,
+                ..Limits::blind_cubic()
+            })?;
+            let mut reader = Reader::new(&[], &mut budget)?;
+            let result = reader.admit_records::<u16>(2);
+            assert_eq!(result.expect_err("declared records").kind, expected);
+            assert_eq!(reader.allocated, 4);
+            assert_eq!(reader.budget.usage().work, 0);
+        }
         let refusal = |budget| Fault::exhausted(budget, 1, 2, AT).kind;
         for (minimum, width, prior, expected) in [
             (u64::MAX, 1, 0, invalid().kind),

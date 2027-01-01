@@ -466,19 +466,7 @@ fn lc_future_ray_plain() -> TestResult {
             assert_eq!(*value, PiAffine::rational(q(expected, &mut wide()?)?));
         }
     }
-    assert_eq!(proposal.copy_charged(&mut wide()?)?, *proposal);
-    let copy_bytes = wire::encode(&[], proposal, &mut wide()?)?.len() as u64;
-    let short_copy = Limits {
-        output_bytes: copy_bytes - 1,
-        ..Limits::blind_cubic()
-    };
-    let fault = proposal
-        .copy_charged(&mut Budget::new(short_copy)?)
-        .expect_err("copy output limit");
-    assert!(
-        matches!(fault.kind, FaultKind::Exhausted { budget: crate::budget::BudgetKind::OutputBytes, limit, needed, .. } if limit == copy_bytes - 1 && needed == copy_bytes)
-    );
-    assert_eq!(fault.location, AT);
+    copy_admission(proposal)?;
     let cert = receipt.certificate(&cas, &mut wide()?)?;
     let replay = cas.check_lc_future_ray(&request, &cert, &mut wide()?)?;
     assert_eq!(replay.proposal(&cas, &mut wide()?)?, proposal);
@@ -528,6 +516,94 @@ fn lc_future_ray_plain() -> TestResult {
     assert_eq!(fault.location, AT);
     Ok(())
 }
+
+fn copy_admission(proposal: &FutureRayProposal) -> TestResult {
+    assert_eq!(proposal.copy_charged(&mut wide()?)?, *proposal);
+    let copy_bytes = wire::encode(&[], proposal, &mut wide()?)?.len() as u64;
+    let exact_copy = Limits {
+        output_bytes: copy_bytes,
+        staged_payload_bytes: 3_632,
+        ..Limits::blind_cubic()
+    };
+    assert_eq!(
+        proposal.copy_charged(&mut Budget::new(exact_copy.clone())?)?,
+        *proposal
+    );
+    let short_stage = Limits {
+        staged_payload_bytes: 3_631,
+        ..exact_copy
+    };
+    assert!(
+        proposal
+            .copy_charged(&mut Budget::new(short_stage)?)
+            .is_err()
+    );
+    let short_copy = Limits {
+        output_bytes: copy_bytes - 1,
+        ..Limits::blind_cubic()
+    };
+    let fault = proposal
+        .copy_charged(&mut Budget::new(short_copy)?)
+        .expect_err("copy output limit");
+    assert!(
+        matches!(fault.kind, FaultKind::Exhausted { budget: crate::budget::BudgetKind::OutputBytes, limit, needed, .. } if limit == copy_bytes - 1 && needed == copy_bytes)
+    );
+    assert_eq!(fault.location, AT);
+    Ok(())
+}
+
+fn proposal_admission(bytes: &[u8], scope: &[u8], proposal: &FutureRayProposal) -> TestResult {
+    use crate::testing::work_trace::{observed, without_observation};
+    let frame = 12 + scope.len();
+    let mut empty = bytes[..frame].to_vec();
+    empty.extend_from_slice(&[0; 20]);
+    assert_eq!(wire::decode(&empty, scope, &mut wide()?)?.vertices, []);
+    assert!(wire::decode(bytes, &[], &mut wide()?).is_err());
+    let run = |input: &[u8], limits| -> Result<_, Fault> {
+        let mut budget = Budget::new(limits)?;
+        let result = wire::decode(input, scope, &mut budget).map_err(|fault| fault.kind);
+        Ok((result, budget.usage().work))
+    };
+    let exact = Limits {
+        witness_bytes: bytes.len() as u64,
+        work: 9_214,
+        ..Limits::blind_cubic()
+    };
+    let plain = without_observation(|| run(bytes, exact.clone()))?;
+    let (seen, report) = observed(4096, || run(bytes, exact.clone()));
+    assert_eq!(seen?, plain);
+    assert!(report.complete);
+    assert_eq!(plain.0.as_ref(), Ok(proposal));
+    assert_eq!(plain.1, exact.work);
+    for limits in [
+        Limits {
+            witness_bytes: exact.witness_bytes - 1,
+            ..exact.clone()
+        },
+        Limits {
+            work: exact.work - 1,
+            ..exact
+        },
+    ] {
+        let refused = without_observation(|| run(bytes, limits.clone()))?;
+        assert!(refused.0.is_err());
+        let (seen, report) = observed(4096, || run(bytes, limits));
+        assert_eq!(seen?, refused);
+        assert!(report.complete);
+    }
+    for end in [frame - 1, frame + 4, frame + 13, bytes.len() - 1] {
+        let mut ledger = wide()?;
+        assert!(wire::decode(&bytes[..end], scope, &mut ledger).is_err());
+        let spent = ledger.usage().work;
+        if end >= frame + 4 {
+            assert!(spent >= frame as u64 + 8);
+        }
+        assert_eq!(wire::decode(bytes, scope, &mut ledger)?, *proposal);
+        assert_eq!(ledger.usage().work, spent + exact.work);
+    }
+    Ok(())
+}
+
 #[test]
 fn lc_future_ray_reference() -> TestResult {
     let mut cas = Cas::new(Limits::blind_cubic())?;
@@ -1154,6 +1230,7 @@ fn lc_future_ray_work_passes() -> TestResult {
     let encode_work = b.usage().work - source_work - proposal_work - verify_work - scope_work;
     assert_eq!(scope.len(), 806);
     assert_eq!(bytes.len(), 1_382);
+    proposal_admission(&bytes, &scope, &proposal)?;
     assert_eq!(input.branches.len(), 1);
     assert_eq!(points.iter().map(Vec::len).sum::<usize>(), 4);
     assert_eq!(points.iter().flatten().map(Vec::len).sum::<usize>(), 8);
@@ -1232,10 +1309,10 @@ fn lc_future_ray_work_passes() -> TestResult {
             receive_verify,
             receive_retain
         ],
-        [902, 12_694, 1_248_593, 80_611, 1_446]
+        [902, 9_214, 1_248_593, 80_611, 1_446]
     );
     assert_eq!(receive_retain, retain_work + bytes.len() as u64);
-    assert_eq!(replay, 1_344_246);
+    assert_eq!(replay, 1_340_766);
     let mut full_replay = wide()?;
     let certificate = actual.certificate(&cas, &mut wide()?)?;
     let _rechecked = cas.check_lc_future_ray(&input, &certificate, &mut full_replay)?;

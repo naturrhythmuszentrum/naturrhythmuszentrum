@@ -81,11 +81,7 @@ pub(super) fn decode_request(
     ) {
         return Err(claim::invalid());
     }
-    let cert_count = certificate_reader.count(
-        BudgetKind::MatrixEntries,
-        1,
-        size_of::<FutureRayBranch>() as u64,
-    )?;
+    let cert_count = certificate_reader.records::<FutureRayBranch>(BudgetKind::MatrixEntries, 1)?;
     if cert_count != originals.len() {
         return Err(claim::invalid());
     }
@@ -138,11 +134,7 @@ pub(crate) fn decode_original_scope(
     let mut original_reader = Reader::new(original, budget)?;
     let (form, reference, safe_reference, narrowed, epoch) =
         read_header(&mut original_reader, *b"NRZLFRQ1")?;
-    let count = original_reader.count(
-        BudgetKind::MatrixEntries,
-        1,
-        size_of::<FutureRayBranch>() as u64,
-    )?;
+    let count = original_reader.records::<FutureRayBranch>(BudgetKind::MatrixEntries, 1)?;
     let mut originals = Vec::new();
     originals
         .try_reserve_exact(count)
@@ -405,8 +397,7 @@ pub(super) fn decode(
         return Err(claim::invalid());
     }
     let vertex_count = reader.index()? as usize;
-    reader
-        .allocation(vertex_count.saturating_mul(std::mem::size_of::<FutureRayVertex>()) as u64)?;
+    reader.admit_records::<FutureRayVertex>(vertex_count)?;
     let mut vertices = Vec::new();
     vertices
         .try_reserve_exact(vertex_count)
@@ -429,8 +420,7 @@ pub(super) fn decode(
     let low = reader.index()?;
     let high = reader.index()?;
     let comparison_count = reader.index()? as usize;
-    reader
-        .allocation(comparison_count.saturating_mul(std::mem::size_of::<[PiAffine; 4]>()) as u64)?;
+    reader.admit_records::<[PiAffine; 4]>(comparison_count)?;
     let mut comparisons = Vec::new();
     comparisons
         .try_reserve_exact(comparison_count)
@@ -471,6 +461,19 @@ mod request_decode_tests {
         let certificates = scope(&request, &mut budget)?;
         let decoded = super::super::decode_request_scopes(&original, &certificates, &mut budget)?;
         assert_eq!(decoded, request);
+        let mut header = request.clone();
+        header.branches.clear();
+        let offset = scope(&header, &mut budget)?.len() - 4;
+        let mut mismatch = certificates.clone();
+        mismatch[offset] = 2;
+        assert!(decode_request(&original, &mismatch, &mut budget).is_err());
+        let mut malformed = original.clone();
+        malformed[offset + 4 + 16] = u8::MAX;
+        assert_eq!(
+            decode_request(&original, &certificates, &mut budget)?,
+            request
+        );
+        assert!(decode_request(&malformed, &certificates, &mut budget).is_err());
         let mut trailing = original.clone();
         trailing.push(0);
         assert!(

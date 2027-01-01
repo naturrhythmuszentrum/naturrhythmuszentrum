@@ -2833,7 +2833,7 @@ fn finite_union_boundaries() -> TestResult {
     );
     let staged = complete_byte_pin(BudgetKind::StagedPayloadBytes, finite_union_attempt)?;
     let output = complete_byte_pin(BudgetKind::OutputBytes, finite_union_attempt)?;
-    assert_eq!((work, staged, output), (32_628_419, 1_688_652, 553_874));
+    assert_eq!((work, staged, output), (32_615_923, 1_688_652, 553_874));
     Ok(())
 }
 
@@ -2861,7 +2861,7 @@ fn finite_union_lifting_boundaries() -> TestResult {
     );
     let staged = complete_byte_pin(BudgetKind::StagedPayloadBytes, finite_union_lifting_attempt)?;
     let output = complete_byte_pin(BudgetKind::OutputBytes, finite_union_lifting_attempt)?;
-    assert_eq!((work, staged, output), (32_688_732, 1_819_158, 718_800));
+    assert_eq!((work, staged, output), (32_676_236, 1_819_158, 718_800));
     Ok(())
 }
 
@@ -3350,9 +3350,9 @@ fn verdict_admission() -> TestResult {
             Ok((result, budget.usage().work))
         };
         let (work, output_bytes, staged_payload_bytes, operation) = match index {
-            0 => (43_137_788, 23_765, 2_016_913, "check union window"),
-            1 => (70_831_613, 23_765, 2_016_913, "check union growth ray"),
-            _ => (64_155_375, 32_630, 1_897_455, "check union relative period"),
+            0 => (43_121_812, 23_765, 2_016_913, "check union window"),
+            1 => (70_799_661, 23_765, 2_016_913, "check union growth ray"),
+            _ => (64_130_383, 32_630, 1_897_455, "check union relative period"),
         };
         let exact = Limits {
             work,
@@ -3836,19 +3836,19 @@ fn portable_admission() -> TestResult {
     assert_eq!(size_of::<nrz_bindings::LcJointPortableVerdict<'_>>(), 776);
     let pins = [
         [
-            (44_260_704, 690_291, 2_350_100),
+            (44_244_728, 690_291, 2_350_100),
             (151_726, 839_093, 151_626),
-            (72_112_031, 690_291, 2_350_100),
+            (72_080_079, 690_291, 2_350_100),
         ],
         [
-            (71_954_577, 690_307, 2_350_100),
+            (71_922_625, 690_307, 2_350_100),
             (151_734, 839_117, 151_634),
-            (99_805_904, 690_307, 2_350_100),
+            (99_757_976, 690_307, 2_350_100),
         ],
         [
-            (64_776_817, 481_557, 2_163_248),
+            (64_751_825, 481_557, 2_163_248),
             (88_762, 567_395, 88_662),
-            (94_098_579, 497_614, 2_163_248),
+            (94_061_091, 497_614, 2_163_248),
         ],
     ];
     for (index, request) in requests.into_iter().enumerate() {

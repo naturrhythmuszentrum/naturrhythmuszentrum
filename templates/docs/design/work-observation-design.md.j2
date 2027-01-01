@@ -2156,7 +2156,7 @@ The census covers nine files below crates/cas/src/enclosure/. It counts only `Re
 |`lc_affine_fibre/clock_phase/wire.rs`|48 `ClockPhaseObservation`, 68 `ClockPhaseSourceSlot` + `u64`, 247 `ClockPhaseVertex`, 275 `ClockPhaseEdge`|—|
 |`lc_affine_fibre/timing_clock_phase/wire.rs`|49 `Observation`, 71 `Slot` + `u64`, 246 `Vertex`, 275 `Edge`|—|
 
-The census excludes literal widths at lc_affine_fibre/wire.rs:283,300 and lc_future_union/wire.rs:461 and the supplied byte length at lc_joint/wire.rs:272. Inventory inspection at lc_future_union/wire.rs:447 reaches `union_root` in wire_decode.rs and then `decode_root_bindings` at :570. The baseline retained the byte tariff at lc_future_union/dependencies.rs:80 during (`step:nrz:backlog-work-future-union-wire-decode`). The inventory baseline includes that child debit. The later record charges appear in (`req:nrz:work-observation-cover-binding-evidence`) and (`req:nrz:work-observation-fibre-map-path-evidence`). The future-ray forecast follows in (`req:nrz:work-observation-future-ray-evidence`).
+The census excludes literal widths at lc_affine_fibre/wire.rs:283,300 and lc_future_union/wire.rs:461 and the supplied byte length at lc_joint/wire.rs:272. Inventory inspection at lc_future_union/wire.rs:447 reaches `union_root` in wire_decode.rs and then `decode_root_bindings` at :570. The baseline retained the byte tariff at lc_future_union/dependencies.rs:80 during (`step:nrz:backlog-work-future-union-wire-decode`). The inventory baseline includes that child debit. The later record charges appear in (`req:nrz:work-observation-cover-binding-evidence`) and (`req:nrz:work-observation-fibre-map-path-evidence`). The future-ray reconciliation follows in (`req:nrz:work-observation-future-ray-evidence`).
 
 The three fixed-width allocations retain four Work per hull index at lc_future_ray/wire.rs:422 and four per index or eight per shared pair at lc_joint/wire.rs:226,339. These widths follow the wire fields on every target. At lc_future_union/wire.rs:55 only staged storage uses the Handle size. The object visit at :59 already charges the handle count.
 
@@ -2368,11 +2368,11 @@ Under (`rule:nrz:work-bounded-effort`) each original or certificate slot reads t
 
 **Requirement (Verify future-ray wire admission)** · `req:nrz:work-observation-future-ray-evidence`
 
-The Work transitions and multiplicities are static forecasts pending implementation measurement on x86_64 under (`rule:nrz:reviewed-figure-changes`). The largest timing and common-clock request predicts eight 72-byte rationals, eight 24-byte headers, a 304-byte pi certificate and eight bytes for revision and padding, giving 1,080 bytes. Allow eight bytes for the source variant and sixteen for identity and shift to predict 1,104 bytes for the original tuple. Adding the 24-byte certificate vector predicts 1,128 bytes per FutureRayBranch. The original admission uses the latter width too. Two rationals give 144 bytes per PiAffine. Two such coordinates and two indices give 296 bytes per vertex and four affines give 576 bytes per comparison row. The storage assertions in lc_future_ray/tests.rs:1178–1180 already pin 1,128 bytes for one branch, 1,184 for four vertices (4 × 296) and 2,304 for four comparison rows (4 × 576). Of the four record widths only the original tuple’s 1,104 bytes are purely predicted. Replacing `1128(O+B) + 296V + 576C` by `O+B+V+C` saves `1127(O+B) + 295V + 575C` Work. On failures count only vectors whose payment succeeded, using independent declared counts.
+The x86_64 layout measurements and cumulative Work controls agree with the forecasts under (`rule:nrz:reviewed-figure-changes`). The original tuple occupies 1,104 bytes and FutureRayBranch occupies 1,128 bytes. Both scopes retain the 1,128-byte admission width to preserve the installed storage boundary. FutureRayVertex occupies 296 bytes and each comparison row occupies 576 bytes. Replacing `1128(O+B) + 296V + 576C` by `O+B+V+C` saves `1127(O+B) + 295V + 575C` Work. On failures count only vectors whose payment succeeded, using independent declared counts.
 
 The four-vertex control in lc_future_ray/tests.rs has four comparisons. Its hull retains sixteen Work. In lc_future_ray/wire.rs the paired scopes admit one original and one certificate branch. Each checked ray in wire_decode.rs also replays the proposal. The portable roots test reads the same record independently through ordinary and typed roots. `FutureRayProposal::copy_charged` in lc_future_ray/service.rs:715–724 also calls `wire::decode`, so its vertex and comparison Work changes too. Only tests call it and none pins its Work.
 
-|Control|Old → predicted Work (delta)|
+|Control|Old → confirmed Work (delta)|
 |-------|----------------------------|
 |Proposal decode|12,694 → 9,214 (−3,480)|
 |Full replay|1,344,246 → 1,340,766 (−3,480)|
@@ -2382,7 +2382,7 @@ The four-vertex control in lc_future_ray/tests.rs has four comparisons. Its hull
 
 For R root branches, K distinct single-branch checked children and T projected vertices across their proposals, union_root reads the original scope once for binding cardinality and again in reconstruct_root_sources. Each child decodes its paired scopes and one proposal. Shared bridges reuse child records. Thus `O = 2R + K`, `B = K` and `V = C = T` for these inventories. Count distinct projected points of the representative source before hull selection. The clipped timing supports give three points on the first branch and four on the second. The second selector repeats both. Fixed rate leaves two endpoints per child. The growing bindings fixture has two rate endpoints at each of two phase endpoints per child.
 
-|Inventory|R / K / T|Old → predicted affected Work (delta)|
+|Inventory|R / K / T|Old → confirmed affected Work (delta)|
 |---------|---------|-------------------------------------|
 |CAS clipped and growing|2 / 2 / 7|15,128 → 22 (−15,106)|
 |CAS two-selector|4 / 4 / 14|30,256 → 44 (−30,212)|
@@ -2391,7 +2391,7 @@ For R root branches, K distinct single-branch checked children and T projected v
 
 Use the fibre-map endpoints in (`req:nrz:work-observation-fibre-map-path-evidence`) as the old Work for lc_future_union/fixture.rs, lc_future_union_external.rs and joint_original.rs. Preserve the 17 prior Work where supplied. GrowthRay and RelativePeriod include a window. Receiving adds one inventory and export copies bytes. The physical ray shares one decoded view, the split cover retains its children and the decoded leaf bridge skips admission. The two-selector control decodes one four-child inventory.
 
-|Control|Inventories|Old → predicted Work (delta)|
+|Control|Inventories|Old → confirmed Work (delta)|
 |-------|-----------|----------------------------|
 |CAS Window scoped|1|37,458,128 → 37,443,022 (−15,106)|
 |CAS Window construct|1|37,921,629 → 37,906,523 (−15,106)|
@@ -2431,7 +2431,7 @@ Use the fibre-map endpoints in (`req:nrz:work-observation-fibre-map-path-evidenc
 |Bindings forward|1|32,628,419 → 32,615,923 (−12,496)|
 |Bindings lifting|1|32,688,732 → 32,676,236 (−12,496)|
 
-Measure both branch layouts, vertex and comparison widths and per-site admission counts before reconciling every prediction. Update the decode and replay figures of 12,694 and 1,344,246 in lc_future_ray/tests.rs:1235,1238 and docs/design/cas-enclosures-design.md:630 with its template in the same implementation change. Check exact cumulative Work and one-below refusal with each limit shifted by its signed delta. Verify zero change to wire lengths and exact and one-below WitnessBytes, StagedPayloadBytes and OutputBytes boundaries. Exercise empty vectors, short frames, scope and count mismatches, malformed tags, truncated rational fields, storage refusal before record Work and Work refusal before reservation. Check retained spend, rollback, retry and equal admission with observation enabled and disabled under (`req:nrz:work-observation-wire-decoder-evidence`). Keep diagnostic counts unpinned under (`rule:nrz:diagnostic-observation-no-pins`).
+The exact and one-below controls preserve prior spend and storage ceilings under (`req:nrz:work-observation-wire-decoder-evidence`). The 806-byte scope and 1,382-byte proposal retain their wire lengths. The proposal reader admits 1,184 vertex bytes, 16 hull bytes, 2,304 comparison bytes and 128 magnitude bytes. Admission checks storage before payment and retains payment on short input. The controls compare successful and refused decoding with observation enabled and disabled under (`rule:nrz:diagnostic-observation-no-pins`).
 
 ## Matrix numerical LC relations · `sec:nrz:work-observation-matrix-lc-relation`
 
