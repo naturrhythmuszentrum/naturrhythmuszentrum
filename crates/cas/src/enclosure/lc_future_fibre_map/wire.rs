@@ -634,14 +634,14 @@ pub(crate) struct ParsedLinearOrder {
 
 /// Decode bounded path syntax before the typed key table begins.
 fn read_paths(reader: &mut Reader<'_, '_>, extended: bool) -> Result<Vec<ParsedPath>, Fault> {
-    let paths = reader.count(BudgetKind::ProofNodes, 8, size_of::<ParsedPath>() as u64)?;
+    let paths = reader.records::<ParsedPath>(BudgetKind::ProofNodes, 8)?;
     let mut result = Vec::new();
     result
         .try_reserve_exact(paths)
         .map_err(|_| Fault::allocation(AT))?;
     for _ in 0..paths {
         let source = reader.index()?;
-        let links = reader.count(BudgetKind::ProofNodes, 1, size_of::<ParsedStep>() as u64)?;
+        let links = reader.records::<ParsedStep>(BudgetKind::ProofNodes, 1)?;
         let mut steps = Vec::new();
         steps
             .try_reserve_exact(links)
@@ -670,11 +670,8 @@ fn read_paths(reader: &mut Reader<'_, '_>, extended: bool) -> Result<Vec<ParsedP
                     } else {
                         None
                     };
-                    let premises = reader.count(
-                        BudgetKind::ProofNodes,
-                        13,
-                        size_of::<(u32, crate::Rational, bool)>() as u64,
-                    )?;
+                    let premises = reader
+                        .records::<(u32, crate::Rational, bool)>(BudgetKind::ProofNodes, 13)?;
                     let mut parsed = Vec::new();
                     parsed
                         .try_reserve_exact(premises)
@@ -693,7 +690,7 @@ fn read_paths(reader: &mut Reader<'_, '_>, extended: bool) -> Result<Vec<ParsedP
                     } else {
                         None
                     };
-                    reader.allocation(size_of::<ParsedLinearOrder>() as u64)?;
+                    reader.record::<ParsedLinearOrder>()?;
                     ParsedStep::LinearOrder(Box::new(ParsedLinearOrder {
                         coordinates,
                         turn,
@@ -711,4 +708,161 @@ fn read_paths(reader: &mut Reader<'_, '_>, extended: bool) -> Result<Vec<ParsedP
         });
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        AT, Budget, BudgetKind, Fault, ParsedLinearOrder, ParsedPath, ParsedStep, Reader,
+        read_paths, size_of,
+    };
+    use crate::budget::Limits;
+    use crate::testing::common::TestResult;
+    use crate::testing::work_trace::{observed, without_observation};
+    use crate::{FaultKind, Rational};
+
+    /// One source with one extended order, no turn, premises or pi certificate.
+    const ORDER: [u8; 23] = [
+        1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+
+    /// Compare the same decoder result and retained ledger with both dispatchers.
+    fn decode(bytes: &[u8], limits: &Limits) -> TestResult<(Result<usize, FaultKind>, u64)> {
+        let run = || -> TestResult<_> {
+            let mut budget = Budget::new(limits.clone())?;
+            let mut reader = Reader::new(bytes, &mut budget)?;
+            let result = read_paths(&mut reader, true)
+                .map(|paths| paths.len())
+                .map_err(|fault| fault.kind);
+            Ok((result, budget.usage()))
+        };
+        let plain = without_observation(run)?;
+        let (enabled, _) = observed(256, run);
+        assert_eq!(enabled?, plain);
+        Ok((plain.0, plain.1.work))
+    }
+
+    /// A tight byte ceiling takes precedence over a simultaneous Work refusal.
+    fn admission(bytes: &[u8], storage: u64, spent: u64) -> TestResult {
+        let staged = BudgetKind::StagedPayloadBytes;
+        for (limit, expected) in [
+            (
+                storage - 1,
+                Fault::exhausted(staged, storage - 1, storage, AT),
+            ),
+            (
+                storage,
+                Fault::exhausted(BudgetKind::Work, spent, spent + 1, AT),
+            ),
+        ] {
+            let limits = Limits {
+                staged_payload_bytes: limit,
+                work: spent,
+                ..Limits::blind_cubic()
+            };
+            assert_eq!(decode(bytes, &limits)?, (Err(expected.kind), spent));
+        }
+        Ok(())
+    }
+
+    /// Concrete storage widths used by the supported target's admission ledger.
+    /// ´test:unit:path-record-widths´
+    #[test]
+    #[cfg(target_arch = "x86_64")]
+    fn path_record_widths() {
+        assert_eq!(size_of::<ParsedPath>(), 32);
+        assert_eq!(size_of::<ParsedStep>(), 80);
+        assert_eq!(size_of::<(u32, Rational, bool)>(), 80);
+        assert_eq!(size_of::<ParsedLinearOrder>(), 416);
+    }
+
+    /// Empty and simple lists pay their headers and declared records.
+    /// ´test:unit:path-vector-admission´
+    #[test]
+    fn path_vector_admission() -> TestResult {
+        let limits = Limits::blind_cubic();
+        assert_eq!(decode(&[0; 4], &limits)?, (Ok(0), 4));
+        let mut path = [0; 13];
+        path[0] = 1;
+        assert_eq!(decode(&path[..12], &limits)?, (Ok(1), 13));
+        path[8] = 1;
+        assert_eq!(decode(&path, &limits)?, (Ok(1), 15));
+        let invalid = Err(crate::wire_read::invalid().kind);
+        assert_eq!(decode(&path[..11], &limits)?, (invalid, 4));
+        assert_eq!(decode(&path[..12], &limits)?, (invalid, 13));
+        let paths = size_of::<ParsedPath>() as u64;
+        let steps = paths + size_of::<ParsedStep>() as u64;
+        admission(&path, paths, 4)?;
+        admission(&path, steps, 13)?;
+        let mut premise = ORDER[..22].to_vec();
+        premise[18] = 1;
+        premise.extend_from_slice(&[0; 12]);
+        assert_eq!(decode(&premise, &Limits::blind_cubic())?, (invalid, 24));
+        premise.push(0);
+        let storage = steps + size_of::<(u32, Rational, bool)>() as u64;
+        admission(&premise, storage, 24)
+    }
+
+    /// A malformed suffix retains even the unfilled records of admitted lists.
+    /// ´test:unit:path-partial-fill-prepays-declared-records´
+    #[test]
+    fn path_partial_fill_prepays_declared_records() -> TestResult {
+        let mut paths = [0; 20];
+        paths[0] = 2;
+        paths[16] = 1;
+        let mut steps = [0; 15];
+        steps[0] = 1;
+        steps[8] = 3;
+        steps[13] = 255;
+        let mut premises = ORDER[..22].to_vec();
+        premises[18] = 2;
+        let ordinal_and_zero = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1];
+        premises.extend_from_slice(&ordinal_and_zero);
+        premises.push(0);
+        premises.extend_from_slice(&ordinal_and_zero);
+        let invalid = Err(crate::wire_read::invalid().kind);
+        assert_eq!(decode(&paths, &Limits::blind_cubic())?, (invalid, 22));
+        assert_eq!(
+            decode(&steps, &Limits::blind_cubic())?,
+            (Err(super::invalid().kind), 18)
+        );
+        let (result, spent) = decode(&premises, &Limits::blind_cubic())?;
+        assert_eq!(result, invalid);
+        premises.push(2);
+        assert_eq!(
+            decode(&premises, &Limits::blind_cubic())?,
+            (invalid, spent + 1)
+        );
+        Ok(())
+    }
+
+    /// Only a complete optional certificate can reach singleton admission.
+    /// ´test:unit:linear-order-admission´
+    #[test]
+    fn linear_order_admission() -> TestResult {
+        let storage =
+            size_of::<ParsedPath>() + size_of::<ParsedStep>() + size_of::<ParsedLinearOrder>();
+        admission(&ORDER, storage as u64, 25)?;
+        let limits = Limits {
+            staged_payload_bytes: storage as u64,
+            work: 26,
+            ..Limits::blind_cubic()
+        };
+        assert_eq!(decode(&ORDER, &limits)?, (Ok(1), 26));
+        let mut pi = ORDER;
+        pi[22] = 1;
+        let mut input = pi.to_vec();
+        for field in [4, 4, 4, 10, 10, 10, 10] {
+            let (result, spent) = decode(&input, &Limits::blind_cubic())?;
+            assert_eq!(result, Err(crate::wire_read::invalid().kind));
+            let limited = Limits {
+                work: spent,
+                ..Limits::blind_cubic()
+            };
+            assert_eq!(decode(&input, &limited)?, (result, spent));
+            input.extend_from_slice(&[0, 0, 0, 0, 0, 1, 0, 0, 0, 1][..field]);
+        }
+        assert_eq!(decode(&input, &Limits::blind_cubic())?.0, Ok(1));
+        Ok(())
+    }
 }

@@ -2284,13 +2284,13 @@ Each path reads one source and admits one link list. Each step reads one tag and
 
 **Requirement (Verify fibre-map path admission)** · `req:nrz:work-observation-fibre-map-path-evidence`
 
-All widths and Work transitions below are hand-predicted static estimates for x86_64 pending implementation measurements under (`rule:nrz:reviewed-figure-changes`). Start from the admissions in (`req:nrz:work-observation-cover-binding-evidence`). A vector header and source predict 32 bytes per path. A 72-byte Rational with an edge count predicts an 80-byte step using the spare discriminant values, and the ordinal and flag with a Rational predict an 80-byte premise. The coordinate count, optional turn, premise vector and optional pi certificate predict 8 + 80 + 24 + 304 = 416 bytes per boxed order. Replacing `32P + 80S + 80M + 416B` by `P + S + M + B` predicts a saving of `31P + 79S + 79M + 415B` Work. Concrete storage always follows the target layout.
+On x86_64 the layout checks match the predictions under (`rule:nrz:reviewed-figure-changes`). `ParsedPath` occupies 32 bytes, `ParsedStep` 80, `(u32, crate::Rational, bool)` 80 and `ParsedLinearOrder` 416. Concrete storage still uses those widths. Replacing `32P + 80S + 80M + 416B` by `P + S + M + B` saves `31P + 79S + 79M + 415B` Work. The baseline includes (`req:nrz:work-observation-cover-binding-evidence`).
 
 Each Forward transcript in these inventories has an empty local list and one root path with one linear-order link, three premises and one box. The phase, time and rate bounds supply the three premises. Each bindings leaf changes one initial endpoint. The inventory carries Forward transcripts even when the owner retains lifting handles. One bridge therefore pays 768 → 6 (−762), two pay 1,536 → 12 (−1,524) and four pay 3,072 → 24 (−3,048). The two-selector tree has four bridges. Splitting the cover in the paired fixture leaves both transcripts intact.
 
 Window checks decode one inventory. GrowthRay and RelativePeriod each include a window and decode two. Construction follows the scoped multiplicity, export copies authenticated bytes and receiving replay adds one inventory. Preserve the 17 prior Work in the scoped and portable checks. The remaining rows follow lc_future_union/fixture.rs, lc_future_union_external.rs and joint_original.rs. The fixture.rs rows run through `enclosure::lc_future_fibre_map::tests::clipped_shared_root_authenticates_both_pending_attachments`. The physical ray shares the decoded view with its tail. The decoded leaf control skips transcript parsing.
 
-|Control|Two-bridge inventories|Old → predicted Work (delta)|
+|Control|Two-bridge inventories|Old → confirmed Work (delta)|
 |-------|----------------------|----------------------------|
 |CAS Window scoped|1|37,459,652 → 37,458,128 (−1,524)|
 |CAS Window construct|1|37,923,153 → 37,921,629 (−1,524)|
@@ -2330,9 +2330,9 @@ Window checks decode one inventory. GrowthRay and RelativePeriod each include a 
 |Bindings forward|1|32,629,943 → 32,628,419 (−1,524)|
 |Bindings lifting|1|32,690,256 → 32,688,732 (−1,524)|
 
-Direct fibre-map encoding, publication and canonical comparison bypass `read_paths`. Their predicted Work deltas are zero. The following controls retain their exact and adjacent refusal boundaries.
+Direct fibre-map encoding, publication and canonical comparison bypass `read_paths`. Their Work deltas are zero. The following controls retain their exact and adjacent refusal boundaries.
 
-|Control|Old → predicted Work (delta)|
+|Control|Old → confirmed Work (delta)|
 |-------|----------------------------|
 |Encoding and order encoding|383,966 → 383,966 (0) and 443,883 → 443,883 (0)|
 |Publication and receiving comparison|519,630 → 519,630 (0) and 536,774 → 536,774 (0)|
@@ -2344,7 +2344,7 @@ Direct fibre-map encoding, publication and canonical comparison bypass `read_pat
 |Fixture encoding|2,464,426 → 2,464,426 (0) and 2,537,885 → 2,537,885 (0)|
 |Fixture export|70,178 → 70,178 (0) and 70,760 → 70,760 (0)|
 
-Measure the four layouts and reconcile each prediction against exact cumulative Work and one-below refusal on the supported target before changing maintained figures. Each one-below Work limit moves by the corresponding signed delta. WitnessBytes, StagedPayloadBytes and OutputBytes ceilings and wire lengths have predicted delta 0. Check their exact and one-below boundaries. The missing cover handle refuses before path admission (delta 0). Exercise empty lists, steps without boxes, short frames, storage refusal before Work, Work refusal before reservation or boxing, malformed premises and incomplete pi fields. Confirm retained spend, rollback and retry, and compare enabled and disabled admission under (`req:nrz:work-observation-wire-decoder-evidence`). Keep diagnostic counts unpinned under (`rule:nrz:diagnostic-observation-no-pins`).
+Exact and one-below controls cover cumulative Work, retained spend, rollback and retry. Each one-below Work ceiling moves by the same delta as its exact admission. WitnessBytes, StagedPayloadBytes, OutputBytes and wire lengths stay fixed. A missing cover handle refuses before path admission. Reader controls exercise empty lists, steps without boxes, short frames, storage refusal before Work, Work refusal before reservation or boxing, malformed premises and incomplete pi fields. Enabled and disabled readers agree on admission and spend under (`req:nrz:work-observation-wire-decoder-evidence`). Diagnostic counts remain unpinned under (`rule:nrz:diagnostic-observation-no-pins`).
 
 ## Matrix numerical LC relations · `sec:nrz:work-observation-matrix-lc-relation`
 

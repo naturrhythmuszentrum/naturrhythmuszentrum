@@ -128,6 +128,11 @@ impl<'a, 'b> Reader<'a, 'b> {
         )
     }
 
+    /// Admit one completed record before boxing it on the shared ledger.
+    pub(crate) fn record<T>(&mut self) -> Result<(), Fault> {
+        self.admit(std::mem::size_of::<T>() as u64, 1)
+    }
+
     /// Select the tariff only after validating the frame and storage product.
     fn vector_count(
         &mut self,
@@ -621,6 +626,38 @@ mod tests {
             assert_eq!(reader.budget.usage().work, 4);
             assert_eq!(reader.allocated, if entries == 1 { 0 } else { 2 });
         }
+        Ok(())
+    }
+
+    /// Singleton admission checks cumulative bytes before paying one Work.
+    /// ´test:unit:single-record-admission´
+    #[test]
+    fn single_record_admission() -> TestResult {
+        let staged = BudgetKind::StagedPayloadBytes;
+        for (prior, bytes, work, expected) in [
+            (u64::MAX, 2, 1, Fault::capacity(staged, AT).kind),
+            (1, 2, 1, Fault::exhausted(staged, 2, 3, AT).kind),
+            (1, 3, 1, Fault::exhausted(BudgetKind::Work, 1, 2, AT).kind),
+        ] {
+            let mut budget = Budget::new(Limits {
+                staged_payload_bytes: bytes,
+                work,
+                ..Limits::blind_cubic()
+            })?;
+            budget.work(1, AT)?;
+            let mut reader = Reader::new(&[], &mut budget)?;
+            reader.allocated = prior;
+            let result = reader.record::<u16>();
+            assert_eq!(result.expect_err("singleton refusal").kind, expected);
+            assert_eq!(reader.budget.usage().work, 1);
+            assert_eq!(reader.allocated, prior.saturating_add(2));
+        }
+        let mut budget = Budget::new(Limits::blind_cubic())?;
+        let mut reader = Reader::new(&[], &mut budget)?;
+        reader.record::<u16>()?;
+        assert_eq!(reader.position, 0);
+        assert_eq!(reader.allocated, 2);
+        assert_eq!(reader.budget.usage().work, 1);
         Ok(())
     }
 

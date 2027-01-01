@@ -637,7 +637,7 @@ Completed: The shared Reader now charges inventory binders, constraints and rati
 Use the census in (`sec:nrz:work-observation-wire-decoders`) in the order below. For each owner, derive the record bound and refusal order, then reconcile measured admissions under (`rule:nrz:reviewed-figure-changes`) before moving to the next owner.
 
 1. Completed: Future-union cover nodes, separate edges and root bindings pay one Work per record under (`dec:nrz:work-observation-cover-binding-tariff`). Measured admissions agree with the predictions in (`req:nrz:work-observation-cover-binding-evidence`).
-2. Implement the path, step, premise and boxed linear-order charges in lc_future_fibre_map/wire.rs under (`dec:nrz:work-observation-fibre-map-path-tariff`). Measure storage widths and admissions and reconcile the predictions in (`req:nrz:work-observation-fibre-map-path-evidence`).
+2. Completed: Paths, steps, premises and boxed linear orders pay one Work per record under (`dec:nrz:work-observation-fibre-map-path-tariff`). Measured widths and admissions match the predictions in (`req:nrz:work-observation-fibre-map-path-evidence`).
 3. Cover lc_future_ray/wire.rs branches, vertices and comparisons. Keep the fixed four bytes per hull index at :422.
 4. Cover lc_joint/wire.rs forms. Keep the fixed four bytes per index at :226 and eight per pair at :339.
 5. Cover lc_root/wire.rs universal handles.
