@@ -2156,7 +2156,7 @@ The census covers nine files below crates/cas/src/enclosure/. It counts only `Re
 |`lc_affine_fibre/clock_phase/wire.rs`|48 `ClockPhaseObservation`, 68 `ClockPhaseSourceSlot` + `u64`, 247 `ClockPhaseVertex`, 275 `ClockPhaseEdge`|—|
 |`lc_affine_fibre/timing_clock_phase/wire.rs`|49 `Observation`, 71 `Slot` + `u64`, 246 `Vertex`, 275 `Edge`|—|
 
-The census excludes literal widths at lc_affine_fibre/wire.rs:283,300 and lc_future_union/wire.rs:461 and the supplied byte length at lc_joint/wire.rs:272. Inventory inspection at lc_future_union/wire.rs:447 reaches `union_root` in wire_decode.rs and then `decode_root_bindings` at :570. The baseline retained the byte tariff at lc_future_union/dependencies.rs:80 during (`step:nrz:backlog-work-future-union-wire-decode`). The inventory baseline includes that child debit. The later record charges appear in (`req:nrz:work-observation-cover-binding-evidence`) and (`req:nrz:work-observation-fibre-map-path-evidence`). The future-ray reconciliation follows in (`req:nrz:work-observation-future-ray-evidence`).
+The census excludes literal widths at lc_affine_fibre/wire.rs:283,300 and lc_future_union/wire.rs:461 and the supplied byte length at lc_joint/wire.rs:272. Inventory inspection at lc_future_union/wire.rs:447 reaches `union_root` in wire_decode.rs and then `decode_root_bindings` at :570. The baseline retained the byte tariff at lc_future_union/dependencies.rs:80 during (`step:nrz:backlog-work-future-union-wire-decode`). The inventory baseline includes that child debit. The later record charges appear in (`req:nrz:work-observation-cover-binding-evidence`) and (`req:nrz:work-observation-fibre-map-path-evidence`). The future-ray reconciliation follows in (`req:nrz:work-observation-future-ray-evidence`). The joint form forecast follows in (`req:nrz:work-observation-joint-wire-evidence`).
 
 The three fixed-width allocations retain four Work per hull index at lc_future_ray/wire.rs:422 and four per index or eight per shared pair at lc_joint/wire.rs:226,339. These widths follow the wire fields on every target. At lc_future_union/wire.rs:55 only staged storage uses the Handle size. The object visit at :59 already charges the handle count.
 
@@ -2360,7 +2360,7 @@ In crates/cas/src/enclosure/lc_future_ray/wire.rs at 3ff81dd0f9e20d72727daf84fce
 |421–422|Retain `allocation` for H fixed-width u32 hull indices|4H|
 |431–433|Admit the read comparison count with `[PiAffine; 4]` storage|C|
 
-Use `Reader::records<FutureRayBranch>` with MatrixEntries and minimum 1 for both scopes following (`dec:nrz:work-observation-cover-binding-tariff`). Keep the charged index, semantic check and minimum frame check in that order. The original vector holds `(u64, i64, OriginalSource)`. Preserve its installed FutureRayBranch admission width until both layouts have been measured. A mismatched common header stops before the certificate count. Compare the paid certificate count with the original length before reservation. A mismatch retains both debits.
+Use `Reader::records<FutureRayBranch>` with MatrixEntries and minimum 1 for both scopes following (`dec:nrz:work-observation-cover-binding-tariff`). Keep the charged index, semantic check and minimum frame check in that order. The original vector holds `(u64, i64, OriginalSource)`. Preserve its installed FutureRayBranch admission width. A mismatched common header stops before the certificate count. Compare the paid certificate count with the original length before reservation. A mismatch retains both debits.
 
 For vertices and comparisons give Reader a helper taking the already read count and record type. Reuse its storage and Work admission after the charged index. These sites have neither a semantic count check nor a minimum frame check. Introducing one would move short-input rejection ahead of storage or Work refusal. Check the concrete storage product and cumulative addition for StagedPayloadBytes capacity overflow, store the sum and check the ceiling before charging the count on the shared ledger. Pay even the zero count through the same admission path. Reserve exactly after payment and retain admitted spend on reservation failure, malformed children and later refusal. Keep the hull allocation and both byte tariffs unchanged.
 
@@ -2432,6 +2432,47 @@ Use the fibre-map endpoints in (`req:nrz:work-observation-fibre-map-path-evidenc
 |Bindings lifting|1|32,688,732 → 32,676,236 (−12,496)|
 
 The exact and one-below controls preserve prior spend and storage ceilings under (`req:nrz:work-observation-wire-decoder-evidence`). The 806-byte scope and 1,382-byte proposal retain their wire lengths. The proposal reader admits 1,184 vertex bytes, 16 hull bytes, 2,304 comparison bytes and 128 magnitude bytes. Admission checks storage before payment and retains payment on short input. The controls compare successful and refused decoding with observation enabled and disabled under (`rule:nrz:diagnostic-observation-no-pins`).
+
+**Decision (Joint wire form admission)** · `dec:nrz:work-observation-joint-wire-tariff`
+
+At 00452f66c the line references below refer to lc_joint/wire.rs. At :251–252 use `reader.records::<Form>(BudgetKind::ProofNodes, 7)`. Each declared form prepays one Work for bounded tag dispatch, slot placement and release. The shortest CoveredUnion has a tag, a four-byte zero child count, an absent coverage tag and a direction, giving 1 + 4 + 1 + 1 = 7 bytes. Leaf, Restriction, coordinate change and Join need at least 19, 12, 15 and 22 bytes respectively. This lower bound checks framing only. Typed replay still decides whether the supplied relation holds. The concrete Form width continues to determine staged storage for each form. Checking decoded counts against their ceilings and remaining input before reservation completes the pre-allocation requirement of (`dec:nrz:work-observation-joint-replay-measure`).
+
+Use the byte tariff of Reader::count at the other three sites. Pass MatrixEntries, 4, 4 at :225–226 for each index vector (leaf variables and constraints, forward and reverse coordinates, union children, omitted and residual positions). Pass WitnessBytes, 1, 1 at :271–272 for the supplied premise length. Copying that many owned bytes pays the length once and Reader::take pays independently for reading them. The borrowed scope at :248 pays only its read charge. Pass MatrixEntries, 8, 8 at :338–339 for shared pairs. Each index occupies four bytes and each pair eight on every target. These nested charges bound the variable walks and copies under (`rule:nrz:work-bounded-effort`). Keep the portable entry and supplied wire length, scope rebuilding, cursor charges and subsequent typed replay under (`dec:nrz:work-observation-joint-replay-tariff`).
+
+The four installed paths pay the index, cast to usize, admit the supplied length or saturating storage product and reserve before discovering a short body. Apply the shared vector_count order in wire_read.rs before reservation under (`req:nrz:work-observation-wire-decoder-evidence`). Pay the four-byte index, widen to u64 and check the semantic ceiling through Budget::check for these kinds. Checked-multiply the minimum by the count, checked-subtract the cursor from the input length, convert the remainder with size and refuse insufficient input. Minimum overflow, cursor underflow and short frames give invalid encoding. Checked-multiply the storage width by the count and checked-add the result to cumulative decoded storage. Either storage overflow gives StagedPayloadBytes capacity failure. Store the sum, check StagedPayloadBytes and pay the selected Work once, including zero. Convert the count to usize with invalid encoding on failure, then try_reserve_exact before filling. Preserve the allocation fault on reservation failure and the shared observation boundary.
+
+A ceiling, frame or storage refusal retains the paid count and earlier spend. Work refusal precedes reservation. A failed conversion or reservation, malformed tag, truncated child or trailing byte retains every successful prepayment, including unfilled declared slots. Check magic and rebuilt scope before the form count. A failed decode never enters typed replay.
+
+**Requirement (Reconcile joint wire form admission)** · `req:nrz:work-observation-joint-wire-evidence`
+
+The lc_joint/tests.rs and lc_joint/service.rs locations below refer to 00452f66c. The x86_64 forecast under (`rule:nrz:reviewed-figure-changes`) assumes three 24-byte vector headers in Join, two four-byte children and one eight-byte block for direction, discriminant and padding. This predicts 72 + 8 + 8 = 88 bytes per Form pending measurement. For F prepaid forms, I individual indices across the seven vector fields, J shared pairs and P premise bytes, allocation Work moves from `88F + 4I + 8J + P` to `F + 4I + 8J + P`. The predicted saving is 87F. Count only successful payments on each path and compare reached prefixes separately when refusal order changes.
+
+|CAS control in lc_joint/tests.rs|F / I / J|Allocation Work before → predicted (delta)|
+|--------------------------------|---------|------------------------------------------|
+|original_scope_and_wire at :3114|1 / 2 / 0|118 → 31 (−87)|
+|checked_source_subquestions_join at :3795|3 / 7 / 2|308 + P → 47 + P (−261)|
+|Wrong magic at :3125 and scope refusals at :3180,3824,3841,3850,3888|0 / 0 / 0|0 → 0 (0)|
+
+The first leaf supplies 22 premise bytes and two indices, giving 88 + 22 + 8 = 118. The portable certificate at :3644–3669 supplies two leaves with three indices each and a join with one residual and two shared pairs. Its two premise lengths sum to P. The fixed part costs 7 × 4 + 2 × 8 = 44, so 264 + 44 becomes 3 + 44. Only the successful certificate call reaches decode through lc_joint/service.rs:148 and pays for forms. At 00452f66c the calls at lc_joint/tests.rs:3114 and :3795 use unmeasured budgets. Measure both whole-call Work totals before changing the decoder. Repeat both measurements after implementation, confirm −87 for the direct round trip and −261 for certificate replay and add exact and one-below Work pins for each call. Preserve the seven prior Work in each observed and unobserved scope refusal. Typed checking, publication and export skip this decoder.
+
+Use the confirmed endpoints in (`req:nrz:work-observation-future-ray-evidence`) as the baseline for lc_future_union/fixture.rs, lc_future_union_external.rs and bindings joint_original.rs. Their inventory reads reach no joint form admission. In the table each Work value is both the baseline and the prediction. The four route columns give scoped check, construction, export and reception in order. Preserve the 17 prior Work where supplied.
+
+|Control|R / K / T per inventory|Inventories|Work before and after|Delta|
+|-------|-----------------------|-----------|---------------------|-----|
+|CAS Window|2 / 2 / 7|1 / 1 / 0 / 2|37,443,022 / 37,906,523 / 66,142 / 55,708,304|0|
+|CAS GrowthRay|2 / 2 / 7|2 / 2 / 0 / 3|55,146,064 / 55,609,613 / 66,150 / 73,411,394|0|
+|CAS RelativePeriod|2 / 2 / 4|2 / 2 / 0 / 3|75,895,276 / 76,349,893 / 64,826 / 93,420,313|0|
+|Bindings Window|2 / 2 / 8|1 / 1 / 0 / 2|43,121,812 / 44,244,728 / 151,726 / 72,080,079|0|
+|Bindings GrowthRay|2 / 2 / 8|2 / 2 / 0 / 3|70,799,661 / 71,922,625 / 151,734 / 99,757,976|0|
+|Bindings RelativePeriod|2 / 2 / 4|2 / 2 / 0 / 3|64,130,383 / 64,751,825 / 88,762 / 94,061,091|0|
+|Raw replay, paired and split reception|2 / 2 / 7|1 each|18,312,306 / 18,526,444 / 19,238,354|0|
+|Fresh and repeat construction, physical ray|2 / 2 / 7|1 each|21,053,006 / 21,052,989 / 38,170,791|0|
+|Decoded leaf bridge|—|0|19,781,897|0|
+|CAS clipped and staged|2 / 2 / 7|1 each|20,225,836 / 20,227,687|0|
+|CAS two-selector without and with prior spend|4 / 4 / 14|1 each|56,133,626 / 56,133,643|0|
+|Bindings forward and lifting|2 / 2 / 4|1 each|32,615,923 / 32,676,236|0|
+
+Measure the Form width and reconcile each forecast on the implementing parent. Check exact and one-below cumulative Work with prior spend, identical valid wire lengths and exact and one-below WitnessBytes, StagedPayloadBytes and OutputBytes limits. Exercise all five tags, empty and oversized vectors, short frames, scope mismatch, malformed nested fields, trailing bytes, storage refusal before payment and Work refusal before reservation. Verify retained spend, rollback, retry and equal admission with observation enabled and disabled. Keep diagnostic observations unpinned under (`rule:nrz:diagnostic-observation-no-pins`).
 
 ## Matrix numerical LC relations · `sec:nrz:work-observation-matrix-lc-relation`
 
