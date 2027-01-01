@@ -73,7 +73,7 @@ fn directions<P: nrz_scalar::Scalar>() -> Result<(), Box<dyn std::error::Error>>
     Ok(())
 }
 
-#[path = "../../../../bindings/tests/sinusoid_isolation.rs"]
+#[path = "../../../../bindings/tests/support/sinusoid_isolation.rs"]
 mod physical;
 
 use crate::loan::{GeneralHandbackOutcome, GeneralLoanRequest};
@@ -197,8 +197,19 @@ fn profile<P: Scalar + 'static>(
     tight: bool,
     profile: Profile,
 ) -> TestResult<GeneralNativeRequest> {
+    Ok(publication::<P>(heap, account, format, tight, profile)?.0)
+}
+
+/// Keep each producer graph alive until its reader exports the exact result.
+fn publication<P: Scalar + 'static>(
+    heap: &mut Heap,
+    account: &mut ExecutionAccount,
+    format: GeneralScalarFormat,
+    tight: bool,
+    profile: Profile,
+) -> TestResult<(GeneralNativeRequest, Vec<physical::Original>)> {
     let mut uses = Vec::new();
-    let question = physical::snapshot(
+    let (question, original) = physical::publication(
         |index, symbol, entry| {
             let tile = publish::<P>(heap, account, format, symbol, entry)?;
             assert_eq!(uses.len(), index);
@@ -207,11 +218,15 @@ fn profile<P: Scalar + 'static>(
             Ok(identity)
         },
         tight,
+        false,
+        0,
+        |_| Ok(()),
     )?;
+    let mut originals = vec![original];
     let question_count = uses.len();
     let mut questions = vec![question];
     if profile == Profile::Partial {
-        questions.push(physical::checked_snapshot(
+        let (pending, original) = physical::publication(
             |ordinal, symbol, entry| {
                 assert_eq!(uses.len(), ordinal);
                 let tile = publish::<P>(heap, account, format, symbol, entry)?;
@@ -223,7 +238,9 @@ fn profile<P: Scalar + 'static>(
             true,
             question_count,
             |_| Ok(()),
-        )?);
+        )?;
+        questions.push(pending);
+        originals.push(original);
     }
     let parents = uses.len();
     let mut channels = Vec::new();
@@ -257,7 +274,7 @@ fn profile<P: Scalar + 'static>(
         ));
     }
     channels.extend(errors);
-    Ok(
+    Ok((
         native(heap, account, channels, format, uses, vec![true; 12])?.with_isolation(
             SinusoidIsolationApplicationRequest::new(
                 questions,
@@ -269,7 +286,8 @@ fn profile<P: Scalar + 'static>(
                 },
             ),
         ),
-    )
+        originals,
+    ))
 }
 
 /// Repair and then retire a live parent while reading the original publication.
@@ -650,4 +668,65 @@ fn partition<P: Scalar + 'static>(format: GeneralScalarFormat) -> TestResult {
 fn isolation_partial_publication() -> TestResult {
     partition::<f32>(GeneralScalarFormat::Binary32)?;
     partition::<f64>(GeneralScalarFormat::Binary64)
+}
+
+/// Check both the current mixed cover and its retained historical proof.
+fn portable<P: Scalar + 'static>(format: GeneralScalarFormat) -> TestResult {
+    let mut heap = Heap::new(HeapLimits::default())?;
+    let mut account = ExecutionAccount::new(owner_budget()?)?;
+    for tight in [false, true] {
+        let (request, originals) =
+            publication::<P>(&mut heap, &mut account, format, tight, Profile::Partial)?;
+        let GeneralInputUse::General(first) = &request.external[0] else {
+            return Err("missing input".into());
+        };
+        let funded = heap.retain_general_pin(first, &mut account)?;
+        let GeneralLoanRequest::Granted(mut loan) =
+            heap.request_general_loan(request, &mut account)
+        else {
+            return Err("partial admission".into());
+        };
+        loan.export_isolation(&ArithmeticContext::new()?, &mut account)?;
+        let GeneralHandbackOutcome::Published(tile) =
+            heap.handback_general_loan(loan, &mut account)
+        else {
+            return Err("partial publication".into());
+        };
+        let historical = tile.into_pin();
+        let mut packets = Vec::new();
+        for retired in [false, true] {
+            if retired {
+                heap.supersede_horizon_source(&funded, &mut account)?;
+            }
+            let checked = historical.historical_reader(&mut account)?;
+            let reader = checked.isolation()?;
+            for (index, original) in originals.iter().enumerate() {
+                let (proof, conclusion) = reader.outcome(index).ok_or("missing proof")?;
+                assert_eq!(conclusion.complete, index == 0);
+                assert_eq!(proof.certificate().complete, conclusion.complete);
+                assert_eq!(
+                    reader.event::<P>(index, &mut account)?.is_some(),
+                    index == 0 && !tight
+                );
+                let bytes = original.export(proof)?;
+                if retired {
+                    assert_eq!(packets[index], bytes);
+                } else {
+                    packets.push(bytes.clone());
+                }
+                physical::receive(proof.versions(), tight && index == 0, |q, b| {
+                    nrz_bindings::CheckedSinusoidIsolation::replay(q, &bytes, b)?;
+                    Ok(())
+                })?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// ´test:unit:isolation-portable-replay´
+#[test]
+fn isolation_portable_replay() -> TestResult {
+    portable::<f32>(GeneralScalarFormat::Binary32)?;
+    portable::<f64>(GeneralScalarFormat::Binary64)
 }
