@@ -2126,11 +2126,71 @@ At lattice/selection/outputs.rs:107-140,211-264 the representative and restored 
 
 For the product fixture, C/jacobian_limits.rs:129-130 and C/jacobian_reuse_limits.rs:146-148 give the Work and steps above. Staged/graph/output bytes are 12,284/5,537/2,683 for key construction, 50,008/21,558/9,304 for derivation, 50,456/21,558/17,080 for a miss and 17,080/0/17,080 for a hit. Varying-coefficient composition requires 60,832/20,714/25,042 bytes. At jacobians/cache.rs:64-79 each lookup pays the request key byte length plus one Work before comparing local entries. Key construction is separate. The negative reciprocal at C/strict_sign.rs:60-106,140-145 costs 281 Work with 24,032/9,777/825 staged/graph/output bytes.
 
-Keep these admission records separate from historical comparisons. Classification preserves the installed charges, cumulative counters, prepaid execution and Rust admission controls. Tariff selection and a replacement ledger remain open. When adopting a replacement ledger, reconcile crates/cas/README.md:1361-1369,1450-1506,1598,1638,1746,2324, crates/bindings/README.md:200,486, crates/matrix/README.md:199,207,259,715-735,817-825, docs/design/cas-opaque-design.md:49-51, decision-nodes.md:343,379,387, lattice-decisions.md:198,210,230,242,254, lc-work-charges.md:192,444, units-design.md:425, descriptor-binding.md:313,319 and lc-resonance.md:1172.
+**Decision (Proposed collection tariff)** · `dec:nrz:work-observation-cas-conditions-tariff`
 
-Under (`prin:nrz:work-symbolic-abstraction`) and (`rule:nrz:work-independent-of-global-state`), compare a fixed charge per reached condition event with a checked entry tariff over supplied root, obligation and premise positions. The former preserves early termination but follows realized traversal. The latter decouples price from deduplication but requires bounded intake, explicit refusal precedence and composition with independently charged children. Preserve skipped fallback on a hit. Exclude unrelated occupancy and capacity from Work and keep generated collection sizes and configured name ceilings outside the proposed mathematical measure. Neither candidate is adopted.
+Select one Work per reached ordinary call to charge at conditions.rs:289-309 for the proposed replacement. The installed schedule and all current admission figures remain in force until implementation, measurement and adoption under (`rule:nrz:reviewed-figure-changes`). This design adds no LC closing prerequisite.
 
-Verification covers ordinary and prepaid execution, exact and one-below ConditionSteps and Work boundaries, prior spend, lazy-formula refusal, duplicate occurrences, ancestry matches, absent evidence, shared predicates, local borrowed evidence and observer-disabled equivalence. Retain all installed charges until a reviewed replacement ledger is adopted. Keep diagnostic observations unpinned under (`rule:nrz:diagnostic-observation-no-pins`).
+A checked entry price such as `max(1,roots+obligations+premises)` over supplied positions would make admission less sensitive to deduplication. It needs a request owner that can obtain those lengths before expansion, bound intake, place refusal relative to existing checks and distinguish generated obligations, skipped alternatives and independently paid children. A collection call alone lacks that inventory. The reached event follows the actual symbolic path but preserves early termination and existing ownership without a preliminary walk. Its fixed price excludes collection size, configured name ceilings, occupancy and capacity. The finite envelope above supports that choice under (`prin:nrz:work-symbolic-abstraction`), (`rule:nrz:work-independent-of-global-state`) and (`goal:nrz:work-accounting-accuracy`).
+
+For every site in the helper caller table, keep the following order. The first four operations are eager even when the enclosing phase prepaid Work. B is the effective name_bytes ceiling. W remains a concrete storage intermediate.
+
+|Order|Operation and refusal|
+|-----|---------------------|
+|1|Convert n with graph.rs:2373-2375. Conversion overflow reports PayloadBytes.|
+|2|Form `m=checked(n+1)` and enforce ConditionAtoms. Addition overflow reports ConditionAtoms.|
+|3|Form `W=checked(m*checked(B+32))`. Either overflow reports ConditionSteps.|
+|4|Form `S=checked(8*W)` and enforce StagedPayloadBytes. Overflow reports StagedPayloadBytes.|
+|5|In `budget.condition(1, AT)` check the next cumulative ConditionSteps value, including addition overflow.|
+|6|Debit `T=1` Work ordinarily. Existing prepayment suppresses the debit, giving zero incremental Work.|
+|7|Publish the ConditionSteps increment of one only after success.|
+
+Keep the previous counter and spent prefix on refusal. A later semantic failure retains admitted events. A cheaper debit can expose a later refusal. Leave condition_lazy at budget.rs:1627-1637, the independent evidence payment at conditions.rs:910 and literal payment at :928 unchanged. Keep all five local_cell.rs zero-Work condition events listed above, including their cumulative counter checks.
+
+Pay before the existing lookup or insertion, including duplicate attempts. A visited hit skips expansion. Settled nonzero endpoints skip reconstruction, and inherited total definedness can skip evidence lookup. Numerical or intrinsic truth or refutation skips assumption fallback. A differentiability or named predicate hit, including a negative answer, skips the remaining roots and ancestry search. A qualified hit stops the frame walk. A borrowed reduction reference defers expansion to materialization. No skipped alternative incurs a helper charge.
+
+At LocalChain::append_member_step the ordinary entry payment precedes the transaction and callback. Compose the builder's expression, literal-premise and derivative obligations, including any added premises, failure and disposal. Calling the closure once gives no bound on arbitrary external computation inside it. That computation requires a separate callback effort contract. For embedded positions in E, divide each expression's registered operand payload by the combined LocalHandle and CellId widths, and each derivative's premise payload by the LocalHandle width, adding two fixed endpoints per derivative. Include separately retained reduction children and evidence from their own component extents. Count provisional inputs from supplied lengths before registration. These widths bound effort and storage only.
+
+**Table (Predicted condition collection admission changes)** · `tab:nrz:work-observation-cas-conditions-predictions`
+
+All replacements below are unmeasured predictions, including unchanged amounts. For an operation or prefix x let `D(x)=sum(m_i*(B_i+32)-1)` over its successfully debited ordinary helper calls at their effective ceilings. For the same path predict `new(x)=old(x)-D(x)`. D here denotes a Work difference, separate from the depth variable in the envelope. At the default B of 256 each term is `288*m_i-1`. The table gives candidate Work differences from the existing admission formulas. The differences describe admission only and impose no diagnostic count expectations.
+
+|Affected ordinary operation in census order|Installed Work|Predicted Work|Derivation|
+|-------------------------------------------|--------------|--------------|----------|
+|Local root with imported exponent / literal premise|14,690 / 18,928|12,968 / 17,206|Fresh Defined and reciprocal layers retain a residual and a reduction reference respectively, saving `6*287`.|
+|Indexed root|79,703|71,364|Expand the doubled-root factors and revisit the defined root in the derivative endpoint, saving `288*29-13`.|
+|Guarded root source Jacobian|181,406|165,888|Original domain, derivative and Jacobian compilation with inherited evidence save `288*54-34`.|
+|Rational inverse adapter / exact inversion|157,057 / 92,238|156,483 / 91,664|Original affine entries are total. The determinant visit and requirement at readings/inverse.rs:267-296 save `2*287`.|
+|Map generation 0 through 4|72,713 / 276,447 / 92,682 / 71,836 / 9,250|72,139 / 275,873 / 92,108 / 71,262 / 8,676|Same rational determinant saving.|
+|Parameter / degree-scale generation|33,528 / 39,353|32,380 / 38,779|Parameter evidence saves `4*287`. The degree scale normalizes to a rational multiple of pi without a division guard, so its determinant visit and requirement save `2*287`.|
+|Basis admission in fixture order|94,807 / 98,788 / 49,394|94,233 / 98,214 / 48,820|The total original endpoints add no helper debit. Inversion at lattice.rs:269 saves `2*287`.|
+|Bindings positive-root / unknown reciprocal append|19,217 / 9,595|17,495 / 8,734|Local root saving / fresh visit, requirement and reference or residual saving `3*287`.|
+|Matrix positive-root continuations|26,650 / 26,871 / 26,919|24,928 / 25,149 / 25,197|Apply the local root saving to each append, excluding predecessor preparation.|
+
+For the remaining census use the following mapping against the installed figures above, including every retained variant and prior-spend convention. A symbolic D is an unresolved placeholder specific to each fixture, outcome and resource ceiling. Include only ordinary helper payments transferred to the measured ledger. A prepaid child contributes zero even if it reconstructs affected dependencies. Independent operations also keep their old figures. Preserve all independent byte, capacity and counter ceilings on the same successful path.
+
+|Containing operation|Predicted replacement and ownership|
+|--------------------|-----------------------------------|
+|Ordinary compilation and atan minus one production|Subtract D from each ordinary total, including 680,218 / 631,593 / 902,343 / 870,384 / 821,196. Separately subtract the corresponding D at reduced NameBytes from 655,738 / 605,743 / 856,753 / 827,614 / 789,236. Reconstruct each refusal prefix separately. Replay remains prepaid.|
+|Sinusoid generation, replay and attachment|Subtract the respective D from both CAS and both bindings generation figures. Predict unchanged prepaid witness replay. Reconcile any ordinary surrounding checks in the replay and attachment rows by subtracting their own D.|
+|Matrix unary builders|Subtract import-specific D from reciprocal and positive-root initial 33,507 / 42,349 / 39,597 / 52,714 and predecessor-specific D from reciprocal continuations 17,028 / 18,180 / 17,316. Square 24,847 and 12,073 remain independent.|
+|Quantity product|Predict unchanged polynomial product and prepaid checks, including bindings allowance / completion / short spend 485,618 / 485,341 / 483,737 and matrix 495,305 / 495,305 / 494,719.|
+|Quotient and root covariance|Subtract ordinary D from consumed 1,013,696 / 766,253. Recompute allowances 1,056,489 / 766,253 and short spends 1,001,805 / 765,809.|
+|Power covariance in exponent order from minus two through three|Subtract per-request D from consumed 573,635 / 548,847 / 209,150 / 180,028 / 417,406 / 303,069. Check nonpositive guards and confirm expected independence for positive powers. Recompute the six allowances above. Compatible warm calls for all quantity recipes remain independent.|
+|Ladder and native derivations|Recompute the 1,930,137 allowance over all requests. Subtract each ordinary D from 2,584,006 / 2,675,740. The separate 4,098 hit is independent.|
+|Jacobian, reuse, inverse and chain controls outside the numeric table|Predict unchanged polynomial and linear fixtures, hit, Square export and steps, bindings Square append and transfer, independent map construction, composition, export and stored-key operations. Expression reuse, supplied equality and witness replay keep their enclosing prepayments.|
+|Opaque and elementary chains, axis-phase and strict sign|Predict unchanged independent generation components and warm hits. The unary and opaque branch at producer.rs:125-140 uses supplied checking and fresh inspection. Keep those prepaid totals and the axis proof and strict-sign boundaries.|
+|Guarded union, transport, structural definedness, region reuse, distributions, series and other trig controls|Keep independent scoped unions, native premise merges, exports, syntax and counter controls. Keep all supplied and replay figures including internally affected half-pi, special-value and reduction proofs.|
+|Decision, integer-family and lattice controls outside basis admission|Keep every other figure in the decision and lattice census. Cut evaluation at decision_cut/evaluate.rs:104 has a separate condition_lazy debit, including mixed cuts, partition reuse and unsupported prefixes. Introduction and cover checks retain prepayment. Authentication, containment, preparation, selection, reconstruction and conversion exclude fresh basis construction. Prepaid inspection may reconstruct it. Preserve pending outcomes and minimum allowances.|
+
+**Requirement (Evidence before collection tariff adoption)** · `req:nrz:work-observation-cas-conditions-adoption`
+
+1. Reconcile every D and numeric estimate against the selected syntax, inherited evidence and actual ordinary child payments. Measure each measurable replacement under (`rule:nrz:reviewed-figure-changes`). Recompute minimum allowances from cumulative prefixes and simultaneous child reservations. Unspent headroom contributes no consumed Work.
+2. Exercise every conversion, addition, multiplication and ceiling in the refusal order, including competing refusals, eager prepaid checks and independent lazy-formula refusal.
+3. Check exact and one-below Work, ConditionSteps and storage boundaries, prior spend, retries, resource-specific refusal prefixes, atomic rollback and restoration. Re-evaluate the failing operation at its new boundary.
+4. Check duplicate and shared occurrences, first matches, negative and absent evidence, differentiability, ancestry, local borrowed evidence, inherited qualifications, reduction references and skipped fallback.
+5. Separate ordinary verification, supplied drafts, replay, inspection, warm hits and private predecessor accounts. Check builder composition, temporary storage and child spend transfer on all outcomes.
+6. Verify unchanged semantics and admission with observation disabled. Check availability, identities, units and explicit loss without diagnostic pins under (`rule:nrz:diagnostic-observation-no-pins`).
+7. Keep historical comparisons separate. When adopting a replacement ledger, reconcile crates/cas/README.md:1361-1369,1450-1506,1598,1638,1746,2324, crates/bindings/README.md:200,486, crates/matrix/README.md:199,207,259,715-735,817-825, docs/design/cas-opaque-design.md:49-51, decision-nodes.md:343,379,387, lattice-decisions.md:198,210,230,242,254, lc-work-charges.md:192,444, units-design.md:425, descriptor-binding.md:313,319 and lc-resonance.md:1172.
 
 ## Fibre-map retention · `sec:nrz:work-observation-fibre-map-retention`
 
