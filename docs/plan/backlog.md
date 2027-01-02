@@ -649,7 +649,7 @@ Use the census in (`sec:nrz:work-observation-wire-decoders`) in the order below.
 
 **Step (Establish the checker memo migration envelope)** · `step:nrz:backlog-work-checker-memo-envelope`
 
-Establish one of the two envelope paths in (`dec:nrz:work-observation-checker-memo-envelope`) for the physical checker and declaration memo, and supply the evidence in (`req:nrz:work-observation-checker-memo-evidence`). Retain the four installed charges and all admission figures until a reviewed tariff replaces them. This proceeds in parallel with LC closing without adding a prerequisite.
+Completed: Established the request-sized finite effort envelope for the physical checker and declaration memo (`dec:nrz:work-observation-checker-memo-envelope`), classified helper budgets (`dec:nrz:work-observation-checker-memo-ledgers`) and traced transitive admission figures (`req:nrz:work-observation-checker-memo-evidence`). Retain the four installed charges and all admission figures until a reviewed tariff replaces them. Replacement proceeds in parallel with LC closing without adding a prerequisite.
 
 **Step (Migrate decision-cut probe and operand tariffs)** · `step:nrz:backlog-work-decision-cut-pilot`
 
