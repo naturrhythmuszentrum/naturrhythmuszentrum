@@ -129,14 +129,23 @@ fn reduce(
     Ok(Reduction::Taylor(index, Box::new(claim.clone())))
 }
 
+/// A borrowed query expires before the active leaf can move. A reader can
+/// decline a query or propose strict signs, but cannot supply proof edges.
+type Screen<'a> = dyn Fn(&[Interval], &Interval, (usize, u8, usize), &mut Budget) -> Result<Option<[i8; 3]>, Fault>
+    + 'a;
+
 /// Local immutable premises for one visit.
 struct Attempt<'a> {
+    /// Cell ordinal within the reauthenticated question.
+    root: usize,
     /// Original numerical scope.
     scope: Scope<'a>,
     /// Requested predicate and tolerance.
     question: &'a Question<'a>,
     /// Checked conditional Taylor theorem.
     claim: &'a SincosTaylorClaim,
+    /// Optional synchronous sign proposals for the current premise only.
+    screen: Option<&'a Screen<'a>>,
     /// First pass for the requested predicate.
     order: u8,
 }
@@ -225,7 +234,12 @@ impl Attempt<'_> {
             slope
         };
         let direction = sign(&recipe.claimed, b)?;
-        if direction == 0 {
+        let count = if quadratic { 3 } else { 2 };
+        if direction == 0
+            || self
+                .screen(&time, count, b)?
+                .is_some_and(|row| row[count - 1] != direction)
+        {
             return Ok(None);
         }
         let extra = supplied.stationary.as_ref().map_or(0, Vec::len);
@@ -265,15 +279,33 @@ impl Attempt<'_> {
             }
         }
         let region = hull(w, self.scope.pi, b)?;
+        let signs = self.screen(&region, 2, b)?;
+        if signs == Some([0; 3]) {
+            return Ok(Leaf::Unresolved(ordinal, None));
+        }
         let [value, trend] = self.ranges(&region, b)?;
-        if sign(&value.claimed, b)? != 0 {
+        let level = sign(&value.claimed, b)?;
+        if level != 0 && signs.is_none_or(|row| row[0] == level) {
             return Ok(Leaf::RootFree(value));
         }
         let direction = sign(&trend.claimed, b)?;
-        if direction != 0 && region.width(b)?.compare(&self.question.tau, b)? != Ordering::Greater {
-            let [left] = self.ranges(&at(&w.lower, self.scope.pi, b)?, b)?;
-            let [right] = self.ranges(&at(&w.upper, self.scope.pi, b)?, b)?;
-            if sign(&left.claimed, b)? == -direction && sign(&right.claimed, b)? == direction {
+        if direction != 0
+            && signs.is_none_or(|row| row[1] == direction)
+            && region.width(b)?.compare(&self.question.tau, b)? != Ordering::Greater
+        {
+            let lower = at(&w.lower, self.scope.pi, b)?;
+            let upper = at(&w.upper, self.scope.pi, b)?;
+            let [left] = self.ranges(&lower, b)?;
+            let [right] = self.ranges(&upper, b)?;
+            if self
+                .screen(&lower, 1, b)?
+                .is_none_or(|row| row[0] == -direction)
+                && self
+                    .screen(&upper, 1, b)?
+                    .is_none_or(|row| row[0] == direction)
+                && sign(&left.claimed, b)? == -direction
+                && sign(&right.claimed, b)? == direction
+            {
                 return Ok(Leaf::Isolated(
                     [left, right, trend],
                     action(self.question, true, direction, false),
@@ -281,6 +313,21 @@ impl Attempt<'_> {
             }
         }
         Ok(Leaf::Unresolved(ordinal, Some(value)))
+    }
+
+    /// The exact route accepts either strict direction after independent checking.
+    fn screen(
+        &self,
+        time: &Interval,
+        count: usize,
+        b: &mut Budget,
+    ) -> Result<Option<[i8; 3]>, Fault> {
+        let Some(query) = self.screen else {
+            return Ok(None);
+        };
+        b.work(1, AT)?;
+        let row = query(self.scope.values, time, (self.root, self.order, count), b)?;
+        Ok(Some(row.unwrap_or_default()))
     }
 }
 
@@ -316,7 +363,7 @@ struct Progress {
     prepaid: Option<usize>,
     /// Next dyadic precision to inspect.
     step: u32,
-    /// Checked terminal waiting for its acquisition debit.
+    /// Latest completed enclosure during search or terminal awaiting acquisition.
     result: Option<Leaf>,
     /// Checked seam waiting for its child pair.
     seam: Option<Face>,
@@ -473,6 +520,8 @@ struct Search<'a> {
     schedule: &'a [SincosTaylorClaim],
     /// Maximum attempts.
     attempts: u32,
+    /// Optional synchronous sign proposals for the current premise only.
+    screen: Option<&'a Screen<'a>>,
     /// Event pass.
     order: u8,
 }
@@ -481,22 +530,24 @@ impl Search<'_> {
     /// Scan supplied faces once per attempt and once more for subdivision.
     fn visit(
         &self,
-        values: &[Interval],
+        (root, values): (usize, &[Interval]),
         w: &Window,
         split: bool,
         progress: &mut Progress,
         completed: &mut u32,
         b: &mut Budget,
     ) -> Result<(), Fault> {
-        if progress.result.is_some() || progress.seam.is_some() {
+        if progress.seam.is_some()
+            || matches!(progress.result, Some(ref item) if !matches!(item, Leaf::Unresolved(..)))
+        {
             return Ok(());
         }
-        let mut last = Leaf::Unresolved(*completed, None);
         // Prepay the attempt visit before entering the numerical child.
         for (index, claim) in self.schedule.iter().enumerate().skip(progress.started) {
             b.work(2, AT)?;
             progress.started = index + 1;
             let attempt = Attempt {
+                root,
                 scope: Scope {
                     values,
                     pi: self.pi,
@@ -504,12 +555,19 @@ impl Search<'_> {
                 question: self.q,
                 order: self.order,
                 claim,
+                screen: self.screen,
             };
             let ordinal = u32::try_from(progress.started).map_err(|_| invalid())?;
-            last = attempt.classify(w, self.anchors, ordinal, b)?;
+            let last = attempt.classify(w, self.anchors, ordinal, b)?;
             *completed = ordinal;
-            if !matches!(last, Leaf::Unresolved(..)) {
-                progress.result = Some(last);
+            let resolved = !matches!(last, Leaf::Unresolved(..));
+            progress.result = Some(match (progress.result.take(), last) {
+                (Some(Leaf::Unresolved(_, Some(kept))), Leaf::Unresolved(tried, None)) => {
+                    Leaf::Unresolved(tried, Some(kept))
+                }
+                (_, last) => last,
+            });
+            if resolved {
                 return Ok(());
             }
         }
@@ -529,8 +587,8 @@ impl Search<'_> {
             }
             progress.seam = bisect(w, self.pi, self.attempts, &mut progress.step, b)?;
         }
-        if progress.seam.is_none() {
-            progress.result = Some(last);
+        if progress.seam.is_none() && progress.result.is_none() {
+            progress.result = Some(Leaf::Unresolved(*completed, None));
         }
         Ok(())
     }
@@ -652,7 +710,7 @@ impl Controller {
                 return Err(invalid());
             };
             search.visit(
-                &scopes[cell],
+                (cell, &scopes[cell]),
                 &node.window,
                 room,
                 &mut self.progress,
@@ -782,7 +840,14 @@ impl IsolationContinuation {
     pub fn stage(&self, history: &[&Certificate], b: &mut Budget) -> Result<(), Fault> {
         b.with_work_phase("sinusoid isolation", "stage", |b| {
             b.work(1, AT)?;
-            let mut live = self.control.retained.checked_mul(3).ok_or_else(invalid)?;
+            // The pending result stays outside the frame and both replay copies.
+            let held = self.control.progress.result.as_ref().map_or(0, recipes);
+            let mut live = self
+                .control
+                .retained
+                .checked_mul(3)
+                .and_then(|copies| copies.checked_add(held))
+                .ok_or_else(invalid)?;
             for prior in history {
                 b.work(size(prior.nodes.len(), AT)?, AT)?;
                 for node in &prior.nodes {
@@ -808,6 +873,23 @@ impl IsolationContinuation {
         q: &Question<'_>,
         visits: usize,
         budget: &mut Budget,
+    ) -> Result<Option<Fault>, Fault> {
+        self.advance_screened(cas, q, visits, budget, None)
+    }
+
+    /// Request consecutive signs synchronously against authenticated cell values
+    /// and the closed time hull. A missing proposal leaves the question open.
+    /// Each strict sign still requires the original finite sum recipe.
+    ///
+    /// # Errors
+    /// Propagates premise, preparation and cumulative resource failures.
+    pub fn advance_screened(
+        &mut self,
+        cas: &mut Cas,
+        q: &Question<'_>,
+        visits: usize,
+        budget: &mut Budget,
+        screen: Option<&Screen<'_>>,
     ) -> Result<Option<Fault>, Fault> {
         budget.with_work_phase("sinusoid isolation", "advance", |b| {
             b.with_retained_payload(self.bytes, AT, |b| {
@@ -847,6 +929,7 @@ impl IsolationContinuation {
                     anchors: &plan.anchors,
                     schedule: &plan.schedule,
                     attempts: plan.attempts,
+                    screen,
                     order,
                 };
                 // The retained recipes and newly prepared premises coexist here.

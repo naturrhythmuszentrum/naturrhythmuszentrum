@@ -35,5 +35,21 @@ fn sinusoid_isolation_positions() -> Result<(), AdmissionError> {
     validate_window(&window, &mut budget)?;
     window.upper.a = Rational::from_ratio(3, 1, &mut budget)?;
     assert!(validate_window(&window, &mut budget).is_err());
+    let mut cell = Cell {
+        bounds: Vec::new(),
+        point: None,
+    };
+    assert!(validate_witness(&cell, Quantifier::Existential).is_err());
+    cell.point = Some(Vec::new());
+    validate_witness(&cell, Quantifier::Existential)?;
+    assert!(validate_witness(&cell, Quantifier::PerFibre).is_err());
+    cell.point = Some(vec![Rational::one()]);
+    assert!(validate_witness(&cell, Quantifier::Existential).is_err());
+    let domain = Interval::new(Rational::zero(), Rational::one(), &mut budget)?;
+    validate_member(&domain, &Rational::zero(), &mut budget)?;
+    validate_member(&domain, &Rational::one(), &mut budget)?;
+    let outside = Rational::from_ratio(4, 3, &mut budget)?;
+    assert!(validate_member(&domain, &outside, &mut budget).is_err());
+    assert!(Interval::new(Rational::one(), Rational::zero(), &mut budget).is_err());
     Ok(())
 }

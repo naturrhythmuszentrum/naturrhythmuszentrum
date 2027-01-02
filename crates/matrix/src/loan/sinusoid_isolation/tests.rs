@@ -507,8 +507,59 @@ fn isolation_directed_export() -> Result<(), Box<dyn std::error::Error>> {
             assert!(!endpoint.emits());
         }
     }
+    missing_publication::<f32>()?;
+    missing_publication::<f64>()?;
+    batch::check_rows::<f32>()?;
+    batch::check_rows::<f64>()?;
     directions::<f32>()?;
     directions::<f64>()
+}
+
+/// Physical reentry must preserve a complete obligation when the joint result is absent.
+fn missing_publication<P: Scalar + 'static>() -> TestResult {
+    use nrz_bindings::readings::algebra::SincosTaylorClaim;
+    use nrz_bindings::{PhysicalIsolationContinuation, Rational, SinusoidOrder};
+    let ([x, y], environment) = physical::circuit()?;
+    x.with_request(SinusoidOrder::First, |first| {
+        y.with_request(SinusoidOrder::Second, |second| {
+            let mut b = physical::ledger(physical::allowance())?;
+            let cells = physical::boxes(first);
+            let mut q = physical::question(first, second, &cells);
+            q.window.lower.a = Rational::parse("3/2", &mut b)?;
+            q.window.upper.a = Rational::parse("15/8", &mut b)?;
+            let mut plan = physical::plan(first, second, environment, &mut b)?;
+            let tail = Rational::parse("1/1000000", &mut b)?;
+            plan.nodes = 1;
+            plan.depth = 0;
+            plan.attempts = 1;
+            plan.evidence = 9;
+            plan.schedule.push(SincosTaylorClaim {
+                degree: 4,
+                radius: Rational::parse("9/10", &mut b)?,
+                sine_tail: tail.clone(),
+                cosine_tail: tail,
+            });
+            let mut owner = PhysicalIsolationContinuation::begin(&q, plan, &mut b)?;
+            let mut account = ExecutionAccount::new(owner_budget()?)?;
+            let start = account.usage().work;
+            assert!(
+                account
+                    .advance_isolation::<P>(&mut owner, 1, 0, 0, &[])
+                    .is_err()
+            );
+            assert!(account.usage().work > start);
+            assert!(
+                account
+                    .advance_isolation::<P>(&mut owner, 1, 1, 0, &[])?
+                    .is_none()
+            );
+            let (pending, _) = owner.checkpoint(&[], &mut b)?;
+            assert!(!pending.complete);
+            assert_eq!(pending.nodes.len(), 1);
+            assert_eq!(pending.nodes[0].window, q.window);
+            Ok(())
+        })
+    })
 }
 
 /// Independent mask boundaries and exact owner payload for two parent words.

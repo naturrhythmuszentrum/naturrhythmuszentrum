@@ -12,6 +12,7 @@ use crate::testing::half_pi::{prepared, term};
 /// ´test:unit:sinusoid-isolation-period´
 #[test]
 fn sinusoid_isolation_period() -> TestResult {
+    original(Signal::Pair, simple)?;
     for signal in [
         Signal::Pair,
         Signal::Inflection,
@@ -97,6 +98,52 @@ fn degenerate(
         let forged = cas.encode_sinusoid_isolation(q, &partial, b)?;
         mismatch(cas.replay_sinusoid_isolation(q, &forged, b));
     }
+    Ok(())
+}
+
+/// A simple maximum at the lower face needs only the first two derivative rows.
+fn simple(cas: &mut Cas, q: &mut Question<'_>, c: &Certificate, b: &mut Budget) -> TestResult {
+    q.predicate = Predicate::Maximum;
+    q.window = Window {
+        lower: Face {
+            a: Rational::zero(),
+            b: Rational::one(),
+        },
+        upper: Face {
+            a: value("1/32")?,
+            b: Rational::one(),
+        },
+        owned: [true, true],
+    };
+    let mut simple = bounded(q, c)?;
+    simple.anchor_limit = 1;
+    simple.anchors.push(super::SuppliedAnchor {
+        face: q.window.lower.clone(),
+        equality: super::anchors::prove(cas, q, &q.window.lower, 1, 2, b)?,
+        stationary: None,
+        neighborhood: Some(Window {
+            lower: Face {
+                a: value("-1/32")?,
+                b: Rational::one(),
+            },
+            ..q.window.clone()
+        }),
+    });
+    let mut owner = super::IsolationContinuation::begin(q, simple, b)?;
+    let checked = std::cell::Cell::new(false);
+    let screen =
+        |_: &[Interval], _: &Interval, (_, order, count): (usize, u8, usize), _: &mut Budget| {
+            assert!(usize::from(order) + count <= 3);
+            checked.set(true);
+            Ok(Some([-1; 3]))
+        };
+    assert!(
+        owner
+            .advance_screened(cas, q, 1, b, Some(&screen))?
+            .is_none()
+    );
+    assert!(checked.get());
+    assert!(owner.checkpoint().complete);
     Ok(())
 }
 
@@ -338,6 +385,38 @@ fn isolation_continuation_order() -> TestResult {
 #[test]
 fn isolation_continuation_stops() -> TestResult {
     original(Signal::Single, |cas, q, c, b| {
+        // Numerical absence leaves the cell open even with a ready exact law.
+        let mut screened = super::IsolationContinuation::begin(q, bounded(q, c)?, b)?;
+        let calls = std::cell::Cell::new(0);
+        let wrong = |values: &[Interval], _: &Interval, shape, _: &mut Budget| {
+            assert_eq!(shape, (0, 0, 2));
+            assert_eq!(values.len(), 3 + q.first.modes.len() * 3);
+            calls.set(calls.get() + 1);
+            Ok(None)
+        };
+        assert!(
+            screened
+                .advance_screened(cas, q, 1, b, Some(&wrong))?
+                .is_none()
+        );
+        assert!(calls.get() > 0);
+        assert!(!screened.checkpoint().complete);
+        let wire = cas.encode_sinusoid_isolation(q, screened.checkpoint(), b)?;
+        cas.replay_sinusoid_isolation(q, &wire, b)?;
+        let mut twice = bounded(q, c)?;
+        twice.attempts = 2;
+        twice.schedule.push(twice.schedule[0].clone());
+        twice.schedule[0].radius = Rational::zero();
+        let mut retry = super::IsolationContinuation::begin(q, twice, b)?;
+        let first = std::cell::Cell::new(true);
+        let once = |_: &[Interval], _: &Interval, _, _: &mut Budget| {
+            Ok(first.replace(false).then_some([1; 3]))
+        };
+        assert!(retry.advance_screened(cas, q, 1, b, Some(&once))?.is_none());
+        let Status::Terminal(item) = &retry.checkpoint().nodes[0].status else {
+            return Err("missing unresolved leaf".into());
+        };
+        assert!(matches!(item.as_ref(), Leaf::Unresolved(2, Some(_))));
         let mut plan = bounded(q, c)?;
         plan.evidence = 1;
         let mut owner = super::IsolationContinuation::begin(q, plan, b)?;
@@ -559,17 +638,44 @@ fn resume_cut(
 ) -> TestResult {
     let mut full = Budget::new(cas.limits.clone())?;
     let mut original = super::IsolationContinuation::begin(q, build()?, &mut full)?;
+    let entry = full.usage().work;
     assert!(original.advance(cas, q, 1, &mut full)?.is_none());
     let cost = full.usage().work;
+    let uninterrupted = cost - entry;
     let expected = cas.encode_sinusoid_isolation(q, original.checkpoint(), &mut full)?;
-    for gap in [1, 15, 100_000] {
+    // The pair costs fourteen. Interrupt the preceding comparison only
+    // when the cut requires an interior proof against pi.
+    let gaps: &[u64] = if q.window.lower.b.is_zero() && q.window.upper.b.is_zero() {
+        &[1]
+    } else {
+        &[1, 15, 100_000]
+    };
+    for &gap in gaps {
         let mut limits = cas.limits.clone();
         limits.work = cost - gap;
         let mut short = Budget::new(limits)?;
         let mut paused = super::IsolationContinuation::begin(q, build()?, &mut short)?;
-        assert!(paused.advance(cas, q, 1, &mut short)?.is_some());
+        let stop = paused.advance(cas, q, 1, &mut short)?;
+        limited::<()>(
+            Err(stop.ok_or("missing cut interruption")?),
+            super::BudgetKind::Work,
+        );
+        if gap == 1 {
+            let mut proof = cas.limits.clone();
+            proof.proof_nodes = 0;
+            limited(
+                paused.stage(&[], &mut Budget::new(proof.clone())?),
+                super::BudgetKind::ProofNodes,
+            );
+            proof.proof_nodes = 1;
+            paused.stage(&[], &mut Budget::new(proof)?)?;
+        }
         assert_eq!(paused.checkpoint().nodes.len(), 1);
+        let prior = full.usage().work;
         assert!(paused.advance(cas, q, 1, &mut full)?.is_none());
+        if gap == 100_000 {
+            assert!(full.usage().work - prior < uninterrupted);
+        }
         let actual = cas.encode_sinusoid_isolation(q, paused.checkpoint(), &mut full)?;
         assert_eq!(expected, actual);
     }
@@ -584,6 +690,23 @@ fn planned_stops(
     ledger: &mut Budget,
 ) -> TestResult {
     resume_cut(cas, q, || plan(true))?;
+    resume_cut(cas, q, || plan(false))?;
+    let mut rational = Question {
+        window: Window {
+            lower: face("-1/4")?,
+            upper: face("1/4")?,
+            owned: [true, true],
+        },
+        first: Derivative {
+            context: q.first.context,
+            ..q.first
+        },
+        tau: q.tau.clone(),
+        epsilon: q.epsilon.clone(),
+        ..*q
+    };
+    rational.predicate = Predicate::Level;
+    resume_cut(cas, &rational, || plan(false))?;
     for choice in 0..3 {
         let mut limit = plan(false)?;
         match choice {
@@ -2136,6 +2259,17 @@ fn cell_controls(
         point: Some(vec![value("1/10")?]),
     };
     mismatch(admit(&bad, b));
+    bad.point = None;
+    mismatch(admit(&bad, b));
+    bad.point = Some(Vec::new());
+    mismatch(admit(&bad, b));
+    bad.point = Some(vec![Rational::zero(), Rational::zero()]);
+    mismatch(admit(&bad, b));
+    bad.point = Some(vec![Rational::zero()]);
+    mismatch(super::checker::membership(cas, q, &bad, b));
+    bad.bounds.clear();
+    mismatch(admit(&bad, b));
+    bad.bounds.push(bound.clone());
     bad.bounds.push(bound);
     bad.point = Some(vec![Rational::zero(), Rational::zero()]);
     mismatch(admit(&bad, b));

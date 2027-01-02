@@ -13,6 +13,7 @@ use nrz_bindings::{
 };
 use std::marker::PhantomData;
 
+mod batch;
 pub(super) mod export;
 #[cfg(test)]
 mod tests;

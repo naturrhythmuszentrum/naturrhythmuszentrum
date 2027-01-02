@@ -98,6 +98,48 @@ impl<'a> PhysicalIsolationContinuation<'a> {
             })
     }
 
+    /// Cell count and ordered mode width authenticated at admission.
+    #[must_use]
+    pub fn reduction_shape(&self) -> (usize, usize) {
+        let parameters = &self.owner.checkpoint().parameters;
+        (
+            parameters.len(),
+            parameters
+                .first()
+                .map_or(0, |row| row.len().saturating_sub(3) / 3),
+        )
+    }
+
+    /// Screen the current time region and consecutive derivative orders with
+    /// borrowed coefficient enclosures. Only independently replayed recipes
+    /// carry evidence into a checkpoint.
+    ///
+    /// # Errors
+    /// Refuses changed physical declarations and forwards numerical exhaustion.
+    pub fn advance_screened(
+        &mut self,
+        visits: usize,
+        budget: &mut Budget,
+        screen: impl Fn(
+            &[Interval],
+            &Interval,
+            (usize, u8, usize),
+            &mut Budget,
+        ) -> Result<Option<[i8; 3]>, nrz_cas::Fault>,
+    ) -> Result<Option<AdmissionError>, AdmissionError> {
+        self.request.run(
+            "advance screened",
+            size_of::<Self>(),
+            budget,
+            |cas, q, b| {
+                let stop = self
+                    .owner
+                    .advance_screened(cas, q, visits, b, Some(&screen))?;
+                Ok(stop.map(AdmissionError::from))
+            },
+        )
+    }
+
     /// Stage an independently replayed forest while retaining traversal authority.
     /// The caller supplies the live snapshot inventory. Each live prior publication
     /// must occur exactly once because the traversal has no historical registry.
@@ -110,11 +152,15 @@ impl<'a> PhysicalIsolationContinuation<'a> {
         budget: &mut Budget,
     ) -> Result<(Certificate, CheckedSinusoidIsolation<'a>), AdmissionError> {
         let request = self.request;
-        budget.work(1, AT)?;
+        budget.with_work_phase("bindings.sinusoid_isolation", "checkpoint entry", |b| {
+            b.work(1, AT)
+        })?;
         let mut peak = self.owner.retained_bytes();
         let mut prior = Vec::new();
         if !history.is_empty() {
-            budget.work(2, AT)?;
+            budget.with_work_phase("bindings.sinusoid_isolation", "checkpoint storage", |b| {
+                b.work(2, AT)
+            })?;
             peak = peak
                 .checked_add(std::mem::size_of_val(history) as u64)
                 .ok_or(BAD)?;
@@ -122,7 +168,9 @@ impl<'a> PhysicalIsolationContinuation<'a> {
             prior.try_reserve_exact(history.len()).map_err(|_| BAD)?;
         }
         for snapshot in history {
-            budget.work(1, AT)?;
+            budget.with_work_phase("bindings.sinusoid_isolation", "checkpoint history", |b| {
+                b.work(1, AT)
+            })?;
             peak = peak
                 .checked_add(snapshot.retained_payload_bytes())
                 .ok_or(BAD)?;
@@ -381,14 +429,7 @@ impl SinusoidIsolationRequest<'_> {
         for cell in self.cells {
             b.work(1, AT)?;
             b.check(BudgetKind::MatrixEntries, cell.bounds.len() as u64, AT)?;
-            if cell.point.is_some() != (self.quantifier == Quantifier::Existential)
-                || cell
-                    .point
-                    .as_ref()
-                    .is_some_and(|p| p.len() != cell.bounds.len())
-            {
-                return Err(BAD);
-            }
+            validate_witness(cell, self.quantifier)?;
             for (i, bound) in cell.bounds.iter().enumerate() {
                 b.work(1 + i as u64, AT)?;
                 let h = &bound.coordinate;
@@ -408,17 +449,38 @@ impl SinusoidIsolationRequest<'_> {
                 ) {
                     return Err(BAD);
                 }
-                if let Some(point) = &cell.point
-                    && !bound
-                        .interval
-                        .contains(&Interval::singleton(&point[i], b)?, b)?
-                {
-                    return Err(BAD);
+                if let Some(point) = &cell.point {
+                    validate_member(&bound.interval, &point[i], b)?;
                 }
             }
         }
         Ok(())
     }
+}
+
+/// Authenticate the complete witness arity before indexing any coefficient.
+fn validate_witness(cell: &Cell, quantifier: Quantifier) -> Result<(), AdmissionError> {
+    if cell.point.is_some() != (quantifier == Quantifier::Existential)
+        || cell
+            .point
+            .as_ref()
+            .is_some_and(|p| p.len() != cell.bounds.len())
+    {
+        return Err(BAD);
+    }
+    Ok(())
+}
+
+/// Numerical reference points cannot stand in for original box membership.
+fn validate_member(
+    domain: &Interval,
+    value: &Rational,
+    b: &mut Budget,
+) -> Result<(), AdmissionError> {
+    if !domain.contains(&Interval::singleton(value, b)?, b)? {
+        return Err(BAD);
+    }
+    Ok(())
 }
 
 /// Preflight orders exact faces before cas.admit builds endpoint syntax.

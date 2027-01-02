@@ -35,7 +35,7 @@ pub(super) fn exact<P: Scalar>(
 }
 
 /// A failed finite conversion is numerical absence. Exact refusal remains charged.
-fn import<P: Scalar>(
+pub(super) fn import<P: Scalar>(
     r: &Rational,
     ctx: &ArithmeticContext,
     ledger: &mut Budget,
