@@ -462,6 +462,7 @@ fn lc_affine_timing_clock_phase_corrupt_replay_atomic() -> TestResult {
     assert_eq!(fault.kind, FaultKind::Invalid(InvalidCode::Encoding));
     assert_eq!(fault.location, crate::Location::new("witness decoding"));
     assert_eq!(receiver.counts(), before);
+    receiver.check_lc_affine_timing_clock_phase(&original, &certificate, &mut wide()?)?;
     Ok(())
 }
 
@@ -587,6 +588,9 @@ fn lc_affine_timing_clock_phase_resource_boundaries() -> TestResult {
     let mut replay_budget = wide()?;
     receiver.check_lc_affine_timing_clock_phase(&original, &certificate, &mut replay_budget)?;
     let replay = replay_budget.usage().work;
+    let mut reading = wide()?;
+    assert_eq!(wire::decode_scope(&scope, &mut reading)?, original);
+    assert_eq!(reading.usage().work, 6_274);
     let mut receive_pass = wide()?;
     let receiving_scope = wire::scope(&original, &mut receive_pass)?;
     let receive_scope = receive_pass.usage().work;
@@ -638,14 +642,15 @@ fn lc_affine_timing_clock_phase_resource_boundaries() -> TestResult {
             379_317_900,
             82,
             742_813_602,
-            67_355,
-            564_930_449,
+            63_371,
+            564_926_465,
             3_325,
             742_797_965
         ]
     );
-    let default =
-        cas.construct_lc_affine_timing_clock_phase(&original, &mut Budget::new(Limits::default())?);
+    let mut limited = Budget::new(Limits::default())?;
+    let default = cas.construct_lc_affine_timing_clock_phase(&original, &mut limited);
+    assert_eq!(limited.usage().work, 1_999_972);
     let fault = default.expect_err("default construction Work refusal");
     assert!(matches!(
         fault.kind,
@@ -656,13 +661,11 @@ fn lc_affine_timing_clock_phase_resource_boundaries() -> TestResult {
     ));
     assert_eq!(fault.location, PROPOSAL_AT);
     let mut default_receiver = Cas::new(limits())?;
+    let mut receiving = Budget::new(Limits::default())?;
     let fault = default_receiver
-        .check_lc_affine_timing_clock_phase(
-            &original,
-            &certificate,
-            &mut Budget::new(Limits::default())?,
-        )
+        .check_lc_affine_timing_clock_phase(&original, &certificate, &mut receiving)
         .expect_err("default replay Work refusal");
+    assert_eq!(receiving.usage().work, 1_999_980);
     assert!(matches!(
         fault.kind,
         FaultKind::Exhausted {
@@ -671,5 +674,391 @@ fn lc_affine_timing_clock_phase_resource_boundaries() -> TestResult {
         }
     ));
     assert_eq!(fault.location, REPLAY_AT);
+    Ok(())
+}
+
+/// Check timing clock phase wire layout and shapes.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn timing_clock_phase_wire_layout_and_shapes() -> TestResult {
+    assert_eq!(size_of::<Rational>(), 72);
+    assert_eq!(size_of::<PiAffine>(), 144);
+    assert_eq!(size_of::<TimingClockPhaseSourceKind>(), 16);
+    assert_eq!(size_of::<TimingClockPhaseObservation>(), 336);
+    assert_eq!(size_of::<TimingClockPhaseSourceSlot>(), 24);
+    assert_eq!(size_of::<u64>(), 8);
+    assert_eq!(size_of::<TimingClockPhaseVertex>(), 48);
+    assert_eq!(size_of::<TimingClockPhaseEdge>(), 32);
+    let vertex = TimingClockPhaseVertex {
+        point: vec![PiAffine::rational(Rational::zero()); 5],
+        active: vec![0, 1],
+    };
+    for (count, edges) in [
+        (0, vec![]),
+        (1, vec![]),
+        (
+            2,
+            vec![TimingClockPhaseEdge {
+                ends: [0, 1],
+                supports: vec![0, 1],
+            }],
+        ),
+    ] {
+        let topology = TimingClockPhaseTopology {
+            dimension: u8::checked_sub(count, 1),
+            vertices: vec![vertex.clone(); usize::from(count)],
+            edges,
+        };
+        let bytes = wire::encode(&[], &topology, &mut wide()?)?;
+        let mut caller = wide()?;
+        assert_eq!(wire::decode(&bytes, &[], 5, &mut caller)?, topology);
+        let work = caller.usage().work;
+        let vertices = u64::from(count);
+        let edges = topology.edges.len() as u64;
+        // Ten signs and twenty magnitude lengths per vertex precede its index list.
+        let storage = 56 * vertices
+            + 40 * edges
+            + 2 * (bytes.len() as u64 - 21 - 106 * vertices - 20 * edges);
+        for (limit, staged_payload_bytes, success) in [
+            (work, storage, true),
+            (work - 1, storage, false),
+            (work, storage.saturating_sub(1), storage == 0),
+        ] {
+            let mut budget = Budget::new(Limits {
+                work: limit,
+                staged_payload_bytes,
+                ..Limits::blind_cubic()
+            })?;
+            assert_eq!(wire::decode(&bytes, &[], 5, &mut budget).is_ok(), success);
+        }
+    }
+    Ok(())
+}
+
+/// Check timing clock phase wire refusal prefixes.
+#[test]
+fn timing_clock_phase_wire_refusal_prefixes() -> TestResult {
+    use crate::budget::BudgetKind::{MatrixEntries, StagedPayloadBytes, Work};
+    let exhausted = |kind, limit, needed| Fault::exhausted(kind, limit, needed, AT).kind;
+    let encoding = FaultKind::Invalid(InvalidCode::Encoding);
+    let mut frame = b"NRZLTT01".to_vec();
+    frame.extend_from_slice(&[0; 5]);
+    frame.extend_from_slice(&1_u32.to_le_bytes());
+    frame.extend_from_slice(&0_u32.to_le_bytes());
+    for (matrix_entries, staged_payload_bytes, work, spent, expected) in [
+        (0, 48, 26, 24, exhausted(MatrixEntries, 0, 1)),
+        (1, 47, 26, 24, exhausted(StagedPayloadBytes, 47, 48)),
+        (1, 48, 24, 24, exhausted(Work, 24, 25)),
+        (1, 48, 25, 25, exhausted(Work, 25, 29)),
+        (1, 48, 29, 29, claim::invalid().kind),
+    ] {
+        let mut caller = Budget::new(Limits {
+            staged_payload_bytes,
+            work,
+            matrix_entries,
+            ..Limits::blind_cubic()
+        })?;
+        caller.work(7, AT)?;
+        let fault = wire::decode(&frame, &[], 5, &mut caller).expect_err("vertex");
+        assert_eq!(fault.kind, expected);
+        assert_eq!(caller.usage().work, spent);
+    }
+    for (length, paid) in [(16, 20), (17, 24)] {
+        let mut caller = wide()?;
+        caller.work(7, AT)?;
+        let fault = wire::decode(&frame[..length], &[], 5, &mut caller).expect_err("short vertex");
+        assert_eq!(fault.kind, encoding);
+        assert_eq!(caller.usage().work, paid);
+    }
+    frame.truncate(17);
+    for (length, spent) in [(4_u32, 29), (5, 30)] {
+        let mut malformed = frame.clone();
+        malformed.extend_from_slice(&length.to_le_bytes());
+        malformed.push(255);
+        let mut caller = wide()?;
+        caller.work(7, AT)?;
+        let fault = wire::decode(&malformed, &[], 5, &mut caller).expect_err("point");
+        assert_eq!(caller.usage().work, spent);
+        assert_eq!(
+            fault.kind,
+            if length == 4 {
+                claim::invalid().kind
+            } else {
+                encoding
+            }
+        );
+    }
+    edge_prefixes()
+}
+
+/// Check edge admission and the fixed support index width.
+fn edge_prefixes() -> TestResult {
+    use crate::budget::BudgetKind::{StagedPayloadBytes, Work};
+    let exhausted = |kind, limit, needed| Fault::exhausted(kind, limit, needed, AT).kind;
+    let encoding = FaultKind::Invalid(InvalidCode::Encoding);
+    let mut frame = b"NRZLTT01".to_vec();
+    frame.extend_from_slice(&[0; 5]);
+    frame.extend_from_slice(&0_u32.to_le_bytes());
+    frame.extend_from_slice(&1_u32.to_le_bytes());
+    frame.extend_from_slice(&[0; 8]);
+    for (bytes, spent) in [(31, 28), (32, 29)] {
+        let mut caller = Budget::new(Limits {
+            staged_payload_bytes: bytes,
+            work: 29,
+            ..limits()
+        })?;
+        caller.work(7, AT)?;
+        let fault = wire::decode(&frame, &[], 5, &mut caller).expect_err("edge storage");
+        assert_eq!(
+            fault.kind,
+            if bytes == 31 {
+                exhausted(StagedPayloadBytes, 31, 32)
+            } else {
+                exhausted(Work, 29, 33)
+            }
+        );
+        assert_eq!(caller.usage().work, spent);
+    }
+    for (limit, expected) in [
+        (28, exhausted(Work, 28, 29)),
+        (29, exhausted(Work, 29, 33)),
+        (37, encoding),
+    ] {
+        let mut caller = Budget::new(Limits {
+            work: limit,
+            ..Limits::blind_cubic()
+        })?;
+        caller.work(7, AT)?;
+        let fault = wire::decode(&frame, &[], 5, &mut caller).expect_err("edge");
+        assert_eq!(fault.kind, expected);
+        assert_eq!(caller.usage().work, limit);
+    }
+    frame.extend_from_slice(&[1, 0, 0, 0, 0]);
+    let mut caller = wide()?;
+    caller.work(7, AT)?;
+    assert_eq!(
+        wire::decode(&frame, &[], 5, &mut caller)
+            .expect_err("support")
+            .kind,
+        encoding
+    );
+    assert_eq!(caller.usage().work, 45);
+    frame.extend_from_slice(&[0; 3]);
+    for (bytes, limit, spent) in [(35, 45, 41), (36, 44, 41), (36, 45, 45)] {
+        let mut caller = Budget::new(Limits {
+            staged_payload_bytes: bytes,
+            work: limit,
+            ..limits()
+        })?;
+        caller.work(7, AT)?;
+        let fault = wire::decode(&frame, &[], 5, &mut caller).expect_err("support limit");
+        let expected = if bytes == 35 {
+            exhausted(StagedPayloadBytes, 35, 36)
+        } else {
+            exhausted(Work, limit, spent + 4)
+        };
+        assert_eq!(fault.kind, expected);
+        assert_eq!(caller.usage().work, spent);
+    }
+    let mut paid = wide()?;
+    paid.work(7, AT)?;
+    drop(wire::decode(&frame, &[], 5, &mut paid)?);
+    assert_eq!(paid.usage().work, 49);
+    assert_eq!(
+        wire::decode(&frame, b"x", 5, &mut wide()?)
+            .expect_err("scope")
+            .kind,
+        claim::invalid().kind
+    );
+    frame[12] = 6;
+    assert_eq!(
+        wire::decode(&frame, &[], 5, &mut wide()?)
+            .expect_err("dimension")
+            .kind,
+        claim::invalid().kind
+    );
+    Ok(())
+}
+
+/// Check timing clock phase wire source slot boundaries.
+#[test]
+fn timing_clock_phase_wire_source_slot_boundaries() -> TestResult {
+    use crate::budget::BudgetKind::{StagedPayloadBytes, Work};
+    let mut original = request()?;
+    original.source_order.truncate(2);
+    original.source_versions = vec![1, u64::MAX];
+    let mut scope = wire::scope(&original, &mut wide()?)?;
+    let end = scope
+        .windows(8)
+        .position(|bytes| bytes == u64::MAX.to_le_bytes())
+        .ok_or("version")?
+        + 8;
+    let start = end - 34;
+    let mut prefix = wide()?;
+    prefix.work(17, AT)?;
+    let encoding = FaultKind::Invalid(InvalidCode::Encoding);
+    assert_eq!(
+        wire::decode_scope(&scope[..start - 4], &mut prefix)
+            .expect_err("count")
+            .kind,
+        encoding
+    );
+    let prior = prefix.usage().work;
+    // Find the cumulative prefix independently of the two slot vectors.
+    let mut lower = 0;
+    let mut upper = 4096;
+    while lower < upper {
+        let mid = u64::midpoint(lower, upper);
+        let mut caller = Budget::new(Limits {
+            staged_payload_bytes: mid,
+            ..Limits::blind_cubic()
+        })?;
+        let fault = wire::decode_scope(&scope[..start], &mut caller).expect_err("short frame");
+        if fault.kind == encoding {
+            upper = mid;
+        } else {
+            lower = mid + 1;
+        }
+    }
+    let storage = Fault::exhausted(StagedPayloadBytes, lower + 63, lower + 64, AT).kind;
+    let unpaid = Fault::exhausted(Work, prior + 5, prior + 6, AT).kind;
+    for (length, bytes, extra, spent, expected) in [
+        (34, 63, 6, 4, storage),
+        (34, 64, 5, 4, unpaid),
+        (
+            34,
+            64,
+            6,
+            6,
+            Fault::exhausted(Work, prior + 6, prior + 7, AT).kind,
+        ),
+        (16, 64, 23, 15, encoding),
+        (17, 64, 23, 23, encoding),
+        (34, 64, 40, 40, encoding),
+    ] {
+        let mut caller = Budget::new(Limits {
+            staged_payload_bytes: lower + bytes,
+            work: prior + extra,
+            ..Limits::blind_cubic()
+        })?;
+        caller.work(17, AT)?;
+        let fault = wire::decode_scope(&scope[..start + length], &mut caller).expect_err("slots");
+        assert_eq!(fault.kind, expected);
+        assert_eq!(caller.usage().work, prior + spent);
+    }
+    for offset in [17, 0] {
+        scope[start + offset] = 255;
+        let mut caller = wide()?;
+        caller.work(17, AT)?;
+        let fault = wire::decode_scope(&scope, &mut caller).expect_err("tag");
+        assert_eq!(fault.kind, claim::invalid().kind);
+        assert_eq!(caller.usage().work, prior + 11 + offset as u64);
+    }
+    Ok(())
+}
+
+/// Check timing clock phase wire scope refusals.
+#[test]
+fn timing_clock_phase_wire_scope_refusals() -> TestResult {
+    let mut original = request()?;
+    original.observations.clear();
+    original.epoch = "unique epoch".into();
+    let mut scope = wire::scope(&original, &mut wide()?)?;
+    let start = scope
+        .windows(original.epoch.len())
+        .position(|v| v == original.epoch.as_bytes())
+        .ok_or("epoch")?
+        - 4;
+    scope.truncate(start);
+    let mut prefix = wide()?;
+    assert!(wire::decode_scope(&scope, &mut prefix).is_err());
+    let paid = prefix.usage().work;
+    let mut lower = 0;
+    let mut upper = 4096;
+    while lower < upper {
+        let mid = u64::midpoint(lower, upper);
+        let mut caller = Budget::new(Limits {
+            staged_payload_bytes: mid,
+            ..limits()
+        })?;
+        let fault = wire::decode_scope(&scope, &mut caller).expect_err("missing epoch");
+        if fault.kind == FaultKind::Invalid(InvalidCode::Encoding) {
+            upper = mid;
+        } else {
+            lower = mid + 1;
+        }
+    }
+    scope[start - 4..].copy_from_slice(&1_u32.to_le_bytes());
+    scope.push(255);
+    for (bytes, work, spent) in [(335, 5, 0), (336, 4, 0), (336, 5, 1), (336, 6, 2)] {
+        let mut caller = Budget::new(Limits {
+            staged_payload_bytes: lower + bytes,
+            work: paid - 4 + work,
+            ..limits()
+        })?;
+        let fault = wire::decode_scope(&scope, &mut caller).expect_err("reported sign");
+        let expected = match (bytes, work) {
+            (335, _) => {
+                Fault::exhausted(BudgetKind::StagedPayloadBytes, lower + 335, lower + 336, AT).kind
+            }
+            (_, 6) => FaultKind::Invalid(InvalidCode::Encoding),
+            _ => Fault::exhausted(BudgetKind::Work, paid + spent, paid + spent + 1, AT).kind,
+        };
+        assert_eq!(fault.kind, expected);
+        assert_eq!(caller.usage().work, paid + spent);
+    }
+    scope.truncate(start);
+    scope[start - 4..].copy_from_slice(&2_u32.to_le_bytes());
+    scope.extend_from_slice(&[255, 0]);
+    for (entries, length, extra, expected) in [
+        (
+            1,
+            0,
+            0,
+            Fault::exhausted(BudgetKind::MatrixEntries, 1, 2, AT).kind,
+        ),
+        (2, 1, 0, FaultKind::Invalid(InvalidCode::Encoding)),
+        (2, 2, 3, FaultKind::Invalid(InvalidCode::Encoding)),
+    ] {
+        let mut caller = Budget::new(Limits {
+            matrix_entries: entries,
+            ..Limits::blind_cubic()
+        })?;
+        let fault =
+            wire::decode_scope(&scope[..start + length], &mut caller).expect_err("observation");
+        assert_eq!(fault.kind, expected);
+        assert_eq!(caller.usage().work, paid + extra);
+    }
+    Ok(())
+}
+
+/// Check timing clock phase wire observation and retry.
+#[test]
+fn timing_clock_phase_wire_observation_and_retry() -> TestResult {
+    use crate::testing::work_trace::{observed, without_observation};
+    let original = request()?;
+    let scope = wire::scope(&original, &mut wide()?)?;
+    let mut trailing = scope.clone();
+    trailing.push(0);
+    assert_eq!(
+        wire::decode_scope(&trailing, &mut wide()?)
+            .expect_err("trailing bytes")
+            .kind,
+        FaultKind::Invalid(InvalidCode::Encoding)
+    );
+    let run = || -> Result<_, Fault> {
+        let mut caller = wide()?;
+        caller.work(17, AT)?;
+        for end in 0..scope.len() {
+            assert!(wire::decode_scope(&scope[..end], &mut caller).is_err());
+        }
+        let prior = caller.usage().work;
+        let decoded = wire::decode_scope(&scope, &mut caller)?;
+        assert_eq!(wire::scope(&decoded, &mut wide()?)?, scope);
+        Ok((prior, caller.usage().work))
+    };
+    let plain = without_observation(run)?;
+    let (seen, _) = observed(4096, run);
+    assert_eq!(seen?, plain);
     Ok(())
 }

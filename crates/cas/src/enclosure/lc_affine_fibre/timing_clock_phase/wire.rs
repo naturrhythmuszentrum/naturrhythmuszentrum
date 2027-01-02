@@ -43,11 +43,7 @@ pub(super) fn decode_scope(bytes: &[u8], b: &mut Budget) -> Result<Request, Faul
     let initial_declarations = read_ranges(&mut reader)?;
     let clock_declarations = read_ranges(&mut reader)?;
     let offset_declarations = read_ranges(&mut reader)?;
-    let count = reader.count(
-        BudgetKind::MatrixEntries,
-        1,
-        size_of::<Observation>() as u64,
-    )?;
+    let count = reader.records::<Observation>(BudgetKind::MatrixEntries, 1)?;
     let mut observations = Vec::new();
     observations
         .try_reserve_exact(count)
@@ -65,7 +61,7 @@ pub(super) fn decode_scope(bytes: &[u8], b: &mut Budget) -> Result<Request, Faul
         });
     }
     let epoch = reader.name()?;
-    let count = reader.count(
+    let count = reader.records_with_width(
         BudgetKind::MatrixEntries,
         1,
         (size_of::<Slot>() + size_of::<u64>()) as u64,
@@ -243,7 +239,7 @@ pub(super) fn decode(
         value if usize::from(value) <= dim => Some(value),
         _ => return Err(invalid()),
     };
-    let count = reader.count(BudgetKind::MatrixEntries, 1, size_of::<Vertex>() as u64)?;
+    let count = reader.records::<Vertex>(BudgetKind::MatrixEntries, 1)?;
     let mut vertices = Vec::new();
     vertices
         .try_reserve_exact(count)
@@ -272,7 +268,7 @@ pub(super) fn decode(
         }
         vertices.push(Vertex { point, active });
     }
-    let count = reader.count(BudgetKind::MatrixEntries, 1, size_of::<Edge>() as u64)?;
+    let count = reader.records::<Edge>(BudgetKind::MatrixEntries, 1)?;
     let mut edges = Vec::new();
     edges
         .try_reserve_exact(count)

@@ -633,7 +633,7 @@ Completed: Verdict publication charges twice the wire length plus five per slot 
 
 **Step (Charge future-union inventory decoding by record count)** · `step:nrz:backlog-work-future-union-wire-decode`
 
-Completed: The shared Reader now charges inventory binders, constraints and rational values by declared count under (`dec:nrz:work-observation-wire-decoder-tariff`). The measured admissions and refusal controls are recorded in (`req:nrz:work-observation-wire-decoder-evidence`). Cover nodes, edges and root bindings follow the first completed item in (`step:nrz:backlog-work-remaining-wire-decoders`). The remaining decoder migrations proceed in parallel with LC closing without adding a prerequisite under (`dec:nrz:backlog-work-observation-order`).
+Completed: The shared Reader now charges inventory binders, constraints and rational values by declared count under (`dec:nrz:work-observation-wire-decoder-tariff`). The measured admissions and refusal controls are recorded in (`req:nrz:work-observation-wire-decoder-evidence`). Cover nodes, edges and root bindings follow the first completed item in (`step:nrz:backlog-work-remaining-wire-decoders`). The decoder migrations proceeded in parallel with LC closing without adding a prerequisite under (`dec:nrz:backlog-work-observation-order`).
 
 **Step (Resolve remaining decoder layout charges)** · `step:nrz:backlog-work-remaining-wire-decoders`
 
@@ -646,7 +646,7 @@ Use the census in (`sec:nrz:work-observation-wire-decoders`) in the order below.
 5. Completed: Each declared universal handle pays one Work under (`dec:nrz:work-observation-root-handle-tariff`). The direct reader and replay admissions are reconciled in (`req:nrz:work-observation-root-handle-evidence`).
 6. Completed: Each affine fibre range, observation, nominal, versioned slot, vertex and edge pays one Work under (`dec:nrz:work-observation-affine-fibre-wire-tariff`). Active and supporting indices retain four Work each. See (`req:nrz:work-observation-affine-fibre-wire-evidence`) for storage limits and admissions.
 7. Completed: Clock-phase observations, versioned slots, vertices and edges each pay one Work under (`dec:nrz:work-observation-clock-phase-wire-tariff`). Active and supporting indices retain four Work each. See the measured admissions under (`req:nrz:work-observation-clock-phase-wire-evidence`).
-8. Pending implementation: Charge timing-clock-phase observations, versioned slots, vertices and edges by declared count under (`dec:nrz:work-observation-timing-clock-phase-wire-tariff`). Retain four Work per active and supporting index. Reconcile measured admissions under (`req:nrz:work-observation-timing-clock-phase-wire-evidence`) and confirm across all nine files that all 30 layout-dependent admissions use record tariffs while the three fixed-width tariffs remain. This migration adds no LC closing prerequisite.
+8. Completed: Timing-clock-phase observations, versioned slots, vertices and edges each pay one Work by declared count under (`dec:nrz:work-observation-timing-clock-phase-wire-tariff`). Active and supporting indices retain four Work each. Measured admissions under (`req:nrz:work-observation-timing-clock-phase-wire-evidence`) complete the nine-file census. All 30 layout-dependent admissions use record tariffs and the three fixed-width tariffs remain. This migration adds no LC closing prerequisite.
 
 **Step (Establish the checker memo migration envelope)** · `step:nrz:backlog-work-checker-memo-envelope`
 

@@ -847,14 +847,18 @@ fn lc_future_ray_plain_timing_clock_phase() -> TestResult {
             source: FutureRaySource::TimingClockPhase(original, certificate),
         }],
     };
-    let receipt = cas.construct_lc_future_ray(&input, &mut wide()?)?;
+    let mut build = wide()?;
+    let receipt = cas.construct_lc_future_ray(&input, &mut build)?;
+    assert_eq!(build.usage().work, 751_028_871);
     plain_at_three(receipt.proposal(&cas, &mut wide()?)?)?;
     assert!(matches!(
         receipt.interpolate(&cas, &fraction("1/2", &mut wide()?)?, &mut wide()?)?,
         FutureRayWitness::TimingClockPhase(_)
     ));
     let proposal = receipt.proposal(&cas, &mut wide()?)?.clone();
-    let (_, points) = service::sources(&mut cas, &input, &mut wide()?)?;
+    let mut extraction = wide()?;
+    let (_, points) = service::sources(&mut cas, &input, &mut extraction)?;
+    assert_eq!(extraction.usage().work, 750_462_681);
     let mut shortened = input.clone();
     shortened.reference = fraction("17/8", &mut wide()?)?;
     shortened.safe_reference = PiAffine::rational(shortened.reference.clone());
@@ -867,9 +871,11 @@ fn lc_future_ray_plain_timing_clock_phase() -> TestResult {
             REFERENCE_AT
         )
     );
+    let mut refusal = wide()?;
     let fault = cas
-        .construct_lc_future_ray(&shortened, &mut wide()?)
+        .construct_lc_future_ray(&shortened, &mut refusal)
         .expect_err("full clock and error window");
+    assert_eq!(refusal.usage().work, 750_482_102);
     assert_eq!(
         (fault.kind, fault.location),
         (

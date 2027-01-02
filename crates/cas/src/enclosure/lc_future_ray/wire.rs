@@ -468,6 +468,22 @@ mod request_decode_tests {
         Ok(request)
     }
 
+    fn joint_request(
+        mut request: FutureRayRequest,
+        cas: &Cas,
+        budget: &mut Budget,
+    ) -> Result<FutureRayRequest, Fault> {
+        let original = crate::enclosure::lc_affine_fibre::timing_clock_phase_test_request()?;
+        let certificate = cas
+            .construct_lc_affine_timing_clock_phase(&original, budget)?
+            .certificate(cas, budget)?;
+        request.epoch = original.epoch.clone();
+        request.reference = crate::Rational::from_ratio(3, 1, budget)?;
+        request.safe_reference = PiAffine::rational(request.reference.clone());
+        request.branches[0].source = FutureRaySource::TimingClockPhase(original, certificate);
+        Ok(request)
+    }
+
     #[test]
     fn canonical_request_scopes_round_trip_and_refuse_changed_pairs()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -493,6 +509,19 @@ mod request_decode_tests {
             clock
         );
         assert_eq!(read.usage().work, 16_662);
+        let joint = joint_request(request.clone(), &cas, &mut budget)?;
+        let joint_scope = request_scope(&joint, &mut budget)?;
+        let joint_certificates = scope(&joint, &mut budget)?;
+        let mut joint_read = Budget::new(Limits::blind_cubic())?;
+        assert_eq!(
+            super::super::decode_request_scopes(
+                &joint_scope,
+                &joint_certificates,
+                &mut joint_read
+            )?,
+            joint
+        );
+        assert_eq!(joint_read.usage().work, 30_066);
         let mut header = request.clone();
         header.branches.clear();
         let offset = scope(&header, &mut budget)?.len() - 4;
@@ -540,7 +569,12 @@ mod request_decode_tests {
             &mut budget,
         )?;
         let clock = clock_request(original.clone(), &producer, &mut budget)?;
-        for (original, expected) in [(original, 1_541_089), (clock, 318_554_807)] {
+        let joint = joint_request(original.clone(), &producer, &mut budget)?;
+        for (original, expected) in [
+            (original, 1_541_089),
+            (clock, 318_554_807),
+            (joint, 751_601_296),
+        ] {
             let receipt = producer.construct_lc_future_ray(&original, &mut budget)?;
             let child = producer.retain_checked_future_ray(receipt, &handles[2], &mut budget)?;
             let (records, indices, rules, _) = crate::wire_build::indexed_roots(
@@ -554,6 +588,7 @@ mod request_decode_tests {
             let mut receiver = Cas::new(Limits::blind_cubic())?;
             let mut ordinary = Budget::new(Limits::blind_cubic())?;
             let roots = crate::wire_decode::inspect_roots(&mut receiver, &bytes, &mut ordinary)?;
+
             assert_eq!(ordinary.usage().work, expected);
             assert_eq!(roots.len(), 1);
             let (_, replayed_request, _, _) =
