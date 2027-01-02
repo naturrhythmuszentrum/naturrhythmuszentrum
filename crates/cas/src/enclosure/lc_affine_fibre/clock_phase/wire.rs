@@ -42,11 +42,7 @@ pub(super) fn decode_scope(bytes: &[u8], b: &mut Budget) -> Result<ClockPhaseReq
     let initial_declarations = read_ranges(&mut reader)?;
     let clock_declarations = read_ranges(&mut reader)?;
     let offset_declarations = read_ranges(&mut reader)?;
-    let count = reader.count(
-        BudgetKind::MatrixEntries,
-        1,
-        size_of::<ClockPhaseObservation>() as u64,
-    )?;
+    let count = reader.records::<ClockPhaseObservation>(BudgetKind::MatrixEntries, 1)?;
     let mut observations = Vec::new();
     observations
         .try_reserve_exact(count)
@@ -62,7 +58,7 @@ pub(super) fn decode_scope(bytes: &[u8], b: &mut Budget) -> Result<ClockPhaseReq
         });
     }
     let epoch = reader.name()?;
-    let count = reader.count(
+    let count = reader.records_with_width(
         BudgetKind::MatrixEntries,
         1,
         (size_of::<ClockPhaseSourceSlot>() + size_of::<u64>()) as u64,
@@ -241,11 +237,7 @@ pub(super) fn decode(
         value @ 0..=4 => Some(value),
         _ => return Err(invalid()),
     };
-    let count = reader.count(
-        BudgetKind::MatrixEntries,
-        1,
-        size_of::<ClockPhaseVertex>() as u64,
-    )?;
+    let count = reader.records::<ClockPhaseVertex>(BudgetKind::MatrixEntries, 1)?;
     let mut vertices = Vec::new();
     vertices
         .try_reserve_exact(count)
@@ -269,11 +261,7 @@ pub(super) fn decode(
         }
         vertices.push(ClockPhaseVertex { point, active });
     }
-    let count = reader.count(
-        BudgetKind::MatrixEntries,
-        1,
-        size_of::<ClockPhaseEdge>() as u64,
-    )?;
+    let count = reader.records::<ClockPhaseEdge>(BudgetKind::MatrixEntries, 1)?;
     let mut edges = Vec::new();
     edges
         .try_reserve_exact(count)

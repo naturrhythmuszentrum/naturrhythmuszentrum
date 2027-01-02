@@ -461,7 +461,35 @@ mod tests {
         let work = b.usage().work - before;
         // Complete two-observation original and ray, with its 6,430-Work scope
         // encoding charged once, with the cloned request inventoried separately.
-        assert_eq!(work, 2_849_627_506);
+        assert_eq!(work, 2_849_616_930);
+        let request = ray.receipt.original(&cas, b)?;
+        let nrz_cas::enclosure::lc_future_ray::FutureRaySource::ClockPhase(original, certificate) =
+            &request.branches[0].source
+        else {
+            return Err("expected clock source".into());
+        };
+        assert_eq!(
+            (original.observations.len(), original.source_order.len()),
+            (2, 9)
+        );
+        let rows = 2
+            * (original.rate_declarations.len()
+                + original.initial_declarations.len()
+                + original.clock_declarations.len()
+                + original.offset_declarations.len()
+                + original
+                    .observations
+                    .iter()
+                    .map(|item| {
+                        item.time_declarations.len()
+                            + item.measured_declarations.len()
+                            + item.physical_declarations.len()
+                    })
+                    .sum::<usize>());
+        assert_eq!(rows, 18);
+        let checked = cas.check_lc_affine_clock_phase(original, certificate, b)?;
+        let topology = checked.topology(&cas, b)?;
+        assert_eq!((topology.vertices.len(), topology.edges.len()), (16, 32));
         assert!(work > Limits::default().work);
         assert!(ray.original().shares_allocation(question.relation()));
         assert_ne!(ray.proposal(&cas, b)?.vertices.len(), 0);

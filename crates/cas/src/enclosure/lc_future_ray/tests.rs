@@ -694,7 +694,7 @@ fn lc_future_ray_non_equivalent_refusal() -> TestResult {
     Ok(())
 }
 
-fn clock_phase() -> Result<ClockPhaseRequest, Fault> {
+pub(super) fn clock_phase() -> Result<ClockPhaseRequest, Fault> {
     use crate::enclosure::lc_affine_fibre::{
         ClockPhaseObservation, ClockPhaseSourceKind as Kind, ClockPhaseSourceSlot,
     };
@@ -795,10 +795,14 @@ fn lc_future_ray_plain_clock_phase() -> TestResult {
             source: FutureRaySource::ClockPhase(original, certificate),
         }],
     };
-    let receipt = cas.construct_lc_future_ray(&input, &mut wide()?)?;
+    let mut build = wide()?;
+    let receipt = cas.construct_lc_future_ray(&input, &mut build)?;
+    assert_eq!(build.usage().work, 318_279_135);
     plain_at_three(receipt.proposal(&cas, &mut wide()?)?)?;
     let proposal = receipt.proposal(&cas, &mut wide()?)?.clone();
-    let (_, points) = service::sources(&mut cas, &input, &mut wide()?)?;
+    let mut source = wide()?;
+    let (_, points) = service::sources(&mut cas, &input, &mut source)?;
+    assert_eq!(source.usage().work, 317_924_335);
     input.reference = q(2, &mut wide()?)?;
     input.safe_reference = PiAffine::rational(q(2, &mut wide()?)?);
     let check_fault = check::verify(&input, &points, &proposal, &mut wide()?)
@@ -810,9 +814,11 @@ fn lc_future_ray_plain_clock_phase() -> TestResult {
             REFERENCE_AT
         )
     );
+    let mut changed = wide()?;
     let fault = cas
-        .construct_lc_future_ray(&input, &mut wide()?)
+        .construct_lc_future_ray(&input, &mut changed)
         .expect_err("R at window");
+    assert_eq!(changed.usage().work, 317_943_204);
     assert_eq!(
         (fault.kind, fault.location),
         (
@@ -892,7 +898,9 @@ fn lc_future_ray_narrow() -> TestResult {
             source: FutureRaySource::ClockPhase(original, certificate),
         }],
     };
-    let receipt = cas.construct_lc_future_ray(&input, &mut wide()?)?;
+    let mut build = wide()?;
+    let receipt = cas.construct_lc_future_ray(&input, &mut build)?;
+    assert_eq!(build.usage().work, 318_561_877);
     let proposal = receipt.proposal(&cas, &mut wide()?)?;
     // Project the independent 16-vertex Fraction oracle for the original
     // 14-row four-dimensional fibre by beta=gamma+s, then deduplicate exactly.
@@ -938,7 +946,9 @@ fn lc_future_ray_narrow() -> TestResult {
         _ => panic!("wrong original witness"),
     }
     let certificate = receipt.certificate(&cas, &mut wide()?)?;
-    let replay = cas.check_lc_future_ray(&input, &certificate, &mut wide()?)?;
+    let mut receiving = wide()?;
+    let replay = cas.check_lc_future_ray(&input, &certificate, &mut receiving)?;
+    assert_eq!(receiving.usage().work, 318_244_720);
     assert_eq!(replay.proposal(&cas, &mut wide()?)?, proposal);
     Ok(())
 }

@@ -451,6 +451,23 @@ mod request_decode_tests {
     use crate::graph::{Draft, Reference};
     use crate::model::Environment;
 
+    /// Replace the plain timing branch with a checked clock source.
+    fn clock_request(
+        mut request: FutureRayRequest,
+        cas: &Cas,
+        budget: &mut Budget,
+    ) -> Result<FutureRayRequest, Fault> {
+        let original = crate::enclosure::lc_future_ray::tests::clock_phase()?;
+        let certificate = cas
+            .construct_lc_affine_clock_phase(&original, budget)?
+            .certificate(cas, budget)?;
+        request.epoch = original.epoch.clone();
+        request.reference = crate::Rational::from_ratio(3, 1, budget)?;
+        request.safe_reference = PiAffine::rational(request.reference.clone());
+        request.branches[0].source = FutureRaySource::ClockPhase(original, certificate);
+        Ok(request)
+    }
+
     #[test]
     fn canonical_request_scopes_round_trip_and_refuse_changed_pairs()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -463,6 +480,19 @@ mod request_decode_tests {
         let decoded = super::super::decode_request_scopes(&original, &certificates, &mut paired)?;
         assert_eq!(paired.usage().work, 8_446);
         assert_eq!(decoded, request);
+        let clock = clock_request(
+            request.clone(),
+            &Cas::new(Limits::blind_cubic())?,
+            &mut budget,
+        )?;
+        let clock_scope = request_scope(&clock, &mut budget)?;
+        let clock_certificates = scope(&clock, &mut budget)?;
+        let mut read = Budget::new(Limits::blind_cubic())?;
+        assert_eq!(
+            super::super::decode_request_scopes(&clock_scope, &clock_certificates, &mut read)?,
+            clock
+        );
+        assert_eq!(read.usage().work, 16_662);
         let mut header = request.clone();
         header.branches.clear();
         let offset = scope(&header, &mut budget)?.len() - 4;
@@ -509,36 +539,39 @@ mod request_decode_tests {
             ],
             &mut budget,
         )?;
-        let receipt = producer.construct_lc_future_ray(&original, &mut budget)?;
-        let child = producer.retain_checked_future_ray(receipt, &handles[2], &mut budget)?;
-        let (records, indices, rules, _) = crate::wire_build::indexed_roots(
-            &producer,
-            vec![crate::wire_build::Entity::Object(
-                child.handle().logical_id(),
-            )],
-            &mut budget,
-        )?;
-        let bytes = crate::wire_build::envelope_roots(records, &indices, &rules, &mut budget)?;
-        let mut receiver = Cas::new(Limits::blind_cubic())?;
-        let mut ordinary = Budget::new(Limits::blind_cubic())?;
-        let roots = crate::wire_decode::inspect_roots(&mut receiver, &bytes, &mut ordinary)?;
-        assert_eq!(ordinary.usage().work, 1_541_089);
-        assert_eq!(roots.len(), 1);
-        let (_, replayed_request, _, _) =
-            receiver.checked_future_ray_handle(&roots[0], &mut budget)?;
-        assert_eq!(replayed_request, &original);
-        let mut typed_receiver = Cas::new(Limits::blind_cubic())?;
-        let mut typed_input = Budget::new(Limits::blind_cubic())?;
-        let typed = crate::wire_decode::inspect_checked_future_ray_roots(
-            &mut typed_receiver,
-            &bytes,
-            &mut typed_input,
-        )?;
-        assert_eq!(typed_input.usage().work, 1_541_091);
-        assert_eq!(typed.len(), 1);
-        let (_, replayed_request, _, _) =
-            typed_receiver.checked_future_ray(&typed[0], &mut budget)?;
-        assert_eq!(replayed_request, &original);
+        let clock = clock_request(original.clone(), &producer, &mut budget)?;
+        for (original, expected) in [(original, 1_541_089), (clock, 318_554_807)] {
+            let receipt = producer.construct_lc_future_ray(&original, &mut budget)?;
+            let child = producer.retain_checked_future_ray(receipt, &handles[2], &mut budget)?;
+            let (records, indices, rules, _) = crate::wire_build::indexed_roots(
+                &producer,
+                vec![crate::wire_build::Entity::Object(
+                    child.handle().logical_id(),
+                )],
+                &mut budget,
+            )?;
+            let bytes = crate::wire_build::envelope_roots(records, &indices, &rules, &mut budget)?;
+            let mut receiver = Cas::new(Limits::blind_cubic())?;
+            let mut ordinary = Budget::new(Limits::blind_cubic())?;
+            let roots = crate::wire_decode::inspect_roots(&mut receiver, &bytes, &mut ordinary)?;
+            assert_eq!(ordinary.usage().work, expected);
+            assert_eq!(roots.len(), 1);
+            let (_, replayed_request, _, _) =
+                receiver.checked_future_ray_handle(&roots[0], &mut budget)?;
+            assert_eq!(replayed_request, &original);
+            let mut typed_receiver = Cas::new(Limits::blind_cubic())?;
+            let mut typed_input = Budget::new(Limits::blind_cubic())?;
+            let typed = crate::wire_decode::inspect_checked_future_ray_roots(
+                &mut typed_receiver,
+                &bytes,
+                &mut typed_input,
+            )?;
+            assert_eq!(typed_input.usage().work, expected + 2);
+            assert_eq!(typed.len(), 1);
+            let (_, replayed_request, _, _) =
+                typed_receiver.checked_future_ray(&typed[0], &mut budget)?;
+            assert_eq!(replayed_request, &original);
+        }
         Ok(())
     }
 }
