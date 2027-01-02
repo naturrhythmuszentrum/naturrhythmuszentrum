@@ -540,3 +540,149 @@ impl<'a> IsolationReader<'a> {
         Ok(Some([read(0)?, read(1)?, read(2)?, read(3)?]))
     }
 }
+
+/// One checked replacement owns the unpublished destination and borrows the
+/// current pin exclusively until publication or cancellation.
+#[derive(Debug)]
+pub struct IsolationReplacement<'a> {
+    /// Previously published immutable owner.
+    current: &'a mut GeneralBundlePin,
+    /// Funded destination with its own proof and sources.
+    loan: super::OwnedGeneralLoan,
+}
+
+impl<'a> IsolationReplacement<'a> {
+    /// Match the incumbent's original sources before acquiring a new destination.
+    /// General admission checks all new channel declarations and live occupations.
+    ///
+    /// # Errors
+    /// Returns the original request on a changed question or refusal.
+    #[expect(
+        clippy::result_large_err,
+        reason = "refusal returns the funded request intact"
+    )]
+    pub fn begin(
+        current: &'a mut GeneralBundlePin,
+        request: GeneralNativeRequest,
+        heap: &mut Heap,
+        account: &mut ExecutionAccount,
+    ) -> Result<Self, (LoanError, GeneralNativeRequest)> {
+        if let Err(error) = Self::corresponds(current, &request, account) {
+            return Err((error, request));
+        }
+        match heap.request_general_loan(request, account) {
+            super::GeneralLoanRequest::Granted(loan) => Ok(Self { current, loan }),
+            super::GeneralLoanRequest::Refused(error, request) => Err((error, request)),
+        }
+    }
+
+    /// The historical attachment identifies the obligation. Only admission can
+    /// authenticate its current occupations.
+    fn corresponds(
+        current: &GeneralBundlePin,
+        request: &GeneralNativeRequest,
+        account: &mut ExecutionAccount,
+    ) -> Result<(), LoanError> {
+        let view = current.historical_reader(account)?;
+        let reader = view.isolation()?;
+        account
+            .ledger
+            .with_work_phase(crate::loan::FAMILY, "isolation replacement", |ledger| {
+                charge(ledger, 2)?;
+                let [cover] = request.isolation.as_slice() else {
+                    return Err(LoanError::LayoutMismatch);
+                };
+                for (index, next) in cover.queries.iter().enumerate() {
+                    charge(ledger, 2)?;
+                    let (old, _) = reader.outcome(index).ok_or(LoanError::LayoutMismatch)?;
+                    for version in next.versions() {
+                        charge(ledger, std::mem::size_of_val(version))?;
+                    }
+                    charge(ledger, 3)?;
+                    old.check_same_waveform(next, ledger)
+                        .map_err(|error| match error {
+                            nrz_bindings::AdmissionError::Algebra(fault) => {
+                                LoanError::Budget(fault)
+                            }
+                            _ => LoanError::LayoutMismatch,
+                        })?;
+                    if old.handles()[..3] != next.handles()[..3]
+                        || old.versions() != next.versions()
+                        || old.selection() != next.selection()
+                        || old.window() != next.window()
+                        || old.limits() != next.limits()
+                        || old.cells().len() != next.cells().len()
+                        || old.sources().len() != next.sources().len()
+                        || (old.certificate().complete && !next.certificate().complete)
+                    {
+                        return Err(LoanError::LayoutMismatch);
+                    }
+                    for (before, after) in old.cells().iter().zip(next.cells()) {
+                        charge(ledger, 2)?;
+                        for _ in &after.bounds {
+                            charge(ledger, 4)?;
+                        }
+                        if before.bounds != after.bounds || before.point != after.point {
+                            return Err(LoanError::LayoutMismatch);
+                        }
+                    }
+                    for (a, b) in old.sources().iter().zip(next.sources()) {
+                        charge(ledger, 2 + std::mem::size_of_val(&a.publication))?;
+                        if a.publication != b.publication
+                            || a.channel != b.channel
+                            || a.entry != b.entry
+                            || a.use_ordinal != b.use_ordinal
+                        {
+                            return Err(LoanError::LayoutMismatch);
+                        }
+                    }
+                }
+                if reader.outcome(cover.queries.len()).is_some() {
+                    return Err(LoanError::LayoutMismatch);
+                }
+                Ok(())
+            })
+    }
+
+    /// Retry the directed export in the same detached destination.
+    ///
+    /// # Errors
+    /// Leaves the owner available for repair or cancellation on refusal.
+    pub fn export(
+        &mut self,
+        context: &nrz_scalar::ArithmeticContext,
+        account: &mut ExecutionAccount,
+    ) -> Result<(), LoanError> {
+        self.loan.export_isolation(context, account)
+    }
+
+    /// Exchange pins only after the general publication commits.
+    ///
+    /// # Errors
+    /// Returns the same unpublished destination for repair on late refusal.
+    #[expect(
+        clippy::result_large_err,
+        reason = "repair keeps the original writable owner"
+    )]
+    pub fn publish(
+        self,
+        heap: &mut Heap,
+        account: &mut ExecutionAccount,
+    ) -> Result<GeneralBundlePin, (LoanError, Self)> {
+        let Self { current, loan } = self;
+        match heap.handback_general_loan(loan, account) {
+            super::GeneralHandbackOutcome::Published(tile) => {
+                Ok(std::mem::replace(current, tile.into_pin()))
+            }
+            super::GeneralHandbackOutcome::Repair(error, loan) => {
+                Err((error, Self { current, loan }))
+            }
+        }
+    }
+
+    /// Return the prepaid owner to the ordinary cancellation route.
+    #[must_use]
+    pub fn into_loan(self) -> super::OwnedGeneralLoan {
+        self.loan
+    }
+}

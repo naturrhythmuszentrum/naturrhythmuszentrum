@@ -7,7 +7,7 @@ mod decode;
 mod producer;
 mod range;
 
-pub use producer::{IsolationPlan, IsolationProposal, SuppliedAnchor};
+pub use producer::{IsolationContinuation, IsolationPlan, IsolationProposal, SuppliedAnchor};
 #[cfg(test)]
 mod tests;
 mod wire;

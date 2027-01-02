@@ -254,6 +254,19 @@ fn publication<P: Scalar + 'static>(
         questions.push(pending);
         originals.push((original, revisions));
     }
+    let request = refinement_destination(heap, account, format, uses, questions, profile)?;
+    Ok((request, originals))
+}
+
+/// Declare fresh output symbols for a checked ordered question inventory.
+fn refinement_destination(
+    heap: &Heap,
+    account: &mut ExecutionAccount,
+    format: GeneralScalarFormat,
+    uses: Vec<GeneralInputUse>,
+    questions: Vec<nrz_bindings::OwnedSinusoidIsolation>,
+    profile: Profile,
+) -> TestResult<GeneralNativeRequest> {
     let parents = uses.len();
     let mut channels = Vec::new();
     let mut errors = Vec::new();
@@ -286,7 +299,7 @@ fn publication<P: Scalar + 'static>(
         ));
     }
     channels.extend(errors);
-    Ok((
+    Ok(
         native(heap, account, channels, format, uses, vec![true; 12])?.with_isolation(
             SinusoidIsolationApplicationRequest::new(
                 questions,
@@ -298,8 +311,7 @@ fn publication<P: Scalar + 'static>(
                 },
             ),
         ),
-        originals,
-    ))
+    )
 }
 
 /// Repair and then retire a live parent while reading the original publication.
@@ -768,4 +780,436 @@ fn isolation_portable_replay() -> TestResult {
     assert!(!result.certificate().complete);
     portable::<f32>(GeneralScalarFormat::Binary32)?;
     portable::<f64>(GeneralScalarFormat::Binary64)
+}
+
+/// Two sets of live occupations of the same original values.
+struct RefinementInputs {
+    /// Original authentic publications.
+    sources: Vec<nrz_bindings::SinusoidIsolationSource>,
+    /// Flattened identity words in declaration order.
+    versions: Vec<u64>,
+    /// Initial attachment.
+    uses: Vec<GeneralInputUse>,
+    /// Additional funded uses for the replacement.
+    staged: Vec<GeneralInputUse>,
+}
+
+/// Publish each physical row once and retain the second set of pins.
+fn refinement_sources<P: Scalar + 'static>(
+    heap: &mut Heap,
+    account: &mut ExecutionAccount,
+    format: GeneralScalarFormat,
+    first: &nrz_bindings::SinusoidRequest<'_>,
+) -> TestResult<RefinementInputs> {
+    use nrz_bindings::{ManagedSymbol, SinusoidIsolationSource};
+
+    let mut sources = Vec::new();
+    let mut versions = Vec::new();
+    let mut uses = Vec::new();
+    let mut staged = Vec::new();
+    for row in first.bindings {
+        for symbol in [
+            Some(row.symbols.value()),
+            row.symbols.bound(),
+            row.symbols.error(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let symbol = ManagedSymbol::Quantity(symbol.clone());
+            let use_ordinal = sources.len();
+            let tile = publish::<P>(heap, account, format, symbol.clone(), row.selection)?;
+            let publication = tile.channel_identity(0)?;
+            let pin = tile.into_pin();
+            let other = heap.retain_general_pin(&pin, account)?;
+            uses.push(GeneralInputUse::General(pin));
+            staged.push(GeneralInputUse::General(other));
+            versions.extend_from_slice(&publication);
+            sources.push(SinusoidIsolationSource {
+                use_ordinal,
+                channel: 0,
+                symbol,
+                entry: row.selection,
+                publication,
+            });
+        }
+    }
+    Ok(RefinementInputs {
+        sources,
+        versions,
+        uses,
+        staged,
+    })
+}
+
+/// Independently accepted variations of the same graph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Revision {
+    /// A step toward full coverage.
+    Refine,
+    /// Another threshold expression.
+    Level,
+    /// Different face ownership.
+    Window,
+    /// Different face accuracy.
+    Precision,
+    /// Another parameter guard.
+    Cell,
+    /// Different source channel.
+    Source,
+    /// Different immutable generation.
+    Version,
+    /// Lose a previously established conclusion.
+    Regression,
+}
+
+/// Retain the same analytic endpoints with the initial amplitude as the new threshold.
+fn alternate_level(
+    first: &nrz_bindings::SinusoidRequest<'_>,
+    b: &mut Budget,
+) -> TestResult<(
+    nrz_bindings::LcWaveformDeclaration,
+    nrz_bindings::LcWaveformDeclarationToken,
+)> {
+    use nrz_bindings::{LcWaveformDeclaration, LcWaveformDeclarationToken, LcWaveformPosition};
+    let d = first.declaration;
+    let mut inputs = d.requested().to_vec();
+    inputs[3] = inputs[2].clone();
+    let mut positions = d.positions().to_vec();
+    let source = &positions[4];
+    positions[4] = LcWaveformPosition::new(
+        positions[5].role(),
+        0,
+        Some(0),
+        None,
+        source.source(),
+        source.descriptor().clone(),
+    )?;
+    let declaration = LcWaveformDeclaration::new_with_requested(
+        d.root(),
+        &positions,
+        d.occurrences(),
+        d.embeddings(),
+        first.bindings,
+        &inputs,
+        b,
+    )?;
+    let token = LcWaveformDeclarationToken::admit(&declaration, first.bindings, b)?;
+    Ok((declaration, token))
+}
+
+/// Authenticate a new pending witness independently of the incumbent.
+fn changed_cover(
+    first: &nrz_bindings::SinusoidRequest<'_>,
+    second: &nrz_bindings::SinusoidRequest<'_>,
+    initial: &OwnedSinusoidIsolation,
+    mut sources: Vec<nrz_bindings::SinusoidIsolationSource>,
+    change: Revision,
+) -> TestResult<OwnedSinusoidIsolation> {
+    use nrz_bindings::{
+        PhysicalIsolationContinuation, Rational, SinusoidIsolationRequest, SinusoidRequest,
+    };
+    let mut b = physical::ledger(physical::allowance())?;
+    let alternate = (change == Revision::Level)
+        .then(|| alternate_level(first, &mut b))
+        .transpose()
+        .map_err(|error| format!("threshold {error:?}"))?;
+    let mut schedules = first.schedules.to_vec();
+    schedules[3] = schedules[2];
+    let other = alternate
+        .as_ref()
+        .map(|(declaration, token)| SinusoidRequest {
+            declaration,
+            token,
+            schedules: &schedules,
+            ..*first
+        });
+    let mut cells = physical::boxes(first);
+    let mut second_rows = second.schedules.to_vec();
+    second_rows[3] = second_rows[2];
+    let secondary = (change == Revision::Level)
+        .then(|| alternate_level(second, &mut b))
+        .transpose()?;
+    let paired = secondary
+        .as_ref()
+        .map(|(declaration, token)| SinusoidRequest {
+            declaration,
+            token,
+            schedules: &second_rows,
+            ..*second
+        });
+    let second = paired.as_ref().unwrap_or(second);
+    let first = other.as_ref().unwrap_or(first);
+    assert!(matches!(change, Revision::Level) || alternate.is_none());
+    let mut versions = initial.versions().to_vec();
+    let mut q = physical::question(first, second, &[]);
+    q.window = initial.window().clone();
+    match change {
+        Revision::Window => q.window.owned[0] = false,
+        Revision::Precision => q.tau = Rational::parse("1/2", &mut b)?,
+        Revision::Cell => cells.extend(physical::boxes(first)),
+        Revision::Source => sources[0].channel += 1,
+        Revision::Version => {
+            versions[1] += 1;
+            sources[0].publication[1] = versions[1];
+        }
+        Revision::Level => {}
+        _ => return Err("expected a changed physical declaration".into()),
+    }
+    q.versions = &versions;
+    let active = SinusoidIsolationRequest {
+        cells: &cells,
+        window: q.window.clone(),
+        tau: q.tau.clone(),
+        epsilon: q.epsilon.clone(),
+        ..q
+    };
+    let mut plan = physical::plan(first, second, physical::circuit()?.1, &mut b)
+        .map_err(|error| format!("plan {error:?}"))?;
+    if change == Revision::Level {
+        let mut donor = physical::plan(first, second, physical::circuit()?.1, &mut b)
+            .map_err(|error| format!("level {error:?}"))?;
+        plan.parameters[0][2] = donor.parameters[0].swap_remove(1);
+    } else if change == Revision::Cell {
+        let donor = physical::plan(first, second, physical::circuit()?.1, &mut b)?;
+        plan.parameters.extend(donor.parameters);
+        plan.nodes = 2;
+    }
+    let owner = PhysicalIsolationContinuation::begin(&active, plan, &mut b)
+        .map_err(|error| format!("admit {error:?}"))?;
+    let (pending, checked) = owner
+        .checkpoint(&[initial], &mut b)
+        .map_err(|error| format!("checkpoint {error:?}"))?;
+    let proof = checked.evidence().clone();
+    drop(owner);
+    OwnedSinusoidIsolation::attach(q, cells, &proof, pending, sources, &mut b)
+        .map_err(|(error, ..)| format!("attach {error:?}").into())
+}
+
+/// Share the unchanged physical publications with independently owned proof storage.
+fn retained_sources(
+    initial: &OwnedSinusoidIsolation,
+) -> Vec<nrz_bindings::SinusoidIsolationSource> {
+    use nrz_bindings::SinusoidIsolationSource;
+    initial
+        .sources()
+        .iter()
+        .map(|source| SinusoidIsolationSource {
+            use_ordinal: source.use_ordinal,
+            channel: source.channel,
+            symbol: source.symbol.clone(),
+            entry: source.entry,
+            publication: source.publication,
+        })
+        .collect()
+}
+
+/// Capture the initial and refined declarations before either one reaches the heap.
+fn refinement_pair<P: Scalar + 'static>(
+    change: Revision,
+    heap: &mut Heap,
+    account: &mut ExecutionAccount,
+    format: GeneralScalarFormat,
+) -> TestResult<(GeneralNativeRequest, GeneralNativeRequest)> {
+    use nrz_bindings::readings::algebra::SincosTaylorClaim;
+    use nrz_bindings::{
+        OwnedSinusoidIsolation, PhysicalIsolationContinuation, Rational, SinusoidIsolationRequest,
+        SinusoidOrder,
+    };
+
+    let ([x, y], environment) = physical::circuit()?;
+    x.with_request(SinusoidOrder::First, |first| {
+        y.with_request(SinusoidOrder::Second, |second| {
+            let mut b = physical::ledger(physical::allowance())?;
+            let RefinementInputs {
+                sources,
+                versions,
+                uses,
+                staged,
+            } = refinement_sources::<P>(heap, account, format, first)?;
+            let cells = physical::boxes(first);
+            let mut q = physical::question(first, second, &cells);
+            q.versions = &versions;
+            q.window.lower.a = Rational::parse("3/2", &mut b)?;
+            q.window.upper.a = Rational::parse("15/8", &mut b)?;
+            q.window.owned = [true, true];
+            let mut plan = physical::plan(first, second, environment, &mut b)?;
+            let tail = Rational::parse("1/1000000", &mut b)?;
+            plan.nodes = 3;
+            plan.depth = 1;
+            plan.attempts = 1;
+            plan.evidence = 9;
+            plan.schedule.push(SincosTaylorClaim {
+                degree: 4,
+                radius: Rational::parse("9/10", &mut b)?,
+                sine_tail: tail.clone(),
+                cosine_tail: tail,
+            });
+            let mut owner = PhysicalIsolationContinuation::begin(&q, plan, &mut b)?;
+            let moved = || SinusoidIsolationRequest {
+                cells: &[],
+                window: q.window.clone(),
+                tau: q.tau.clone(),
+                epsilon: q.epsilon.clone(),
+                versions: &versions,
+                ..physical::question(first, second, &[])
+            };
+            let (pending, first_proof) = owner.checkpoint(&[], &mut b)?;
+            assert!(!pending.complete);
+            let initial = OwnedSinusoidIsolation::attach(
+                moved(),
+                physical::boxes(first),
+                first_proof.evidence(),
+                pending,
+                sources,
+                &mut b,
+            )
+            .map_err(|(error, ..)| error)?;
+            let sources = retained_sources(&initial);
+            let refined = if matches!(change, Revision::Refine | Revision::Regression) {
+                assert!(owner.advance(3, &mut b)?.is_none());
+                let (finished, second_proof) = owner.checkpoint(&[&initial], &mut b)?;
+                assert!(finished.complete);
+                OwnedSinusoidIsolation::attach(
+                    moved(),
+                    physical::boxes(first),
+                    second_proof.evidence(),
+                    finished,
+                    sources,
+                    &mut b,
+                )
+                .map_err(|(error, ..)| error)?
+            } else {
+                changed_cover(first, second, &initial, sources, change)?
+            };
+            let (initial, refined) = if change == Revision::Regression {
+                (refined, initial)
+            } else {
+                (initial, refined)
+            };
+            Ok((
+                refinement_destination(
+                    heap,
+                    account,
+                    format,
+                    uses,
+                    vec![initial],
+                    Profile::Active,
+                )?,
+                refinement_destination(
+                    heap,
+                    account,
+                    format,
+                    staged,
+                    vec![refined],
+                    Profile::Active,
+                )?,
+            ))
+        })
+    })
+}
+
+/// Read a retained conclusion without relying on numerical export.
+fn complete(pin: &GeneralBundlePin, account: &mut ExecutionAccount) -> TestResult<bool> {
+    let view = pin.historical_reader(account)?;
+    let reader = view.isolation()?;
+    let (_, summary) = reader.outcome(0).ok_or("lost root")?;
+    Ok(summary.complete)
+}
+
+/// Keep an extra historical pin while moving the active publication.
+fn replacement<P: Scalar + 'static>(
+    format: GeneralScalarFormat,
+    cancel: bool,
+    change: Revision,
+) -> TestResult {
+    let mut heap = Heap::new(HeapLimits::default())?;
+    let mut account = ExecutionAccount::new(owner_budget()?)?;
+    let context = ArithmeticContext::new()?;
+    let (initial, refined) = refinement_pair::<P>(change, &mut heap, &mut account, format)?;
+    let GeneralLoanRequest::Granted(mut loan) = heap.request_general_loan(initial, &mut account)
+    else {
+        return Err("initial admission".into());
+    };
+    loan.export_isolation(&context, &mut account)?;
+    let GeneralHandbackOutcome::Published(tile) = heap.handback_general_loan(loan, &mut account)
+    else {
+        return Err("initial publication".into());
+    };
+    let mut current = tile.into_pin();
+    let held = heap.retain_general_pin(&current, &mut account)?;
+    if change != Revision::Refine {
+        let expected = refined.isolation[0].queries[0].sources().as_ptr();
+        let pins = refined.external.as_ptr();
+        let Err((LoanError::LayoutMismatch, returned)) =
+            IsolationReplacement::begin(&mut current, refined, &mut heap, &mut account)
+        else {
+            return Err("accepted changed obligation".into());
+        };
+        assert_eq!(
+            expected,
+            returned.isolation[0].queries[0].sources().as_ptr()
+        );
+        assert_eq!(pins, returned.external.as_ptr());
+        assert_eq!(
+            complete(&current, &mut account)?,
+            change == Revision::Regression
+        );
+        return Ok(());
+    }
+    let candidate = IsolationReplacement::begin(&mut current, refined, &mut heap, &mut account)
+        .map_err(|(error, _)| error)?;
+    let Err((LoanError::CoverageMismatch, mut repair)) = candidate.publish(&mut heap, &mut account)
+    else {
+        return Err("premature replacement".into());
+    };
+    if cancel {
+        assert!(matches!(
+            heap.cancel_general_loan(repair.into_loan(), &mut account),
+            crate::loan::GeneralCancelOutcome::Cancelled(_)
+        ));
+        assert!(!complete(&current, &mut account)?);
+    } else {
+        repair.export(&context, &mut account)?;
+        let prior = repair
+            .publish(&mut heap, &mut account)
+            .map_err(|(error, _)| error)?;
+        assert!(!complete(&prior, &mut account)?);
+        assert!(complete(&current, &mut account)?);
+        drop(prior);
+    }
+    drop(current);
+    assert!(!complete(&held, &mut account)?);
+    Ok(())
+}
+
+/// ´test:unit:isolation-refined-cover´
+#[test]
+fn isolation_refined_cover() -> TestResult {
+    replacement::<f32>(GeneralScalarFormat::Binary32, false, Revision::Refine)
+}
+
+/// ´test:unit:isolation-replacement-lifetime´
+#[test]
+fn isolation_replacement_lifetime() -> TestResult {
+    replacement::<f64>(GeneralScalarFormat::Binary64, false, Revision::Refine)
+}
+
+/// ´test:unit:isolation-replacement-refusal´
+#[test]
+fn isolation_replacement_refusal() -> TestResult {
+    for change in [
+        Revision::Level,
+        Revision::Window,
+        Revision::Precision,
+        Revision::Cell,
+        Revision::Source,
+        Revision::Version,
+        Revision::Regression,
+        Revision::Refine,
+    ] {
+        replacement::<f32>(GeneralScalarFormat::Binary32, true, change)
+            .map_err(|error| format!("{change:?} {error}"))?;
+    }
+    Ok(())
 }

@@ -194,6 +194,23 @@ fn single(cas: &mut Cas, q: &mut Question<'_>, c: &Certificate, b: &mut Budget) 
 
 /// Use one original graph for proposal and authentication.
 fn exercise(signal: Signal) -> TestResult {
+    original(signal, |cas, q, forest, budget| match signal {
+        Signal::Pair => {
+            proposal_limits(cas, q, forest)?;
+            // The full requests, planned stops and interrupted sibling share one graph.
+            cas.limits.output_bytes = 2_097_152;
+            period(cas, q, forest, budget)
+        }
+        Signal::Single => single(cas, q, forest, budget),
+        _ => degenerate(cas, q, forest, signal, budget),
+    })
+}
+
+/// Share the original derivative evidence while varying the traversal controls.
+fn original(
+    signal: Signal,
+    inspect: impl FnOnce(&mut Cas, &mut Question<'_>, &Certificate, &mut Budget) -> TestResult,
+) -> TestResult {
     use crate::test_api::Reference;
     use crate::test_api::domain::ContextDraft;
     use crate::test_api::syntax::Draft;
@@ -258,14 +275,154 @@ fn exercise(signal: Signal) -> TestResult {
         nodes: Vec::new(),
         complete: false,
     };
-    match signal {
-        Signal::Pair => {
-            proposal_limits(&mut cas, &q, &forest)?;
-            period(&mut cas, &mut q, &forest, &mut budget)
+    inspect(&mut cas, &mut q, &forest, &mut budget)
+}
+
+/// ´test:unit:isolation-continuation-order´
+#[test]
+fn isolation_continuation_order() -> TestResult {
+    original(Signal::Single, |cas, q, c, b| {
+        q.window = Window {
+            lower: face("-1/32")?,
+            upper: face("1/32")?,
+            owned: [true, true],
+        };
+        q.predicate = Predicate::Maximum;
+        let cells = [
+            Cell {
+                bounds: Vec::new(),
+                point: None,
+            },
+            Cell {
+                bounds: Vec::new(),
+                point: None,
+            },
+        ];
+        let pair = Question {
+            first: Derivative {
+                context: q.first.context,
+                ..q.first
+            },
+            cells: &cells,
+            window: q.window.clone(),
+            tau: q.tau.clone(),
+            epsilon: q.epsilon.clone(),
+            ..*q
+        };
+        let mut plan = bounded(&pair, c)?;
+        plan.evidence = 6;
+        let mut owner = super::IsolationContinuation::begin(&pair, plan, b)?;
+        for index in 0..=2_usize {
+            let cover = owner.checkpoint();
+            assert_eq!(cover.complete, index == 2);
+            for (position, node) in cover.nodes.iter().enumerate() {
+                let Status::Terminal(item) = &node.status else {
+                    return Err("unexpected cut".into());
+                };
+                assert_eq!(
+                    matches!(item.as_ref(), Leaf::Unresolved(..)),
+                    position >= index
+                );
+            }
+            if index > 0 {
+                let frame = cas.encode_sinusoid_isolation(&pair, cover, b)?;
+                cas.replay_sinusoid_isolation(&pair, &frame, b)?;
+            }
+            assert!(owner.advance(cas, &pair, 1, b)?.is_none());
         }
-        Signal::Single => single(&mut cas, &mut q, &forest, &mut budget),
-        _ => degenerate(&mut cas, &mut q, &forest, signal, &mut budget),
-    }
+        Ok(())
+    })
+}
+
+/// ´test:unit:isolation-continuation-stops´
+#[test]
+fn isolation_continuation_stops() -> TestResult {
+    original(Signal::Single, |cas, q, c, b| {
+        let mut plan = bounded(q, c)?;
+        plan.evidence = 1;
+        let mut owner = super::IsolationContinuation::begin(q, plan, b)?;
+        let mut limits = cas.limits.clone();
+        let compare = std::mem::size_of_val(q.versions) as u64;
+        limits.work = 4 + compare;
+        let mut short = Budget::new(limits)?;
+        assert!(owner.advance(cas, q, 1, &mut short)?.is_some());
+        assert_eq!(short.usage().work, 4 + compare);
+        let pending = owner.checkpoint();
+        assert!(!pending.complete);
+        assert_eq!(pending.nodes[0].window, q.window);
+        let frame = cas.encode_sinusoid_isolation(q, pending, b)?;
+        cas.replay_sinusoid_isolation(q, &frame, b)?;
+        let changed = Question {
+            first: Derivative {
+                context: q.first.context,
+                ..q.first
+            },
+            window: q.window.clone(),
+            tau: q.tau.clone(),
+            epsilon: q.epsilon.clone(),
+            versions: &[1, 2],
+            ..*q
+        };
+        assert!(owner.advance(cas, &changed, 1, b).is_err());
+        assert!(owner.advance(cas, q, 1, b)?.is_none());
+        // A replayed live terminal needs space for more than its original owner.
+        assert!(owner.checkpoint().complete);
+        let mut narrow = cas.limits.clone();
+        narrow.proof_nodes = 2;
+        limited(
+            owner.stage(&[], &mut Budget::new(narrow)?),
+            super::BudgetKind::ProofNodes,
+        );
+        owner.stage(&[], b)?;
+        let mut disabled = bounded(q, c)?;
+        disabled.attempts = 0;
+        disabled.schedule.clear();
+        let mut stopped = super::IsolationContinuation::begin(q, disabled, b)?;
+        assert!(stopped.advance(cas, q, 1, b)?.is_none());
+        assert!(!stopped.checkpoint().complete);
+        Ok(())
+    })
+}
+
+/// ´test:unit:isolation-controller-accounts´
+#[test]
+fn isolation_controller_accounts() -> TestResult {
+    original(Signal::Single, |_, q, c, b| {
+        let plan = bounded(q, c)?;
+        let bytes = plan.admission(q, b)?;
+        let before = b.usage().work;
+        let owner = super::IsolationContinuation::begin(q, plan, b)?;
+        assert_eq!(owner.retained_bytes(), bytes);
+        // Entry plus two request inspections, a nine-value row, stack and root,
+        // four vectors and a box, one root and three expression edges, two revisions.
+        let work = 1 + (2 + 9) + 2 + 2 * 5 + 2 * 4 + 16;
+        assert_eq!(b.usage().work - before, work);
+        let mut exact = b.limits().clone();
+        exact.work = work;
+        exact.staged_payload_bytes = bytes;
+        let mut funded = Budget::new(exact.clone())?;
+        let admitted = super::IsolationContinuation::begin(q, bounded(q, c)?, &mut funded)?;
+        assert_eq!(admitted.retained_bytes(), bytes);
+        exact.work -= 1;
+        let mut prefix = Budget::new(exact)?;
+        limited(
+            super::IsolationContinuation::begin(q, bounded(q, c)?, &mut prefix),
+            super::BudgetKind::Work,
+        );
+        assert!(prefix.usage().work >= work - 6);
+        assert!(prefix.usage().work < work);
+        let mut limits = b.limits().clone();
+        limits.staged_payload_bytes = bytes - 1;
+        let mut short = Budget::new(limits)?;
+        limited(
+            super::IsolationContinuation::begin(q, bounded(q, c)?, &mut short),
+            super::BudgetKind::StagedPayloadBytes,
+        );
+        let mut empty = bounded(q, c)?;
+        empty.nodes = 0;
+        assert!(super::IsolationContinuation::begin(q, empty, b).is_err());
+        Ok(())
+    })
 }
 
 /// Exercise whole-period subdivision with externally constructed substitutions.
@@ -388,11 +545,34 @@ fn interrupted_period(cas: &mut Cas, q: &Question<'_>, plan: super::IsolationPla
         result.certificate.nodes[0].status,
         Status::Split(..)
     ));
-    // The full requests and their partial sibling coexist in this store.
-    cas.limits.output_bytes = 2_097_152;
     let mut fresh = Budget::new(cas.limits.clone())?;
     let frame = cas.encode_sinusoid_isolation(q, &result.certificate, &mut fresh)?;
     cas.replay_sinusoid_isolation(q, &frame, &mut fresh)?;
+    Ok(())
+}
+
+/// Exercise interruption inside the last preparation, face comparison and pair acquisition.
+fn resume_cut(
+    cas: &mut Cas,
+    q: &Question<'_>,
+    build: impl Fn() -> TestResult<super::IsolationPlan>,
+) -> TestResult {
+    let mut full = Budget::new(cas.limits.clone())?;
+    let mut original = super::IsolationContinuation::begin(q, build()?, &mut full)?;
+    assert!(original.advance(cas, q, 1, &mut full)?.is_none());
+    let cost = full.usage().work;
+    let expected = cas.encode_sinusoid_isolation(q, original.checkpoint(), &mut full)?;
+    for gap in [1, 15, 100_000] {
+        let mut limits = cas.limits.clone();
+        limits.work = cost - gap;
+        let mut short = Budget::new(limits)?;
+        let mut paused = super::IsolationContinuation::begin(q, build()?, &mut short)?;
+        assert!(paused.advance(cas, q, 1, &mut short)?.is_some());
+        assert_eq!(paused.checkpoint().nodes.len(), 1);
+        assert!(paused.advance(cas, q, 1, &mut full)?.is_none());
+        let actual = cas.encode_sinusoid_isolation(q, paused.checkpoint(), &mut full)?;
+        assert_eq!(expected, actual);
+    }
     Ok(())
 }
 
@@ -403,6 +583,7 @@ fn planned_stops(
     plan: impl Fn(bool) -> TestResult<super::IsolationPlan>,
     ledger: &mut Budget,
 ) -> TestResult {
+    resume_cut(cas, q, || plan(true))?;
     for choice in 0..3 {
         let mut limit = plan(false)?;
         match choice {
@@ -476,10 +657,13 @@ fn proposal_limits(cas: &mut Cas, q: &Question<'_>, c: &Certificate) -> TestResu
     cold.work = 800_000;
     let mut start = Budget::new(cold)?;
     start.work(17, AT)?;
-    limited(
-        cas.isolate_sinusoid(q, bounded(q, c)?, &mut start),
+    let pending = cas.isolate_sinusoid(q, bounded(q, c)?, &mut start)?;
+    limited::<()>(
+        Err(pending.exhausted.ok_or("lost preparation stop")?),
         super::BudgetKind::Work,
     );
+    assert!(!pending.certificate.complete);
+    drop(pending.certificate);
     assert_eq!(snapshot(cas), before);
     assert!(start.usage().work > 700_000);
     let mut run = |budget: &mut Budget| -> TestResult {
@@ -497,7 +681,7 @@ fn proposal_limits(cas: &mut Cas, q: &Question<'_>, c: &Certificate) -> TestResu
     result?;
     assert!(report.complete);
     assert_eq!(traced.usage().work, cost);
-    assert_eq!(cost, 10_475_299);
+    assert_eq!(cost, 10_475_346);
     let mut plans = (0..3)
         .map(|_| bounded(q, c))
         .collect::<TestResult<Vec<_>>>()?;
@@ -512,8 +696,29 @@ fn proposal_limits(cas: &mut Cas, q: &Question<'_>, c: &Certificate) -> TestResu
         assert!(proposal.certificate.complete);
         Ok(())
     };
-    adjacent(&limits, run, cost, None, 1_382_370, None)?;
+    adjacent(&limits, run, cost, None, 1_386_202, None)?;
+    resume_terminal(cas, q, c, cost)?;
     search_stops(cas, q, c, cost)?;
+    Ok(())
+}
+
+/// Extend the same pending leaf after stopping one unit before recipe retention.
+fn resume_terminal(cas: &mut Cas, q: &Question<'_>, c: &Certificate, cost: u64) -> TestResult {
+    let mut limits = cas.limits.clone();
+    let mut full = Budget::new(limits.clone())?;
+    let mut measured = Budget::new(limits.clone())?;
+    let reference = cas.isolate_sinusoid(q, bounded(q, c)?, &mut measured)?;
+    limits.work = cost - 1;
+    let mut short = Budget::new(limits)?;
+    short.work(17, AT)?;
+    let mut retry = super::IsolationContinuation::begin(q, bounded(q, c)?, &mut short)?;
+    assert!(retry.advance(cas, q, 1, &mut short)?.is_some());
+    assert!(!retry.checkpoint().complete);
+    assert!(retry.advance(cas, q, 1, &mut full)?.is_none());
+    assert_eq!(
+        cas.encode_sinusoid_isolation(q, retry.checkpoint(), &mut full)?,
+        cas.encode_sinusoid_isolation(q, &reference.certificate, &mut full)?
+    );
     Ok(())
 }
 

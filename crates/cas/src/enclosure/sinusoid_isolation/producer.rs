@@ -68,7 +68,13 @@ fn reserve<T>(n: usize, b: &mut Budget) -> Result<Vec<T>, Fault> {
 }
 
 /// Exact rational midpoint or bounded inner dyadic approximation.
-fn bisect(w: &Window, pi: &Interval, attempts: u32, b: &mut Budget) -> Result<Option<Face>, Fault> {
+fn bisect(
+    w: &Window,
+    pi: &Interval,
+    attempts: u32,
+    cursor: &mut u32,
+    b: &mut Budget,
+) -> Result<Option<Face>, Fault> {
     let two = Rational::from_ratio(2, 1, b)?;
     if w.lower.b.is_zero() && w.upper.b.is_zero() {
         return Ok(Some(Face {
@@ -79,7 +85,7 @@ fn bisect(w: &Window, pi: &Interval, attempts: u32, b: &mut Budget) -> Result<Op
     let left = at(&w.lower, pi, b)?;
     let right = at(&w.upper, pi, b)?;
     let middle = left.upper().add(right.lower(), b)?.div(&two, b)?;
-    for step in 0..attempts {
+    for step in *cursor..attempts {
         b.work(1, AT)?;
         let scale = two.pow(i64::from(step) + 16, b)?;
         let a = middle.mul(&scale, b)?.floor(b)?.div(&scale, b)?;
@@ -90,6 +96,7 @@ fn bisect(w: &Window, pi: &Interval, attempts: u32, b: &mut Budget) -> Result<Op
         if before(&w.lower, &cut, pi, b)? && before(&cut, &w.upper, pi, b)? {
             return Ok(Some(cut));
         }
+        *cursor = step + 1;
     }
     Ok(None)
 }
@@ -289,8 +296,39 @@ fn action(q: &Question<'_>, owned: bool, sign: i8, quadratic: bool) -> Dispositi
     }
 }
 
+/// Count exact terminal owners independently of the native event disposition.
+fn recipes(item: &Leaf) -> usize {
+    match item {
+        Leaf::Isolated(..) => 3,
+        Leaf::Unresolved(_, last) => usize::from(last.is_some()),
+        _ => 1,
+    }
+}
+
+/// Durable cursor at the stack head. An interrupted attempt consumes its position.
+#[derive(Debug, Default)]
+struct Progress {
+    /// Number of claims already entered for this obligation.
+    started: usize,
+    /// First anchor whose interior membership is still undecided.
+    cursor: usize,
+    /// Anchor visit already funded before an interrupted comparison.
+    prepaid: Option<usize>,
+    /// Next dyadic precision to inspect.
+    step: u32,
+    /// Checked terminal waiting for its acquisition debit.
+    result: Option<Leaf>,
+    /// Checked seam waiting for its child pair.
+    seam: Option<Face>,
+}
+
 /// Ordered controller storage.
+#[derive(Debug)]
 struct Controller {
+    /// Progress of the single active stack head.
+    progress: Progress,
+    /// A finalized pending obligation survives subsequent calls.
+    incomplete: bool,
     /// Pending node and owning cell.
     stack: Vec<(usize, usize)>,
     /// Original roots.
@@ -321,6 +359,7 @@ impl IsolationPlan {
     pub(super) fn admission(&self, q: &Question<'_>, b: &mut Budget) -> Result<u64, Fault> {
         let p = q.cells.len();
         if p == 0
+            || backing::<Node>(self.nodes)? > isize::MAX as u64
             || p > self.nodes
             || self.parameters.len() != p
             || self.anchors.len() > self.anchor_limit
@@ -328,6 +367,9 @@ impl IsolationPlan {
         {
             return Err(invalid());
         }
+        b.check(BudgetKind::OutputBytes, backing::<Node>(self.nodes)?, AT)?;
+        b.check(BudgetKind::ProofNodes, size(self.anchor_limit, AT)?, AT)?;
+        b.check(BudgetKind::ProofNodes, size(self.parameters.len(), AT)?, AT)?;
         b.check(BudgetKind::ProofNodes, size(self.nodes, AT)?, AT)?;
         b.check(BudgetKind::ProofNodes, size(self.evidence, AT)?, AT)?;
         b.check(BudgetKind::Edges, size(self.nodes - p, AT)?, AT)?;
@@ -338,9 +380,23 @@ impl IsolationPlan {
             .checked_mul(3)
             .and_then(|n| n.checked_add(3))
             .ok_or_else(invalid)?;
-        let mut bytes = size_of::<Controller>() as u64 + size_of::<Certificate>() as u64;
+        let mut bytes = size_of::<IsolationContinuation>() as u64;
+        if u32::try_from(self.schedule.len()).is_err() {
+            return Err(invalid());
+        }
+        // A live parent may overlap the two staged children and one candidate.
+        let candidate_boxes = 3;
+        let pending_children = 2;
+        // The schedule, premises and proof owners coexist during an attempt.
+        let cuts = ((self.nodes - p) / 2)
+            .checked_add(self.anchor_limit)
+            .ok_or_else(invalid)?;
         for amount in [
+            backing::<usize>(cuts)?,
+            backing::<Leaf>(candidate_boxes)?,
+            backing::<Node>(pending_children)?,
             backing::<usize>(p)?,
+            backing::<u64>(q.versions.len())?,
             backing::<Vec<ValueEvidence>>(self.parameters.capacity())?,
             backing::<ValueEvidence>(p.checked_mul(width).ok_or_else(invalid)?)?,
             backing::<SuppliedAnchor>(self.anchors.capacity())?,
@@ -428,11 +484,18 @@ impl Search<'_> {
         values: &[Interval],
         w: &Window,
         split: bool,
+        progress: &mut Progress,
+        completed: &mut u32,
         b: &mut Budget,
-    ) -> Result<(Leaf, Option<Face>, u32), Fault> {
-        let mut last = Leaf::Unresolved(0, None);
-        for (index, claim) in self.schedule.iter().enumerate() {
+    ) -> Result<(), Fault> {
+        if progress.result.is_some() || progress.seam.is_some() {
+            return Ok(());
+        }
+        let mut last = Leaf::Unresolved(*completed, None);
+        // Prepay the attempt visit before entering the numerical child.
+        for (index, claim) in self.schedule.iter().enumerate().skip(progress.started) {
             b.work(2, AT)?;
+            progress.started = index + 1;
             let attempt = Attempt {
                 scope: Scope {
                     values,
@@ -442,25 +505,34 @@ impl Search<'_> {
                 order: self.order,
                 claim,
             };
-            let ordinal = u32::try_from(index + 1).map_err(|_| invalid())?;
+            let ordinal = u32::try_from(progress.started).map_err(|_| invalid())?;
             last = attempt.classify(w, self.anchors, ordinal, b)?;
+            *completed = ordinal;
             if !matches!(last, Leaf::Unresolved(..)) {
-                return Ok((last, None, ordinal));
+                progress.result = Some(last);
+                return Ok(());
             }
         }
-        let ordinal = u32::try_from(self.schedule.len()).map_err(|_| invalid())?;
-        if split && ordinal > 0 && w.lower != w.upper {
-            for anchor in self.anchors {
-                b.work(2, AT)?;
+        if split && progress.started > 0 && w.lower != w.upper {
+            while let Some(anchor) = self.anchors.get(progress.cursor) {
+                if progress.prepaid != Some(progress.cursor) {
+                    b.work(2, AT)?;
+                    progress.prepaid = Some(progress.cursor);
+                }
                 if before(&w.lower, &anchor.face, self.pi, b)?
                     && before(&anchor.face, &w.upper, self.pi, b)?
                 {
-                    return Ok((last, Some(anchor.face.clone()), ordinal));
+                    progress.seam = Some(anchor.face.clone());
+                    return Ok(());
                 }
+                progress.cursor += 1;
             }
-            return Ok((last, bisect(w, self.pi, self.attempts, b)?, ordinal));
+            progress.seam = bisect(w, self.pi, self.attempts, &mut progress.step, b)?;
         }
-        Ok((last, None, ordinal))
+        if progress.seam.is_none() {
+            progress.result = Some(last);
+        }
+        Ok(())
     }
 }
 
@@ -471,12 +543,12 @@ impl Controller {
         nodes: &mut Vec<Node>,
         index: usize,
         cell: usize,
-        cut: Face,
         b: &mut Budget,
     ) -> Result<(), Fault> {
         // Two edges at two each, two boxes at two each, four face
         // transfers and two stack visits. The parent takes the moved seam.
         b.work(14, AT)?;
+        let cut = self.progress.seam.take().ok_or_else(invalid)?;
         let parent = &nodes[index];
         let depth = parent.depth.checked_add(1).ok_or_else(invalid)?;
         let w = &parent.window;
@@ -502,6 +574,7 @@ impl Controller {
         let r = l + 1;
         nodes.extend([left, right]);
         nodes[index].status = Status::Split(cut, [l, r]);
+        self.finish();
         self.stack.extend([(r, cell), (l, cell)]);
         Ok(())
     }
@@ -540,23 +613,12 @@ impl Controller {
         Ok((pi, scopes, order))
     }
 
-    /// Exhaustion here always leaves an owned covering.
-    fn walk(
-        &mut self,
-        forest: &mut Certificate,
-        plan: &IsolationPlan,
-        search: &Search<'_>,
-        scopes: &[Vec<Interval>],
-        b: &mut Budget,
-    ) -> Result<Option<Fault>, Fault> {
-        match self.search(forest, plan, search, scopes, b) {
-            Ok(()) => Ok(None),
-            Err(fault) if matches!(fault.kind, crate::FaultKind::Exhausted { .. }) => {
-                forest.complete = false;
-                Ok(Some(fault))
-            }
-            Err(fault) => Err(fault),
+    /// Commit a pop only once its replacement is ready.
+    fn finish(&mut self) {
+        if let Some((_, cell)) = self.stack.pop() {
+            debug_assert!(cell < self.roots.len());
         }
+        self.progress = Progress::default();
     }
 
     /// The stack and every live node already have backing before entry.
@@ -566,60 +628,89 @@ impl Controller {
         plan: &IsolationPlan,
         search: &Search<'_>,
         scopes: &[Vec<Interval>],
+        visits: usize,
         b: &mut Budget,
     ) -> Result<(), Fault> {
-        forest.complete = true;
-        while let Some((index, cell)) = self.stack.pop() {
+        forest.complete = false;
+        for _ in 0..visits {
+            let Some(&(index, cell)) = self.stack.last() else {
+                break;
+            };
             if self.retained == plan.evidence {
-                forest.complete = false;
+                // The stack still identifies every omitted region.
                 break;
             }
+            // Stack and node visits plus the owning cell association.
             b.work(3, AT)?;
-            let node = &forest.nodes[index];
-            let room = node.depth < plan.depth && plan.nodes - forest.nodes.len() >= 2;
-            let (mut item, cut, ordinal) = search.visit(&scopes[cell], &node.window, room, b)?;
-            if let Some(cut) = cut {
-                self.split(&mut forest.nodes, index, cell, cut, b)?;
-                continue;
-            }
-            let count = match &item {
-                Leaf::Isolated(..) => 3,
-                Leaf::Unresolved(_, last) => usize::from(last.is_some()),
-                _ => 1,
-            };
-            if count > plan.evidence - self.retained {
-                item = Leaf::Unresolved(ordinal, None);
-            } else {
-                b.work(size(count, AT)?.saturating_mul(3), AT)?;
-                self.retained += count;
-            }
-            forest.complete &= !matches!(item, Leaf::Unresolved(..));
-            let Status::Terminal(slot) = &mut forest.nodes[index].status else {
+            let available = plan.nodes - forest.nodes.len();
+            let node = &mut forest.nodes[index];
+            let room = node.depth < plan.depth && available >= 2;
+            let Status::Terminal(slot) = &mut node.status else {
                 return Err(invalid());
             };
+            let Leaf::Unresolved(completed, _) = slot.as_mut() else {
+                return Err(invalid());
+            };
+            search.visit(
+                &scopes[cell],
+                &node.window,
+                room,
+                &mut self.progress,
+                completed,
+                b,
+            )?;
+            if self.progress.seam.is_some() {
+                self.split(&mut forest.nodes, index, cell, b)?;
+                continue;
+            }
+            let count = recipes(self.progress.result.as_ref().ok_or_else(invalid)?);
+            let item = if count > plan.evidence - self.retained {
+                Leaf::Unresolved(*completed, None)
+            } else {
+                // Visit and acquire each surviving recipe with its cleanup.
+                b.work(size(count, AT)?.checked_mul(3).ok_or_else(invalid)?, AT)?;
+                self.retained += count;
+                self.progress.result.take().ok_or_else(invalid)?
+            };
+            self.incomplete |= matches!(item, Leaf::Unresolved(..));
             **slot = item;
+            self.finish();
         }
+        forest.complete = self.stack.is_empty() && !self.incomplete;
         Ok(())
     }
 }
 
-impl Cas {
-    /// Propose a finite covering, including every pending region. Authenticate by replay.
-    ///
-    /// The caller supplies both ordered analytic closures and each coefficient row.
-    /// The input question remains the original obligation on refusal. On success
-    /// retain this owner until publication succeeds or the request is cancelled.
+/// Unique traversal owner. A borrowed covering is a proposal until replay.
+#[derive(Debug)]
+pub struct IsolationContinuation {
+    /// Fixed traversal records and active attempt.
+    control: Controller,
+    /// Original limits and ordered numerical inputs.
+    plan: IsolationPlan,
+    /// All original obligations including the untouched suffix.
+    forest: Certificate,
+    /// Retained backing during nested calls.
+    bytes: u64,
+    /// Original physical expressions with ordered derivative targets.
+    endpoints: [crate::Handle; 3],
+    /// Checked event class and scope.
+    selection: (Predicate, super::Quantifier),
+    /// Ordered revision words of the original request.
+    versions: Vec<u64>,
+    /// Original component and intermediate limits.
+    bits: (u64, u64),
+}
+
+impl IsolationContinuation {
+    /// Reserve the whole pending covering before preparing shared evidence.
     ///
     /// # Errors
-    /// Refuses invalid requests and exhaustion before shared preparation finishes.
-    pub fn isolate_sinusoid(
-        &mut self,
-        q: &Question<'_>,
-        mut plan: IsolationPlan,
-        budget: &mut Budget,
-    ) -> Result<IsolationProposal, Fault> {
-        budget.with_work_phase("sinusoid isolation", "produce", |b| {
-            b.work(1, AT)?;
+    /// Refuses malformed inventories, overflow or insufficient reservation.
+    pub fn begin(q: &Question<'_>, mut plan: IsolationPlan, b: &mut Budget) -> Result<Self, Fault> {
+        // Entry plus the plan and question records, before variable inspection.
+        b.with_work_phase("sinusoid isolation", "begin", |b| {
+            b.work(3, AT)?;
             let bytes = plan.admission(q, b)?;
             let p = q.cells.len();
             let n = plan.nodes;
@@ -628,25 +719,128 @@ impl Cas {
                     stack: reserve(n, b)?,
                     roots: reserve(p, b)?,
                     retained: 0,
+                    progress: Progress::default(),
+                    incomplete: false,
                 };
                 let mut nodes = reserve(n, b)?;
+                let mut versions = reserve(q.versions.len(), b)?;
+                b.work(backing::<u64>(q.versions.len())?, AT)?;
+                versions.extend_from_slice(q.versions);
                 for cell in 0..p {
-                    b.work(5, AT)?;
+                    // Root and stack visits, terminal allocation and retaining edge.
+                    b.work(6, AT)?;
                     nodes.push(pending(None, 0, q.window.clone()));
                     control.roots.push(cell);
                 }
                 control
                     .stack
                     .extend(control.roots.iter().rev().map(|&i| (i, i)));
-                let mut forest = Certificate {
+                // Acquire the source and both derivative edges before cloning the handles.
+                b.work(6, AT)?;
+                let forest = Certificate {
                     pi: plan.pi.clone(),
                     derivatives: std::mem::take(&mut plan.derivatives),
                     parameters: std::mem::take(&mut plan.parameters),
                     nodes,
                     complete: false,
                 };
-                let (pi, scopes, order) =
-                    self.transaction(b, |cas, b| Controller::prepare(&forest, &plan, q, cas, b))?;
+                Ok(Self {
+                    control,
+                    plan,
+                    forest,
+                    bytes,
+                    endpoints: [
+                        q.first.source.clone(),
+                        q.first.target.clone(),
+                        q.second.clone(),
+                    ],
+                    selection: (q.predicate, q.quantifier),
+                    versions,
+                    bits: (b.limits().component_bits, b.limits().intermediate_bits),
+                })
+            })
+        })
+    }
+
+    /// Borrow the complete partition for independent encoding and replay.
+    #[must_use]
+    pub const fn checkpoint(&self) -> &Certificate {
+        &self.forest
+    }
+
+    /// Bytes to keep reserved while staging an independent publication.
+    #[must_use]
+    pub const fn retained_bytes(&self) -> u64 {
+        self.bytes
+    }
+
+    /// Reserve the original live recipes, a measured decode and its independent
+    /// replay while the named earlier certificates are still pinned.
+    ///
+    /// # Errors
+    /// Refuses overflow or a simultaneous peak above the caller's proof node allowance.
+    pub fn stage(&self, history: &[&Certificate], b: &mut Budget) -> Result<(), Fault> {
+        b.with_work_phase("sinusoid isolation", "stage", |b| {
+            b.work(1, AT)?;
+            let mut live = self.control.retained.checked_mul(3).ok_or_else(invalid)?;
+            for prior in history {
+                b.work(size(prior.nodes.len(), AT)?, AT)?;
+                for node in &prior.nodes {
+                    let Status::Terminal(slot) = &node.status else {
+                        continue;
+                    };
+                    live = live.checked_add(recipes(slot)).ok_or_else(invalid)?;
+                }
+            }
+            b.check(BudgetKind::ProofNodes, size(live, AT)?, AT)
+        })
+    }
+
+    /// Visit at most the requested number of nodes under the original plan.
+    /// Shared premises are authenticated anew before each nonempty pass.
+    ///
+    /// # Errors
+    /// Refuses invalid premises or a different arithmetic profile. A numerical
+    /// stop returns the exhaustion reason alongside the retained covering.
+    pub fn advance(
+        &mut self,
+        cas: &mut Cas,
+        q: &Question<'_>,
+        visits: usize,
+        budget: &mut Budget,
+    ) -> Result<Option<Fault>, Fault> {
+        budget.with_work_phase("sinusoid isolation", "advance", |b| {
+            b.with_retained_payload(self.bytes, AT, |b| {
+                // Entry and three original expression comparisons.
+                b.work(4, AT)?;
+                if self.bits != (b.limits().component_bits, b.limits().intermediate_bits)
+                    || self.versions.len() != q.versions.len()
+                    || q.cells.len() != self.control.roots.len()
+                    || self.selection != (q.predicate, q.quantifier)
+                    || &self.endpoints[0] != q.first.source
+                    || &self.endpoints[1] != q.first.target
+                    || &self.endpoints[2] != q.second
+                    || q.window != self.forest.nodes[0].window
+                {
+                    return Err(invalid());
+                }
+                b.work(backing::<u64>(q.versions.len())?, AT)?;
+                if self.versions != q.versions {
+                    return Err(invalid());
+                }
+                if visits == 0 || self.control.stack.is_empty() {
+                    return Ok(None);
+                }
+                let plan = &self.plan;
+                let prepared = cas.transaction(b, |engine, b| {
+                    Controller::prepare(&self.forest, plan, q, engine, b)
+                });
+                let (pi, scopes, order) = match prepared {
+                    Err(fault) if matches!(fault.kind, crate::FaultKind::Exhausted { .. }) => {
+                        return Ok(Some(fault));
+                    }
+                    other => other?,
+                };
                 let search = Search {
                     q,
                     pi: &pi,
@@ -655,11 +849,46 @@ impl Cas {
                     attempts: plan.attempts,
                     order,
                 };
-                let exhausted = control.walk(&mut forest, &plan, &search, &scopes, b)?;
-                Ok(IsolationProposal {
-                    certificate: forest,
-                    exhausted,
-                })
+                // The retained recipes and newly prepared premises coexist here.
+                let result = self.control.search(
+                    &mut self.forest,
+                    plan,
+                    &search,
+                    &scopes,
+                    visits.min(plan.nodes),
+                    b,
+                );
+                match result {
+                    Ok(()) => Ok(None),
+                    Err(fault) if matches!(fault.kind, crate::FaultKind::Exhausted { .. }) => {
+                        Ok(Some(fault))
+                    }
+                    Err(fault) => Err(fault),
+                }
+            })
+        })
+    }
+}
+
+impl Cas {
+    /// Propose a finite covering, including every pending region. Authenticate by replay.
+    ///
+    /// # Errors
+    /// Refuses invalid requests and failed initial covering admission. Resource
+    /// exhaustion during shared preparation returns the entire pending proposal.
+    pub fn isolate_sinusoid(
+        &mut self,
+        q: &Question<'_>,
+        plan: IsolationPlan,
+        budget: &mut Budget,
+    ) -> Result<IsolationProposal, Fault> {
+        budget.with_work_phase("sinusoid isolation", "produce", |b| {
+            let mut owner = IsolationContinuation::begin(q, plan, b)?;
+            let visits = owner.plan.nodes;
+            let exhausted = owner.advance(self, q, visits, b)?;
+            Ok(IsolationProposal {
+                certificate: owner.forest,
+                exhausted,
             })
         })
     }

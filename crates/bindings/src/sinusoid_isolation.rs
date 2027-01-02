@@ -2,7 +2,8 @@
 //! Physical correspondence for finite event covers.
 use crate::{AdmissionError, Budget, LcWaveformBinding, Rational, SinusoidOrder, SinusoidRequest};
 use nrz_cas::enclosure::sinusoid_isolation::{
-    Cell, Certificate, IsolationPlan, IsolationProposal, Predicate, Quantifier, Question, Window,
+    Cell, Certificate, IsolationContinuation, IsolationPlan, IsolationProposal, Predicate,
+    Quantifier, Question, Window,
 };
 use nrz_cas::enclosure::{CoordinateBound, Interval};
 
@@ -54,10 +55,100 @@ pub struct CheckedSinusoidIsolation<'a> {
     evidence: Handle,
 }
 
+/// A live traversal tied to one immutable physical declaration and source inventory.
+#[derive(Debug)]
+pub struct PhysicalIsolationContinuation<'a> {
+    /// Original borrowed authority, never reconstructed from a history frame.
+    request: &'a SinusoidIsolationRequest<'a>,
+    /// Pending ordered obligations.
+    owner: IsolationContinuation,
+}
+
+impl<'a> PhysicalIsolationContinuation<'a> {
+    /// Admit the original forest after checking physical correspondence.
+    ///
+    /// # Errors
+    /// Refuses invalid declarations or insufficient backing.
+    pub fn begin(
+        request: &'a SinusoidIsolationRequest<'a>,
+        plan: IsolationPlan,
+        budget: &mut Budget,
+    ) -> Result<Self, AdmissionError> {
+        request.run("begin", size_of::<Self>(), budget, |_, q, b| {
+            Ok(Self {
+                request,
+                owner: IsolationContinuation::begin(q, plan, b)?,
+            })
+        })
+    }
+
+    /// Rebuild both derivative endpoints before visiting further nodes.
+    ///
+    /// # Errors
+    /// Refuses invalid origins or premises. A stop preserves the pending covering.
+    pub fn advance(
+        &mut self,
+        visits: usize,
+        budget: &mut Budget,
+    ) -> Result<Option<AdmissionError>, AdmissionError> {
+        self.request
+            .run("advance", size_of::<Self>(), budget, |cas, q, b| {
+                let stop = self.owner.advance(cas, q, visits, b)?;
+                Ok(stop.map(AdmissionError::from))
+            })
+    }
+
+    /// Stage an independently replayed forest while retaining traversal authority.
+    /// The caller supplies the live snapshot inventory. Each live prior publication
+    /// must occur exactly once because the traversal has no historical registry.
+    ///
+    /// # Errors
+    /// Refuses exhausted staging, changed origins and failed replay.
+    pub fn checkpoint(
+        &self,
+        history: &[&OwnedSinusoidIsolation],
+        budget: &mut Budget,
+    ) -> Result<(Certificate, CheckedSinusoidIsolation<'a>), AdmissionError> {
+        let request = self.request;
+        budget.work(1, AT)?;
+        let mut peak = self.owner.retained_bytes();
+        let mut prior = Vec::new();
+        if !history.is_empty() {
+            budget.work(2, AT)?;
+            peak = peak
+                .checked_add(std::mem::size_of_val(history) as u64)
+                .ok_or(BAD)?;
+            budget.check(BudgetKind::StagedPayloadBytes, peak, AT)?;
+            prior.try_reserve_exact(history.len()).map_err(|_| BAD)?;
+        }
+        for snapshot in history {
+            budget.work(1, AT)?;
+            peak = peak
+                .checked_add(snapshot.retained_payload_bytes())
+                .ok_or(BAD)?;
+            prior.push(snapshot.certificate());
+        }
+        self.owner.stage(&prior, budget)?;
+        budget.with_retained_payload(peak, AT, |b| {
+            let frame = CheckedSinusoidIsolation::encode(request, self.owner.checkpoint(), b)?;
+            b.with_retained_payload(frame.capacity() as u64, AT, |b| {
+                request.run("checkpoint", size_of::<Certificate>(), b, |cas, q, b| {
+                    let (forest, bytes) = cas.decode_sinusoid_isolation_measured(q, &frame, b)?;
+                    b.with_retained_payload(bytes, AT, |b| {
+                        let proof = cas.replay_sinusoid_isolation(q, &frame, b)?;
+                        Ok((forest, CheckedSinusoidIsolation::checked(request, q, proof)))
+                    })
+                })
+            })
+        })
+    }
+}
+
 impl<'a> CheckedSinusoidIsolation<'a> {
     /// Retain the whole proposal, including pending leaves on search exhaustion.
     /// # Errors
-    /// Refuses invalid originals or failure during shared preparation.
+    /// Refuses invalid originals or failure to reserve the initial covering.
+    /// Exhaustion in shared preparation yields the pending roots and stop reason.
     pub fn propose(
         request: &SinusoidIsolationRequest<'_>,
         plan: IsolationPlan,
@@ -406,7 +497,7 @@ pub struct OwnedSinusoidIsolation {
     /// Physical graph owner with immutable original declaration rows.
     _owner: Rc<crate::CheckedDeclarations>,
     /// Complete original correspondence.
-    _authority: crate::LcWaveformDeclarationToken,
+    authority: crate::LcWaveformDeclarationToken,
     /// Ordered sum, slope, curvature and local receipt.
     handles: [Handle; 4],
     /// Original boxes in root order.
@@ -700,7 +791,7 @@ impl OwnedSinusoidIsolation {
         } = physical;
         Ok(Self {
             _owner: owner,
-            _authority: authority,
+            authority,
             handles,
             cells: Vec::new(),
             window,
@@ -712,6 +803,18 @@ impl OwnedSinusoidIsolation {
             retained,
             frame,
         })
+    }
+
+    /// Match the original waveform declaration, including its event level.
+    ///
+    /// # Errors
+    /// Rejects different physical authority or insufficient comparison Work.
+    pub fn check_same_waveform(
+        &self,
+        expected: &Self,
+        budget: &mut Budget,
+    ) -> Result<(), AdmissionError> {
+        self.authority.check_same(&expected.authority, budget)
     }
 
     /// Whole checked covering forest.
