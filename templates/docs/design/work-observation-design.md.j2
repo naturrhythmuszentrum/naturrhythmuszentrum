@@ -1204,6 +1204,124 @@ Keep independent controls separate. Bindings checker/tests.rs compares relative 
 
 Documented figures whose totals include cumulative checking are (`[BINDINGS-ex:bindings:quantity-product-sensitivity-costs]`), (`[MATRIX-ex:matrix:quantity-product-covariance-costs]`), (`[MATRIX-obs:matrix:quantity-covariance-trivial-power-proofs]`), (`[MATRIX-ex:matrix:quantity-power-covariance-costs]`), (`[MATRIX-obs:matrix:quantity-power-covariance-headroom]`), (`[MATRIX-ex:matrix:quantity-nonlinear-covariance-costs]`) with its allowance observation, (`ex:nrz:quantity-product-covariance-costs`) and the direct-proof and quantity-covariance totals in (`spec:nrz:lc-work-charges`). A checker tariff change reconciles them with its implementation under (`rule:nrz:reviewed-figure-changes`); this deferral changes none, and corrections owned by other migrations do not wait for it. The coverage and policy-matching compositions retain their distinct ownership. No new LC closing prerequisite is introduced.
 
+**Decision (Proposed scalar checker and memo tariff)** · `dec:nrz:work-observation-checker-memo-tariff`
+
+This specification proposes abstract revision 1 for three existing operations under (`dec:nrz:work-observation-choice-record`). Keep all four installed debits and current admission figures until implementation and measurement under (`req:nrz:work-observation-checker-memo-evidence`). Replacement proceeds in parallel with LC closing and adds no prerequisite. Source references and predictions below use 24b80f4ff6390886ca8659fadb92d3d0ddf50b7d.
+
+For check and check_cumulative, R counts supplied original-root positions at entry, including repeats. Each scalar invocation supplies one, so T_check=1+R=2. Recursive body walks, relationship values, operand occurrences, memo hits, copied evidence and retained populations add no positions. This constant-time measure avoids a preliminary walk or trusted occurrence metadata. A finer expression price would distinguish larger inputs at that extra cost without strengthening the effort proof (`goal:nrz:work-accounting-accuracy`).
+
+|Installed Work site under crates/bindings/src|Local effort prepaid together by scalar entry|
+|---------------------------------------------|---------------------------------------------|
+|checker.rs:610|Symbol resolution and expansion|
+|checker/memo.rs:133|Ordered depth recording, including replay|
+|checker/memo.rs:174|Successful retention of value and evidence|
+|checker/memo.rs:199|Reuse, prefix replacement and evidence copying|
+
+At replacement retire these debits together. After entry W_check=T_check+sum(W_i), where each W_i is the actual spend of one separately charged child reached, including a failed or cancelled prefix (`dec:nrz:work-observation-composition`). Exclude skipped bodies and unused reservations. Limit prepayment to owned leaves so ordinary child entries still charge.
+
+1. Borrow the engine and validate the empty state and budget using only fixed checks.
+2. Select the private ledger or swap the cumulative caller ledger into the state.
+3. Debit two Work atomically before any request-dependent copying or walk.
+4. Zero or one remaining refuses with Work exhaustion and leaves prior spend unchanged. Two admits entry even if the first child then refuses.
+5. Keep the entry and reached child spend on every subsequent outcome. Stop at the first failure without resetting the allowance.
+6. Restore the caller ledger before returning either result, including entry refusal.
+
+Preserve checker.rs:607-644 and checker/memo.rs:119-241. Check depth and reject active cycles before reuse. A hit requires the same borrowed immutable snapshot. Reuse its value and coordinate without fallback expansion, body walks or another retention. Replay checked depth adjustments in order before copying evidence, replacing only the calling prefix and preserving body spans, nested definition suffixes and the first refusing location. Cache only successful complete expansions.
+
+|Phase|Effective ledger|
+|-----|----------------|
+|check|Fresh private checking allowance|
+|check_cumulative|Supplied cumulative ledger|
+|Original walk, syntax inspection, literal negation, exponent extraction, exact-coordinate drafts and coordinate publication|Effective checker ledger, each child once|
+|Cumulative parsing and context admission|Supplied caller ledger|
+|Descriptor conversion and application, dimension arithmetic, small coefficients and CountDomain::check at kind.rs:60|Existing finite private arithmetic budgets|
+|CountDomain::check_with_budget at kind.rs:80-107|Supplied caller ledger for entry, value check and reached bound construction and comparisons. The nonnegative sign shortcut skips the corresponding comparison|
+
+**Decision (Proposed checker wrapper tariffs)** · `dec:nrz:work-observation-checker-wrappers`
+
+For check_against, E counts supplied expected-descriptor positions. Pay T_against=1+E=2 for validation, conversion selection, diagnostics and output attachment. Then call the scalar child once before validating the descriptor or converting the result. Both entries share one private allowance, giving four local Work plus reached child spend when both entries succeed. Factor an internal ledger-taking scalar entry because calling check with a fresh allowance would reset the boundary. Scalar failure skips descriptor work. Descriptor failure retains both entries and completed scalar spend. Preserve independent per-expression allowances in check_equation, check_block and ordinary check_all.
+
+For check_all_cumulative, N is the constant-time map length of the requested declaration population, including metadata (`def:nrz:work-request-scope`). Pay T_all=1+N once before ordered enumeration, descriptor discrimination, probe-name construction, result insertion and cleanup. Exclude unrelated inventories. Pricing supplied positions includes the unvisited suffix on early failure. A reached-only schedule would introduce intermediate refusal points and incremental debits.
+
+On completion W_all=T_all+sum(W_parse_i+2+W_children_i) over numerical declarations, each with a fresh scalar state and memo on the same ledger. Empty enumeration costs one and metadata alone costs 1+N. On error keep the accepted wrapper and only reached child spend. Parser failure skips that scalar entry. Scalar refusal preserves prior declarations, parsing spend and any accepted scalar entry and child prefix on the ledger. Stop before the next probe and discard partial output.
+
+**Requirement (Predicted checker admission replacements)** · `req:nrz:work-observation-checker-replacements`
+
+All changes below are source-derived predictions in Work, unmeasured. For these successful input-only checks V counts original operator occurrences including leaves and F counts free-symbol occurrences. Each occurrence pays depth once and each free symbol pays another depth and expansion. Thus C_old=V+2*F and Delta_scalar=2-V-2*F. Each ordinary input probe falls from three to two local units. For N such inputs Delta_all=(1+N)+2*N-3*N=+1.
+
+The receiving chain checks (x^2)^2 for five old local units. Product and quotient each cost seven. Positive root checks sqrt(x) and t^2-x for four and eight. Each signed integer power costs four because parser.rs:553-564 in crates/cas/src retains its exponent as operator payload. Adding enumeration gives respective changes of -2, -4, -4, -7 and -1. Moving the allowance by this same prefix change leaves the limiting downstream service its original remainder. Verify that assumption independently of completed spend.
+
+Portable capture and detached replay each reconstruct once through sinusoid_isolation/snapshot.rs:1013,782 and :408 respectively. At :145-167,280-326 count repeated leaf positions in reconstructed originals from tests/support/sinusoid_isolation.rs:243-290 under crates/bindings.
+
+|Local reconstruction Work|Installed|Predicted|
+|-------------------------|---------|---------|
+|Twelve single-symbol formulas|36|24|
+|Two negated products of r and i0|16|4|
+|First cosine derivative|12|2|
+|First sine derivative|8|2|
+|Second cosine derivative|12|2|
+|Second sine derivative|17|2|
+|Seven probes with enumeration|21|22|
+|Total per reconstruction|122|58|
+
+Bindings paths are relative to crates/bindings. Arrows give installed to predicted values. Snapshot allowances include 17 prior Work.
+
+|Control|Minimum|One below|Completed or retained|Short spend|Delta|
+|-------|-------|---------|---------------------|-----------|-----|
+|src/sensitivity/chain.rs:825-865,875-905 transfer and exhausted retry|118,129 → 118,127|118,128 → 118,126|118,129 → 118,127|Unpinned transfer prefix|-2|
+|tests/integration/sensitivity.rs:282-325 product|485,618 → 485,614|485,617 → 485,613|485,341 → 485,337|483,737 → 483,733|-4|
+|tests/sinusoid_isolation.rs:208-253 capture|4,405,525 → 4,405,461|4,405,524 → 4,405,460|Allowance only|Unpinned|-64|
+|tests/sinusoid_isolation.rs:275-366 detached replay|15,241,922 → 15,241,858|15,241,921 → 15,241,857|Allowance only|Above prior spend|-64|
+
+Cold controls under crates/matrix/tests/integration/quantity_covariance use boundaries.rs:11-53, nonlinear_boundaries.rs:20-21,61-86 and power_boundaries.rs:10-15,52-74. Range preserves positive spend below the required allowance.
+
+|Request|Minimum|Predicted one below|Completed|Short spend|Delta|
+|-------|-------|-------------------|---------|-----------|-----|
+|Product|495,305 → 495,301|495,300|495,305 → 495,301|494,719 → 494,715|-4|
+|Quotient|1,056,489 → 1,056,485|1,056,484|1,013,696 → 1,013,692|1,001,805 → 1,001,801|-4|
+|Positive root|766,253 → 766,246|766,245|766,253 → 766,246|765,809 → 765,802|-7|
+|Power -2|607,395 → 607,394|607,393|573,635 → 573,634|Range|-1|
+|Power -1|585,793 → 585,792|585,791|548,847 → 548,846|Range|-1|
+|Power 0|209,150 → 209,149|209,148|209,150 → 209,149|Range|-1|
+|Power 1|180,028 → 180,027|180,026|180,028 → 180,027|Range|-1|
+|Power 2|422,621 → 422,620|422,619|417,406 → 417,405|Range|-1|
+|Power 3|303,069 → 303,068|303,067|303,069 → 303,068|Range|-1|
+
+Under crates/matrix/src, statistics/derivative.rs:185-215 supplies one or two inputs to enumeration alone through local_chain.rs:422. Root builders in loan/application/tests/unary_pair.rs gain one Work above seven prior units.
+
+|Root|Minimum and completion|Predicted one below|
+|----|----------------------|-------------------|
+|Square :872-908|24,847 → 24,848|24,847|
+|Reciprocal coordinate :2229-2258|33,507 → 33,508|33,507|
+|Reciprocal fixed :2229-2258|42,349 → 42,350|42,349|
+|Positive root coordinate :2314-2343|39,597 → 39,598|39,597|
+|Positive root fixed :2314-2343|52,714 → 52,715|52,714|
+
+Square short spend becomes 24,854 including prior spend. Keep the other short ranges and the two-unit refusal at :915-933 before enumeration succeeds.
+
+Reconcile these base locations at implementation under (`rule:nrz:reviewed-figure-changes`). Retain historical comparisons and the independent controls in (`req:nrz:work-observation-checker-memo-evidence`).
+
+|Render|Owning template|Scope|
+|------|---------------|-----|
+|crates/bindings/README.md:53,486|templates/crates/bindings/README.md.j2:54,487|Capture and direct product|
+|crates/matrix/README.md:715,727,731,735,817,825|templates/crates/matrix/README.md.j2:716,728,732,736,818,826|Cold covariance|
+|docs/design/lc-work-charges.md:192|templates/docs/design/lc-work-charges.md.j2:193|Direct product and cold covariance|
+|docs/design/units-design.md:425|templates/docs/design/units-design.md.j2:426|Both product boundaries|
+|docs/design/descriptor-binding.md:319|templates/docs/design/descriptor-binding.md.j2:320|Detached replay|
+|docs/design/work-observation-design.md:1182,1188-1198,1306,1963-1965|templates/docs/design/work-observation-design.md.j2:1183,1189-1199,1307,1964-1966|Checker evidence, reciprocal root reference and containing admission census|
+
+Keep graph receipts and product reservation headroom independent. Warm hits skip reconstruction of proofs. Preserve byte ceilings, existing-root continuations and ordinary snapshot-independent routes. Exercise the paid entry in checker/tests.rs:51-82 while retaining its relative Work comparison. Recheck the parsing location at 135,000 without treating it as a minimum.
+
+Before adoption address these implementation decisions.
+
+1. Retain (`dec:nrz:work-observation-checker-memo-envelope`) including evidence text, repeated expansion, prior results, failed prefixes and disposal. Include expected descriptors and enumerated probe names in request payload.
+2. Check conversion of N to u64 and addition before debit. Report Work capacity on tariff overflow and preserve cumulative exhaustion on ledger overflow. Keep the effort bound symbolic.
+3. Check combined path and recursive depth arithmetic for representability while preserving the original depth limit and first refusal.
+4. Retire copy_work, stored memo Work and replay price arithmetic including their Work-only overflow refusals. Preserve fallible reservations and structural errors. Nested cloning still has no guaranteed allocation recovery.
+5. Confirm the shared private allowance and entry-paid enumeration choices in (`dec:nrz:work-observation-checker-wrappers`).
+6. Distinguish revised tariff identities and actual child transfers through existing spans and receipts, stating scope, units, loss and completeness. Verify unchanged admission with observation disabled under (`rule:nrz:diagnostic-observation-no-pins`).
+7. Measure minima, completions and maintained one-below prefixes before adoption. Exercise zero, short and exact entries, prior spend, empty and metadata-only populations, parser and late scalar failures, descriptor mismatch, hits, cycles, failed expansion, deeper replay and coordinate refusals.
+
 ## Core physical-reading helpers · `sec:nrz:work-observation-readings-core`
 
 **Decision (Core readings scope and census)** · `dec:nrz:work-observation-readings-core-scope`
