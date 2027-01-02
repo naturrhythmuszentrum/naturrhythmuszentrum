@@ -528,7 +528,7 @@ Classify the remaining top-level schedules under (`sec:nrz:work-observation-cas-
 
 **Step (Review decision-cut remaining tariffs)** · `step:nrz:backlog-work-decision-cut-remainder-pilot`
 
-Classify the remaining direct decision-cut schedules under (`sec:nrz:work-observation-decision-cut-remainder`) and supply (`req:nrz:work-observation-decision-cut-remainder-evidence`) before replacement. Preserve the three narrow tariffs, condition counters, Cartesian admission and prepaid executions. This proceeds in parallel with LC closing without adding a prerequisite.
+The remaining direct decision-cut schedules are classified and the ordered-value replacement tariff, finite effort envelope and unmeasured admission predictions are recorded in (`sec:nrz:work-observation-decision-cut-remainder`). Implementation and measurement remain pending under (`req:nrz:work-observation-decision-cut-remainder-evidence`). Preserve the three narrow tariffs, independent condition counters, Cartesian admission and prepaid executions. LC closing has no additional prerequisite.
 
 **Step (Review CAS validation tariffs)** · `step:nrz:backlog-work-cas-validation-pilot`
 
@@ -649,7 +649,7 @@ Use the census in (`sec:nrz:work-observation-wire-decoders`) in the order below.
 
 **Step (Establish the checker memo migration envelope)** · `step:nrz:backlog-work-checker-memo-envelope`
 
-Completed: Established the request-sized finite effort envelope for the physical checker and declaration memo (`dec:nrz:work-observation-checker-memo-envelope`), classified helper budgets (`dec:nrz:work-observation-checker-memo-ledgers`) and traced transitive admission figures (`req:nrz:work-observation-checker-memo-evidence`). Retain the four installed charges and all admission figures until a reviewed tariff replaces them. Replacement proceeds in parallel with LC closing without adding a prerequisite.
+The request-sized effort envelope, helper budgets and transitive admission figures are recorded in (`dec:nrz:work-observation-checker-memo-envelope`), (`dec:nrz:work-observation-checker-memo-ledgers`) and (`req:nrz:work-observation-checker-memo-evidence`). The replacement tariff is specified in (`dec:nrz:work-observation-checker-memo-tariff`). Implementation and measurement remain pending. Retain the four installed charges and current admission figures until adoption. LC closing has no additional prerequisite.
 
 **Step (Migrate decision-cut probe and operand tariffs)** · `step:nrz:backlog-work-decision-cut-pilot`
 
@@ -661,7 +661,7 @@ Completed: The six fixed identity-probe tariffs and measured transitive controls
 
 **Step (Establish the CAS condition-resolution envelope)** · `step:nrz:backlog-work-cas-conditions-envelope`
 
-Completed the request-sized effort envelope and path-by-path classification of producer and lattice admission literals in (`req:nrz:work-observation-cas-conditions-envelope`). The CAS README and decision design now agree with the Jacobian, strict-sign, selection and replay controls. Tariff selection and replacement remain pending before any change to installed charges or admission figures. Preserve cumulative condition counters and prepaid execution. LC closing has no additional prerequisite.
+The request-sized effort envelope and classification of producer and lattice admission figures are recorded in (`req:nrz:work-observation-cas-conditions-envelope`). The collection replacement tariff and unmeasured admission predictions are recorded in (`dec:nrz:work-observation-cas-conditions-tariff`) and (`tab:nrz:work-observation-cas-conditions-predictions`). Implementation and measurement remain pending under (`req:nrz:work-observation-cas-conditions-adoption`). Preserve cumulative condition counters and prepaid execution. LC closing has no additional prerequisite.
 
 **Step (Settle and migrate fibre-map retention tariffs)** · `step:nrz:backlog-work-fibre-map-retention-pilot`
 
